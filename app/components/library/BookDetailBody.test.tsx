@@ -1400,6 +1400,68 @@ describe("BookDetailBody file rows", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("starts combining from an audiobook File's menu, with its File Type chosen", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const part = (id: number, fileType: string, name: string) =>
+      ({
+        ...m4b,
+        id,
+        file_type: fileType,
+        display_name: name,
+        filepath: `/books/Test Book/${name}.${fileType}`,
+        tracks: [{ id: id * 10, relative_path: `${name}.${fileType}` }],
+      }) as File;
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          part(1, "m4b", "M4B One"),
+          part(2, "m4b", "M4B Two"),
+          part(3, "mp3", "MP3 One"),
+          part(4, "mp3", "MP3 Two"),
+          epub,
+        ],
+      },
+    });
+
+    const menus = screen.getAllByRole("button", { name: "File actions" });
+    // An EPUB has nothing to combine with.
+    await user.click(menus[4]);
+    expect(
+      screen.queryByRole("menuitem", { name: "Combine with other Files" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(menus[2]);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Combine with other Files" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Combine Files" });
+    expect(within(dialog).getByRole("button", { name: "MP3" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Include MP3 One" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "Include M4B One" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no Combine on an audiobook File with no other of its type", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderBody({ book: { ...book, files: [m4b, epub] } });
+
+    await user.click(
+      screen.getAllByRole("button", { name: "File actions" })[0],
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Combine with other Files" }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each<[string, Rule[] | undefined, string, string]>([
     ["without rules", undefined, "CBZ", "/api/books/files/42/download"],
     [

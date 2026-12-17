@@ -198,6 +198,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   const [showIdentifyDialog, setShowIdentifyDialog] = useState(false);
   const [fileToSplit, setFileToSplit] = useState<File | null>(null);
   const [showCombineDialog, setShowCombineDialog] = useState(false);
+  // The File Type a File's own Combine starts with; the Book menu's starts
+  // with the first.
+  const [combineFileType, setCombineFileType] = useState<string>();
 
   const coverUrl = shareLink
     ? shareLink.bookCoverUrl(book)
@@ -331,7 +334,10 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         label: "Combine Files",
         icon: Combine,
         visible: canWriteBooks && combinableFileGroups(book.files).length > 0,
-        onSelect: () => setShowCombineDialog(true),
+        onSelect: () => {
+          setCombineFileType(undefined);
+          setShowCombineDialog(true);
+        },
       },
     ],
     [
@@ -452,6 +458,14 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         libraryId={libraryId}
         onCancelDownload={downloads.cancel}
         onClearPosition={() => setFileToClear(file)}
+        onCombineFiles={
+          combinableFileGroups(book.files).some((g) => g.files.includes(file))
+            ? () => {
+                setCombineFileType(file.file_type);
+                setShowCombineDialog(true);
+              }
+            : undefined
+        }
         onDeleteFile={() => setFileToDelete(file)}
         onDownload={() =>
           deliveredFileType && downloads.download(file, deliveredFileType)
@@ -615,6 +629,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
 
           <CombineFilesDialog
             book={book}
+            fileType={combineFileType}
             onOpenChange={setShowCombineDialog}
             open={showCombineDialog}
           />

@@ -28,6 +28,9 @@ interface CombineFilesDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   book: Book;
+  /** The File Type to start with, when the Book has Files of several to
+   *  combine. */
+  fileType?: string;
 }
 
 /**
@@ -38,13 +41,18 @@ export function CombineFilesDialog({
   open,
   onOpenChange,
   book,
+  fileType,
 }: CombineFilesDialogProps) {
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent className="max-w-lg">
         {/* The content unmounts while the dialog is closed, so each opening
             starts over from the Book's Files as they are then. */}
-        <CombineFilesForm book={book} onDone={() => onOpenChange(false)} />
+        <CombineFilesForm
+          book={book}
+          initialFileType={fileType}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -52,16 +60,20 @@ export function CombineFilesDialog({
 
 const CombineFilesForm = ({
   book,
+  initialFileType,
   onDone,
 }: {
   book: Book;
+  initialFileType?: string;
   onDone: () => void;
 }) => {
   const groups = combinableFileGroups(book.files);
+  const initial =
+    groups.find((g) => g.fileType === initialFileType) ?? groups[0];
   const [fileType, setFileType] = useState<string | undefined>(
-    groups[0]?.fileType,
+    initial?.fileType,
   );
-  const [ordered, setOrdered] = useState<File[]>(groups[0]?.files ?? []);
+  const [ordered, setOrdered] = useState<File[]>(initial?.files ?? []);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const combineMutation = useCombineFiles();
 

@@ -1,6 +1,7 @@
 import {
   ArrowRightLeft,
   BookOpen,
+  Combine,
   Headphones,
   Info,
   MoreHorizontal,
@@ -236,6 +237,9 @@ export interface BookFileRowProps {
   onMoveFile?: () => void;
   /** Splits a File of several Tracks; offered only for one. */
   onSplitFile?: () => void;
+  /** Combines the File with others of its type; offered only when there
+   *  are some. */
+  onCombineFiles?: () => void;
   onDeleteFile: () => void;
   isDeletingFile: boolean;
 }
@@ -269,6 +273,7 @@ const BookFileRow = ({
   onClearPosition,
   onMoveFile,
   onSplitFile,
+  onCombineFiles,
   onDeleteFile,
   isDeletingFile,
 }: BookFileRowProps) => {
@@ -468,6 +473,12 @@ const BookFileRow = ({
                   <DropdownMenuItem onSelect={onSplitFile}>
                     <Scissors className="h-4 w-4 mr-2" />
                     Split into separate Files
+                  </DropdownMenuItem>
+                )}
+                {onCombineFiles && (
+                  <DropdownMenuItem onSelect={onCombineFiles}>
+                    <Combine className="h-4 w-4 mr-2" />
+                    Combine with other Files
                   </DropdownMenuItem>
                 )}
               </>
