@@ -1,14 +1,14 @@
 # Breaking Changes and Releases
 
-## Breaking change upgrade notes
+## Breaking change upgrade notes and notices
 
-Root `AGENTS.md` defines a breaking change and its two markers. Write one bullet per change for an operator or user who is upgrading: what changed, what they must do, and what happens if they do not.
+Root `AGENTS.md` defines a breaking change, its two markers, and notices. Write one bullet per change for an operator or user who is upgrading. For a breaking change: what changed, what they must do, and what happens if they do not. For a notice: what they will see, in numbers where there are some, and why it needs nothing from them.
 
-Pull requests squash-merge with the PR body as the commit message, so these bullets end up in git history and `scripts/release.sh` copies them into the changelog under the commit's subject. There is no way to add notes at release time. What the generator copies from the section is defined in `scripts/lib/changelog.sh` and pinned by `scripts/changelog_test.sh`; read those rather than guessing at the format.
+Pull requests squash-merge with the PR body as the commit message, so these bullets end up in git history and `scripts/release.sh` copies them into the changelog under the commit's subject, in a Breaking Changes or Notices block, and the release workflow copies both blocks onto the GitHub release. There is no way to add notes at release time. What the generator copies from the section is defined in `scripts/lib/changelog.sh` and pinned by `scripts/changelog_test.sh`; read those rather than guessing at the format.
 
 ## Releases
 
-`mise release <version>` cuts a release (`--dry-run` prints the changelog entry and changes nothing); `scripts/release.sh` is the procedure. The comments in `.goreleaser.yaml` explain why breaking changes appear only in the release header.
+`mise release <version>` cuts a release (`--dry-run` prints the changelog entry and changes nothing); `scripts/release.sh` is the procedure. The comments in `.goreleaser.yaml` explain why breaking changes and notices appear only in the release header.
 
 ## App Store releases of the Shisho app
 

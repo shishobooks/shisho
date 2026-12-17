@@ -3,10 +3,10 @@ set -euo pipefail
 
 # Prints the GitHub release notes header for a version: the install block that
 # used to live in .goreleaser.yaml's release.header, followed by the
-# "### Breaking Changes" block from that version's CHANGELOG.md entry when
-# there is one. The release workflow writes the output to a file and passes it
-# to goreleaser with --release-header-tmpl, so {{ .Tag }} style placeholders are
-# still rendered by goreleaser.
+# "### Breaking Changes" and "### Notices" blocks from that version's
+# CHANGELOG.md entry when it has them. The release workflow writes the output
+# to a file and passes it to goreleaser with --release-header-tmpl, so
+# {{ .Tag }} style placeholders are still rendered by goreleaser.
 #
 # Usage: ./scripts/release-notes-header.sh <version> [changelog-file]
 # Example: ./scripts/release-notes-header.sh 0.2.0
@@ -37,13 +37,21 @@ EOF
 if ! grep -q "^## \[$VERSION\]" "$CHANGELOG_FILE"; then
     # A tag pushed by hand has no entry; the release still gets the install
     # block, and the Actions log carries a warning.
-    echo "::warning::$CHANGELOG_FILE has no entry for $VERSION; the release header has no Breaking Changes block" >&2
+    echo "::warning::$CHANGELOG_FILE has no entry for $VERSION; the release header has no Breaking Changes or Notices" >&2
 fi
 
-BREAKING=$(breaking_changes_from_changelog "$VERSION" "$CHANGELOG_FILE")
-if [[ -n "$BREAKING" ]]; then
+# print_block <heading> <intro>
+# Prints the version's block under the heading, introduced by the sentence, or
+# nothing when the entry has no such block.
+print_block() {
+    local block
+    block=$(changelog_block "$VERSION" "$1" "$CHANGELOG_FILE")
+    [[ -n "$block" ]] || return 0
     # The file is a Go template, so a literal "{{" copied from a PR body would
     # break rendering (or expand an action). Escape it.
-    BREAKING=$(printf '%s\n' "$BREAKING" | sed 's/{{/{{"{{"}}/g')
-    printf '\n### Breaking Changes\n\nRead these before upgrading.\n\n%s\n' "$BREAKING"
-fi
+    block=$(printf '%s\n' "$block" | sed 's/{{/{{"{{"}}/g')
+    printf '\n### %s\n\n%s\n\n%s\n' "$1" "$2" "$block"
+}
+
+print_block "Breaking Changes" "Read these before upgrading."
+print_block "Notices" "Nothing to do for these, but they are worth knowing before upgrading."

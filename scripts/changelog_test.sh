@@ -60,6 +60,13 @@ fi
 
 SECTION=$(generate_changelog_section 0.0.2 v0.0.1..HEAD)
 assert_not_contains "$SECTION" "ios-v0.1.0" "an app release in the server's changelog"
+# No release commit is ever listed, the server's own included: a range with no
+# previous tag starts at the first commit, which here is a server release.
+commit "[Release] Move on from ios-v0.1.0 to 0.2.0"
+FIRST=$(generate_changelog_section 0.0.1 HEAD)
+assert_not_contains "$FIRST" "### Other" "release commits listed under Other"
+assert_not_contains "$FIRST" "v0.0.1" "a server release in the changelog"
+assert_not_contains "$FIRST" "Move on from" "an app version bump in the changelog"
 commit "[Feature] Add dark mode (#1)" "## What changed
 
 A fenced example of the heading must not start a section:
@@ -280,27 +287,113 @@ EXPECTED_EDGES='### Breaking Changes
 ### Bug Fixes'
 assert_contains "$EDGES" "$EXPECTED_EDGES" "nested note edge cases"
 
+# A "## NOTICES" section lists the commit under "### Notices", after Breaking
+# Changes and before the categories, with its bullets: a heads-up that asks
+# nothing of the operator. It needs no title marker, never makes the commit
+# breaking, and a commit with both sections is listed in both blocks, each with
+# its own notes. The heading matches like the breaking one: any level, any
+# case, singular or plural.
+commit "[Feature] Bundle PDFium in the image (#11)" "## What changed
+
+Stuff.
+
+## Notices
+
+- The Docker image grows by about 100 MB.
+
+## Test evidence
+
+- This bullet must not leak into the notices.
+
+Closes #11"
+commit "[Fix]! Both kinds of note (#12)" "## BREAKING CHANGES
+
+- Act on this.
+
+## Notice
+
+- Just so you know."
+commit "[Fix] Plain fix (#13)"
+NOTICES=$(generate_changelog_section 0.0.6 HEAD~3..HEAD)
+EXPECTED_NOTICES='### Breaking Changes
+- **Both kinds of note (#12)**
+  - Act on this.
+
+### Notices
+- **Both kinds of note (#12)**
+  - Just so you know.
+- **Bundle PDFium in the image (#11)**
+  - The Docker image grows by about 100 MB.
+
+### Features
+- Bundle PDFium in the image (#11)'
+assert_contains "$NOTICES" "$EXPECTED_NOTICES" "notices block"
+assert_not_contains "$NOTICES" "must not leak into the notices" "later heading leaks into the notices"
+assert_not_contains "$NOTICES" "Closes #11" "Closes line copied into the notices"
+assert_not_contains "$NOTICES" "**Plain fix (#13)**" "unmarked commit listed as a notice"
+assert_not_contains "$SECTION" "### Notices" "notices heading without a notice"
+
+# A heading for one kind of section nested inside the other kind is part of
+# that section, not a section of its own: it neither lists the commit twice
+# nor makes a notice breaking.
+commit "[Feature] Notice with a nested breaking heading (#14)" "## Notices
+
+- The image grows.
+
+### Breaking changes
+
+- Only a subheading of the notice."
+commit "[Fix]! Breaking with a nested notice heading (#15)" "## BREAKING CHANGES
+
+- Act on this.
+
+### Notice
+
+- Only a subheading of the breaking change."
+NESTED_KINDS=$(generate_changelog_section 0.0.7 HEAD~2..HEAD)
+EXPECTED_NESTED_KINDS='### Breaking Changes
+- **Breaking with a nested notice heading (#15)**
+  - Act on this.
+  - **Notice**
+  - Only a subheading of the breaking change.
+
+### Notices
+- **Notice with a nested breaking heading (#14)**
+  - The image grows.
+  - **Breaking changes**
+  - Only a subheading of the notice.
+
+### Features'
+assert_contains "$NESTED_KINDS" "$EXPECTED_NESTED_KINDS" "a section heading nested in the other kind"
+
 # The release header picks the block back out of CHANGELOG.md for the right
 # version only.
 CHANGELOG="$REPO/CHANGELOG.md"
 {
     printf '# Changelog\n\n## [Unreleased]\n\n'
+    printf '%s\n\n' "$NOTICES"
     printf '%s\n\n' "$NESTED"
     printf '%s\n\n' "$SECTION"
     printf '## [0.0.20] - 2026-01-02\n\n### Breaking Changes\n- **Prefix neighbour**\n  - Must not be picked for 0.0.2.\n\n'
     printf '## [0.0.1] - 2026-01-01\n\n### Breaking Changes\n- **Old entry**\n  - Must not be picked for 0.0.2.\n'
 } > "$CHANGELOG"
-BLOCK=$(breaking_changes_from_changelog 0.0.2 "$CHANGELOG")
+BLOCK=$(changelog_block 0.0.2 "Breaking Changes" "$CHANGELOG")
 assert_contains "$BLOCK" "- **Rename the test mode key (#2)**" "changelog block"
 assert_not_contains "$BLOCK" "Old entry" "changelog block picks another version"
 assert_not_contains "$BLOCK" "Prefix neighbour" "changelog block matches a version prefix"
 assert_not_contains "$BLOCK" "### " "changelog block keeps a heading"
 assert_not_contains "$BLOCK" "Add dark mode" "changelog block runs past the breaking block"
 # The reader passes nested lines through unchanged, at every depth.
-NESTED_FROM_FILE=$(breaking_changes_from_changelog 0.0.4 "$CHANGELOG")
+NESTED_FROM_FILE=$(changelog_block 0.0.4 "Breaking Changes" "$CHANGELOG")
 assert_contains "$NESTED_FROM_FILE" "$NESTED_BLOCK" "nested changelog block"
 assert_not_contains "$NESTED_FROM_FILE" "Rename the test mode key" "nested changelog block runs into the next version"
-NONE=$(breaking_changes_from_changelog 0.0.9 "$CHANGELOG")
+NOTICES_FROM_FILE=$(changelog_block 0.0.6 "Notices" "$CHANGELOG")
+assert_contains "$NOTICES_FROM_FILE" "- **Bundle PDFium in the image (#11)**" "notices changelog block"
+assert_not_contains "$NOTICES_FROM_FILE" "Act on this" "notices changelog block takes the breaking block"
+assert_not_contains "$NOTICES_FROM_FILE" "### " "notices changelog block keeps a heading"
+BREAKING_BEFORE_NOTICES=$(changelog_block 0.0.6 "Breaking Changes" "$CHANGELOG")
+assert_not_contains "$BREAKING_BEFORE_NOTICES" "Just so you know" "breaking changelog block runs into the notices"
+NONE=$(changelog_block 0.0.9 "Breaking Changes" "$CHANGELOG")
 [[ -z "$NONE" ]] || fail "changelog block for a missing version should be empty"
 
 HEADER=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.2 "$CHANGELOG")
@@ -311,8 +404,13 @@ assert_not_contains "$HEADER" '`{{ .Env.HOME }}`' "header leaves a raw template 
 assert_contains "$HEADER" 'ghcr.io/shishobooks/shisho:{{ trimprefix .Tag "v" }}' "header keeps its own template actions"
 NESTED_HEADER=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.4 "$CHANGELOG")
 assert_contains "$NESTED_HEADER" $'Read these before upgrading.\n\n'"$NESTED_BLOCK" "header carries the nested block"
+NOTICES_HEADER=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.6 "$CHANGELOG")
+assert_contains "$NOTICES_HEADER" $'### Breaking Changes\n\nRead these before upgrading.\n\n- **Both kinds of note (#12)**\n  - Act on this.' "header carries breaking changes beside notices"
+assert_contains "$NOTICES_HEADER" $'### Notices\n\nNothing to do for these, but they are worth knowing before upgrading.\n\n- **Both kinds of note (#12)**\n  - Just so you know.\n- **Bundle PDFium in the image (#11)**' "header carries the notices"
+assert_not_contains "$HEADER" "### Notices" "header notices without a notice"
 HEADER_NONE=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.9 "$CHANGELOG" 2> "$REPO/stderr.txt")
 assert_not_contains "$HEADER_NONE" "Breaking" "header without a block"
+assert_not_contains "$HEADER_NONE" "Notices" "header without a notices block"
 assert_contains "$(cat "$REPO/stderr.txt")" "::warning::" "missing entry warning"
 
 if [[ "$FAILURES" -gt 0 ]]; then

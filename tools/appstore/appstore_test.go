@@ -629,6 +629,28 @@ func TestChangesStopAtTheBuild(t *testing.T) {
 	assert.NotContains(t, changes, "After the build")
 }
 
+func TestChangesLeaveOutReleaseCommits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	_, err := r.git(ctx, "tag", "ios-v0.1.0")
+	require.NoError(t, err)
+	appCommit(t, r, "mobile/ios/Config/Shisho.xcconfig", "[Release] Move on from ios-v0.1.0 to 0.2.0")
+	appCommit(t, r, "mobile/ios/Shisho/B.swift", "[Fix] Quote a release\n\n[Release] ios-v0.1.0 shipped this bug.")
+	head := appCommit(t, r, "mobile/ios/Shisho/A.swift", "[Feature] A change")
+
+	changes, err := r.changes(ctx, "ios-v0.1.0", head)
+	require.NoError(t, err)
+	assert.Contains(t, changes, "A change")
+	assert.Contains(t, changes, "Quote a release", "only the subject marks a release commit")
+	assert.Contains(t, changes, "shipped this bug", "bodies stay in the changes")
+	assert.NotContains(t, changes, "Move on from", "a release commit says nothing What's New should")
+
+	list, err := r.appLog(ctx, "--format=%s", "ios-v0.1.0", head)
+	require.NoError(t, err)
+	assert.Equal(t, "[Feature] A change\n[Fix] Quote a release", list, "the preview counts only real changes, newest first")
+}
+
 // appCommit commits file in r, named subject, and returns its hash.
 func appCommit(t *testing.T, r repo, file, subject string) string {
 	t.Helper()

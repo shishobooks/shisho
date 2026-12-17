@@ -15,6 +15,12 @@
 # of the section, with the body bullets under its subject, and still appears in
 # its category list below.
 #
+# A "## NOTICES" heading in the body lists the commit under "### Notices", right
+# after Breaking Changes, the same way. A notice is a heads-up that asks nothing
+# of the operator, such as a larger Docker image, so it has no title marker and
+# never makes a commit breaking. A commit with both sections is listed in both
+# blocks, each with its own bullets.
+#
 # Bash 3 compatible (macOS ships 3.2): no associative arrays, no mapfile.
 
 # previous_release_tag [commit]
@@ -25,21 +31,33 @@ previous_release_tag() {
     git describe --tags --abbrev=0 --match 'v[0-9]*' "${1:-HEAD}" 2>/dev/null || true
 }
 
-# breaking_section_from_body <sha>
-# Prints the content under a "## BREAKING CHANGES" heading in the commit body
-# and returns 0 when the heading exists, 1 when it does not (the heading alone
-# marks the commit as breaking, even with nothing under it). The match is
-# case-insensitive, accepts "BREAKING CHANGE" or "BREAKING CHANGES", and works
+# Heading text, as lowercase extended regexes, of the body sections that
+# generate_changelog_section copies: singular or plural.
+BREAKING_HEADING_RE='breaking[[:space:]]+changes?'
+NOTICES_HEADING_RE='notices?'
+ANY_SECTION_HEADING_RE="^#{1,6}[[:space:]]+($BREAKING_HEADING_RE|$NOTICES_HEADING_RE)[[:space:]]*\$"
+
+# section_from_body <sha> <heading-re>
+# Prints the content under the first heading in the commit body whose text
+# matches heading-re (BREAKING_HEADING_RE or NOTICES_HEADING_RE) and returns 0
+# when the heading exists, 1 when it does not (the heading alone lists the
+# commit, even with nothing under it). The match is case-insensitive and works
 # at any heading level. The section ends at the next heading of the same or a
-# shallower level; a deeper heading inside it is kept as a bold bullet. Lines
+# shallower level; a deeper heading inside it is kept as a bold bullet. A
+# matching heading nested inside the other kind of section is part of that
+# section, so "### Breaking Changes" under "## Notices" never makes a notice
+# breaking, and "### Notices" under "## Breaking Changes" is not a notice. Lines
 # inside fenced code blocks are never treated as headings, so an example of the
 # heading in a fence does not start or end a section.
-breaking_section_from_body() {
+section_from_body() {
     local sha="$1"
+    local heading_re="^#{1,6}[[:space:]]+$2[[:space:]]*\$"
     local in_section=false
     local found=1
     local in_fence=false
     local section_level=0
+    # Level of the other kind of section the scan is inside, or 0.
+    local other_level=0
     local line lower hashes level
     while IFS= read -r line; do
         if [[ "$line" =~ ^[[:space:]]*(\`\`\`|~~~) ]]; then
@@ -54,10 +72,16 @@ breaking_section_from_body() {
             level=${#hashes}
             lower=$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')
             if [[ "$in_section" == "false" ]]; then
-                if [[ "$lower" =~ ^#{1,6}[[:space:]]+breaking[[:space:]]+changes?[[:space:]]*$ ]]; then
+                if (( other_level > 0 && level > other_level )); then
+                    continue
+                fi
+                other_level=0
+                if [[ "$lower" =~ $heading_re ]]; then
                     in_section=true
                     found=0
                     section_level=$level
+                elif [[ "$lower" =~ $ANY_SECTION_HEADING_RE ]]; then
+                    other_level=$level
                 fi
                 continue
             fi
@@ -77,7 +101,7 @@ breaking_section_from_body() {
     return $found
 }
 
-# indent_breaking_notes
+# indent_notes
 # Reads section lines on stdin and prints them nested under a parent bullet,
 # two spaces per level: a top-level item is printed as "  - text". Nesting
 # follows CommonMark, so the changelog matches the PR preview the author
@@ -91,13 +115,13 @@ breaking_section_from_body() {
 # paragraph, or after a blank line as a separate paragraph when a child item
 # sits between them, so it does not join the child. Any other paragraph
 # becomes its own top-level item (older PR bodies wrote the note as a
-# paragraph). A "### Subheading" that breaking_section_from_body turned into
+# paragraph). A "### Subheading" that section_from_body turned into
 # "- **Subheading**" is a top-level item like any other. Fenced code blocks
 # are copied inside the item their indent reaches. Other blank lines are
 # dropped so the list stays tight. Issue references such as "Closes #12" and
 # trailers such as "Co-authored-by:" are dropped, because squash bodies end
 # with them and they are not upgrade notes.
-indent_breaking_notes() {
+indent_notes() {
     local line lead trimmed lower i indent
     local in_bullet=false
     local in_fence=false
@@ -202,13 +226,15 @@ generate_changelog_section() {
     local commits_cicd=""
     local commits_other=""
     local commits_breaking=""
+    local commits_notices=""
 
     local sha subject commit_cat marker commit_msg notes raw_notes has_section
     while IFS= read -r sha; do
         [[ -z "$sha" ]] && continue
         subject=$(git show -s --format=%s "$sha")
-        # A Shisho app release is the app's own, with notes of its own.
-        [[ "$subject" =~ ^\[Release\].*ios-v ]] && continue
+        # Release commits, the server's and the Shisho app's, say nothing to
+        # someone reading what changed.
+        [[ "$subject" =~ ^\[Release\] ]] && continue
         marker=""
 
         # Extract category from "[Category]" or "[Category]!" format. The
@@ -244,16 +270,24 @@ generate_changelog_section() {
         fi
 
         # The body heading alone marks a commit as breaking; so does the "!".
-        if raw_notes=$(breaking_section_from_body "$sha"); then
+        if raw_notes=$(section_from_body "$sha" "$BREAKING_HEADING_RE"); then
             has_section=true
         else
             has_section=false
         fi
         if [[ "$marker" == "!" || "$has_section" == "true" ]]; then
-            notes=$(printf '%s\n' "$raw_notes" | indent_breaking_notes)
+            notes=$(printf '%s\n' "$raw_notes" | indent_notes)
             commits_breaking+="- **$commit_msg**"$'\n'
             if [[ -n "$notes" ]]; then
                 commits_breaking+="$notes"$'\n'
+            fi
+        fi
+
+        if raw_notes=$(section_from_body "$sha" "$NOTICES_HEADING_RE"); then
+            notes=$(printf '%s\n' "$raw_notes" | indent_notes)
+            commits_notices+="- **$commit_msg**"$'\n'
+            if [[ -n "$notes" ]]; then
+                commits_notices+="$notes"$'\n'
             fi
         fi
     done < <(git log --pretty=tformat:"%H" $commit_range)
@@ -263,6 +297,10 @@ generate_changelog_section() {
     if [[ -n "$commits_breaking" ]]; then
         section+=$'\n'"### Breaking Changes"$'\n'
         section+="$commits_breaking"
+    fi
+    if [[ -n "$commits_notices" ]]; then
+        section+=$'\n'"### Notices"$'\n'
+        section+="$commits_notices"
     fi
     if [[ -n "$commits_features" ]]; then
         section+=$'\n'"### Features"$'\n'
@@ -292,14 +330,15 @@ generate_changelog_section() {
     printf '%s' "$section"
 }
 
-# breaking_changes_from_changelog <version> <changelog-file>
-# Prints the "### Breaking Changes" block of the given version's entry in
-# CHANGELOG.md, without its heading, or nothing when the entry has none. Used
-# by scripts/release-notes-header.sh so the GitHub release page carries the
-# same upgrade notes as the changelog.
-breaking_changes_from_changelog() {
+# changelog_block <version> <heading> <changelog-file>
+# Prints the "### <heading>" block, such as "Breaking Changes" or "Notices", of
+# the given version's entry in CHANGELOG.md, without its heading, or nothing
+# when the entry has none. Used by scripts/release-notes-header.sh so the
+# GitHub release page carries the same notes as the changelog.
+changelog_block() {
     local version="$1"
-    local file="$2"
+    local heading="$2"
+    local file="$3"
     local in_version=false
     local in_block=false
     local line
@@ -315,7 +354,7 @@ breaking_changes_from_changelog() {
         fi
         [[ "$in_version" == "true" ]] || continue
         if [[ "$line" =~ ^###[[:space:]] ]]; then
-            if [[ "$line" == "### Breaking Changes" ]]; then
+            if [[ "$line" == "### $heading" ]]; then
                 in_block=true
                 continue
             fi
