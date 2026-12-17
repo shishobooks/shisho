@@ -44,10 +44,14 @@ const signoffDescription = "iOS unit tests and flows passed on a maintainer's Ma
 // A commit that already passed here only posts. Posting also reruns a
 // `CI OK` that failed only for want of the signoff.
 func runSignoff(ctx context.Context, args []string) error {
+	started := time.Now()
 	flags := flag.NewFlagSet("signoff", flag.ExitOnError)
 	keep := flags.Bool("keep", false, "keep each shard's folder (server log, database, Maestro output) for debugging")
-	parallel := flags.Int("parallel", maxParallelShards, "how many shards of the flows run at once; 1 on a busy Mac")
+	parallel := flags.Int("parallel", 2, fmt.Sprintf("how many shards of the flows run at once (1 to %d); use 1 on a busy Mac", maxParallelShards))
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if _, err := parallelShards(*parallel, ""); err != nil {
 		return err
 	}
 	root, err := os.Getwd()
@@ -99,18 +103,22 @@ func runSignoff(ctx context.Context, args []string) error {
 		// Built only now that the commit is known to be clean, so the app
 		// the checks test is the commit's. ios:test builds it (the flows use
 		// the same build) and runs the unit tests first, as they fail fastest.
+		fmt.Fprintf(os.Stderr, "appharness: signoff preparation took %s\n", time.Since(started).Round(time.Second))
+		unitStart := time.Now()
 		if err := runCommand(ctx, root, "mise", "run", "ios:test"); err != nil {
 			return errors.Wrap(err, "the unit tests")
 		}
-		// Its simulator stays booted for later runs, but the flows boot two
-		// more, and three at once is the memory pressure that brings stalls.
+		fmt.Fprintf(os.Stderr, "appharness: iOS build and unit tests took %s\n", time.Since(unitStart).Round(time.Second))
+		// Free the unit test simulator's memory before booting the flow shards.
 		shutdownWorktreeSimulator(ctx, root, "tests")
 		for _, target := range targets {
+			flowStart := time.Now()
 			if err := runIOSWith(ctx, iosOptions{
 				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target, release: rel,
 			}); err != nil {
 				return errors.Wrapf(err, "the flows against the server built from the %s", target)
 			}
+			fmt.Fprintf(os.Stderr, "appharness: %s flows (-parallel %d) took %s\n", target, *parallel, time.Since(flowStart).Round(time.Second))
 		}
 		// The run tested the checkout, so it only vouches for the commit if
 		// nothing changed while it built and ran.
@@ -124,6 +132,7 @@ func runSignoff(ctx context.Context, args []string) error {
 		if err := recordSignoffPass(passes, sha, rel.SHA, time.Now()); err != nil {
 			return err
 		}
+		fmt.Fprintf(os.Stderr, "appharness: iOS checks passed in %s\n", time.Since(started).Round(time.Second))
 	}
 
 	pushed, err := commitOnGitHub(ctx, root, sha)

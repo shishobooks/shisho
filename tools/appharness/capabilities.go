@@ -227,7 +227,7 @@ func selectFlows(dir string, sel flowSelection) (paths, held []string, err error
 		names[i] = filepath.Base(path)
 		byName[names[i]] = path
 	}
-	mine, err := shardFlows(names, index, total, flowSeconds)
+	mine, err := shardFlows(names, index, total, platformSeconds(sel.platform))
 	if err != nil {
 		return nil, nil, err
 	}

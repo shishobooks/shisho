@@ -13,8 +13,15 @@ import (
 
 func TestEachParallelShardHasItsOwnWorktreeSimulator(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "flows", flowsPurpose(1))
-	assert.Equal(t, "flows-2", flowsPurpose(2))
+	shards, err := parallelShards(4, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1/4", "2/4", "3/4", "4/4"}, shards)
+	purposes := []string{"tests"}
+	for i := range shards {
+		purposes = append(purposes, flowsPurpose(i+1))
+	}
+	assert.Equal(t, []string{"tests", "flows", "flows-2", "flows-3", "flows-4"}, purposes)
+	assert.ElementsMatch(t, purposes, worktreePurposes)
 }
 
 func TestTheShardsOfARunNeverShareAServerPort(t *testing.T) {

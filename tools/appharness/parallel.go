@@ -16,7 +16,7 @@ import (
 
 // maxParallelShards caps `ios -parallel`: each shard boots a simulator of
 // its own, which holds 1 to 3 GB, and runs a server and Maestro beside it.
-const maxParallelShards = 2
+const maxParallelShards = 4
 
 // flowsPurpose names the worktree simulator a run's shard uses: the
 // worktree's flows simulator for the first, and one more of its own for
