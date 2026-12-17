@@ -214,7 +214,7 @@ func runArchiveCall(vm *goja.Runtime, rt *Runtime, api string, req archiveReques
 		ctx, cancel = context.WithTimeout(context.Background(), archiveCallTimeout)
 		defer cancel()
 	}
-	resp, data, err := callArchiveHelper(ctx, req)
+	resp, data, err := callArchiveHelper(ctx, req, LogData(rt.scope, rt.pluginID))
 	if errors.Is(err, errArchiveDeadline) {
 		if inHook {
 			rt.vm.Interrupt(ctx.Err())
@@ -227,7 +227,7 @@ func runArchiveCall(vm *goja.Runtime, rt *Runtime, api string, req archiveReques
 		throwCodedError(vm, api+": "+ae.Message, ae.Code)
 	}
 	if err != nil {
-		logger.New().Warn("archive call failed", logger.Data{"api": api, "error": err.Error()})
+		logger.New().Warn("archive call failed", LogData(rt.scope, rt.pluginID, logger.Data{"api": api, "error": err.Error()}))
 		throwf(vm, api, "the archive couldn't be read")
 	}
 	return resp, data, true

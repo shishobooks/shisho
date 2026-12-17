@@ -98,7 +98,7 @@ var errPKCS12Deadline = errors.New("decode ran past its deadline")
 // decodePKCS12InHelper decodes a bundle in a child process that is killed
 // when ctx is done, in which case it returns errPKCS12Deadline. Its other
 // errors are safe to show the plugin.
-func decodePKCS12InHelper(ctx context.Context, data []byte, password string) (pkcs12Response, error) {
+func decodePKCS12InHelper(ctx context.Context, data []byte, password string, tag logger.Data) (pkcs12Response, error) {
 	if !internalHelperReady.Load() {
 		return pkcs12Response{}, errors.New("this process can't decode bundles: call plugins.RunInternalHelper first in its main or TestMain")
 	}
@@ -113,12 +113,20 @@ func decodePKCS12InHelper(ctx context.Context, data []byte, password string) (pk
 		return pkcs12Response{}, errPKCS12Deadline
 	}
 	if err != nil {
-		logger.New().Warn("PKCS#12 decode helper failed", helperFailureData(err))
+		logData := helperFailureData(err)
+		for k, v := range tag {
+			logData[k] = v
+		}
+		logger.New().Warn("PKCS#12 decode helper failed", logData)
 		return pkcs12Response{}, errors.New("the decoder failed")
 	}
 	var resp pkcs12Response
 	if err := json.Unmarshal(out, &resp); err != nil {
-		logger.New().Warn("PKCS#12 decode helper sent an unreadable response", logger.Data{"error": err.Error()})
+		logData := logger.Data{"error": err.Error()}
+		for k, v := range tag {
+			logData[k] = v
+		}
+		logger.New().Warn("PKCS#12 decode helper sent an unreadable response", logData)
 		return pkcs12Response{}, errors.New("the decoder failed")
 	}
 	return resp, nil

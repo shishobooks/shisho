@@ -830,9 +830,8 @@ func (m *Manager) RunOnUninstalling(rt *Runtime) {
 	log := logger.New()
 	_, err := safeCallJS(rt.onUninstalling, goja.Undefined())
 	if err != nil {
-		log.Warn("onUninstalling hook failed", logger.Data{
-			"plugin": rt.scope + "/" + rt.pluginID,
-			"error":  err.Error(),
-		})
+		log.Warn("onUninstalling hook failed", LogData(rt.scope, rt.pluginID, logger.Data{
+			"error": err.Error(),
+		}))
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -499,7 +500,7 @@ func TestArchive_Limits(t *testing.T) {
 			limits := defaultArchiveLimits
 			tt.limits(&limits)
 			req := archiveRequest{Op: tt.op, Archive: archive, Dest: filepath.Join(dir, "out"), Entry: "001.png", Limits: limits}
-			_, _, err := callArchiveHelper(context.Background(), req)
+			_, _, err := callArchiveHelper(context.Background(), req, nil)
 			var ae *archiveError
 			require.ErrorAs(t, err, &ae)
 			assert.Equal(t, archiveErrTooLarge, ae.Code, ae.Message)
@@ -510,7 +511,7 @@ func TestArchive_Limits(t *testing.T) {
 			if tt.op == archiveOpRead {
 				req.Entry = "000.png"
 			}
-			_, _, err = callArchiveHelper(context.Background(), req)
+			_, _, err = callArchiveHelper(context.Background(), req, nil)
 			require.NoError(t, err)
 		})
 	}
@@ -530,16 +531,39 @@ func TestArchive_PanicIsDamaged(t *testing.T) {
 }
 
 // A helper that dies without answering, as one does when the decoder runs
-// out of memory, is a damaged archive, not a server error.
+// out of memory, is a damaged archive, not a server error. The server log
+// says which plugin's call it was.
 func TestArchive_HelperThatDiesIsDamaged(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "info")
+	var out bytes.Buffer
+	previous := logger.Output()
+	logger.SetOutput(&out)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+
 	dir := t.TempDir()
 	archive := testgen.WriteRARFixture(t, testgen.RAR5Comic, dir, "comic.cbr")
 	archiveHelperStarted = func(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
 	t.Cleanup(func() { archiveHelperStarted = nil })
-	_, _, err := callArchiveHelper(context.Background(), archiveRequest{Op: archiveOpList, Archive: archive, Limits: defaultArchiveLimits})
+	_, _, err := callArchiveHelper(context.Background(), archiveRequest{Op: archiveOpList, Archive: archive, Limits: defaultArchiveLimits}, LogData("shisho", "cbr-converter"))
 	var ae *archiveError
 	require.ErrorAs(t, err, &ae)
 	assert.Equal(t, archiveErrDamaged, ae.Code)
+
+	var found bool
+	for _, raw := range bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n")) {
+		var line struct {
+			Message string         `json:"message"`
+			Data    map[string]any `json:"data"`
+		}
+		if json.Unmarshal(raw, &line) != nil || line.Message != "archive helper failed" {
+			continue
+		}
+		found = true
+		assert.Equal(t, "cbr-converter", line.Data["plugin"])
+		assert.Equal(t, "shisho", line.Data["plugin_scope"])
+		assert.Equal(t, archive, line.Data["archive"])
+	}
+	assert.True(t, found, "the failure reached the server log: %s", out.String())
 }
 
 // An archive that never finishes decoding, here a pipe that sends a RAR

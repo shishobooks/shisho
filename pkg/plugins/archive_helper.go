@@ -126,7 +126,7 @@ func recoverArchivePanic(resp *archiveResponse, data *[]byte) {
 // callArchiveHelper runs req in a helper process that is killed when ctx is
 // done, in which case it returns errArchiveDeadline. An *archiveError is the
 // plugin's to see; other errors are the server's.
-func callArchiveHelper(ctx context.Context, req archiveRequest) (archiveResponse, []byte, error) {
+func callArchiveHelper(ctx context.Context, req archiveRequest, tag logger.Data) (archiveResponse, []byte, error) {
 	if !internalHelperReady.Load() {
 		return archiveResponse{}, nil, errors.New("this process can't read archives: call plugins.RunInternalHelper first in its main or TestMain")
 	}
@@ -156,6 +156,9 @@ func callArchiveHelper(ctx context.Context, req archiveRequest) (archiveResponse
 		}
 		logData := helperFailureData(err)
 		logData["archive"] = req.Archive
+		for k, v := range tag {
+			logData[k] = v
+		}
 		logger.New().Warn("archive helper failed", logData)
 		return archiveResponse{}, nil, archiveErrorf(archiveErrDamaged, "the archive couldn't be read")
 	}

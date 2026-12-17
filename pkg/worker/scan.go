@@ -912,11 +912,9 @@ func (w *Worker) logSkippedFileParsers(jobLog *joblogs.JobLogger) {
 		return
 	}
 	for _, p := range w.pluginManager.SkippedFileParsers() {
-		jobLog.Warn("plugin file parser not used for extensions Shisho parses itself", logger.Data{
-			"plugin":     p.PluginID,
-			"scope":      p.Scope,
+		jobLog.Warn("plugin file parser not used for extensions Shisho parses itself", plugins.LogData(p.Scope, p.PluginID, logger.Data{
 			"extensions": p.Extensions,
-		})
+		}))
 	}
 }
 

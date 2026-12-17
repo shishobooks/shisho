@@ -3,11 +3,13 @@ package worker
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
@@ -386,4 +388,31 @@ func TestScanConvert_ArchiveThatNeverFinishesDoesNotHoldTheScan(t *testing.T) {
 	assert.Equal(t, []string{plain}, e.importedPaths())
 	assert.NotEmpty(t, logsWith(logs, models.LogLevelWarn, "stuck", "converter timed out"))
 	assert.Equal(t, models.PluginConversionTimedOut, e.conversionFor("stuck", filepath.Join(e.library, "Stuck", "Comic.cbr")).Outcome)
+}
+
+// Every line the conversion step logs about a plugin names its scope beside
+// its ID, as the plugin's own shisho.log lines do, so the watcher's server
+// log and a scan's job log tag a plugin the same way.
+func TestRunInputConverters_LogLinesNameThePluginsScope(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	converted := e.writeRAR(testgen.RAR5Comic, "RAR/Comic.cbr")
+	locked := e.writeRAR(testgen.RAREncryptedComic, "Locked/Comic.cbr")
+	plain := e.writeZIPComic("Plain/Comic.cbz", "Plain")
+
+	var mu sync.Mutex
+	var lines []logger.Data
+	record := func(_ string, data logger.Data) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, data)
+	}
+	e.worker.runInputConverters(e.ctx, e.listLibraryIDs()[0], []string{converted, locked, plain}, conversionLog{info: record, warn: record}, func(string) {})
+
+	require.NotEmpty(t, lines)
+	for _, data := range lines {
+		assert.Equal(t, "qa-comic", data["plugin"], data)
+		assert.Equal(t, convertTestScope, data["plugin_scope"], data)
+	}
 }
