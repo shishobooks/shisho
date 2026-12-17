@@ -50,6 +50,8 @@ type appProcess interface {
 // flowRun is one Maestro run of the flows in flows (or the shard of them
 // named "i/n"), against a server of its own, on the device it takes.
 type flowRun struct {
+	signoff bool
+	retry   []string
 	// device takes the device the flows drive, with the server at serverURL
 	// in its reach: on iOS, the worktree's simulator for purpose.
 	device                      func(ctx context.Context, r flowRun, serverURL string) (*flowDevice, error)
@@ -77,7 +79,7 @@ type flowRun struct {
 
 func runFlows(ctx context.Context, r flowRun) error {
 	ctx = withLog(ctx, r.stderr)
-	flowPaths, held, err := selectFlows(r.flows, flowSelection{shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow, waiting: r.waiting, platform: r.platform})
+	flowPaths, held, err := selectFlows(r.flows, flowSelection{retry: r.retry, shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow, waiting: r.waiting, platform: r.platform})
 	if err != nil {
 		return err
 	}
@@ -191,7 +193,18 @@ func runFlows(ctx context.Context, r flowRun) error {
 		defer fmt.Fprintln(r.stderr, "appharness:", ranAgain)
 	}
 	if err != nil {
-		if !keep {
+		if !keep && r.signoff {
+			// Read server.log below before moving it out of the run folder.
+			defer func() {
+				dest, saveErr := keepSignoffDiagnostics(dir)
+				if saveErr != nil {
+					fmt.Fprintln(r.stderr, "appharness: couldn't keep all the diagnostics:", saveErr)
+				}
+				if dest != "" {
+					fmt.Fprintln(r.stderr, "appharness: signoff failure diagnostics in", dest)
+				}
+			}()
+		} else if !keep {
 			fmt.Fprintln(r.stderr, "appharness: a flow failed; run with -keep to keep the server log and Maestro's screenshots")
 		}
 		err = errors.Wrap(err, "maestro")
@@ -206,6 +219,10 @@ func runFlows(ctx context.Context, r flowRun) error {
 		err = stderrors.Join(err, errors.Errorf(
 			"the app sent what the server built from %s doesn't know, so what sends it needs a capability the app checks for first (ADR 0020, mobile/AGENTS.md):\n  %s",
 			r.serverName, describeUnknown(unknown, clock)))
+	} else if err != nil && r.signoff && ranAgain == "" && ctx.Err() == nil {
+		// A driver recovery has two reports. Neither alone accounts for
+		// the final result of every flow, so require a full signoff.
+		return signoffFailure(err, dir, flowPaths, warmUp)
 	}
 	return err
 }

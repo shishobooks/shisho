@@ -46,6 +46,7 @@ const signoffDescription = "iOS unit tests and flows passed on a maintainer's Ma
 func runSignoff(ctx context.Context, args []string) error {
 	started := time.Now()
 	flags := flag.NewFlagSet("signoff", flag.ExitOnError)
+	retryFailed := flags.Bool("retry-failed", false, "retry the failed flows of this commit and release, then finish the signoff")
 	keep := flags.Bool("keep", false, "keep each shard's folder (server log, database, Maestro output) for debugging")
 	parallel := flags.Int("parallel", 2, fmt.Sprintf("how many shards of the flows run at once (1 to %d); use 1 on a busy Mac", maxParallelShards))
 	if err := flags.Parse(args); err != nil {
@@ -100,25 +101,45 @@ func runSignoff(ctx context.Context, args []string) error {
 				return err
 			}
 		}
-		// Built only now that the commit is known to be clean, so the app
-		// the checks test is the commit's. ios:test builds it (the flows use
-		// the same build) and runs the unit tests first, as they fail fastest.
+		var retry signoffRetry
+		buildTask := "ios:test"
+		if *retryFailed {
+			retry, err = loadRetry(passes, sha, rel)
+			if err != nil {
+				return err
+			}
+			// The unit tests passed, but another branch may have replaced
+			// the app in the worktree's build folder since the failure.
+			buildTask = "ios:build"
+			fmt.Fprintf(os.Stderr, "appharness: retrying %s failures on %s against %s: %s\n", retry.Target, short(sha), rel, strings.Join(retry.Failed, ", "))
+		}
+		plan, err := retry.plan(targets)
+		if err != nil {
+			return err
+		}
+		// Consume any earlier failure before starting. A cancelled or
+		// unexplained run must not leave an old retry available.
+		if err := os.Remove(retryPath(passes, sha)); err != nil && !os.IsNotExist(err) {
+			return errors.WithStack(err)
+		}
 		fmt.Fprintf(os.Stderr, "appharness: signoff preparation took %s\n", time.Since(started).Round(time.Second))
 		unitStart := time.Now()
-		if err := runCommand(ctx, root, "mise", "run", "ios:test"); err != nil {
-			return errors.Wrap(err, "the unit tests")
+		if err := runCommand(ctx, root, "mise", "run", buildTask); err != nil {
+			return errors.Wrap(err, buildTask)
 		}
-		fmt.Fprintf(os.Stderr, "appharness: iOS build and unit tests took %s\n", time.Since(unitStart).Round(time.Second))
+		fmt.Fprintf(os.Stderr, "appharness: %s took %s\n", buildTask, time.Since(unitStart).Round(time.Second))
 		// Free the unit test simulator's memory before booting the flow shards.
 		shutdownWorktreeSimulator(ctx, root, "tests")
-		for _, target := range targets {
+		for _, target := range plan {
 			flowStart := time.Now()
 			if err := runIOSWith(ctx, iosOptions{
-				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target, release: rel,
+				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target.server, release: rel,
+				signoff: true, retry: target.retry,
 			}); err != nil {
-				return errors.Wrapf(err, "the flows against the server built from the %s", target)
+				recordSignoffFailure(ctx, root, passes, sha, rel, target.server, err)
+				return errors.Wrapf(err, "the flows against the server built from the %s", target.server)
 			}
-			fmt.Fprintf(os.Stderr, "appharness: %s flows (-parallel %d) took %s\n", target, *parallel, time.Since(flowStart).Round(time.Second))
+			fmt.Fprintf(os.Stderr, "appharness: %s flows (-parallel %d) took %s\n", target.server, *parallel, time.Since(flowStart).Round(time.Second))
 		}
 		// The run tested the checkout, so it only vouches for the commit if
 		// nothing changed while it built and ran.

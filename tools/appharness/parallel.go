@@ -76,15 +76,30 @@ func runParallel(ctx context.Context, r flowRun, shards []string) error {
 		}()
 	}
 	wg.Wait()
-	var failed []string
+	return shardErrors(shards, errs)
+}
+
+func shardErrors(shards []string, errs []error) error {
+	var failed, files []string
+	retryable := true
 	for i, err := range errs {
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("shard %s: %v", shards[i], err))
+			var flows *failedFlows
+			if errors.As(err, &flows) {
+				files = append(files, flows.files...)
+			} else {
+				retryable = false
+			}
 		}
 	}
 	// A line each, since a shard's error can run to several lines.
 	if len(failed) > 0 {
-		return errors.New(strings.Join(failed, "\n"))
+		err := errors.New(strings.Join(failed, "\n"))
+		if retryable {
+			return &failedFlows{err: err, files: files}
+		}
+		return err
 	}
 	return nil
 }

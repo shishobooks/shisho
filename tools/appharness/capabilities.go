@@ -171,6 +171,8 @@ func readFlowHeader(path string) (flowHeader, error) {
 
 // flowSelection is which of the flows a run takes.
 type flowSelection struct {
+	// retry limits a signoff to the named failures, before sharding.
+	retry []string
 	// shard is "i/n", or "" for every flow selected.
 	shard string
 	// releaseTag is the release's tag, for a run against a server built from
@@ -212,6 +214,14 @@ func selectFlows(dir string, sel flowSelection) (paths, held []string, err error
 			held = append(held, path)
 		case sel.everyFlow || header.ReleaseCheck || len(header.Capabilities) > 0:
 			paths = append(paths, path)
+		}
+	}
+	if len(sel.retry) > 0 {
+		paths = slices.DeleteFunc(paths, func(path string) bool {
+			return !slices.Contains(sel.retry, filepath.Base(path))
+		})
+		if len(paths) != len(sel.retry) {
+			return nil, nil, errors.New("the recorded failures don't match this suite; run mise ios:signoff in full")
 		}
 	}
 	if sel.shard == "" {
