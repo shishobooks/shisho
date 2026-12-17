@@ -4,10 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/robinjoseph08/golib/pointerutil"
 	"github.com/shishobooks/shisho/internal/testgen"
@@ -37,6 +37,37 @@ func newTrackCache(t *testing.T, tmpDir string) *Cache {
 	return cache
 }
 
+// Hold the first write until Open attaches its reader. Otherwise a small
+// Track can already be a cache hit, which has a Path instead of a Body.
+type pausedPartial struct {
+	partialFile
+	attached <-chan struct{}
+}
+
+func (p pausedPartial) Write(data []byte) (int, error) {
+	<-p.attached
+	return p.partialFile.Write(data)
+}
+
+func openTrackStream(t *testing.T, cache *Cache, book *models.Book, file *models.File) *Generated {
+	t.Helper()
+	attached := make(chan struct{})
+	defer close(attached)
+	cache.createPartial = func(dir string) (partialFile, error) {
+		f, err := createPartial(dir)
+		if err != nil {
+			return nil, err
+		}
+		return pausedPartial{f, attached}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	generated, err := cache.Open(ctx, book, file, file.FileType)
+	require.NoError(t, err)
+	require.NotNil(t, generated.Body, "the first download streams while the file builds")
+	return generated
+}
+
 func tracksOf(fileType string, paths ...string) *models.File {
 	file := &models.File{ID: 9, FileType: fileType, FileRole: models.FileRoleMain, Filepath: paths[0]}
 	for i, path := range paths {
@@ -58,14 +89,10 @@ func TestCache_MultiTrackMP3IsACachedZip(t *testing.T) {
 	book := &models.Book{Title: "Tracks"}
 	ctx := context.Background()
 
-	generated, err := cache.Open(ctx, book, file, models.FileTypeMP3)
-	require.NoError(t, err)
+	generated := openTrackStream(t, cache, book, file)
 	assert.Equal(t, "Tracks.zip", generated.Filename)
 	assert.Equal(t, int64(-1), generated.Size, "a zip's size isn't known up front")
-	require.NotNil(t, generated.Body, "the first download streams while the zip builds")
-	body, err := io.ReadAll(generated.Body)
-	require.NoError(t, generated.Body.Close())
-	require.NoError(t, err)
+	body := readGenerated(t, generated)
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	require.NoError(t, err)
 	require.Len(t, zr.File, 2)
@@ -98,13 +125,9 @@ func TestCache_SingleTrackMP3HasItsSize(t *testing.T) {
 	cache := newTrackCache(t, tmpDir)
 	file := tracksOf(models.FileTypeMP3, writeSilentMP3(t, tmpDir, "book.mp3"))
 
-	generated, err := cache.Open(context.Background(), &models.Book{Title: "One"}, file, models.FileTypeMP3)
-	require.NoError(t, err)
+	generated := openTrackStream(t, cache, &models.Book{Title: "One"}, file)
 	assert.Equal(t, "One.mp3", generated.Filename)
-	require.NotNil(t, generated.Body)
-	body, err := io.ReadAll(generated.Body)
-	require.NoError(t, generated.Body.Close())
-	require.NoError(t, err)
+	body := readGenerated(t, generated)
 	assert.Equal(t, int64(len(body)), generated.Size, "the first download carries Content-Length")
 }
 
@@ -135,13 +158,9 @@ func TestCache_MultiTrackM4BIsJoined(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, head.Path, "HEAD joins nothing")
 
-	generated, err := cache.Open(ctx, book, file, models.FileTypeM4B)
-	require.NoError(t, err)
+	generated := openTrackStream(t, cache, book, file)
 	assert.Equal(t, "Joined.m4b", generated.Filename)
-	require.NotNil(t, generated.Body, "the first download streams while the Tracks are joined")
-	body, err := io.ReadAll(generated.Body)
-	require.NoError(t, generated.Body.Close())
-	require.NoError(t, err)
+	body := readGenerated(t, generated)
 
 	path, _, err := cache.GetOrGenerate(ctx, book, file, models.FileTypeM4B)
 	require.NoError(t, err)
