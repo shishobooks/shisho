@@ -63,9 +63,7 @@ func withDownloadName(q *bun.SelectQuery) *bun.SelectQuery {
 			return q.Order("a.sort_order ASC")
 		}).
 		Relation("Book.Authors.Person").
-		Relation("Book.BookSeries", func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Order("bs.sort_order ASC")
-		}).
+		Relation("Book.BookSeries", books.LoadBookSeries).
 		Relation("Book.BookSeries.Series").
 		Relation("Narrators", func(q *bun.SelectQuery) *bun.SelectQuery {
 			return q.Order("n.sort_order ASC")

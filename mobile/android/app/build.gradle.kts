@@ -67,6 +67,19 @@ android {
         buildConfig = true
     }
 
+    // SQLite's uint collation, which core's Database loads into every
+    // connection (UintCollation), built with the NDK FFmpeg's build pins
+    // (NDK_VERSION in ffmpeg/build.sh), so one NDK builds both.
+    ndkVersion = providers.fileContents(rootProject.layout.projectDirectory.file("ffmpeg/build.sh")).asText.get()
+        .lineSequence().firstNotNullOf { Regex("^NDK_VERSION=(\\S+)$").find(it)?.groupValues?.get(1) }
+    externalNativeBuild {
+        cmake {
+            path = file("../uint/CMakeLists.txt")
+            // In the build folder, which is ignored and cleaned, not in .cxx.
+            buildStagingDirectory = layout.buildDirectory.dir("cxx").get().asFile
+        }
+    }
+
     lint {
         warningsAsErrors = true
         // Versions are bumped on purpose, not whenever a newer one is out.
@@ -355,6 +368,9 @@ androidComponents {
                 // so a library vendored into one later needs a claim and an
                 // entry (Acknowledgements.reader) of its own.
                 claimed.addAll(listOf("libavcodec", "libavutil", "libswresample", "libffmpegJNI").map { "lib/*/$it.so" })
+                // SQLite's uint collation (../uint), which is public domain,
+                // so it has no license to pass on and no entry.
+                claimed.add("lib/*/libsqliteuint.so")
                 claimed.addAll(files.values.filter { it.startsWith("font/") }.map { "res/$it" })
                 claimed.addAll("assets/foliate/*", "assets/foliate/ui/*", "assets/foliate/vendor/fflate.*", "assets/foliate/vendor/zip.js*")
                 val fontLicenses = CopyReaderAssets.readerFontLicenses(readerFonts)

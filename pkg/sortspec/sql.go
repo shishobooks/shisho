@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 )
 
 // OrderClause is one unit of ordering for a Bun query, ready to pass
@@ -42,7 +43,8 @@ func OrderClauses(levels []SortLevel, readerID *int) []OrderClause {
 	for _, l := range levels {
 		switch l.Field {
 		case FieldTitle:
-			out = append(out, nullsLast("b.sort_title", l.Direction))
+			// The uint collation reads numbers by value: v2 before v10.
+			out = append(out, nullsLast("b.sort_title COLLATE "+sqliteconn.UintCollation, l.Direction))
 
 		case FieldAuthor:
 			// Primary author = authors row for this book with lowest

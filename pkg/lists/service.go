@@ -11,6 +11,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 	"github.com/uptrace/bun"
 )
 
@@ -445,9 +446,9 @@ func orderListBooks(q *bun.SelectQuery, sort string, readerID *int) *bun.SelectQ
 	case models.ListSortAddedAtAsc:
 		q = q.Order("lb.added_at ASC")
 	case models.ListSortTitleAsc:
-		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) ASC")
+		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) COLLATE " + sqliteconn.UintCollation + " ASC")
 	case models.ListSortTitleDesc:
-		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) DESC")
+		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) COLLATE " + sqliteconn.UintCollation + " DESC")
 	case models.ListSortAuthorAsc:
 		q = q.OrderExpr("(SELECT p.sort_name FROM authors a JOIN persons p ON p.id = a.person_id WHERE a.book_id = lb.book_id LIMIT 1) ASC NULLS LAST")
 	case models.ListSortAuthorDesc:

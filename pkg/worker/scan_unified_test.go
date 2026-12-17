@@ -1647,9 +1647,9 @@ func TestScanFileCore_FileName_CBZ_UsesSeriesWhenNoTitle(t *testing.T) {
 	updatedFile, err := tc.bookService.RetrieveFileWithRelations(tc.ctx, file.ID)
 	require.NoError(t, err)
 
-	// File name should be "Series v001" (from generateCBZFileName fallback)
+	// File name should be "Series v1" (from generateCBZFileName fallback)
 	require.NotNil(t, updatedFile.Name)
-	assert.Equal(t, "Series v001", *updatedFile.Name)
+	assert.Equal(t, "Series v1", *updatedFile.Name)
 }
 
 func TestScanFileCore_WritesSidecars(t *testing.T) {
@@ -5709,7 +5709,7 @@ func TestScanFileCore_Title_FileMetadataSource_StillVolumeNormalized(t *testing.
 
 	reloaded, err := tc.bookService.RetrieveBook(tc.ctx, books.RetrieveBookOptions{ID: &book.ID})
 	require.NoError(t, err)
-	assert.Equal(t, "Some Title v007", reloaded.Title, "file_metadata-sourced volume notation must still be normalized")
+	assert.Equal(t, "Some Title v7", reloaded.Title, "file_metadata-sourced volume notation must still be normalized")
 }
 
 func TestScanFileCore_Description_StripsHTMLFromMetadata(t *testing.T) {

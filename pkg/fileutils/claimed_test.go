@@ -29,14 +29,14 @@ func claimedPaths(paths ...string) func(string) bool {
 // A path another record claims counts as taken even when nothing is on disk
 // there, so organizing never moves a file onto a path the database already
 // assigns to a different file.
-func TestOrganizeRootLevelFile_SkipsClaimedPath(t *testing.T) {
+func TestMoveFileIntoOrganizedFolder_SkipsClaimedPath(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	original := filepath.Join(root, "download.epub")
 	writeTestFile(t, original, "book")
 
 	claimed := filepath.Join(root, "[Emily Henry] Beach Read", "Beach Read.epub")
-	result, err := OrganizeRootLevelFile(original, OrganizedNameOptions{
+	result, err := MoveFileIntoOrganizedFolder(original, filepath.Dir(claimed), OrganizedNameOptions{
 		AuthorNames: []string{"Emily Henry"},
 		Title:       "Beach Read",
 		FileType:    "epub",
@@ -94,7 +94,7 @@ func TestUndoOrganizedMove_RestoresFileAndAssociatedFiles(t *testing.T) {
 	writeTestFile(t, original+".cover.jpg", "cover")
 	writeTestFile(t, original+".metadata.json", "{}")
 
-	result, err := OrganizeRootLevelFile(original, OrganizedNameOptions{
+	result, err := MoveFileIntoOrganizedFolder(original, filepath.Join(root, "[Emily Henry] Beach Read"), OrganizedNameOptions{
 		AuthorNames: []string{"Emily Henry"},
 		Title:       "Beach Read",
 		FileType:    "epub",

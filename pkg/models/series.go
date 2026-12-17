@@ -43,4 +43,8 @@ type BookSeries struct {
 	SeriesNumberEnd  *float64 `json:"series_number_end,omitempty"`
 	SeriesNumberUnit *string  `json:"series_number_unit,omitempty" tstype:"SeriesNumberUnit"`
 	SortOrder        int      `bun:",nullzero" json:"sort_order"`
+	// SeriesHighestNumber is the highest number, or range end, of any book in
+	// the series, which download names pad to. Only queries that select it
+	// (books.LoadBookSeries) fill it in.
+	SeriesHighestNumber *float64 `bun:",scanonly" json:"-" tstype:"-"`
 }

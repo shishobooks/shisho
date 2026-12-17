@@ -41,10 +41,13 @@ func GenerateOrganizedFolderName(opts OrganizedNameOptions) string {
 
 	// Strip a normalized CBZ number from the title before applying the current
 	// atomic number group. This updates changed endpoints without treating a
-	// title suffix as disposable when no series membership exists.
+	// title suffix as disposable when no series membership exists: with no
+	// group, the title's own number stays, padded as the group's would be.
 	title := opts.Title
-	if opts.SeriesNumber != nil && opts.FileType == models.FileTypeCBZ {
-		if seriesName, _, _, _, ok := ExtractSeriesFromTitle(title, opts.FileType); ok {
+	if opts.FileType == models.FileTypeCBZ {
+		if opts.SeriesNumber == nil {
+			title = PadTitleNumber(title)
+		} else if seriesName, _, _, _, ok := ExtractSeriesFromTitle(title, opts.FileType); ok {
 			title = seriesName
 		}
 	}
@@ -100,6 +103,11 @@ func GenerateOrganizedFileName(opts OrganizedNameOptions, originalFilepath strin
 // "v" for volume (and the empty-unit default), "c" for chapter. Non-CBZ files keep
 // the legacy "#N" form, which is currently unused since this helper is only invoked
 // for CBZ in GenerateOrganizedFolderName.
+//
+// The number is padded to three digits whatever the series' length, unlike a
+// title or a download name: organized names are on disk, and a width that
+// grew with the series would rename every earlier volume when it reached
+// v10 or v100.
 func formatSeriesNumber(number float64, numberEnd *float64, unit string, fileType string) string {
 	if fileType == models.FileTypeCBZ {
 		prefix := "v"
@@ -186,8 +194,11 @@ var seriesNumberPatterns = []struct {
 
 // NormalizeSeriesNumberInTitle normalizes volume- or chapter-style number
 // indicators in CBZ titles. For volume indicators (v01, vol.5, volume 12,
-// #001, bare trailing number) the title becomes "Title v{NNN}". For chapter
-// indicators (chapter 5, Ch.5, c042) the title becomes "Title c{NNN}".
+// #001, bare trailing number) the title becomes "Title v{N}". For chapter
+// indicators (chapter 5, Ch.5, c042) the title becomes "Title c{N}". The
+// number is unpadded: a title is for reading. Title sorts read its number by
+// value (sqliteconn.UintCollation), and its organized name pads it
+// (formatSeriesNumber).
 // Returns the normalized title, the parsed unit
 // (models.SeriesNumberUnitVolume or models.SeriesNumberUnitChapter, "" when
 // no match), and whether a number was found. Non-CBZ files are returned
@@ -211,7 +222,7 @@ func NormalizeSeriesNumberInTitle(title string, fileType string) (string, string
 		if p.unit == models.SeriesNumberUnitChapter {
 			prefix = "c"
 		}
-		normalized := fmt.Sprintf("%s %s%s", baseTitle, prefix, formatPaddedSeriesRange(start, end))
+		normalized := fmt.Sprintf("%s %s%s", baseTitle, prefix, seriesnum.FormatRange(start, end))
 		return strings.TrimSpace(normalized), p.unit, true
 	}
 
@@ -260,6 +271,35 @@ func extractSeriesNumberFromTitle(title string) (start, end *float64, unit strin
 		unit = models.SeriesNumberUnitChapter
 	}
 	return &startValue, end, unit
+}
+
+// titleNumberPattern is the number a normalized CBZ title ends with, after
+// its name or alone ("v1" for a file named "Volume 1.cbz").
+var titleNumberPattern = regexp.MustCompile(`^(?:(.*?)\s+)?([vc])(` + seriesRangeRE + `)\s*$`)
+
+// PadTitleNumber pads the number a normalized CBZ title ends with to three
+// digits, as organized names have it: "Saga v1" becomes "Saga v001". Titles
+// keep their number unpadded (NormalizeSeriesNumberInTitle), and organized
+// names are on disk, where a width that grew with the series would rename
+// every earlier volume. Any other title comes back as it is.
+func PadTitleNumber(title string) string {
+	matches := titleNumberPattern.FindStringSubmatch(title)
+	if matches == nil {
+		return title
+	}
+	start, end, ok := seriesnum.ParseRange(matches[3])
+	if !ok {
+		return title
+	}
+	unit := models.SeriesNumberUnitVolume
+	if matches[2] == "c" {
+		unit = models.SeriesNumberUnitChapter
+	}
+	number := formatSeriesNumber(start, end, unit, models.FileTypeCBZ)
+	if name := strings.TrimSpace(matches[1]); name != "" {
+		return name + " " + number
+	}
+	return number
 }
 
 // SplitNames splits a string of names by common delimiters (comma and semicolon),

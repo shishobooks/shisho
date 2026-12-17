@@ -372,6 +372,33 @@ func TestImport_CardsAreInTitleOrder(t *testing.T) {
 	assert.Equal(t, []string{"an apple a day", "The Mango Tree", "Northbound", "Zebra Crossing"}, titles)
 }
 
+// Titles' numbers are read by value, as the library sorts them: volume 2
+// before volume 10.
+func TestImport_CardsReadTitleNumbersByValue(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	lib.add("Saga v10", []string{"Ida Brook"}, models.FileTypeCBZ)
+	lib.add("Saga v2", []string{"Ida Brook"}, models.FileTypeCBZ)
+
+	draft := api.mustUpload(storyGraph(t,
+		map[string]string{"Title": "Saga v10", "Authors": "Ida Brook", "Read Status": "read", "Read Count": "1"},
+		map[string]string{"Title": "Saga v2", "Authors": "Ida Brook", "Read Status": "read", "Read Count": "1"},
+		map[string]string{"Title": "Saga v9 Extra", "Authors": "Asha Kell", "Read Status": "read", "Read Count": "1"},
+	))
+	byID := map[int]string{}
+	for _, row := range draft.Rows {
+		byID[row.ID] = row.Data.Title
+	}
+	var titles []string
+	for _, card := range draft.Cards {
+		titles = append(titles, byID[card.RowIDs[0]])
+	}
+	assert.Equal(t, []string{"Saga v2", "Saga v9 Extra", "Saga v10"}, titles)
+}
+
 // A row kept unlinked whose identity a later row links to a Book goes to
 // that Book on applying, so it's on the Book's card, and its pass is there
 // once. A third row of the identity on another Book finds none left.

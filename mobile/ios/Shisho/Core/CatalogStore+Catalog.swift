@@ -967,7 +967,7 @@ extension CatalogStore {
             let membership = { (value: String) in
                 "(SELECT \(value) FROM book_series WHERE book_id = b.id AND series_id = \(id) ORDER BY position LIMIT 1)"
             }
-            order = "\(membership("number")) IS NULL, \(membership("number")), \(membership("COALESCE(number_end, number)")), b.sort_title, b.id"
+            order = "\(membership("number")) IS NULL, \(membership("number")), \(membership("COALESCE(number_end, number)")), b.sort_title COLLATE \(UintCollation.name), b.id"
         case .person:
             filter = narrated
                 ? "b.id IN (SELECT book_id FROM book_narrators WHERE person_id = ?)"
@@ -1044,8 +1044,9 @@ extension CatalogStore {
         switch sort {
         case "manual": order = listBookOrder("lb")
         case "added_at_asc": order = "lb.added_at ASC"
-        case "title_asc": order = "b.sort_title COLLATE NOCASE ASC"
-        case "title_desc": order = "b.sort_title COLLATE NOCASE DESC"
+        // Numbers by value, as the server's List sort reads them.
+        case "title_asc": order = "b.sort_title COLLATE \(UintCollation.name) ASC"
+        case "title_desc": order = "b.sort_title COLLATE \(UintCollation.name) DESC"
         case "author_asc", "author_desc":
             let author = "(SELECT sort_name FROM book_authors WHERE book_id = b.id ORDER BY position LIMIT 1)"
             order = "\(author) IS NULL, \(author) COLLATE NOCASE \(sort.hasSuffix("asc") ? "ASC" : "DESC")"
@@ -1352,7 +1353,7 @@ extension CatalogStore {
                 let firstNumber = "(SELECT number FROM book_series WHERE book_id = b.id ORDER BY position LIMIT 1)"
                 let books = try summaries(db, rows: Row.fetchAll(db, sql: summarySQL + """
                      WHERE \(mine)
-                     ORDER BY \(released) IS NULL, \(released), \(firstNumber) IS NULL, \(firstNumber), b.title, b.id
+                     ORDER BY \(released) IS NULL, \(released), \(firstNumber) IS NULL, \(firstNumber), b.title COLLATE \(UintCollation.name), b.id
                      LIMIT \(limit)
                     """, arguments: [libraryID, personID]))
                 var years: [Int: String] = [:]

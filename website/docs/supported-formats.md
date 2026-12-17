@@ -27,7 +27,7 @@ Shisho never imports a DRM-protected file of any format, such as an EPUB or PDF 
 
 ## Download Filenames
 
-A generated download is named `Author - Series 002 - Title.epub`, and an audiobook adds its narrator: `Author - Series 002 - Title (Narrator).m4b`. Series and volume numbers are padded to three digits so a series sorts in order by filename. A supplement is named after its book, followed by its own name, such as `Author - Series 002 - Title - Map.pdf`. A Kindle names its downloads from the link instead, as [eReader Browser](./ereader-browser.md) describes.
+A generated download is named `Author - Series 2 - Title.epub`, and an audiobook adds its narrator: `Author - Series 2 - Title (Narrator).m4b`. Series and volume numbers are padded to as many digits as the series' highest number has, such as `02` in a series of 12, so a series sorts in order by filename. A supplement is named after its book, followed by its own name, such as `Author - Series 2 - Title - Map.pdf`. A Kindle names its downloads from the link instead, as [eReader Browser](./ereader-browser.md) describes.
 
 Accented letters become plain ones, so `Les Misérables` downloads as `Les Miserables`, and characters that are invalid in filenames are removed. A KePub's name also drops letters of other scripts, such as Japanese or Cyrillic, which other downloads keep. The book's metadata keeps every character.
 

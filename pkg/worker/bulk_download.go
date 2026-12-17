@@ -226,6 +226,9 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 	// Compute composite fingerprint
 	fileIDs := make([]int, len(filesWithBooks))
 	fileHashes := make([]string, len(filesWithBooks))
+	// An MP3 File or a File of several Tracks has no Generated File yet, so
+	// it goes in as its Original, as every other way of getting it serves it.
+	originals := make([]*books.Download, len(filesWithBooks))
 	for i, fw := range filesWithBooks {
 		fileIDs[i] = fw.file.ID
 		fp, err := downloadcache.ComputeFingerprint(fw.book, fw.file)
@@ -238,6 +241,15 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 		}
 		if fw.file.IsMultiTrack() {
 			hash += ":" + tracksStamp(fw.file.Tracks)
+		}
+		// The zip holds each File under its download name, which hangs on
+		// more than its fingerprint: the series' highest number pads it.
+		originals[i] = books.TrackOriginal(fw.book, fw.file)
+		if originals[i] != nil {
+			hash += ":" + originals[i].Filename
+		} else {
+			name, _ := downloadcache.DownloadFilenames(fw.book, fw.file, fw.file.FileType)
+			hash += ":" + name
 		}
 		fileHashes[i] = hash
 	}
@@ -267,10 +279,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 			return errors.Wrap(err, "job cancelled")
 		}
 
-		// An MP3 File or a File of several Tracks has no Generated File
-		// yet, so it goes in as its Original, as every other way of getting
-		// it serves it.
-		if original := books.TrackOriginal(fw.book, fw.file); original != nil {
+		if original := originals[i]; original != nil {
 			entry := bulkEntry{path: original.Path, tracks: original.TrackEntries()}
 			if missing := firstMissing(entry.paths()); missing != "" {
 				jobLog.Warn(fmt.Sprintf("skipping file %d: %s is missing from disk", fw.file.ID, missing), nil)

@@ -201,3 +201,51 @@ func TestListBooks_NilSortUsesBuiltinDefault(t *testing.T) {
 	assert.Equal(t, cheese.ID, got[0].ID)
 	assert.Equal(t, apple.ID, got[1].ID)
 }
+
+// A title sort reads the numbers in sort titles by value, so v2 comes before
+// v10, and a sort title stored padded, as "Saga v001", sorts with unpadded
+// ones.
+func TestListBooks_SortByTitleReadsNumbersByValue(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db, appsettings.NewService(db))
+	lib := seedLibrary(t, db, "Books")
+	now := time.Now()
+	v10 := seedBook(t, db, lib, "Saga v10", "Saga v10", now)
+	v2 := seedBook(t, db, lib, "Saga v2", "Saga v2", now)
+	v1 := seedBook(t, db, lib, "Saga v001", "Saga v001", now)
+
+	ids := func(books []*models.Book) []int {
+		out := make([]int, len(books))
+		for i, b := range books {
+			out[i] = b.ID
+		}
+		return out
+	}
+	got, _, err := svc.ListBooksWithTotal(context.Background(), ListBooksOptions{
+		LibraryID: &lib.ID,
+		Sort:      []sortspec.SortLevel{{Field: sortspec.FieldTitle, Direction: sortspec.DirAsc}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []int{v1.ID, v2.ID, v10.ID}, ids(got))
+
+	got, _, err = svc.ListBooksWithTotal(context.Background(), ListBooksOptions{
+		LibraryID: &lib.ID,
+		Sort:      []sortspec.SortLevel{{Field: sortspec.FieldTitle, Direction: sortspec.DirDesc}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []int{v10.ID, v2.ID, v1.ID}, ids(got))
+
+	// A series' page breaks ties in position by title the same way.
+	series := &models.Series{LibraryID: lib.ID, Name: "Saga", NameSource: models.DataSourceManual, SortName: "Saga", SortNameSource: models.DataSourceManual}
+	_, err = db.NewInsert().Model(series).Exec(context.Background())
+	require.NoError(t, err)
+	for _, b := range []*models.Book{v10, v2, v1} {
+		_, err = db.NewInsert().Model(&models.BookSeries{BookID: b.ID, SeriesID: series.ID, SortOrder: 1}).Exec(context.Background())
+		require.NoError(t, err)
+	}
+	got, _, err = svc.ListBooksWithTotal(context.Background(), ListBooksOptions{LibraryID: &lib.ID, SeriesID: &series.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []int{v1.ID, v2.ID, v10.ID}, ids(got))
+}
