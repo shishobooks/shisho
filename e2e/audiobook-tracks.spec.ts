@@ -89,17 +89,21 @@ test.describe("Audiobook Tracks", () => {
       .toBeGreaterThan(TRACK_SECONDS * 2 - 0.5);
 
     // The player starts by itself once it can, which on a fast runner comes
-    // before the seek below and races the rest of the test. Playing once
-    // calls that off for good, so play and pause first, whichever it's
-    // doing now.
+    // before the seek below and races the rest of the test. A press calls
+    // that off for good, but the start can also flip the button between
+    // reading it and pressing it, so it's pressed until nothing plays.
     const play = page.getByRole("button", { name: "Play", exact: true });
     const pause = page.getByRole("button", { name: "Pause", exact: true });
     const toggle = page.getByRole("button", { name: /^(Play|Pause)$/ });
-    if ((await toggle.getAttribute("aria-label")) === "Play") {
-      await play.click();
-    }
-    await pause.click();
-    await expect(play).toBeVisible();
+    await expect(async () => {
+      await toggle.click();
+      expect(
+        await page.evaluate(() =>
+          [...document.querySelectorAll("audio")].every((a) => a.paused),
+        ),
+      ).toBe(true);
+      await expect(play).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
 
     // Two seconds before the end of the first Track, from the start.
     await seek.focus();
