@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/cbz"
@@ -166,12 +167,21 @@ func (p *cbzPrepared) Size() (int64, bool) {
 // bytes reach a download about once per page.
 func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 	destZip := zip.NewWriter(w)
+	// Entries copied from the source keep its dates, and the ComicInfo.xml
+	// Shisho writes is dated now: an entry without a date reads as
+	// 1 January 1980.
+	written := time.Now()
 
 	// Process non-image files (including existing ComicInfo.xml)
 	for _, srcZipFile := range p.otherFiles {
+		modified := sourceEntryDate(srcZipFile)
+		if strings.ToLower(srcZipFile.Name) == "comicinfo.xml" {
+			modified = written
+		}
 		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
-			Name:   srcZipFile.Name,
-			Method: srcZipFile.Method,
+			Name:     srcZipFile.Name,
+			Method:   srcZipFile.Method,
+			Modified: modified,
 		})
 		if err != nil {
 			return NewGenerationError(models.FileTypeCBZ, err, "failed to create file in destination CBZ")
@@ -195,7 +205,11 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 	// If no ComicInfo.xml existed, add one
 	if p.appendComicInfo {
-		destZipFile, err := destZip.Create("ComicInfo.xml")
+		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
+			Name:     "ComicInfo.xml",
+			Method:   zip.Deflate,
+			Modified: written,
+		})
 		if err != nil {
 			return NewGenerationError(models.FileTypeCBZ, err, "failed to create ComicInfo.xml in destination CBZ")
 		}
@@ -212,8 +226,9 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 // processedPage is a page ready to be written.
 type processedPage struct {
-	name string
-	data []byte
+	name     string
+	data     []byte
+	modified time.Time
 }
 
 // writePages processes pages in parallel and writes them in order, holding
@@ -225,7 +240,11 @@ func (p *cbzPrepared) writePages(ctx context.Context, destZip *zip.Writer) error
 			// Keep the extension processing gave the page.
 			name = strings.TrimSuffix(p.pagePaths[i], path.Ext(p.pagePaths[i])) + path.Ext(page.name)
 		}
-		destZipFile, err := destZip.Create(name)
+		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
+			Name:     name,
+			Method:   zip.Deflate,
+			Modified: page.modified,
+		})
 		if err != nil {
 			return errors.Wrap(err, "failed to create image file in destination CBZ")
 		}
@@ -258,7 +277,16 @@ func processCBZPage(imgFile *zip.File) (processedPage, error) {
 	if processed.Ext != ext {
 		newName = strings.TrimSuffix(imgFile.Name, filepath.Ext(imgFile.Name)) + processed.Ext
 	}
-	return processedPage{name: newName, data: processed.Data}, nil
+	return processedPage{name: newName, data: processed.Data, modified: sourceEntryDate(imgFile)}, nil
+}
+
+// sourceEntryDate is the date of a source zip entry, or none for one without
+// a date, which reads as a time before 1980 that no zip can hold.
+func sourceEntryDate(f *zip.File) time.Time {
+	if f.Modified.Year() < 1980 {
+		return time.Time{}
+	}
+	return f.Modified
 }
 
 // cbzComicInfo represents ComicInfo.xml structure for CBZ generation.
