@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,6 +119,28 @@ func TestFailedSignoffKeepsEvidenceWithoutKeepingTheLibrary(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dest, "maestro-report.xml"))
 	assert.FileExists(t, filepath.Join(dest, "maestro/screen.png"))
 	assert.NoFileExists(t, filepath.Join(dest, "data.sqlite"))
+}
+
+func TestSignoffPrunesOnlyExpiredDiagnostics(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	run := filepath.Join(tmp, "run")
+	require.NoError(t, os.Mkdir(run, 0o700))
+	old, err := keepSignoffDiagnostics(run)
+	require.NoError(t, err)
+	recent, err := keepSignoffDiagnostics(run)
+	require.NoError(t, err)
+	other := filepath.Join(tmp, "shisho-signoff-failure-kept")
+	require.NoError(t, os.Mkdir(other, 0o700))
+	now := time.Now()
+	expired := now.Add(-8 * 24 * time.Hour)
+	for _, path := range []string{old, other} {
+		require.NoError(t, os.Chtimes(path, expired, expired))
+	}
+	pruneSignoffDiagnostics(tmp, now)
+	assert.NoDirExists(t, old)
+	assert.DirExists(t, recent)
+	assert.DirExists(t, other)
 }
 
 func TestOnlyACleanFailedRunCanBeRetried(t *testing.T) {

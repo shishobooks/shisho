@@ -71,8 +71,9 @@ All tasks are in `mise.toml` (`mise tasks` lists them). The ones with non-obviou
 
 Choose checks by what changed. Separate mise tasks with `:::` (`mise lint test` passes `test` to the linter and silently skips the tests).
 
-- Go → run the affected packages with `TZ=America/Chicago CI=true go test ./path/to/package` and `golangci-lint run ./path/to/package`. Add `-run` to narrow tests while iterating.
-- Frontend → `mise tygo`, then `pnpm test:unit <test-file>` and `pnpm exec eslint <changed-files>`.
+- Go → run the affected packages with `TZ=America/Chicago CI=true go test ./path/to/package` and `golangci-lint run ./path/to/package`. Add `-run` to narrow tests while iterating. For edits to API types or tool versions, include `mise lint:apptypes` or `mise lint:versions` respectively.
+- Frontend → `mise tygo`, then `pnpm test:unit <test-file>`, `pnpm exec eslint <changed-files>` and `pnpm exec prettier --check <changed-files>`. When changing shared types or component props, check affected callers with `pnpm exec tsc -b --noEmit`.
+- New text → `mise lint:emdash`. For edits to agent instructions or paths they reference, also run `mise lint:docrefs`.
 - Scripts under `scripts/` → `mise test:scripts`.
 - Migrations → also `mise db:rollback && mise db:migrate`. `db:rollback` rolls back the last migration group, so the round trip only checks your migration when it is alone in its group. Run `mise db:migrate` before adding the migration so it lands in a group of its own. If `mise start` applied every migration as one group, the rollback runs every down, including the initial schema's, which drops every table.
 - KOReader sync (`pkg/koreader`, document hashes) → also `mise test:koreader`, which needs Docker.

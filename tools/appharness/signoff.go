@@ -59,8 +59,9 @@ func runSignoff(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	pruneSignoffDiagnostics(os.TempDir(), started)
 	// The signoff tests the commit, not its merge with master, which GitHub's
-	// runners did, so say when master has moved on.
+	// runners do, so say when master has moved on.
 	if behind, err := behindBase(ctx, root, "origin/master"); err == nil && behind {
 		fmt.Fprintln(os.Stderr, "appharness: origin/master has commits this branch doesn't, and the signoff tests this commit, not its merge with them; merge master first if they touch the app")
 	}

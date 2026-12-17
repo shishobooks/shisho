@@ -10,7 +10,7 @@ jobs:
   checks:
     name: ${{ matrix.target == 'release' && 'iOS unit tests and release flows' || format('iOS flows ({0})', matrix.target) }}
     runs-on: macos-26
-    timeout-minutes: 70
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +24,12 @@ jobs:
         if: matrix.target == 'release'
         timeout-minutes: 45
         run: mise ios:test
+      # On disposable runners the harness leaves clones booted for the
+      # runner to discard. Free the unit test clone's memory before the
+      # release check boots its own on this same runner.
+      - name: Shut down the unit test simulator
+        if: matrix.target == 'release'
+        run: xcrun simctl shutdown all
       # Keyed by the harness's own cache key, so a hit here is a hit there
       # and the run needs no ffmpeg.
       - name: Name the harness's fixtures

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 )
@@ -128,10 +130,12 @@ func (r signoffRetry) plan(targets []string) ([]signoffTarget, error) {
 	return plan, nil
 }
 
+const diagnosticsPrefix = "shisho-signoff-failure-"
+
 // Keep the evidence needed to investigate an intermittent assertion before
 // retrying. The copy of the library and the database can be much larger.
 func keepSignoffDiagnostics(dir string) (string, error) {
-	dest, err := os.MkdirTemp(filepath.Dir(dir), "shisho-signoff-failure-")
+	dest, err := os.MkdirTemp(filepath.Dir(dir), diagnosticsPrefix)
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
@@ -141,4 +145,22 @@ func keepSignoffDiagnostics(dir string) (string, error) {
 		}
 	}
 	return dest, nil
+}
+
+// Give automatic diagnostics a week, as on CI. Only the harness's
+// MkdirTemp names end in digits. Explicit -keep runs have another prefix.
+func pruneSignoffDiagnostics(tmp string, now time.Time) {
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		digits, ok := strings.CutPrefix(entry.Name(), diagnosticsPrefix)
+		if !entry.IsDir() || !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > 7*24*time.Hour {
+			_ = os.RemoveAll(filepath.Join(tmp, entry.Name()))
+		}
+	}
 }

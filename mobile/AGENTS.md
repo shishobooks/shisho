@@ -82,10 +82,10 @@ GitHub runs the unit tests, the Maestro flows against the checkout, and the rele
 
 Only use local signoff when the maintainer asks for it, for example when GitHub's macOS runners are backed up.
 
-- On a branch in this repository, add `ios-local` **before the next push**. Adding or removing the label alone leaves the current run unchanged. Forks and Dependabot always use GitHub. Android stays on GitHub too.
+- On a branch in this repository, add `ios-local` **before the next push**. Adding or removing the label alone leaves the current run unchanged. Even when creating a PR with the label, check which jobs started before running a local signoff. Forks and Dependabot always use GitHub. Android stays on GitHub too.
 - Run `mise ios:signoff` on the pushed commit with a clean working tree. Each new commit needs its own signoff while the label is on. The command runs the unit tests and flows and skips the release check only when the server inputs match the release. On a busy Mac, use `mise ios:signoff -- -parallel 1`.
 - Only `mise ios:signoff` may post the status `CI OK` waits for. Never post it with `gh api` or touch the passes the signoff records.
-- **Investigate a failed flow before retrying it.** The signoff prints where it kept the failed shard's server log, report and Maestro screenshots. When it offers `mise ios:signoff -- -retry-failed`, that command rebuilds the app, reruns the failed flows on a fresh server, then runs any remaining release check in full. The earlier passes count only for the same clean commit and release. A plain `mise ios:signoff` after a failure starts over.
+- **Investigate a failed flow before retrying it.** The signoff prints where it kept the failed shard's server log, report and Maestro screenshots. Use `-keep` to retain a run beyond automatic cleanup. When it offers `mise ios:signoff -- -retry-failed`, that command rebuilds the app, reruns the failed flows on a fresh server, then runs any remaining release check in full. The earlier passes count only for the same clean commit and release. A plain `mise ios:signoff` after a failure starts over.
 - To return to hosted checks, remove `ios-local` before pushing again.
 
 ## Keeping runs fast
