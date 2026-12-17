@@ -1141,6 +1141,15 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 			}
 			return organized[i]
 		}
+		// A title tag every Track shares names the whole, such as the
+		// Book's title on each part of a split M4B, so it names no chapter.
+		shared := sharedTrackTitle(parsed)
+		titleTag := func(i int) string {
+			if shared {
+				return ""
+			}
+			return parsed[i].TrackTitle
+		}
 		for i, p := range parsed {
 			startMs := start.Milliseconds()
 			if len(p.Chapters) > 0 {
@@ -1152,13 +1161,13 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 					}
 					shifted.StartTimestampMs = &ms
 					if strings.TrimSpace(shifted.Title) == "" {
-						shifted.Title = trackChapterTitle(tracks[i].Filepath, p.TrackTitle, organizedNumber(i))
+						shifted.Title = trackChapterTitle(tracks[i].Filepath, titleTag(i), organizedNumber(i))
 					}
 					chapters = append(chapters, shifted)
 				}
 			} else {
 				chapters = append(chapters, mediafile.ParsedChapter{
-					Title:            trackChapterTitle(tracks[i].Filepath, p.TrackTitle, organizedNumber(i)),
+					Title:            trackChapterTitle(tracks[i].Filepath, titleTag(i), organizedNumber(i)),
 					StartTimestampMs: &startMs,
 				})
 			}
@@ -1167,6 +1176,24 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 		md.Chapters = chapters
 	}
 	return md
+}
+
+// sharedTrackTitle reports whether the Tracks of a File of several all have
+// the same title tag.
+func sharedTrackTitle(parsed []*mediafile.ParsedMetadata) bool {
+	if len(parsed) < 2 {
+		return false
+	}
+	first := strings.TrimSpace(parsed[0].TrackTitle)
+	if first == "" {
+		return false
+	}
+	for _, p := range parsed[1:] {
+		if strings.TrimSpace(p.TrackTitle) != first {
+			return false
+		}
+	}
+	return true
 }
 
 // isLegacyAudioSupplement reports whether a supplement is an MP3 the scanner

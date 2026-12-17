@@ -162,6 +162,57 @@ func TestScanTracks_ChaptersShiftAndFallBackToFileName(t *testing.T) {
 	assert.InDelta(t, 4, starts[2], 0.3)
 }
 
+// A title tag every Track shares names the whole, not a part, so it doesn't
+// name their chapters: they are named as if untagged, after the file names
+// or as "Track N" once organized. Tracks with titles of their own keep them.
+func TestScanTracks_ASharedTitleTagDoesNotNameChapters(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	for name, tc := range map[string]struct {
+		files  []string
+		titles []string
+		want   []string
+	}{
+		"file names": {
+			files:  []string{"Tidewater - Part 1.m4b", "Tidewater - Part 2.m4b"},
+			titles: []string{"Tidewater", "Tidewater"},
+			want:   []string{"Tidewater - Part 1", "Tidewater - Part 2"},
+		},
+		"organized names": {
+			files:  []string{"Tidewater {Ned} - 01.m4b", "Tidewater {Ned} - 02.m4b"},
+			titles: []string{"Tidewater", "Tidewater"},
+			want:   []string{"Track 1", "Track 2"},
+		},
+		"titles of their own": {
+			files:  []string{"Tidewater - Part 1.m4b", "Tidewater - Part 2.m4b"},
+			titles: []string{"Low Tide", "High Water"},
+			want:   []string{"Low Tide", "High Water"},
+		},
+		"one untagged": {
+			files:  []string{"01 Departure.m4b", "02 The Crossing.m4b"},
+			titles: []string{"Departure", ""},
+			want:   []string{"Departure", "The Crossing"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := newTestContext(t)
+			libraryPath := testgen.TempLibraryDir(t)
+			ctx.createLibrary([]string{libraryPath})
+			dir := testgen.CreateSubDir(t, libraryPath, "Tidewater")
+			for i, file := range tc.files {
+				testgen.GenerateM4B(t, dir, file, testgen.M4BOptions{Title: tc.titles[i], Composer: "Ned", Duration: 1})
+			}
+
+			require.NoError(t, ctx.runScan())
+
+			files := ctx.mainAudioFiles()
+			require.Len(t, files, 1)
+			assert.Equal(t, tc.want, chapterTitles(ctx.listChapters(files[0].ID)))
+		})
+	}
+}
+
 // A fresh Scan of an organized folder whose Tracks have no title tags names
 // their chapters "Track N", not after the organized file names.
 func TestScanTracks_OrganizedNamesGiveTrackChapters(t *testing.T) {
