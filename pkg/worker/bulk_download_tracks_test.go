@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/robinjoseph08/golib/pointerutil"
 
@@ -289,4 +290,24 @@ func TestAddZipToBulkZip_MarksNonASCIINamesUTF8(t *testing.T) {
 	require.Len(t, r.File, 1)
 	assert.Equal(t, "宮沢 - Title/01 - Title.mp3", r.File[0].Name)
 	assert.NotZero(t, r.File[0].Flags&0x800, "the UTF-8 flag")
+}
+
+// An entry carries its file's modification time, which an unzip tool
+// otherwise shows as 1 January 1980, the earliest date a zip can hold.
+func TestAddToBulkZip_DatesTheEntry(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "Book.m4b")
+	require.NoError(t, os.WriteFile(path, []byte("audio"), 0o600))
+	modified := time.Date(2024, 5, 6, 7, 8, 10, 0, time.UTC)
+	require.NoError(t, os.Chtimes(path, modified, modified))
+
+	var buf bytes.Buffer
+	bulk := zip.NewWriter(&buf)
+	require.NoError(t, addToBulkZip(bulk, "Book.m4b", path))
+	require.NoError(t, bulk.Close())
+
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	require.Len(t, r.File, 1)
+	assert.True(t, modified.Equal(r.File[0].Modified), "dated %s", r.File[0].Modified)
 }

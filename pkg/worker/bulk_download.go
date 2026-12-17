@@ -179,17 +179,22 @@ func writeBulkZip(ctx context.Context, bulkDir, zipPath string, entries map[int]
 	return nil
 }
 
-// addToBulkZip stores the file at path in zw under name.
+// addToBulkZip stores the file at path in zw under name, dated as the file
+// is, since an entry without a date reads as 1 January 1980.
 func addToBulkZip(zw *zip.Writer, name, path string) error {
-	writer, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
-	if err != nil {
-		return errors.Wrapf(err, "failed to create zip entry for %s", name)
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return errors.Wrapf(err, "failed to open %s", path)
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return errors.Wrapf(err, "failed to stat %s", path)
+	}
+	writer, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: info.ModTime()})
+	if err != nil {
+		return errors.Wrapf(err, "failed to create zip entry for %s", name)
+	}
 	if _, err := io.Copy(writer, f); err != nil {
 		return errors.Wrapf(err, "failed to write %s to zip", name)
 	}
