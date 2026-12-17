@@ -1431,7 +1431,8 @@ describe("BookDetailBody file rows", () => {
             },
             { status: 422 },
           ),
-        ),
+        )
+        .mockResolvedValueOnce(new Response(null)),
     );
     renderBody();
 
@@ -1444,9 +1445,58 @@ describe("BookDetailBody file rows", () => {
       within(dialog).getByRole("button", { name: "Download unmodified file" }),
     );
 
-    expect(assign).toHaveBeenCalledWith(
-      expect.stringContaining("/api/books/files/42/download/original"),
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith(
+        expect.stringContaining("/api/books/files/42/download/original"),
+      );
+    });
+  });
+
+  it("offers the unmodified file when a download fails, and reports it if that fails too", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: { code: "not_found", message: "Source file not found." },
+          },
+          { status: 404 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: "not_found", message: "File not found." } },
+          { status: 404 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+
+    renderBody();
+    await user.click(screen.getByRole("button", { name: "Download EPUB" }));
+    expect(
+      await screen.findByText("Source file not found."),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Download unmodified file" }),
     );
+
+    expect(await screen.findByText("File not found.")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/books/files/42/download/original",
+      expect.objectContaining({ method: "HEAD" }),
+    );
+    // The unmodified file failed too, so the dialog doesn't offer it again,
+    // and the page never leaves for the error.
+    expect(
+      screen.queryByRole("button", { name: "Download unmodified file" }),
+    ).not.toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("disables the main button until the Delivery Rules load", () => {
