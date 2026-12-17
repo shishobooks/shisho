@@ -3140,9 +3140,13 @@ func deriveInitialTitle(path string, isRootLevelFile bool, metadata *mediafile.P
 		title = multiSpaceRE.ReplaceAllString(title, " ")
 	}
 
-	// If title is empty after stripping, fall back to raw filename
+	// If title is empty after stripping, fall back to raw filename, without
+	// the suffix the official CBR Converter gives a .cbz it converts.
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), models.FileExtensionForPath(path))
+		if fileType == models.FileTypeCBZ {
+			title = strings.TrimSuffix(title, " (converted)")
+		}
 	}
 
 	// Normalize series number indicators in filepath-based title

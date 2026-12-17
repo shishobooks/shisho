@@ -145,7 +145,7 @@ const (
 	// output was already beside the source.
 	PluginConversionConverted = "converted"
 	// PluginConversionDeclined means the converter returned success false
-	// or no output path.
+	// or no output path, without nothingToDo.
 	PluginConversionDeclined = "declined"
 	// PluginConversionTimedOut means the converter ran out of time, Timeouts
 	// times in a row.
@@ -154,6 +154,10 @@ const (
 	// converter had already made from the source, so its output was dropped.
 	// DuplicateType holds the type.
 	PluginConversionDuplicate = "duplicate"
+	// PluginConversionNothingToDo means the converter said the source needs
+	// no converting, such as a .cbz that is already a ZIP. Unlike a decline,
+	// the source isn't listed as skipped.
+	PluginConversionNothingToDo = "nothing_to_do"
 )
 
 // PluginConversion remembers one input converter's attempt on one source

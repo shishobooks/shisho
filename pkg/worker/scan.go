@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -68,6 +69,14 @@ func checkExpectedMimeType(path string) (string, bool, error) {
 	expectedMimeTypes, ok := extensionsToScan[strings.ToLower(filepath.Ext(path))]
 	if !ok {
 		return "", true, nil
+	}
+	// Reading a pipe or device could wait forever.
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false, errors.WithStack(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, errors.Errorf("%s is not a regular file", path)
 	}
 	mtype, err := mimetype.DetectFile(path)
 	if err != nil {
@@ -548,6 +557,11 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 		}
 	}
 
+	// Files whose contents don't match their built-in extension, which only
+	// the input converters are offered.
+	var mislabeled []string
+	takesMislabeled := w.mislabeledTaker(ctx, library.ID, jobConversionLog(jobLog))
+
 	// Go through all the library paths to find all the .cbz files.
 	for _, libraryPath := range library.LibraryPaths {
 		jobLog.Info("processing library path", logger.Data{"library_path_id": libraryPath.ID, "library_path": libraryPath.Filepath})
@@ -600,6 +614,10 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 				return nil
 			}
 			if !expected {
+				if takesMislabeled(path, mimeType) {
+					mislabeled = append(mislabeled, path)
+					return nil
+				}
 				jobLog.Warn("mime type is not expected for extension", logger.Data{"path": path, "mimetype": mimeType})
 				return nil
 			}
@@ -631,7 +649,7 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 
 	// Run input converters on discovered files
 	if w.pluginManager != nil {
-		convertedFiles := w.runInputConverters(ctx, library.ID, filesToScan, jobConversionLog(jobLog), w.ignoreMonitorPath)
+		convertedFiles := w.runInputConverters(ctx, library.ID, slices.Concat(filesToScan, mislabeled), jobConversionLog(jobLog), w.ignoreMonitorPath)
 		filesToScan = append(filesToScan, convertedFiles...)
 		progress.setFilesFound(len(filesToScan))
 	}

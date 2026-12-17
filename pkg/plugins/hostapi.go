@@ -301,9 +301,19 @@ func throwf(vm *goja.Runtime, api, format string, args ...any) {
 // global a plugin can replace; the name and the Go error it attaches are
 // reset so the plugin sees a plain Error.
 func throwError(vm *goja.Runtime, msg string) {
+	throwCodedError(vm, msg, "")
+}
+
+// throwCodedError throws an Error with msg, as throwError does, with code as
+// its code property when code isn't empty, so a plugin can tell failures
+// apart without reading the message.
+func throwCodedError(vm *goja.Runtime, msg, code string) {
 	e := vm.NewGoError(errors.New(msg))
 	_ = e.Set("name", "Error")
 	_ = e.Delete("value")
+	if code != "" {
+		_ = e.Set("code", code)
+	}
 	panic(e)
 }
 

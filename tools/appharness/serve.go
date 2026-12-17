@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,7 +24,18 @@ const qaPort = 3789
 // runServe starts the harness's seeded server and keeps it running until
 // interrupted, printing what to sign in with. Its files go when it stops.
 // `mise start:qa` builds the web app first, so the server serves it too.
-func runServe(ctx context.Context) error {
+//
+// With -empty, the server starts before Setup, with no account, Library, or
+// books, and with the Library watcher on, as a new install is. It listens
+// only on this machine, since whoever runs Setup first becomes its admin. With
+// -plugin-index, the official plugin repository is read from that URL, so a
+// plugin can be installed from a test index the way an admin installs one.
+func runServe(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("serve", flag.ExitOnError)
+	empty := flags.Bool("empty", false, "start before Setup, on this machine only: no account, Library, or books, and the Library watcher on")
+	pluginIndex := flags.String("plugin-index", "", "an https:// URL to read the official plugin index from")
+	_ = flags.Parse(args)
+
 	env, err := devtool.ResolveEnvironment(ctx)
 	if err != nil {
 		return errors.Wrap(err, "resolve the worktree")
@@ -53,17 +65,39 @@ func runServe(ctx context.Context) error {
 	dir := run.Path
 
 	library := filepath.Join(dir, "library")
-	if err := writeFixtures(ctx, env.CurrentRoot, library, true); err != nil {
-		return errors.Wrap(err, "make fixtures")
+	if !*empty {
+		if err := writeFixtures(ctx, env.CurrentRoot, library, true); err != nil {
+			return errors.Wrap(err, "make fixtures")
+		}
 	}
 	// Every interface, so a phone on the same network can sign in too. Its
 	// session cookie is apart from `mise start`'s, which shares localhost.
-	srv, err := startServer(ctx, env.CurrentRoot, dir, "", "0.0.0.0", lease.Port(),
-		"SHISHO_COOKIE_NAMESPACE="+qaCookieNamespace(env))
+	// An empty server waits for anyone to run Setup and become its admin,
+	// so it listens only on this machine.
+	serverEnv := []string{"SHISHO_COOKIE_NAMESPACE=" + qaCookieNamespace(env)}
+	host := "0.0.0.0"
+	if *empty {
+		serverEnv = append(serverEnv, "LIBRARY_MONITOR_ENABLED=true")
+		host = "127.0.0.1"
+	}
+	srv, err := startServer(ctx, env.CurrentRoot, dir, "", host, lease.Port(), serverEnv...)
 	if err != nil {
 		return err
 	}
 	defer srv.Stop()
+	if *pluginIndex != "" {
+		if err := useOfficialPluginIndex(ctx, filepath.Join(dir, "data.sqlite"), *pluginIndex); err != nil {
+			return err
+		}
+	}
+	if *empty {
+		fmt.Printf("Server:   http://localhost:%s (open it to run Setup; only this machine can reach it)\n", srv.port)
+		printPluginIndex(*pluginIndex)
+		fmt.Printf("Log:      %s\nCtrl-C stops it and deletes its data, but not the folders you add as Libraries.\n",
+			filepath.Join(dir, "server.log"))
+		<-ctx.Done()
+		return nil
+	}
 	// The admin listens on the whole network, so its password is new each
 	// run rather than one anyone can read in the repository.
 	password, err := randomPassword()
@@ -77,9 +111,38 @@ func runServe(ctx context.Context) error {
 	if lan := devtool.LANAddress(); lan != "" {
 		fmt.Printf("LAN:      http://%s:%s (a phone on this network)\n", lan, srv.port)
 	}
+	printPluginIndex(*pluginIndex)
 	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\nCtrl-C stops it and deletes its data.\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
 	<-ctx.Done()
+	return nil
+}
+
+func printPluginIndex(url string) {
+	if url != "" {
+		fmt.Printf("Plugins:  official index read from %s\n", url)
+	}
+}
+
+// useOfficialPluginIndex points the server's official plugin repository at
+// url. The server reads the index each time it's needed, so the change
+// takes effect without a restart.
+func useOfficialPluginIndex(ctx context.Context, dbPath, url string) error {
+	if !strings.HasPrefix(url, "https://") {
+		return errors.Errorf("-plugin-index %q: the server reads only https:// indexes", url)
+	}
+	db, err := openServerDB(dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	res, err := db.ExecContext(ctx, `UPDATE plugin_repositories SET url = ? WHERE is_official = 1`, url)
+	if err != nil {
+		return errors.Wrap(err, "point the official plugin repository at the test index")
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errors.Errorf("expected one official plugin repository, found %d", n)
+	}
 	return nil
 }
 

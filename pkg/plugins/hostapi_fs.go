@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/dop251/goja"
+	"github.com/gabriel-vasile/mimetype"
+	"github.com/pkg/errors"
 )
 
 // FSContext tracks allowed paths and temp dir for a single hook invocation.
@@ -334,6 +336,26 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 		return vm.ToValue(err == nil)
 	})
 
+	fsObj.Set("detectMimeType", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
+		const api = "shisho.fs.detectMimeType"
+		ctx := rt.fsCtx
+		if ctx == nil {
+			throwf(vm, api, "no filesystem context available")
+		}
+		if len(call.Arguments) < 1 {
+			throwf(vm, api, "path argument is required")
+		}
+		path := call.Argument(0).String()
+		if !ctx.isReadAllowed(path) {
+			throwf(vm, api, "read access denied for path: %s", path)
+		}
+		mtype, err := detectFileMimeType(path)
+		if err != nil {
+			throwf(vm, api, "%v", err)
+		}
+		return vm.ToValue(mtype)
+	})
+
 	fsObj.Set("mkdir", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
@@ -398,4 +420,22 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	})
 
 	return nil
+}
+
+// detectFileMimeType returns the MIME type a scan detects for the file at
+// path, from the start of its contents. Only a regular file is read, since
+// reading a pipe could wait forever, past the hook's time limit.
+func detectFileMimeType(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.Errorf("%s is not a file", path)
+	}
+	mtype, err := mimetype.DetectFile(path)
+	if err != nil {
+		return "", err
+	}
+	return mtype.String(), nil
 }

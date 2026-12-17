@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
+	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -332,4 +334,48 @@ export interface ShishoHostAPI {
 	goNames := []string{"crypto.aes.encrypt", "crypto.hash", "dataDir", "log.debug", "log.info", "log.warn", "sleep"}
 	assert.Equal(t, []string{"log.info"}, missingFrom(goNames, sdkNames, nil))
 	assert.Empty(t, missingFrom(goNames, sdkNames, map[string]string{"log.info": "test"}))
+}
+
+// sdkInterfaceFields returns the sorted members of an interface in an SDK
+// declaration file.
+func sdkInterfaceFields(t *testing.T, file, iface string) []string {
+	t.Helper()
+	body, ok := readSDKInterfaces(t, file)[iface]
+	require.True(t, ok, "%s must declare %s", file, iface)
+	fields := interfaceMembers(body)
+	sort.Strings(fields)
+	return fields
+}
+
+func TestPluginSDK_ConvertResultMatchesGo(t *testing.T) {
+	t.Parallel()
+	// A Proxy records every property parseConvertResult reads.
+	vm := goja.New()
+	result, err := vm.RunString(`var __reads = [];
+new Proxy({}, { get: function (target, prop) { __reads.push(String(prop)); return undefined; } });`)
+	require.NoError(t, err)
+	_, err = parseConvertResult(vm, result)
+	require.NoError(t, err)
+	var reads []string
+	require.NoError(t, vm.ExportTo(vm.Get("__reads"), &reads))
+	sort.Strings(reads)
+	reads = slices.Compact(reads)
+
+	assert.Equal(t, reads, sdkInterfaceFields(t, "hooks.d.ts", "ConvertResult"),
+		"the fields parseConvertResult reads must match ConvertResult in packages/plugin-sdk/hooks.d.ts")
+}
+
+func TestPluginSDK_ArchiveEntryMatchesGo(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	archive := testgen.WriteRARFixture(t, testgen.RAR5Comic, dir, "comic.cbr")
+	rt := archiveRuntime(t, dir)
+	var keys []string
+	v, err := rt.vm.RunString(`Object.keys(shisho.archive.listEntries(` + jsString(archive) + `)[0])`)
+	require.NoError(t, err)
+	require.NoError(t, rt.vm.ExportTo(v, &keys))
+	sort.Strings(keys)
+
+	assert.Equal(t, keys, sdkInterfaceFields(t, "host-api.d.ts", "ArchiveEntry"),
+		"the entries shisho.archive.listEntries returns must have the fields of ArchiveEntry in packages/plugin-sdk/host-api.d.ts")
 }

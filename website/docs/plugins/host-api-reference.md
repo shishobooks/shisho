@@ -194,9 +194,12 @@ shisho.fs.exists(path: string): boolean;
 shisho.fs.mkdir(path: string): void;
 shisho.fs.listDir(path: string): string[];
 shisho.fs.tempDir(): string;
+shisho.fs.detectMimeType(path: string): string;
 ```
 
 `readTextFile` and `writeTextFile` use UTF-8 text. `mkdir` creates parents. `listDir` returns entry names, not full paths. `tempDir` is created on first use and cleaned up after the hook returns.
+
+`detectMimeType` names a file's type from its contents rather than its extension, such as `application/vnd.rar` for a RAR archive named `.cbz`, or `application/octet-stream` when it doesn't recognize the contents. It needs read access to the file, and it needs Shisho 0.15.0 or later, so set `minShishoVersion` when you use it.
 
 ### Path Access
 
@@ -214,23 +217,52 @@ An enricher's scoped target access covers exactly the target's own files, not si
 
 ### File Modes
 
-A new file created by `writeFile` or `writeTextFile` is owner-only (`0600`) in the plugin artifact directory, `shisho.dataDir`, and `shisho.fs.tempDir()`. Anywhere else, such as converted books in an input converter's `targetDir`, it is `0644`, readable by other users and tools on the host. The umask still applies, overwriting an existing file keeps its mode, and the mode cannot be chosen per write. This covers `writeFile` and `writeTextFile` only, even in the plugin's own directories: `shisho.archive.extractZip` gives each file the permission bits stored in its ZIP entry plus owner read and write, and `shisho.archive.createZip` creates an archive readable by other users under the usual umask.
+A new file created by `writeFile` or `writeTextFile` is owner-only (`0600`) in the plugin artifact directory, `shisho.dataDir`, and `shisho.fs.tempDir()`. Anywhere else, such as converted books in an input converter's `targetDir`, it is `0644`, readable by other users and tools on the host. The umask still applies, overwriting an existing file keeps its mode, and the mode cannot be chosen per write. This covers `writeFile` and `writeTextFile` only, even in the plugin's own directories: `shisho.archive.extract` creates files (`0644`) and folders (`0755`) readable by other users, `shisho.archive.extractZip` gives each file the permission bits stored in its ZIP entry plus owner read and write, and `shisho.archive.createZip` creates an archive readable by other users under the usual umask.
 
-## ZIP Archives
+## Archives
 
 Archive methods use the same filesystem path checks as `shisho.fs`:
 
 ```typescript
-shisho.archive.extractZip(archivePath: string, destDir: string): void;
+interface ArchiveEntry {
+  path: string;
+  size: number;
+  isDirectory: boolean;
+}
+
+shisho.archive.extract(archivePath: string, destDir: string): void;
+shisho.archive.listEntries(archivePath: string): ArchiveEntry[];
+shisho.archive.readEntry(archivePath: string, entryPath: string): ArrayBuffer;
 shisho.archive.createZip(srcDir: string, destPath: string): void;
-shisho.archive.readZipEntry(
-  archivePath: string,
-  entryPath: string,
-): ArrayBuffer;
-shisho.archive.listZipEntries(archivePath: string): string[];
 ```
 
-`extractZip` needs read access to the archive and write access to the destination. `createZip` needs read access to the source and write access to the destination. Entry paths use the names stored in the ZIP.
+`extract`, `listEntries`, and `readEntry` open ZIP and RAR archives (made by RAR 2.0 or later, solid archives included), working out the format from the file's contents, so a RAR named `.cbz` opens like any other. They need Shisho 0.15.0 or later, so set `minShishoVersion` when you use them. `extract` and `createZip` need read access to the source and write access to the destination. `createZip` always writes a ZIP.
+
+Entry paths use `/` and are relative to the archive's root, without a leading `./` or a trailing `/`. `listEntries` lists folders the archive stores as entries of their own, with `isDirectory` set, and gives each entry's uncompressed `size` as the archive records it. `extract` fails, rather than skipping the entry, when an entry would land outside `destDir` (an absolute path, a `..` part, or a link already in `destDir`), is a symbolic or hard link, or would overwrite a file already in `destDir`, another entry's included, and `readEntry` won't read a link. A failed `extract` can leave the entries before the failure in `destDir`, so extract into a new folder in `shisho.fs.tempDir()`.
+
+When an archive can't be opened, these methods throw an `Error` whose `code` says why, so a converter can tell the user what to do:
+
+| `code` | Meaning |
+|--------|---------|
+| `unsupported_format` | Not a ZIP or RAR archive, or one made with a compression method, RAR version, or encryption method Shisho can't read. |
+| `password_protected` | An entry, or the whole archive, needs a password. `listEntries` can still list an archive whose entries alone are encrypted. |
+| `multi_part` | One part of an archive split into several files. Split archives can't be opened. |
+| `damaged` | The archive is cut short or corrupt, or opening it crashed. |
+| `too_large` | An entry is over 256 MiB, the entries total over 4 GiB, there are over 100,000 entries, or a RAR needs a dictionary over 256 MiB. |
+| `unsafe_entry` | An entry would land outside `destDir`, is a link, would overwrite a file already there (such as another entry of the same name), or has a name the filesystem refuses. |
+| `entry_not_found` | `readEntry` found no entry by that path. |
+
+Other failures, such as a path the plugin can't access or a full disk, throw without a `code`. A damaged archive that never finishes decoding stops when the hook times out.
+
+The ZIP-only methods are deprecated in favor of the ones above, and still work:
+
+```typescript
+shisho.archive.extractZip(archivePath: string, destDir: string): void; // use extract
+shisho.archive.readZipEntry(archivePath: string, entryPath: string): ArrayBuffer; // use readEntry
+shisho.archive.listZipEntries(archivePath: string): string[]; // use listEntries
+```
+
+`extractZip` needs read access to the archive and write access to the destination. Their entry paths use the names stored in the ZIP.
 
 ## XML
 
