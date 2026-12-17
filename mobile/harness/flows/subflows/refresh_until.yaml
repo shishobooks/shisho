@@ -11,9 +11,10 @@ appId: ${APP_ID}
       true: ${!output.refreshed}
     times: 3
     commands:
+      # From the margin, where no cover can take it for a press and hold.
       - swipe:
-          start: 50%, 30%
-          end: 50%, 80%
+          start: 2%, 30%
+          end: 2%, 80%
       - extendedWaitUntil:
           visible:
             text: ${TEXT}

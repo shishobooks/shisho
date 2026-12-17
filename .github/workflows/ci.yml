@@ -532,7 +532,8 @@ jobs:
       - name: Install the emulator
         run: |
           image=$(go run ./tools/appharness emulator -image)
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          # shellcheck disable=SC2016 # The inner shell expands these.
+          scripts/ci-retry.sh bash -c 'yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$1" > /dev/null' _ "$image"
       # Keyed by the harness's own cache key, as in ios.yml.
       - name: Name the harness's fixtures
         id: fixture-key
@@ -549,8 +550,9 @@ jobs:
       - name: Install ffmpeg
         if: steps.fixtures.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -q -y --no-install-recommends ffmpeg
+          # As in setup-playwright: nothing here needs Microsoft's packages.
+          { grep -rlsF packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          scripts/ci-retry.sh bash -c 'sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends ffmpeg'
       # Well inside the job's limit, so a hang still leaves time to upload
       # the harness output below.
       - name: Run the Maestro flows

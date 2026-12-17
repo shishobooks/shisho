@@ -23,15 +23,10 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     env:
       TAP_ID: tab.home
       UNTIL_ID: home.root
-- scrollUntilVisible:
-    element:
-      id: reading.stats
-    direction: DOWN
-    # In the middle, not peeking out above the tab bar and the offline
-    # notice, where a tap lands on the tab bar instead. The last rows on
-    # Home can't reach the middle, so Maestro keeps swiping a while.
-    centerElement: true
-    timeout: 90000
+- runFlow:
+    file: subflows/scroll_down_to.yaml
+    env:
+      TARGET_ID: reading.stats
 # The tiles, or the empty state for a year with no reading yet.
 - runFlow:
     file: subflows/tap_until.yaml
@@ -96,15 +91,10 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     timeout: 30000
 - runFlow: subflows/home_root.yaml
 # Below the shelves, which other flows' Books can fill.
-- scrollUntilVisible:
-    element:
-      id: reading.history
-    direction: DOWN
-    # In the middle, not peeking out above the tab bar and the offline
-    # notice, where a tap lands on the tab bar instead. The last rows on
-    # Home can't reach the middle, so Maestro keeps swiping a while.
-    centerElement: true
-    timeout: 90000
+- runFlow:
+    file: subflows/scroll_down_to.yaml
+    env:
+      TARGET_ID: reading.history
 # A stall can drop the tap, so it's tapped again only while Home still
 # shows the button, after waiting for Reading History, as
 # subflows/pause_player.yaml does.
@@ -184,19 +174,15 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
+# From the margin, where no cover can take it for a press and hold.
 - swipe:
-    start: 50%, 30%
-    end: 50%, 80%
+    start: 2%, 30%
+    end: 2%, 80%
 - runFlow: subflows/home_root.yaml
-- scrollUntilVisible:
-    element:
-      id: reading.stats
-    direction: DOWN
-    # In the middle, not peeking out above the tab bar and the offline
-    # notice, where a tap lands on the tab bar instead. The last rows on
-    # Home can't reach the middle, so Maestro keeps swiping a while.
-    centerElement: true
-    timeout: 90000
+- runFlow:
+    file: subflows/scroll_down_to.yaml
+    env:
+      TARGET_ID: reading.stats
 - runFlow:
     file: subflows/tap_until.yaml
     env:

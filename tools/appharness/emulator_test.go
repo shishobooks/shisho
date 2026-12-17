@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,6 +90,36 @@ func TestTailKeepsTheEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, out.data, 4096)
 	assert.Contains(t, out.String(), "the end")
+}
+
+func TestInstallWhenReady(t *testing.T) {
+	t.Parallel()
+	const crashed = "Performing Streamed Install\nadb: failed to install app-debug.apk: \nException occurred while executing 'install':\njava.lang.NullPointerException"
+	for name, tc := range map[string]struct {
+		outs  []string // what each install says; the last one repeats
+		tries int
+		fails bool
+	}{
+		"installs at once":            {outs: []string{"Success"}, tries: 1},
+		"waits out a starting device": {outs: []string{crashed, crashed, "Success"}, tries: 3},
+		"gives up in the end":         {outs: []string{crashed}, tries: installTries, fails: true},
+		"an app Android refuses":      {outs: []string{"Failure [INSTALL_FAILED_OLDER_SDK]"}, tries: 1, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tries := 0
+			err := installWhenReady(context.Background(), time.Millisecond, func() (string, error) {
+				out := tc.outs[min(tries, len(tc.outs)-1)]
+				tries++
+				if out != "Success" {
+					return out, errors.New(out)
+				}
+				return out, nil
+			})
+			assert.Equal(t, tc.fails, err != nil)
+			assert.Equal(t, tc.tries, tries)
+		})
+	}
 }
 
 func TestBuiltAPK(t *testing.T) {

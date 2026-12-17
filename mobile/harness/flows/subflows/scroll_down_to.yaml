@@ -1,0 +1,92 @@
+# Scrolls a tab's first screen down to TARGET_ID or TARGET_TEXT, clear of the
+# tab bar and the offline notice, where a tap on a row low on the screen
+# lands instead. For the screens whose middle is covers: scrollUntilVisible
+# starts every swipe there, and on a busy CI simulator iOS can take one for
+# a press and hold, whose menu then covers the screen for good. These swipes
+# start in the page's left margin, where a press and hold opens no menu. A
+# tap there can still open the cover beside it, but a swipe that moves at
+# all, however late, doesn't. Start it near the screen's top: it only looks
+# down. Not a flow of its own.
+appId: ${APP_ID}
+---
+- evalScript: "${output.scrollDownTo = {\
+    id: typeof TARGET_ID === 'undefined' ? '' : TARGET_ID,\
+    text: typeof TARGET_TEXT === 'undefined' ? '' : TARGET_TEXT,\
+    bar: 'miniplayer.open',\
+    done: false}}"
+- assertTrue:
+    condition: ${(output.scrollDownTo.id !== '') !== (output.scrollDownTo.text !== '')}
+    label: scroll_down_to is given TARGET_ID or TARGET_TEXT
+# A mini player sits above the tab bar, with the offline notice, and the
+# nudge at the end only just clears both from the bar: measure from the
+# player instead. Quick when there's none, which is most of the time.
+- runFlow:
+    when:
+      notVisible:
+        id: miniplayer.open
+    commands:
+      - evalScript: ${output.scrollDownTo.bar = 'tab.home'}
+- repeat:
+    while:
+      true: ${!output.scrollDownTo.done}
+    times: 10
+    commands:
+      # Maestro counts what's under the tab bar as visible, so it has to be
+      # above the bar, or the player, too, which only compares their tops.
+      - runFlow:
+          when:
+            true: ${output.scrollDownTo.id !== ''}
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: ${output.scrollDownTo.id}
+                    above:
+                      id: ${output.scrollDownTo.bar}
+                commands:
+                  - evalScript: ${output.scrollDownTo.done = true}
+      - runFlow:
+          when:
+            true: ${output.scrollDownTo.text !== ''}
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    text: ${output.scrollDownTo.text}
+                    above:
+                      id: ${output.scrollDownTo.bar}
+                commands:
+                  - evalScript: ${output.scrollDownTo.done = true}
+      - runFlow:
+          when:
+            true: ${!output.scrollDownTo.done}
+          commands:
+            - swipe:
+                start: 2%, 65%
+                end: 2%, 35%
+                duration: 600
+# Ten swipes never brought it: assert it, so the failure names what never
+# showed.
+- runFlow:
+    when:
+      true: ${!output.scrollDownTo.done && output.scrollDownTo.id !== ''}
+    commands:
+      - assertVisible:
+          id: ${output.scrollDownTo.id}
+          above:
+            id: ${output.scrollDownTo.bar}
+- runFlow:
+    when:
+      true: ${!output.scrollDownTo.done && output.scrollDownTo.text !== ''}
+    commands:
+      - assertVisible:
+          text: ${output.scrollDownTo.text}
+          above:
+            id: ${output.scrollDownTo.bar}
+# Its top is above the bar, but the rest can still be behind it or the
+# offline notice. A little further clears both, and not so far that
+# something in the first row goes under the header.
+- swipe:
+    start: 2%, 65%
+    end: 2%, 50%
+    duration: 600

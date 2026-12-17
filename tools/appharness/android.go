@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 )
@@ -65,7 +67,9 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 	if err != nil {
 		return nil, err
 	}
-	if _, err := emulator.adb(ctx, "install", "-r", r.appPath); err != nil {
+	if err := installWhenReady(ctx, installRetryWait, func() (string, error) {
+		return emulator.adb(ctx, "install", "-r", r.appPath)
+	}); err != nil {
 		emulator.Stop()
 		return nil, err
 	}
@@ -87,6 +91,32 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 	}
 	app := androidApp{emulator: emulator, id: r.appID}
 	return &flowDevice{id: emulator.serial, kind: "emulator", release: emulator.Stop, app: app}, nil
+}
+
+// installTries is how many times installWhenReady tries, and
+// installRetryWait how long it waits between them.
+const (
+	installTries     = 10
+	installRetryWait = 3 * time.Second
+)
+
+// installWhenReady runs install, again while the device's own services fail
+// it: one that has just booted takes commands a moment before everything an
+// install needs has started, and the install then crashes inside Android
+// ("Exception occurred while executing"). An app Android refuses fails at
+// once.
+func installWhenReady(ctx context.Context, wait time.Duration, install func() (string, error)) error {
+	for try := 1; ; try++ {
+		out, err := install()
+		if err == nil || try == installTries || !strings.Contains(out, "Exception occurred while executing") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.WithStack(ctx.Err())
+		case <-time.After(wait):
+		}
+	}
 }
 
 // builtAPK returns the app built into dir, and its application id, from what

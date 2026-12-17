@@ -109,7 +109,12 @@ func (b *hookLogBuffer) data() logger.Data {
 // release, so they still land before anything the caller logs once the hook
 // returns.
 func (rt *Runtime) lockForHook(ctx context.Context) (unlock func()) {
-	rt.mu.Lock()
+	if !rt.mu.TryLock() {
+		if rt.onLockWait != nil {
+			rt.onLockWait()
+		}
+		rt.mu.Lock()
+	}
 	var buf *hookLogBuffer
 	if log := hookLogFrom(ctx); log != nil {
 		buf = &hookLogBuffer{log: log, pluginID: rt.pluginID, scope: rt.scope}

@@ -62,6 +62,11 @@ type Runtime struct {
 	// lockForHook while rt.mu is held, cleared before it is released.
 	hookLog *hookLogBuffer
 
+	// onLockWait, when set, is called by lockForHook just before it blocks
+	// on mu while another hook call holds it. Tests use it to know a call
+	// is waiting.
+	onLockWait func()
+
 	// codeHash is a hash of the manifest and main.js the runtime was loaded
 	// from.
 	codeHash string

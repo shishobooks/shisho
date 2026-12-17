@@ -25,6 +25,8 @@ while IFS= read -r path || [ -n "$path" ]; do
         # The web reader's foliate and fonts, bundled into the iOS app
         # (mobile/ios/project.yml).
         app/libraries/foliate/* | app/assets/fonts/*) changed=true ;;
+        # The Android job's download retry (.github/workflows/ci.yml).
+        scripts/ci-retry.sh) changed=true ;;
         # The web app, the docs and docs site, the KOReader plugin, and
         # tooling and packaging none of the app's checks use.
         app/* | public/* | assets/* | website/* | docs/* | e2e/* | demo/* | eslint-rules/* | \
