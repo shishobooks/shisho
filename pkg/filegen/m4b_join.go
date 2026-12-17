@@ -20,8 +20,8 @@ import (
 // M4BJoinGenerator delivers an M4B File of several Tracks as one M4B joined
 // from them by ffmpeg, with Shisho's metadata and chapters (ADR 0036). When
 // every Track shares its codec, sample rate and channels the audio is
-// copied; otherwise it is transcoded to AAC, one transcode at a time across
-// the server. ffmpeg writes the joined audio to a pipe in fragments, which
+// copied; otherwise it is transcoded to AAC, two transcodes at most at once
+// across the server. ffmpeg writes the joined audio to a pipe in fragments, which
 // go out as they come, and the index that makes them an ordinary M4B follows
 // (mp4.CopyFragments), so the join streams; its size isn't known up front.
 type M4BJoinGenerator struct{}
@@ -230,8 +230,8 @@ const (
 // concatTranscode joins Tracks whose formats differ by decoding each and
 // encoding the whole to AAC, at the highest sample rate and channel count
 // among them (stereo at most) and their average bitrate within the bounds.
-// It waits for the server's transcode slot first, and has move send the
-// output to out.
+// It waits for one of the server's transcode slots first, and has move send
+// the output to out.
 func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error {
 	sampleRate, channels, bitrate := transcodeTarget(tracks)
 	layout := "mono"

@@ -12,6 +12,6 @@ Shisho reads and writes every format in pure Go. Converting between MP3 and M4B,
 
 - **The image grows by about 100 MiB.** Alpine's ffmpeg is GPL-2.0-or-later and LGPL-2.1-or-later and LAME is LGPL. Shisho runs ffmpeg as a separate process and never links it, so Shisho stays MIT; the image carries ffmpeg's licenses and points to Alpine's published sources, as it already does for BusyBox.
 - **Plugins with `ffmpegAccess` get a working ffmpeg in the Docker image**, which until now had none on PATH.
-- **Transcodes run one at a time across the server**, so several downloads at once can't overwhelm a small machine. Joins that copy the audio aren't limited. Output keeps the source's channels and sample rate and matches its bitrate within fixed bounds, with no setting for it.
+- **At most two transcodes run at once across the server**, so several downloads at once can't overwhelm a small machine. With one at a time, a download waiting behind a long transcode got no bytes for longer than KOReader waits before it gives up. Joins that copy the audio aren't limited. Output keeps the source's channels and sample rate and matches its bitrate within fixed bounds, with no setting for it.
 - **A Conversion builds in the background into the download cache and streams while it builds** (ADR 0010). Its size isn't known in advance, so its first download has no `Content-Length` or Range support.
 - **The Shisho app doesn't use these Conversions.** It downloads and streams Original Files (ADR 0022), and both platforms' players open MP3 and M4B.

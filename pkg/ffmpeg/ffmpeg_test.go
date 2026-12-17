@@ -90,40 +90,52 @@ func TestPipe_WithoutFFmpegIsErrUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 }
 
-func TestAcquireTranscode_OneAtATime(t *testing.T) {
-	release, err := AcquireTranscode(t.Context())
-	require.NoError(t, err)
+// takeTranscodes takes n transcode slots, failing the test if any isn't free,
+// and gives them back when the test ends.
+func takeTranscodes(t *testing.T, n int) {
+	t.Helper()
+	for range n {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		release, err := AcquireTranscode(ctx)
+		cancel()
+		require.NoError(t, err, "a transcode slot was taken")
+		t.Cleanup(release)
+	}
+}
 
-	second := make(chan func(), 1)
+func TestAcquireTranscode_TwoAtATime(t *testing.T) {
+	first, err := AcquireTranscode(t.Context())
+	require.NoError(t, err)
+	takeTranscodes(t, 1)
+
+	third := make(chan func(), 1)
 	go func() {
 		r, err := AcquireTranscode(context.Background())
 		if err == nil {
-			second <- r
+			third <- r
 		}
 	}()
 	select {
-	case <-second:
-		t.Fatal("a second transcode started while the first ran")
+	case <-third:
+		t.Fatal("a third transcode started while two ran")
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	release()
+	first()
 	select {
-	case r := <-second:
+	case r := <-third:
 		r()
 	case <-time.After(5 * time.Second):
-		t.Fatal("the second transcode never started after the first ended")
+		t.Fatal("the third transcode never started after the first ended")
 	}
 }
 
 func TestAcquireTranscode_StopsWaitingWhenCanceled(t *testing.T) {
-	release, err := AcquireTranscode(t.Context())
-	require.NoError(t, err)
-	defer release()
+	takeTranscodes(t, 2)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	_, err = AcquireTranscode(ctx)
+	_, err := AcquireTranscode(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
@@ -133,6 +145,8 @@ func TestTranscode_YieldsItsSlotWhileTheOutputWaits(t *testing.T) {
 	if !Available() {
 		t.Skip("ffmpeg not available")
 	}
+	// The other slot is busy, so the stalled transcode holds the last.
+	takeTranscodes(t, 1)
 	stalled, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var out countingWriter

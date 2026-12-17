@@ -114,13 +114,15 @@ func (e *endReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// transcodes holds one slot: transcodes run one at a time across the server,
-// so several downloads at once can't overwhelm a small machine (ADR 0036).
-// Joins that copy the audio don't take it.
-var transcodes = make(chan struct{}, 1)
+// transcodes holds two slots: at most two transcodes run at once across the
+// server, so several downloads at once can't overwhelm a small machine, and
+// a long one doesn't keep another download waiting for its first byte
+// longer than a client such as KOReader waits (ADR 0036). Joins that copy
+// the audio don't take one.
+var transcodes = make(chan struct{}, 2)
 
-// AcquireTranscode waits for the server's one transcode slot, or for ctx to
-// end. The caller holds nothing else while it waits, a database connection
+// AcquireTranscode waits for one of the server's transcode slots, or for ctx
+// to end. The caller holds nothing else while it waits, a database connection
 // least of all, and calls release once its transcode ends.
 func AcquireTranscode(ctx context.Context) (release func(), err error) {
 	select {
