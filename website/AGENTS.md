@@ -43,7 +43,7 @@ Feature and fix PRs tend to describe their own behavior in full. These are the r
 - **Exhaustive lists of what the server sends or a file contains**, such as response headers, media types, characters stripped from filenames, routes a client follows on its own, or every field of a payload: leave them out unless an operator configures or checks against them.
 - **Edge cases and tie-breakers**: keep one only when hitting it costs data, access, or work, or when readers commonly hit it. A symptom readers report goes in Troubleshooting.
 - **Restating the interface**: tooltips, error banners, what hovering shows, keyboard focus, or a bulk action that does what the single action does for each selected item.
-- **Upgrade and migration effects** ("a file scanned by an older version", "after upgrading", "as before"): these go in the PR body, under `## BREAKING CHANGES` when operators must act, which becomes the release notes. A page describes the current version only, except a Troubleshooting entry for a symptom that data from an older version still causes.
+- **Upgrade and migration effects** ("a file scanned by an older version", "after upgrading", "as before"): these go in the PR body, under `## BREAKING CHANGES` when operators must act or `## NOTICES` when they only need to know, which become the release notes. A page describes the current version only, except a Troubleshooting entry for a symptom that data from an older version still causes.
 - **Internal vocabulary**: a `CONTEXT.md` term appears in the docs only when the interface shows it. Otherwise describe the behavior in plain words.
 - **The reason behind a behavior** when the reason doesn't tell the reader what to do ("because KOReader recognizes downloads by...").
 

@@ -72,7 +72,8 @@ fi
 # lives in scripts/lib/changelog.sh so scripts/changelog_test.sh can exercise it
 # against a fixture repository. Commits marked breaking (a "!" after the
 # category, or a "## BREAKING CHANGES" section in the commit body) are listed
-# first with their upgrade notes; see docs/agents/releases.md.
+# first with their upgrade notes, then commits with a "## NOTICES" section with
+# theirs; see docs/agents/releases.md.
 echo "Generating changelog..."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

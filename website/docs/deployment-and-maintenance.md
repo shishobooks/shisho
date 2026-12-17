@@ -57,7 +57,7 @@ Take and test a stopped-container backup before updating. Recovery may require r
 
 Users with Config Read permission see **Update available** at the bottom of the sidebar when a newer release is out, linked to the release notes. See [`update_check_enabled`](./configuration.md#application).
 
-1. Read the release notes and choose the target tag. When a release changes something you must act on (a renamed config option, a changed default, a removed route), it is listed under **Breaking Changes** at the top of the release notes and of that version's entry in `CHANGELOG.md`.
+1. Read the release notes and choose the target tag. When a release changes something you must act on (a renamed config option, a changed default, a removed route), it is listed under **Breaking Changes** at the top of the release notes and of that version's entry in `CHANGELOG.md`. Effects that need nothing from you but are worth planning around, such as a larger image or a slow first start, are listed under **Notices** right after it.
 2. Stop Shisho and take a backup of `/config` and any custom state paths.
 3. Update the image tag in `docker-compose.yml`.
 4. Pull and recreate the container.

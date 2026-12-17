@@ -43,6 +43,7 @@ expect false "JS dependencies" "pnpm-lock.yaml"
 expect false "the docs workflow" ".github/workflows/docs.yml"
 expect false "the TestFlight workflow" ".github/workflows/testflight.yml"
 expect false "Google Play's workflow" ".github/workflows/play.yml"
+expect false "the release workflow" ".github/workflows/release.yml"
 expect false "no paths" ""
 
 # One path that counts is enough.

@@ -193,8 +193,28 @@ func (r repo) changes(ctx context.Context, since, build string) (string, error) 
 	return r.appLog(ctx, "--format=%s%n%n%b%n---", since, build)
 }
 
+// appLog is the app's commits after since up to until, newest first, in
+// format, less release commits, such as the one moving the version on, which
+// change nothing What's New would mention. Only the subject marks one, as for
+// the server's changelog: git's --grep would also match a line in a body that
+// quotes a release commit, and drop a real change. Neither call shows
+// signatures, which log.showSignature would print among the hashes.
 func (r repo) appLog(ctx context.Context, format, since, until string) (string, error) {
-	return r.git(ctx, append([]string{"log", format, since + ".." + until, "--"}, appPaths...)...)
+	list, err := r.git(ctx, append([]string{"log", "--no-show-signature", "--format=%H %s", since + ".." + until, "--"}, appPaths...)...)
+	if err != nil || list == "" {
+		return "", err
+	}
+	var commits []string
+	for line := range strings.Lines(list) {
+		hash, subject, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if !strings.HasPrefix(subject, "[Release]") {
+			commits = append(commits, hash)
+		}
+	}
+	if len(commits) == 0 {
+		return "", nil
+	}
+	return r.git(ctx, append([]string{"log", "--no-show-signature", "--no-walk=unsorted", format}, commits...)...)
 }
 
 // isBuildNumber says whether ref is a TestFlight build's number rather than

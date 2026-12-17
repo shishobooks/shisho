@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@v5
       - name: Generate release notes header
-        # Install block plus this version's Breaking Changes from CHANGELOG.md.
+        # Install block plus this version's Breaking Changes and Notices from CHANGELOG.md.
         run: ./scripts/release-notes-header.sh "${GITHUB_REF_NAME#v}" > "${RUNNER_TEMP}/release-header.md"
       - name: Build the KOReader plugin zip
         # Unpaired, for installing by hand. GoReleaser attaches it.
