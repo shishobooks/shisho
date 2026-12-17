@@ -486,7 +486,7 @@ Needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it. `deflat
 
 ## FFmpeg
 
-All methods require `ffmpegAccess`.
+All methods require `ffmpegAccess`. They run the `ffmpeg` and `ffprobe` on the server's `PATH`, which the Docker image includes; a server run outside the image needs them installed, or these calls throw.
 
 ### Transcode
 

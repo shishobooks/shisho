@@ -54,11 +54,15 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 		}
 
 		var delivered []kobo.DeliveredFile
-		for _, d := range delivery.Resolve(rules[device.ID], book).All() {
+		resolved := delivery.Resolve(rules[device.ID], book)
+		for _, d := range resolved.All() {
 			line.Deliveries = append(line.Deliveries, BookDelivery{FileID: d.File.ID, SourceFileType: d.File.FileType, DeliveredFileType: d.DeliveredFileType})
 			delivered = append(delivered, kobo.DeliveredFile{FileID: d.File.ID, BookID: book.ID, DeliveredFileType: d.DeliveredFileType})
 		}
-		if len(line.Deliveries) == 0 {
+		switch {
+		case resolved.OnlyTrackZips:
+			line.NotDeliveredReason = NotDeliveredTrackZip
+		case len(line.Deliveries) == 0:
 			line.NotDeliveredReason = NotDeliveredNoRule
 		}
 		if device.DeviceType == devices.DeviceTypeKobo {
@@ -159,6 +163,11 @@ func (s *Service) mainFiles(ctx context.Context, r *Reach) ([]*models.File, erro
 	q := s.db.NewSelect().
 		Model(&files).
 		Column("f.id", "f.book_id", "f.file_type", "f.file_role").
+		// Resolve passes over a File of several Tracks that would go as a
+		// zip of them.
+		Relation("Tracks", func(sq *bun.SelectQuery) *bun.SelectQuery {
+			return sq.Column("ft.id", "ft.file_id")
+		}).
 		Where("f.file_role = ?", models.FileRoleMain).
 		Order("f.book_id ASC", "f.id ASC")
 	if ids := r.LibraryIDs(); ids != nil {

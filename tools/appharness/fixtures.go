@@ -107,6 +107,9 @@ var qaFixtures = []Fixture{
 		{Path: "CD2/01 Night Market.mp3", Title: "Night Market", Disc: "2/2", Track: "1/2", Duration: 10},
 		{Path: "CD2/02 Homecoming.mp3", Title: "Homecoming", Disc: "2/2", Track: "2/2", Duration: 10},
 	}},
+	// One MP3 with chapters, which downloads retagged with them.
+	{Title: "Saltmarsh", Author: "Ann Author", FileType: "mp3", Duration: 12,
+		Chapters: []testgen.M4BChapter{{Title: "Reeds", Start: 0}, {Title: "The Heron", Start: 6}}},
 	// An M4B in two parts by one narrator: one File of two Tracks.
 	{Title: "Tidewater", Author: "Ann Author", FileType: "m4b", Parts: []audioPart{
 		{Path: "Tidewater - Part 1.m4b", Track: "1/2", Duration: 12, HasCover: true,
@@ -379,6 +382,11 @@ func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 		testgen.GenerateM4B(t, folder, "audiobook.m4b", testgen.M4BOptions{
 			Title: f.Title, Artist: f.Author, Composer: "Ned Narrator", Duration: f.Duration, HasCover: true,
 			Chapters: f.Chapters, ALAC: f.ALAC,
+		})
+	case "mp3":
+		testgen.GenerateMP3(t, folder, "audiobook.mp3", testgen.MP3Options{
+			Title: f.Title, Album: f.Title, Artist: f.Author, Composer: "Ned Narrator", Duration: f.Duration, HasCover: true,
+			Chapters: f.Chapters,
 		})
 	case "pdf":
 		if err := writeManual(filepath.Join(folder, "manual.pdf"), f.Title); err != nil {

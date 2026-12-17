@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/fileutils"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
@@ -221,6 +223,47 @@ func inspectTopLevelBoxes(ctx context.Context, input io.ReaderAt, fileSize int64
 	return boxes, nil
 }
 
+// CheckComplete returns an error unless src is an MP4 whose index and audio
+// are whole, so one cut short on disk is caught without reading its audio.
+// Anything after them that isn't a box, such as a tag another tool appended,
+// is let be, as players and ffmpeg do.
+func CheckComplete(ctx context.Context, src io.ReaderAt, size int64) error {
+	var moov, mdat bool
+	for offset := int64(0); size-offset >= 8; {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
+		header := make([]byte, 16)
+		if n, err := src.ReadAt(header, offset); n < 8 {
+			return errors.WithStack(err)
+		}
+		typ := string(header[4:8])
+		left := uint64(size - offset) //nolint:gosec // at least 8, by the loop's condition
+		length := uint64(binary.BigEndian.Uint32(header))
+		least := uint64(8)
+		switch length {
+		case 0:
+			length = left
+		case 1:
+			length = binary.BigEndian.Uint64(header[8:])
+			least = 16
+		}
+		if length < least || length > left {
+			if moov && mdat && typ != "moov" && typ != "mdat" {
+				return nil
+			}
+			return errors.Errorf("the file ends inside its %q box", typ)
+		}
+		moov = moov || typ == "moov"
+		mdat = mdat || typ == "mdat"
+		offset += int64(length) //nolint:gosec // no more than what is left of size
+	}
+	if !moov || !mdat {
+		return errors.New("the file has no index or no audio")
+	}
+	return nil
+}
+
 // Rewrite is an M4B rewrite planned from the source's box layout and moov,
 // ready to be written front to back. Its size is known before the first
 // byte, so a download can send it as Content-Length.
@@ -257,15 +300,9 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 	}
 
 	var moov *fileBox
-	var firstMdat *fileBox
 	for i := range boxes {
-		switch boxes[i].typ {
-		case "moov":
+		if boxes[i].typ == "moov" {
 			moov = &boxes[i]
-		case "mdat":
-			if firstMdat == nil {
-				firstMdat = &boxes[i]
-			}
 		}
 	}
 	if moov == nil {
@@ -291,10 +328,16 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 
 	var chapterMdat *rebuiltChapterTrack
 	if len(metadata.Chapters) > 0 {
-		if rebuilt, ok := rebuildChapterTextTrack(moovContent, metadata.Chapters); ok {
+		rebuilt, ok := rebuildChapterTextTrack(moovContent, metadata.Chapters)
+		if !ok {
+			rebuilt, ok = addChapterTrack(moovContent, metadata.Chapters)
+		}
+		if ok {
 			moovContent = rebuilt.moovContent
 			chapterMdat = &rebuilt
 		}
+	} else {
+		moovContent = dropChapterTracks(moovContent)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -310,19 +353,16 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 		// #nosec G115 -- sourceSize is checked as non-negative above.
 		binary.BigEndian.PutUint64(newMoov[8+chapterMdat.co64FieldOffset:], uint64(sourceSize))
 	}
-	// stco/co64 hold absolute file offsets into mdat. In faststart layout
-	// (moov before the first mdat, as Audible, Apple Books, and ffmpeg
-	// +faststart write it) a resized moov moves mdat, so every chunk offset
-	// shifts by the size delta, or decoders read metadata as audio and strict
-	// players refuse the file. In mdat-first layout nothing moves. Tests need
-	// testgen's Faststart option to reach this path; ffmpeg's default output
-	// is mdat-first.
-	if firstMdat != nil && moov.offset < firstMdat.offset {
-		delta := int64(len(newMoov)) - moov.size
-		if delta != 0 {
-			if err := shiftChunkOffsets(newMoov, delta); err != nil {
-				return nil, err
-			}
+	// stco/co64 hold absolute file offsets into mdat. A resized moov moves
+	// every chunk after it by the size delta, or decoders read metadata as
+	// audio and strict players refuse the file: all of them in faststart
+	// layout (moov before mdat, as Audible, Apple Books, and ffmpeg
+	// +faststart write it), none in mdat-first layout, and those of a later
+	// mdat when there is one on each side. Tests need testgen's Faststart
+	// option to reach the shift; ffmpeg's default output is mdat-first.
+	if delta := int64(len(newMoov)) - moov.size; delta != 0 {
+		if err := shiftChunkOffsetsAfter(newMoov, delta, moov.offset); err != nil {
+			return nil, err
 		}
 	}
 
@@ -468,15 +508,21 @@ var chunkOffsetContainers = map[string]bool{
 // shiftChunkOffsets adds delta to every stco/co64 chunk offset within the given
 // moov box (a complete box including its 8-byte header).
 func shiftChunkOffsets(moovBox []byte, delta int64) error {
+	return shiftChunkOffsetsAfter(moovBox, delta, 0)
+}
+
+// shiftChunkOffsetsAfter adds delta to every stco/co64 chunk offset at or
+// past after within the given moov box, leaving earlier ones as they are.
+func shiftChunkOffsetsAfter(moovBox []byte, delta, after int64) error {
 	if len(moovBox) < 8 {
 		return errors.New("moov box too small")
 	}
-	return shiftChunkOffsetsInChildren(moovBox[8:], delta)
+	return shiftChunkOffsetsInChildren(moovBox[8:], delta, after)
 }
 
 // shiftChunkOffsetsInChildren walks sibling boxes within a container's content,
 // recursing into known containers and patching stco/co64 tables.
-func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
+func shiftChunkOffsetsInChildren(buf []byte, delta, after int64) error {
 	offset := 0
 	for offset+8 <= len(buf) {
 		size := int(binary.BigEndian.Uint32(buf[offset:]))
@@ -503,15 +549,15 @@ func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
 		typ := string(buf[offset+4 : offset+8])
 		switch {
 		case typ == "stco":
-			if err := shiftStco(buf[offset:offset+size], delta); err != nil {
+			if err := shiftStco(buf[offset:offset+size], delta, after); err != nil {
 				return err
 			}
 		case typ == "co64":
-			if err := shiftCo64(buf[offset:offset+size], delta); err != nil {
+			if err := shiftCo64(buf[offset:offset+size], delta, after); err != nil {
 				return err
 			}
 		case chunkOffsetContainers[typ]:
-			if err := shiftChunkOffsetsInChildren(buf[offset+headerSize:offset+size], delta); err != nil {
+			if err := shiftChunkOffsetsInChildren(buf[offset+headerSize:offset+size], delta, after); err != nil {
 				return err
 			}
 		}
@@ -524,7 +570,7 @@ func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
 // any shifted offset would not fit in a uint32 (which would require promoting
 // the table to 64-bit co64 entries — a rewrite this writer does not perform; it
 // only happens for files approaching 4 GiB).
-func shiftStco(box []byte, delta int64) error {
+func shiftStco(box []byte, delta, after int64) error {
 	// box: size(4) + type(4) + version(1) + flags(3) + count(4) + entries(4 each)
 	if len(box) < 16 {
 		return errors.New("stco box too small")
@@ -535,7 +581,12 @@ func shiftStco(box []byte, delta int64) error {
 		if pos+4 > len(box) {
 			return errors.New("stco box truncated")
 		}
-		shifted := int64(binary.BigEndian.Uint32(box[pos:pos+4])) + delta
+		shifted := int64(binary.BigEndian.Uint32(box[pos : pos+4]))
+		if shifted < after {
+			pos += 4
+			continue
+		}
+		shifted += delta
 		if shifted < 0 || shifted > math.MaxUint32 {
 			return errors.New("chunk offset overflows uint32 after shift; co64 promotion not supported")
 		}
@@ -547,7 +598,7 @@ func shiftStco(box []byte, delta int64) error {
 }
 
 // shiftCo64 adds delta to each 64-bit chunk offset in a co64 box.
-func shiftCo64(box []byte, delta int64) error {
+func shiftCo64(box []byte, delta, after int64) error {
 	// box: size(4) + type(4) + version(1) + flags(3) + count(4) + entries(8 each)
 	if len(box) < 16 {
 		return errors.New("co64 box too small")
@@ -564,6 +615,10 @@ func shiftCo64(box []byte, delta int64) error {
 		}
 		// #nosec G115 -- rawOffset is bounded by MaxInt64 above.
 		shifted := int64(rawOffset)
+		if shifted < after {
+			pos += 8
+			continue
+		}
 		if delta > 0 && shifted > math.MaxInt64-delta {
 			return errors.New("chunk offset overflows int64 after shift")
 		}
@@ -578,133 +633,97 @@ func shiftCo64(box []byte, delta int64) error {
 	return nil
 }
 
-// replaceIlstInContent finds and replaces the ilst box within moov content.
+// replaceIlstInContent rebuilds the udta box within moov content with
+// metadata's tags and Nero chapters, adding one when there is none and
+// there is something to write. Every other box is copied as it is. Content
+// whose boxes can't be parsed is returned unchanged.
 func replaceIlstInContent(content []byte, metadata *Metadata) []byte {
-	// This is a simplified implementation that looks for the ilst box
-	// and replaces it with new content.
-	// A full implementation would need to properly rebuild the box hierarchy.
-
-	var result bytes.Buffer
-	offset := 0
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			// Invalid box, copy remaining content
-			result.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		if boxType == "udta" {
-			// Rebuild udta with new ilst
-			newUdta := rebuildUdta(content[offset:offset+size], metadata)
-			result.Write(newUdta)
-		} else {
-			// Copy box as-is
-			result.Write(content[offset : offset+size])
-		}
-
-		offset += size
+	boxes, err := childBoxes(content)
+	if err != nil {
+		return content
 	}
-
+	var result bytes.Buffer
+	foundUdta := false
+	for _, b := range boxes {
+		if b.typ == "udta" {
+			result.Write(rebuildUdta(content[b.start+b.headerSize:b.end], metadata))
+			foundUdta = true
+			continue
+		}
+		result.Write(content[b.start:b.end])
+	}
+	// A source with no user data gets one when there are tags or chapters to
+	// keep in it.
+	if !foundUdta && (hasTags(metadata) || len(metadata.Chapters) > 0) {
+		result.Write(rebuildUdta(nil, metadata))
+	}
 	return result.Bytes()
 }
 
-// rebuildUdta rebuilds the udta box with new metadata.
-func rebuildUdta(udtaBox []byte, metadata *Metadata) []byte {
-	if len(udtaBox) < 8 {
-		return udtaBox
+// rebuildUdta rebuilds a udta box from its content with metadata's tags and
+// Nero chapters, adding a meta box when there is none and there are tags.
+func rebuildUdta(content []byte, metadata *Metadata) []byte {
+	boxes, err := childBoxes(content)
+	if err != nil {
+		return buildBox("udta", content)
 	}
-
-	// Skip udta header
-	content := udtaBox[8:]
 	var newContent bytes.Buffer
-	offset := 0
 	foundChpl := false
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			newContent.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		switch boxType {
+	foundMeta := false
+	for _, b := range boxes {
+		switch b.typ {
 		case "meta":
-			// Rebuild meta with new ilst
-			newMeta := rebuildMeta(content[offset:offset+size], metadata)
-			newContent.Write(newMeta)
+			newContent.Write(rebuildMeta(content[b.start+b.headerSize:b.end], metadata))
+			foundMeta = true
 		case "chpl":
-			// Replace chpl (chapters) box if we have chapters to write
+			// Replace chpl (chapters) box if we have chapters to write; with
+			// none, omit it.
 			if len(metadata.Chapters) > 0 {
-				newChpl := buildChpl(metadata.Chapters)
-				newContent.Write(newChpl)
+				newContent.Write(buildChpl(metadata.Chapters))
 			}
-			// If no chapters, omit the chpl box entirely
 			foundChpl = true
 		default:
-			newContent.Write(content[offset : offset+size])
+			newContent.Write(content[b.start:b.end])
 		}
-
-		offset += size
 	}
-
-	// Add chpl box if we have chapters and didn't find an existing one
+	if !foundMeta && hasTags(metadata) {
+		newContent.Write(buildMeta(metadata))
+	}
 	if !foundChpl && len(metadata.Chapters) > 0 {
-		newChpl := buildChpl(metadata.Chapters)
-		newContent.Write(newChpl)
+		newContent.Write(buildChpl(metadata.Chapters))
 	}
-
 	return buildBox("udta", newContent.Bytes())
 }
 
-// rebuildMeta rebuilds the meta box with new metadata.
-func rebuildMeta(metaBox []byte, metadata *Metadata) []byte {
-	if len(metaBox) < 12 {
-		return metaBox
+// hasTags reports whether metadata has any tag to write into an ilst.
+func hasTags(metadata *Metadata) bool {
+	return len(buildIlst(metadata)) > 8
+}
+
+// rebuildMeta rebuilds a meta box from its content, its version and flags
+// then its children, with an ilst of metadata's tags in place of any it had.
+func rebuildMeta(content []byte, metadata *Metadata) []byte {
+	if len(content) < 4 {
+		return buildBox("meta", content)
 	}
-
-	// Meta box has 4 bytes of version/flags after header
-	versionFlags := metaBox[8:12]
-	content := metaBox[12:]
-
+	boxes, err := childBoxes(content[4:])
+	if err != nil {
+		return buildBox("meta", content)
+	}
 	var newContent bytes.Buffer
-	newContent.Write(versionFlags)
-
-	offset := 0
+	newContent.Write(content[:4])
 	foundIlst := false
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			newContent.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		if boxType == "ilst" {
-			// Build new ilst
-			newIlst := buildIlst(metadata)
-			newContent.Write(newIlst)
+	for _, b := range boxes {
+		if b.typ == "ilst" {
+			newContent.Write(buildIlst(metadata))
 			foundIlst = true
-		} else {
-			newContent.Write(content[offset : offset+size])
+			continue
 		}
-
-		offset += size
+		newContent.Write(content[4+b.start : 4+b.end])
 	}
-
-	// If no ilst was found, add one
 	if !foundIlst {
-		newIlst := buildIlst(metadata)
-		newContent.Write(newIlst)
+		newContent.Write(buildIlst(metadata))
 	}
-
 	return buildBox("meta", newContent.Bytes())
 }
 
@@ -759,6 +778,18 @@ func buildIlst(metadata *Metadata) []byte {
 		content.Write(buildItunesTextAtom(AtomComposer, narratorStr))
 	}
 
+	// Publisher: ©pub, and a freeform for FFmpeg and the players built on it,
+	// which don't read ©pub
+	if metadata.Publisher != "" {
+		content.Write(buildItunesTextAtom(AtomPublisher, metadata.Publisher))
+		content.Write(buildFreeformAtom("com.apple.iTunes", "PUBLISHER", metadata.Publisher))
+	}
+
+	// URL as freeform atom, as no atom players know holds one
+	if metadata.URL != "" {
+		content.Write(buildFreeformAtom("com.shisho", "url", metadata.URL))
+	}
+
 	// Genre
 	if metadata.Genre != "" {
 		content.Write(buildItunesTextAtom(AtomGenre, metadata.Genre))
@@ -787,6 +818,17 @@ func buildIlst(metadata *Metadata) []byte {
 		}
 	}
 
+	// ISBN as freeform atom (from identifiers), the ISBN-13 when there are both
+	isbn := ""
+	for _, id := range metadata.Identifiers {
+		if id.Type == string(identifiers.TypeISBN13) || (id.Type == string(identifiers.TypeISBN10) && isbn == "") {
+			isbn = id.Value
+		}
+	}
+	if isbn != "" {
+		content.Write(buildFreeformAtom("com.apple.iTunes", "ISBN", isbn))
+	}
+
 	// Write any remaining freeform atoms from the Freeform map. This preserves
 	// atoms that aren't explicitly handled above (e.g., com.pilabor.tone:LANGUAGE,
 	// com.pilabor.tone:ABRIDGED) plus anything carried over from the source file
@@ -794,7 +836,8 @@ func buildIlst(metadata *Metadata) []byte {
 	// when metadata.Series is empty (i.e., no series in the DB).
 	//
 	// Keys that are already written by an explicit branch above are skipped to
-	// avoid duplicate atoms. SERIES/SERIES-PART are only excluded when
+	// avoid duplicate atoms. ISBN is only excluded when the identifiers hold
+	// one, and SERIES/SERIES-PART are only excluded when
 	// metadata.Series is set (the Series branch already wrote them); when
 	// metadata.Series is empty, we allow passthrough so existing freeform values
 	// from the source file survive the round-trip.
@@ -802,12 +845,17 @@ func buildIlst(metadata *Metadata) []byte {
 		"com.apple.iTunes:SUBTITLE":     true,
 		"com.pilabor.tone:SUBTITLE":     true,
 		"com.shisho:tags":               true,
+		"com.shisho:url":                true,
+		"com.apple.iTunes:PUBLISHER":    true,
 		"com.apple.iTunes:ASIN":         true,
 		"com.pilabor.tone:AUDIBLE_ASIN": true,
 	}
 	if metadata.Series != "" {
 		explicitFreeformKeys["com.apple.iTunes:SERIES"] = true
 		explicitFreeformKeys["com.apple.iTunes:SERIES-PART"] = true
+	}
+	if isbn != "" {
+		explicitFreeformKeys["com.apple.iTunes:ISBN"] = true
 	}
 	for key, value := range metadata.Freeform {
 		if value == "" || explicitFreeformKeys[key] {
@@ -834,9 +882,8 @@ func buildIlst(metadata *Metadata) []byte {
 		content.Write(buildItunesTextAtom(AtomComment, metadata.Comment))
 	}
 
-	// Year
-	if metadata.Year != "" {
-		content.Write(buildItunesTextAtom(AtomYear, metadata.Year))
+	if day := releaseDay(metadata); day != "" {
+		content.Write(buildItunesTextAtom(AtomYear, day))
 	}
 
 	// Copyright
@@ -862,27 +909,36 @@ func buildIlst(metadata *Metadata) []byte {
 	return buildBox("ilst", content.Bytes())
 }
 
-// buildChpl builds a Nero-format chapter list (chpl) box.
-// Format: [version 1 byte][flags 3 bytes][reserved 4 bytes (v0) or 1 byte (v1)]
-//
-//	[chapter count 4 bytes (v0) or 1 byte (v1)]
-//	For each chapter: [timestamp 8 bytes in 100ns units][title length 1 byte][title bytes]
+// releaseDay is the text of the ©day atom: the release date, or the Year
+// when there is none or it already says that date, so a source that gave
+// only a year keeps it. Audible's rldt isn't written: ©day holds the whole
+// date, and is what players read.
+func releaseDay(metadata *Metadata) string {
+	if metadata.ReleaseDate == nil {
+		return metadata.Year
+	}
+	if year := parseDate(metadata.Year); year != nil && year.Equal(*metadata.ReleaseDate) {
+		return metadata.Year
+	}
+	return metadata.ReleaseDate.Format(time.DateOnly)
+}
+
+// buildChpl builds a Nero-format chapter list (chpl) box, laid out as
+// ffmpeg writes and reads one: version 1, flags, 4 reserved bytes and a
+// 1-byte chapter count, then for each chapter its start in 100 ns units and
+// its title, prefixed with a 1-byte length. A count of one byte holds 255
+// chapters, so only the first 255 go in, as ffmpeg does; players that read
+// more read the QuickTime chapter track, which has them all.
 func buildChpl(chapters []Chapter) []byte {
 	if len(chapters) == 0 {
 		return nil
 	}
+	chapters = chapters[:min(len(chapters), 255)]
 
 	var content bytes.Buffer
-
-	// Version 0 format (more compatible)
-	content.WriteByte(0)              // version
-	content.Write([]byte{0, 0, 0})    // flags (3 bytes)
-	content.Write([]byte{0, 0, 0, 0}) // reserved (4 bytes for version 0)
-
-	// Chapter count (4 bytes for version 0)
-	// #nosec G115 -- chapter count is bounded by practical limits
-	chapterCount := uint32(len(chapters))
-	_ = binary.Write(&content, binary.BigEndian, chapterCount)
+	content.Write([]byte{1, 0, 0, 0}) // version 1 and flags
+	content.Write([]byte{0, 0, 0, 0}) // reserved
+	content.WriteByte(byte(len(chapters)))
 
 	// Write each chapter
 	for _, ch := range chapters {

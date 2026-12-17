@@ -1736,16 +1736,13 @@ func (h *handler) serveDownloadAs(c echo.Context, deliveredType string) error {
 	}
 
 	// Check if the source file exists
-	if err := RequireFileOnDisk(c, fileWithRelations, "Source file"); err != nil {
+	if err := RequireFileOnDisk(c, fileWithRelations); err != nil {
 		return err
 	}
 
-	// An MP3 File or a File of several Tracks has no Generated File yet,
-	// so it downloads as its Original.
-	if download := TrackOriginal(book, fileWithRelations); download != nil {
-		if deliveredType != file.FileType {
-			return errcodes.InvalidState(NoConversionMessage(file.FileType, deliveredType))
-		}
+	// An M4B of several Tracks without ffmpeg to join them downloads as
+	// its Original Track zip.
+	if download := OriginalStandIn(book, fileWithRelations, deliveredType); download != nil {
 		return download.Serve(c)
 	}
 
@@ -1807,7 +1804,7 @@ func (h *handler) downloadOriginalFile(c echo.Context) error {
 	}
 
 	// Check if the file exists
-	if err := RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 
@@ -2031,7 +2028,7 @@ func (p PageImages) Serve(c echo.Context, file *models.File, pageNum int) error 
 	// Check the source before the page cache so a missing file returns the same
 	// 404 as the download routes instead of a 500 on a cache miss or a stale
 	// page on a cache hit.
-	if err := RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 
@@ -2153,13 +2150,13 @@ func (h *handler) streamFile(c echo.Context) error {
 	}
 
 	// Check if file exists on disk
-	if err := RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 
 	// ServeFile answers Range requests (seeking) through http.ServeContent,
 	// and sets Accept-Ranges.
-	return httputil.ServeFile(c, file.Filepath, errcodes.NotFound("File"),
+	return httputil.ServeFile(c, file.Filepath, MissingFromDisk(file),
 		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }
@@ -2198,7 +2195,7 @@ func (h *handler) streamFileTrack(c echo.Context) error {
 		return errcodes.NotFound("Track")
 	}
 
-	return httputil.ServeFile(c, track.Filepath, errcodes.NotFound("Track"),
+	return httputil.ServeFile(c, track.Filepath, MissingFromDisk(file),
 		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }

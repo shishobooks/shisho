@@ -17,6 +17,8 @@ import {
 export interface DownloadFailure {
   file: File;
   message: string;
+  /** The download that failed was the unmodified file, as on disk. */
+  unmodified: boolean;
 }
 
 /**
@@ -42,7 +44,11 @@ export const useFileDownload = (endpoints?: DownloadEndpoints) => {
   );
   const abortController = useRef<AbortController | null>(null);
 
-  const downloadFrom = async (file: File, endpoint: string) => {
+  const downloadFrom = async (
+    file: File,
+    endpoint: string,
+    unmodified = false,
+  ) => {
     setFailure(null);
     setDownloadingFileId(file.id);
     const controller = new AbortController();
@@ -75,7 +81,7 @@ export const useFileDownload = (endpoints?: DownloadEndpoints) => {
             message = requestErrorMessage(error, message);
           }
         }
-        setFailure({ file, message });
+        setFailure({ file, message, unmodified });
         return;
       }
 
@@ -115,15 +121,14 @@ export const useFileDownload = (endpoints?: DownloadEndpoints) => {
         : fileDownloadAsUrl(file.id, fileType),
     );
 
-  /** The file as it is on disk, which cannot fail to generate. */
-  const downloadOriginal = (file: File) => {
-    if (endpoints) {
-      void download(file, file.file_type);
-      return;
-    }
-    window.location.assign(fileOriginalDownloadUrl(file.id));
-    setFailure(null);
-  };
+  /**
+   * The file as it is on disk, which cannot fail to generate but fails when
+   * the file, or one of its Tracks, is missing.
+   */
+  const downloadOriginal = (file: File) =>
+    endpoints
+      ? download(file, file.file_type)
+      : downloadFrom(file, fileOriginalDownloadUrl(file.id), true);
 
   const cancel = () => {
     abortController.current?.abort();

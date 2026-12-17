@@ -157,28 +157,28 @@ func co64Offsets(box []byte) []uint64 {
 func TestShiftStco_AddsPositiveDelta(t *testing.T) {
 	t.Parallel()
 	box := stcoBox(1000, 2000, 3000)
-	require.NoError(t, shiftStco(box, 500))
+	require.NoError(t, shiftStco(box, 500, 0))
 	assert.Equal(t, []uint32{1500, 2500, 3500}, stcoOffsets(box))
 }
 
 func TestShiftStco_AddsNegativeDelta(t *testing.T) {
 	t.Parallel()
 	box := stcoBox(1000, 2000)
-	require.NoError(t, shiftStco(box, -250))
+	require.NoError(t, shiftStco(box, -250, 0))
 	assert.Equal(t, []uint32{750, 1750}, stcoOffsets(box))
 }
 
 func TestShiftStco_ErrorsWhenShiftOverflowsUint32(t *testing.T) {
 	t.Parallel()
 	box := stcoBox(math.MaxUint32 - 10)
-	err := shiftStco(box, 100)
+	err := shiftStco(box, 100, 0)
 	require.Error(t, err, "an offset that would exceed uint32 must error, not wrap")
 }
 
 func TestShiftStco_ErrorsWhenShiftUnderflowsBelowZero(t *testing.T) {
 	t.Parallel()
 	box := stcoBox(10)
-	err := shiftStco(box, -100)
+	err := shiftStco(box, -100, 0)
 	require.Error(t, err)
 }
 
@@ -186,28 +186,28 @@ func TestShiftCo64_AddsDeltaTo64BitOffsets(t *testing.T) {
 	t.Parallel()
 	// Offsets above 4 GiB, only representable as co64.
 	box := co64Box(5_000_000_000, 8_000_000_000)
-	require.NoError(t, shiftCo64(box, 1_000))
+	require.NoError(t, shiftCo64(box, 1_000, 0))
 	assert.Equal(t, []uint64{5_000_001_000, 8_000_001_000}, co64Offsets(box))
 }
 
 func TestShiftCo64_ErrorsWhenShiftUnderflowsBelowZero(t *testing.T) {
 	t.Parallel()
 	box := co64Box(100)
-	err := shiftCo64(box, -200)
+	err := shiftCo64(box, -200, 0)
 	require.Error(t, err)
 }
 
 func TestShiftCo64_ErrorsWhenOffsetExceedsSupportedFileSize(t *testing.T) {
 	t.Parallel()
 	box := co64Box(math.MaxUint64)
-	err := shiftCo64(box, 1)
+	err := shiftCo64(box, 1, 0)
 	require.Error(t, err)
 }
 
 func TestShiftCo64_ErrorsWhenShiftOverflowsInt64(t *testing.T) {
 	t.Parallel()
 	box := co64Box(math.MaxInt64 - 1)
-	err := shiftCo64(box, 2)
+	err := shiftCo64(box, 2, 0)
 	require.Error(t, err)
 }
 

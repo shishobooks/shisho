@@ -104,6 +104,17 @@ func NotFound(resource string) error {
 	}
 }
 
+// NotFoundMessage returns a 404 error with msg as its whole message, for a
+// thing that exists but can't be reached, which "<resource> not found."
+// would misstate.
+func NotFoundMessage(msg string) error {
+	return &Error{
+		http.StatusNotFound,
+		msg,
+		"not_found",
+	}
+}
+
 func UnsupportedMediaType() error {
 	return &Error{
 		http.StatusUnsupportedMediaType,

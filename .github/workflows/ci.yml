@@ -76,6 +76,15 @@ jobs:
       CI: "true"
     steps:
       - uses: actions/checkout@v7
+      - name: Start installing ffmpeg
+        # Audio tests skip without ffmpeg. It installs in the background
+        # while mise and the caches restore, and Run tests waits for it.
+        run: |
+          (
+            set +e
+            sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends ffmpeg
+            echo $? > "$RUNNER_TEMP/ffmpeg.status"
+          ) > "$RUNNER_TEMP/ffmpeg.log" 2>&1 &
       - uses: jdx/mise-action@v5
       - name: Locate Go caches
         id: go-env
@@ -120,6 +129,16 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
+          for _ in $(seq 1 300); do
+            test -f "$RUNNER_TEMP/ffmpeg.status" && break
+            sleep 1
+          done
+          if [ "$(cat "$RUNNER_TEMP/ffmpeg.status" 2>/dev/null)" != 0 ]; then
+            cat "$RUNNER_TEMP/ffmpeg.log"
+            echo "Installing ffmpeg failed"
+            exit 1
+          fi
+          ffmpeg -version | head -n 1
           go run ./tools/gotestsplit run \
             -junit-dir=.gotest-timings \
             -junit-out=.gotest-timings-fresh \
@@ -312,6 +331,9 @@ jobs:
           docker exec shisho-smoke grep -Eq '^Uid:[[:space:]]+1234[[:space:]]+1234[[:space:]]+1234[[:space:]]+1234$' /proc/1/status
           docker exec shisho-smoke grep -Eq '^Gid:[[:space:]]+2345[[:space:]]+2345[[:space:]]+2345[[:space:]]+2345$' /proc/1/status
           test "$(docker exec shisho-smoke stat -c '%u:%g' /config)" = 1234:2345
+          # The server and plugins find ffmpeg on PATH as the user it runs as.
+          docker exec -u 1234:2345 shisho-smoke ffmpeg -version
+          docker exec shisho-smoke grep -q "^ffmpeg-[0-9].*(GPL-2.0-or-later AND LGPL-2.1-or-later)" /usr/share/licenses/NOTICE
           docker stop --timeout 10 shisho-smoke
           test "$(docker inspect --format '{{.State.ExitCode}}' shisho-smoke)" = 0
       - name: Container logs and cleanup

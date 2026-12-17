@@ -9,6 +9,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/database"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -30,7 +31,8 @@ type ListPeopleOptions struct {
 	LibraryIDs []int // Filter by multiple library IDs (for access control)
 	ListID     *int  // Filter to authors of a book on this list
 	// MainFileTypes keeps only people who author a book with a main file of
-	// one of these types. Nil means no filter; an empty list matches no one.
+	// one of these types that could be delivered
+	// (delivery.BooksWithMainFiles). Nil means no filter; an empty list matches no one.
 	MainFileTypes []string
 	Search        *string
 	Sort          []sortspec.SortLevel // Defaults to name ascending
@@ -190,7 +192,7 @@ func (svc *Service) listPeopleWithTotal(ctx context.Context, opts ListPeopleOpti
 			authored = authored.Where("a.book_id IN (SELECT book_id FROM list_books WHERE list_id = ?)", *opts.ListID)
 		}
 		if opts.MainFileTypes != nil {
-			authored = authored.Where("a.book_id IN (SELECT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(opts.MainFileTypes), models.FileRoleMain)
+			authored = authored.Where("a.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
 		}
 		q = q.Where("p.id IN (?)", authored)
 	}

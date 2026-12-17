@@ -152,6 +152,7 @@ func TestQAFixturesWriteAudiobooksOfSeveralFiles(t *testing.T) {
 		"Lantern Road/CD1/02 The Crossing.mp3",
 		"Lantern Road/CD2/01 Night Market.mp3",
 		"Lantern Road/CD2/02 Homecoming.mp3",
+		"Saltmarsh/audiobook.mp3",
 		"Tidewater/Tidewater - Part 1.m4b",
 		"Tidewater/Tidewater - Part 2.m4b",
 	} {

@@ -71,6 +71,34 @@ var ErrUnsupportedContent = errors.New("file holds content this Conversion can't
 // web UI routes answer it with a message instead of a server error.
 var ErrCannotDecrypt = errors.New("file is encrypted in a way Shisho cannot open")
 
+// GeneratorForFile returns the generator that delivers file as type
+// deliveredType. An audiobook File of several Tracks has its own: an MP3
+// File is a zip of its retagged Tracks (GeneratesTrackZip), and an M4B File
+// one M4B joined from them (M4BJoinGenerator). It has no Conversion, since
+// GeneratorFor's read only the first Track. Any other File gets
+// GeneratorFor's.
+func GeneratorForFile(file *models.File, deliveredType string) (Generator, error) {
+	if file.IsMultiTrack() {
+		switch {
+		case deliveredType != file.FileType:
+			return nil, ErrNotImplemented
+		case GeneratesTrackZip(file, deliveredType):
+			return &MP3TracksGenerator{}, nil
+		case file.FileType == models.FileTypeM4B:
+			return &M4BJoinGenerator{}, nil
+		}
+	}
+	return GeneratorFor(file.FileType, deliveredType)
+}
+
+// GeneratesTrackZip reports whether the Generated File of file delivered as
+// deliveredType is a zip of its Tracks: an MP3 File of several Tracks
+// delivered as MP3. delivery.DeliversTrackZip also counts the Original zip
+// an M4B goes as when it can't be joined.
+func GeneratesTrackZip(file *models.File, deliveredType string) bool {
+	return file.IsMultiTrack() && file.FileType == models.FileTypeMP3 && deliveredType == models.FileTypeMP3
+}
+
 // GetGenerator returns the appropriate generator for a file type.
 func GetGenerator(fileType string) (Generator, error) {
 	switch fileType {
@@ -80,6 +108,8 @@ func GetGenerator(fileType string) (Generator, error) {
 		return &EPUBGenerator{fileType: models.FileTypeKePub}, nil
 	case models.FileTypeM4B:
 		return &M4BGenerator{}, nil
+	case models.FileTypeMP3:
+		return &MP3Generator{}, nil
 	case models.FileTypeCBZ:
 		return &CBZGenerator{}, nil
 	case models.FileTypePDF:

@@ -226,6 +226,11 @@ const browsersToStart = requestedProject
   ? e2eConfig.browsers.filter((b) => b.browser === requestedProject)
   : e2eConfig.browsers;
 
+// e2e/globalSetup.ts loads the app in these before the first test.
+process.env.E2E_STARTED_BROWSERS = browsersToStart
+  .map((b) => b.browser)
+  .join(",");
+
 const webServers = browsersToStart.flatMap(createWebServers);
 const projects = e2eConfig.browsers.map(createProject);
 
@@ -234,6 +239,7 @@ export default defineConfig({
   // Not the default, which also takes *.test.ts: e2e/reporters has vitest
   // tests.
   testMatch: "**/*.spec.ts",
+  globalSetup: "./e2e/globalSetup.ts",
   timeout: 30000,
   retries: process.env.CI ? 1 : 0,
   // A test that passes only on its retry passes the job, so CI also reports

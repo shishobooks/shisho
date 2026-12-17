@@ -89,6 +89,12 @@ func TestFiles_DownloadAndStreamWithRanges(t *testing.T) {
 	for _, path := range []string{"/mobile/files/7/download", "/mobile/files/7/stream", "/mobile/files/8/stream", "/mobile/files/99/download"} {
 		assert.Equal(t, http.StatusNotFound, f.rangeCall(http.MethodGet, path, credential, "").Code, path)
 	}
+	// The one missing from disk says so.
+	for _, path := range []string{"/mobile/files/8/download", "/mobile/files/8/stream"} {
+		rec := f.rangeCall(http.MethodGet, path, credential, "")
+		assert.Equal(t, http.StatusNotFound, rec.Code, path)
+		assert.Contains(t, rec.Body.String(), "This file is missing from its library folder.", path)
+	}
 	// Without the credential, nothing.
 	assert.Equal(t, http.StatusUnauthorized, f.rangeCall(http.MethodGet, "/mobile/files/5/stream", "", "").Code)
 }

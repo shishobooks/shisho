@@ -80,19 +80,17 @@ func childBoxes(buf []byte) ([]childBox, error) {
 // the audio chunk offsets are governed solely by the existing moov-resize shift.
 //
 // Returns ok=false (content unchanged) when the source has no chapter text track
-// to rebuild, in which case the caller keeps the chpl-only behavior.
-// Synthesizing a new track would mean editing the audio track's tref and the
-// mvhd next-track-id, which is out of scope.
+// to rebuild; addChapterTrack makes one then.
 func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltChapterTrack, bool) {
 	boxes, err := childBoxes(moovContent)
 	if err != nil {
 		return rebuiltChapterTrack{}, false
 	}
 
-	// Identify the chapter track the same way the reader and players do: the
-	// track the audio track's tref/chap reference points at. Matching by track
-	// ID (rather than "first text-handler track") keeps the writer in agreement
-	// with the reader when a file carries more than one text track.
+	// Identify the chapter track the same way players do: the track the
+	// audio track's tref/chap reference points at. A text track nothing
+	// points at, such as subtitles, is not the chapter track, and is left
+	// alone: addChapterTrack adds one beside it.
 	chapterIdx := -1
 	if targetID, ok := chapterTrackIDFromTref(moovContent, boxes); ok {
 		for i, b := range boxes {
@@ -101,16 +99,6 @@ func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltCha
 			}
 			trak := moovContent[b.start:b.end]
 			if id, idOK := tkhdTrackID(trak); idOK && id == targetID && isChapterTextTrak(trak) {
-				chapterIdx = i
-				break
-			}
-		}
-	}
-	// Fall back to the first text-handler track when there is no tref/chap
-	// reference to resolve.
-	if chapterIdx == -1 {
-		for i, b := range boxes {
-			if b.typ == "trak" && isChapterTextTrak(moovContent[b.start:b.end]) {
 				chapterIdx = i
 				break
 			}
@@ -144,15 +132,210 @@ func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltCha
 	}, true
 }
 
-// chapterTrackIDFromTref returns the track ID referenced by the first
-// tref/chap box found among the moov's traks (the audio track points at its
-// chapter track this way). Mirrors how readQuickTimeChapters locates the track.
+// addChapterTrack adds a QuickTime chapter track for chapters to moov content
+// that has none, as rebuildChapterTextTrack returns it: AVFoundation, which
+// Apple Books and most iOS players play through, reads chapters only from
+// such a track. The first sound track refers to it with a tref/chap, and the
+// movie's next track ID moves past it. Returns ok=false, content unchanged,
+// when there is no mvhd or sound track to work from.
+func addChapterTrack(moovContent []byte, chapters []Chapter) (rebuiltChapterTrack, bool) {
+	boxes, err := childBoxes(moovContent)
+	if err != nil {
+		return rebuiltChapterTrack{}, false
+	}
+	mvhdIdx, audioIdx, lastTrakIdx := -1, -1, -1
+	var maxID uint32
+	for i, b := range boxes {
+		box := moovContent[b.start:b.end]
+		switch b.typ {
+		case "mvhd":
+			mvhdIdx = i
+		case "trak":
+			lastTrakIdx = i
+			if id, ok := tkhdTrackID(box); ok {
+				maxID = max(maxID, id)
+			}
+			if audioIdx == -1 && trakHandlerType(box) == "soun" {
+				audioIdx = i
+			}
+		}
+	}
+	if mvhdIdx == -1 || audioIdx == -1 {
+		return rebuiltChapterTrack{}, false
+	}
+
+	// mvhd holds its timescale and duration at 20 and 24 in version 0, 28
+	// and 32 in version 1, and ends with the next track ID.
+	mvhd := moovContent[boxes[mvhdIdx].start:boxes[mvhdIdx].end]
+	if len(mvhd) < 40 || (mvhd[8] == 1 && len(mvhd) < 48) {
+		return rebuiltChapterTrack{}, false
+	}
+	timescale := binary.BigEndian.Uint32(mvhd[20:])
+	duration := uint64(binary.BigEndian.Uint32(mvhd[24:]))
+	if mvhd[8] == 1 {
+		timescale = binary.BigEndian.Uint32(mvhd[28:])
+		duration = binary.BigEndian.Uint64(mvhd[32:])
+	}
+	if timescale == 0 || maxID == math.MaxUint32 {
+		return rebuiltChapterTrack{}, false
+	}
+	id := max(binary.BigEndian.Uint32(mvhd[len(mvhd)-4:]), maxID+1)
+
+	// The samples' offset is patched by the caller.
+	trak, samples, length := buildChapterTrak(id, chapters, timescale, 0)
+	audio, err := withChapterReference(moovContent[boxes[audioIdx].start:boxes[audioIdx].end], id)
+	if err != nil {
+		return rebuiltChapterTrack{}, false
+	}
+	mvhd = setHeaderDuration(mvhd, 24, 32, max(duration, length))
+	binary.BigEndian.PutUint32(mvhd[len(mvhd)-4:], id+1)
+
+	var result bytes.Buffer
+	co64FieldOffset := -1
+	for i, b := range boxes {
+		switch i {
+		case mvhdIdx:
+			result.Write(mvhd)
+		case audioIdx:
+			result.Write(audio)
+		default:
+			result.Write(moovContent[b.start:b.end])
+		}
+		if i == lastTrakIdx {
+			// The co64, with its one offset, ends the track buildChapterTrak
+			// builds.
+			result.Write(trak)
+			co64FieldOffset = result.Len() - 8
+		}
+	}
+	return rebuiltChapterTrack{
+		moovContent:     result.Bytes(),
+		sampleData:      samples,
+		co64FieldOffset: co64FieldOffset,
+	}, true
+}
+
+// withChapterReference returns trak referring to the chapter track id with a
+// tref/chap, in place of any it had.
+func withChapterReference(trak []byte, id uint32) ([]byte, error) {
+	trak, _ = withoutChapterReference(trak)
+	chap := buildBox("chap", binary.BigEndian.AppendUint32(nil, id))
+	hasTref := false
+	trak, err := rebuildBox(trak, func(typ string, box []byte) ([]byte, error) {
+		if typ != "tref" {
+			return box, nil
+		}
+		hasTref = true
+		return buildBox("tref", append(bytes.Clone(box[8:]), chap...)), nil
+	})
+	if err != nil || hasTref {
+		return trak, err
+	}
+	return rebuildBox(trak, func(typ string, box []byte) ([]byte, error) {
+		if typ == "tkhd" {
+			return append(bytes.Clone(box), buildBox("tref", chap)...), nil
+		}
+		return box, nil
+	})
+}
+
+// dropChapterTracks removes the QuickTime chapter tracks from moov content,
+// with the tref/chap references that make them chapters, for a file that is
+// to have none: players read those tracks in preference to the Nero chpl
+// box, which is left out too. Their samples stay in the file, unreferenced.
+// Content that can't be read is returned as it is.
+func dropChapterTracks(moovContent []byte) []byte {
+	boxes, err := childBoxes(moovContent)
+	if err != nil {
+		return moovContent
+	}
+	dropped := map[uint32]bool{}
+	rebuilt := map[int][]byte{}
+	for i, b := range boxes {
+		if b.typ != "trak" {
+			continue
+		}
+		trak, ids := withoutChapterReference(moovContent[b.start:b.end])
+		if len(ids) == 0 {
+			continue
+		}
+		rebuilt[i] = trak
+		for _, id := range ids {
+			dropped[id] = true
+		}
+	}
+	if len(dropped) == 0 {
+		return moovContent
+	}
+
+	var result bytes.Buffer
+	for i, b := range boxes {
+		box := moovContent[b.start:b.end]
+		if trak, ok := rebuilt[i]; ok {
+			box = trak
+		} else if b.typ == "trak" {
+			if id, ok := tkhdTrackID(box); ok && dropped[id] {
+				continue
+			}
+		}
+		result.Write(box)
+	}
+	return result.Bytes()
+}
+
+// withoutChapterReference returns trak without the tref/chap box naming its
+// chapter tracks, and those tracks' IDs, or none when it names none.
+func withoutChapterReference(trak []byte) (box []byte, ids []uint32) {
+	boxes, err := childBoxes(trak[8:])
+	if err != nil {
+		return trak, nil
+	}
+	var content bytes.Buffer
+	for _, b := range boxes {
+		child := trak[8+b.start : 8+b.end]
+		if b.typ != "tref" {
+			content.Write(child)
+			continue
+		}
+		refs, err := childBoxes(child[8:])
+		if err != nil {
+			return trak, nil
+		}
+		var kept bytes.Buffer
+		for _, ref := range refs {
+			body := child[8+ref.start : 8+ref.end]
+			if ref.typ != "chap" {
+				kept.Write(body)
+				continue
+			}
+			for at := ref.headerSize; at+4 <= len(body); at += 4 {
+				ids = append(ids, binary.BigEndian.Uint32(body[at:]))
+			}
+		}
+		if kept.Len() > 0 {
+			content.Write(buildBox("tref", kept.Bytes()))
+		}
+	}
+	if len(ids) == 0 {
+		return trak, nil
+	}
+	return buildBox("trak", content.Bytes()), ids
+}
+
+// chapterTrackIDFromTref returns the track ID the first audio track's
+// tref/chap box names: the audio track points at its chapter track this way,
+// and players follow it.
 func chapterTrackIDFromTref(moovContent []byte, boxes []childBox) (uint32, bool) {
 	for _, b := range boxes {
 		if b.typ != "trak" {
 			continue
 		}
 		trak := moovContent[b.start:b.end]
+		// Players follow the audio track's reference; another track's, such
+		// as a video track's, may name a different text track.
+		if trakHandlerType(trak) != "soun" {
+			continue
+		}
 		tboxes, err := childBoxes(trak[8:])
 		if err != nil {
 			continue
@@ -212,12 +395,18 @@ func tkhdTrackID(trak []byte) (uint32, bool) {
 // isChapterTextTrak reports whether a trak is a text track (mdia/hdlr handler
 // type "text"), which is how QuickTime chapter tracks are tagged.
 func isChapterTextTrak(trak []byte) bool {
+	return trakHandlerType(trak) == "text"
+}
+
+// trakHandlerType returns a trak's mdia/hdlr handler type, such as "soun" or
+// "text", or "" when it has none.
+func trakHandlerType(trak []byte) string {
 	if len(trak) < 8 {
-		return false
+		return ""
 	}
 	boxes, err := childBoxes(trak[8:])
 	if err != nil {
-		return false
+		return ""
 	}
 	for _, b := range boxes {
 		if b.typ != "mdia" {
@@ -226,15 +415,15 @@ func isChapterTextTrak(trak []byte) bool {
 		mdia := trak[8+b.start : 8+b.end]
 		mboxes, err := childBoxes(mdia[8:])
 		if err != nil {
-			return false
+			return ""
 		}
 		for _, mb := range mboxes {
 			if mb.typ == "hdlr" {
-				return hdlrHandlerType(mdia[8+mb.start:8+mb.end]) == "text"
+				return hdlrHandlerType(mdia[8+mb.start : 8+mb.end])
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // hdlrHandlerType extracts the 4-character handler type from an hdlr box.
@@ -443,15 +632,17 @@ func buildChapterTextSample(title string) []byte {
 // durations (in media timescale units). Deltas are taken from the gaps between
 // consecutive starts so that a reader accumulating them reproduces the start
 // times; the final sample runs to the last chapter's end. A QuickTime chapter
-// track tiles the timeline from 0, so a non-zero start on the first chapter is
-// absorbed (the first sample begins at 0); the Nero chpl box still carries the
-// absolute first timestamp.
+// track tiles the timeline from 0, so the first sample begins at 0 and
+// absorbs a non-zero start on the first chapter; the Nero chpl box still
+// carries the absolute first timestamp.
 func computeChapterDeltas(chapters []Chapter, timescale uint32) []uint32 {
 	n := len(chapters)
 	deltas := make([]uint32, n)
 	starts := make([]int64, n)
-	for i, ch := range chapters {
-		starts[i] = durationToUnits(ch.Start, timescale)
+	// starts[0] stays 0: the first sample covers any time before its
+	// chapter's start, as ffmpeg writes it, so later starts don't move.
+	for i := 1; i < n; i++ {
+		starts[i] = durationToUnits(chapters[i].Start, timescale)
 	}
 	for i := 0; i < n; i++ {
 		var d int64
@@ -495,4 +686,69 @@ func parseMdhdTimescale(box []byte) uint32 {
 		return binary.BigEndian.Uint32(box[28:32])
 	}
 	return binary.BigEndian.Uint32(box[20:24])
+}
+
+// chapterTimescale is the units a second of a new chapter track has.
+const chapterTimescale = 1000
+
+// buildChapterTrak builds a QuickTime chapter track, laid out as ffmpeg
+// writes one, for a file that has none: its trak, its samples, which the
+// caller writes at samplesOffset, and its length in movieTimescale units.
+func buildChapterTrak(id uint32, chapters []Chapter, movieTimescale uint32, samplesOffset int64) (trak, samples []byte, length uint64) {
+	stts, stsc, stsz, co64, samples := buildChapterSampleTables(chapters, chapterTimescale)
+	// #nosec G115 -- a file offset is positive.
+	binary.BigEndian.PutUint64(co64[16:], uint64(samplesOffset))
+	var units uint64
+	for _, delta := range computeChapterDeltas(chapters, chapterTimescale) {
+		units += uint64(delta)
+	}
+	length = scaleUnits(units, chapterTimescale, movieTimescale)
+
+	join := func(boxes ...[]byte) []byte { return bytes.Join(boxes, nil) }
+
+	// In the movie but not enabled, so a player doesn't show it as text.
+	tkhd := make([]byte, 84)
+	tkhd[3] = 2
+	binary.BigEndian.PutUint32(tkhd[12:], id)
+	copy(tkhd[40:], identityMatrix)
+
+	mdhd := make([]byte, 24)
+	binary.BigEndian.PutUint32(mdhd[12:], chapterTimescale)
+	copy(mdhd[20:], []byte{0x55, 0xC4}) // the undetermined language
+
+	hdlr := make([]byte, 24, 33)
+	copy(hdlr[8:], "text")
+	hdlr = append(hdlr, "Chapters\x00"...)
+
+	gmin := []byte{0, 0, 0, 0, 0, 0x40, 0x80, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0}
+	gmhd := buildBox("gmhd", join(buildBox("gmin", gmin), buildBox("text", identityMatrix)))
+
+	dref := append(tableHeader(1), buildBox("url ", []byte{0, 0, 0, 1})...)
+	dinf := buildBox("dinf", buildBox("dref", dref))
+
+	// A plain text sample entry with one unnamed font.
+	entry := make([]byte, 51)
+	entry[7] = 1  // data reference
+	entry[11] = 1 // display flags
+	entry[31] = 1 // style's font
+	copy(entry[38:], []byte{0, 0, 0, 13, 'f', 't', 'a', 'b', 0, 1, 0, 1, 0})
+	stsd := append(tableHeader(1), buildBox("text", entry)...)
+
+	stbl := buildBox("stbl", join(buildBox("stsd", stsd), stts, stsc, stsz, co64))
+	trak = buildBox("trak", join(
+		setHeaderDuration(buildBox("tkhd", tkhd), 28, 36, length),
+		buildBox("mdia", join(
+			setHeaderDuration(buildBox("mdhd", mdhd), 24, 32, units),
+			buildBox("hdlr", hdlr),
+			buildBox("minf", join(gmhd, dinf, stbl)),
+		)),
+	))
+	return trak, samples, length
+}
+
+// identityMatrix places a track unmoved and unscaled.
+var identityMatrix = []byte{
+	0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0,
 }

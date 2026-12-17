@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/filenames"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
@@ -230,7 +231,17 @@ type filenameParts struct {
 // applied to each part.
 func buildDownloadFilename(book *models.Book, file *models.File, deliveredType string, clean func(string) string) string {
 	parts := filenameParts{titleSource: file.ResolveTitle(book.Title), narrators: true}
-	return buildFilename(book, file, parts, "."+models.DeliveredFileTypeExtension(deliveredType), clean)
+	return buildFilename(book, file, parts, "."+DeliveredExtension(file, deliveredType), clean)
+}
+
+// DeliveredExtension is the extension, without its dot, of file delivered as
+// deliveredType: a zip for an MP3 File of several Tracks, which is
+// delivered as a zip of them, and the delivered File Type's otherwise.
+func DeliveredExtension(file *models.File, deliveredType string) string {
+	if filegen.GeneratesTrackZip(file, deliveredType) {
+		return "zip"
+	}
+	return models.DeliveredFileTypeExtension(deliveredType)
 }
 
 // buildFilename builds a download name from parts with clean applied to

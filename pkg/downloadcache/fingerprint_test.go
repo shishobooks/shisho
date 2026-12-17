@@ -1196,3 +1196,92 @@ func TestComputeFingerprint_ReadingDirectionChangesHash(t *testing.T) {
 
 	assert.NotEqual(t, firstHash, secondHash)
 }
+
+// A File of several Tracks is generated from every Track, so a change to
+// any of them, or to their order, changes the fingerprint. A File of one
+// Track keeps the fingerprint it had before Tracks were fingerprinted.
+func TestComputeFingerprint_TrackListChangesHash(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	first, second, third := write("01.mp3", "one"), write("02.mp3", "two"), write("03.mp3", "three")
+	book := &models.Book{Title: "Tracks"}
+	fileOf := func(paths ...string) *models.File {
+		file := &models.File{FileType: models.FileTypeMP3, Filepath: paths[0]}
+		for i, path := range paths {
+			file.Tracks = append(file.Tracks, &models.FileTrack{SortOrder: i + 1, Filepath: path})
+		}
+		return file
+	}
+	hash := func(file *models.File) string {
+		t.Helper()
+		fp, err := ComputeFingerprint(book, file)
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+
+	base := hash(fileOf(first, second))
+	assert.NotEqual(t, base, hash(fileOf(first, second, third)), "a Track added")
+	assert.NotEqual(t, base, hash(fileOf(first, third)), "a Track replaced by another")
+	assert.NotEqual(t, base, hash(fileOf(second, first)), "Tracks reordered")
+
+	write("02.mp3", "two, re-encoded")
+	assert.NotEqual(t, base, hash(fileOf(first, second)), "a later Track's content changed")
+
+	base = hash(fileOf(first, second))
+	described := fileOf(first, second)
+	described.Tracks[1].DurationSeconds = 12
+	assert.NotEqual(t, base, hash(described), "a Track's length, which places its chapters, changed")
+	codec := "mp3"
+	described.Tracks[1].Codec = &codec
+	withCodec := hash(described)
+	codec = "aac"
+	otherCodec := hash(described)
+	assert.NotEqual(t, withCodec, otherCodec, "a Track's format, which decides a join, changed")
+	title := "Prologue"
+	described.Tracks[1].Title = &title
+	assert.NotEqual(t, otherCodec, hash(described), "a Track's title, which names its zip entry, changed")
+
+	single := fileOf(first)
+	withoutTracks := &models.File{FileType: models.FileTypeMP3, Filepath: first}
+	assert.Equal(t, hash(withoutTracks), hash(single), "one Track fingerprints as the File's own file")
+}
+
+// Deleting a File's chapters changes its download even when Shisho held
+// none to begin with, since its own no longer stay.
+func TestComputeFingerprint_ClearedChapters(t *testing.T) {
+	t.Parallel()
+	hash := func(source *string) string {
+		fp, err := ComputeFingerprint(&models.Book{Title: "T"}, &models.File{FileType: models.FileTypeM4B, ChapterSource: source})
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+	untouched := hash(nil)
+	assert.Equal(t, untouched, hash(pointerutil.String(models.DataSourceM4BMetadata)))
+	assert.NotEqual(t, untouched, hash(pointerutil.String(models.DataSourceManual)))
+}
+
+// A value the user cleared and one Shisho never read look the same but for
+// their source, and only the first is left out of an M4B.
+func TestComputeFingerprint_ClearedDiffersFromUnread(t *testing.T) {
+	t.Parallel()
+	manual := models.DataSourceManual
+	hash := func(file *models.File) string {
+		fp, err := ComputeFingerprint(&models.Book{Title: "T"}, file)
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+	unread := hash(&models.File{})
+	assert.NotEqual(t, unread, hash(&models.File{PublisherSource: &manual}))
+	assert.NotEqual(t, unread, hash(&models.File{IdentifierSource: &manual}))
+}

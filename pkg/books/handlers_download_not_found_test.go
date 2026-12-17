@@ -13,10 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Files missing from disk must produce a 404 whose message says "not found"
-// exactly once. errcodes.NotFound appends " not found." to the resource name,
-// so passing a phrase that already ends in "not found" doubles it.
-func TestDownloadHandlers_MissingFileOnDisk_MessageSaysNotFoundOnce(t *testing.T) {
+// A File missing from disk gets a 404 that says so, the same on every route
+// that serves its bytes, so the download dialog can show it as it is.
+func TestDownloadHandlers_MissingFileOnDisk_SaysItIsMissing(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -26,13 +25,13 @@ func TestDownloadHandlers_MissingFileOnDisk_MessageSaysNotFoundOnce(t *testing.T
 		path     string
 		message  string
 	}{
-		{"download", http.MethodGet, "epub", "/download", "Source file not found."},
-		{"download HEAD", http.MethodHead, "epub", "/download", "Source file not found."},
-		{"download original", http.MethodGet, "epub", "/download/original", "File not found."},
-		{"download kepub", http.MethodGet, "epub", "/download/kepub", "Source file not found."},
-		{"download kepub HEAD", http.MethodHead, "epub", "/download/kepub", "Source file not found."},
+		{"download", http.MethodGet, "epub", "/download", "This file is missing from its library folder."},
+		{"download HEAD", http.MethodHead, "epub", "/download", "This file is missing from its library folder."},
+		{"download original", http.MethodGet, "epub", "/download/original", "This file is missing from its library folder."},
+		{"download kepub", http.MethodGet, "epub", "/download/kepub", "This file is missing from its library folder."},
+		{"download kepub HEAD", http.MethodHead, "epub", "/download/kepub", "This file is missing from its library folder."},
 		// Stream only accepts M4B; other types 404 before the disk check.
-		{"stream", http.MethodGet, "m4b", "/stream", "File not found."},
+		{"stream", http.MethodGet, "m4b", "/stream", "This file is missing from its library folder."},
 	}
 
 	for _, tt := range tests {
