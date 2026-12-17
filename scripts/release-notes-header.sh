@@ -44,13 +44,13 @@ fi
 # Prints the version's block under the heading, introduced by the sentence, or
 # nothing when the entry has no such block.
 print_block() {
-    local block
-    block=$(changelog_block "$VERSION" "$1" "$CHANGELOG_FILE")
+    local heading="$1" intro="$2" block
+    block=$(changelog_block "$VERSION" "$heading" "$CHANGELOG_FILE")
     [[ -n "$block" ]] || return 0
     # The file is a Go template, so a literal "{{" copied from a PR body would
     # break rendering (or expand an action). Escape it.
     block=$(printf '%s\n' "$block" | sed 's/{{/{{"{{"}}/g')
-    printf '\n### %s\n\n%s\n\n%s\n' "$1" "$2" "$block"
+    printf '\n### %s\n\n%s\n\n%s\n' "$heading" "$intro" "$block"
 }
 
 print_block "Breaking Changes" "Read these before upgrading."

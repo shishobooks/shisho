@@ -1,4 +1,4 @@
-# Breaking Changes and Releases
+# Breaking Changes, Notices, and Releases
 
 ## Breaking change upgrade notes and notices
 

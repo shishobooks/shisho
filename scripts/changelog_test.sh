@@ -366,11 +366,48 @@ EXPECTED_NESTED_KINDS='### Breaking Changes
 ### Features'
 assert_contains "$NESTED_KINDS" "$EXPECTED_NESTED_KINDS" "a section heading nested in the other kind"
 
+# A fence closes only on a fence of its own character at least as long, as in
+# CommonMark, so a heading or fence quoted inside a longer or different fence
+# neither starts a section nor ends one.
+commit "[Fix]! Fences inside fences (#16)" "## Details
+
+~~~markdown
+\`\`\`sh
+## NOTICES
+\`\`\`
+~~~
+
+### BREAKING CHANGES
+- Rename OLD to NEW before upgrading.
+- An example PR body:
+  \`\`\`\`markdown
+  \`\`\`yaml
+  ## Notices
+  \`\`\`
+  \`\`\`\`
+- After the example."
+FENCES=$(generate_changelog_section 0.0.8 HEAD~1..HEAD)
+EXPECTED_FENCES='### Breaking Changes
+- **Fences inside fences (#16)**
+  - Rename OLD to NEW before upgrading.
+  - An example PR body:
+    ````markdown
+    ```yaml
+    ## Notices
+    ```
+    ````
+  - After the example.
+
+### Bug Fixes'
+assert_contains "$FENCES" "$EXPECTED_FENCES" "fences inside fences"
+assert_not_contains "$FENCES" "### Notices" "a heading quoted in nested fences started a notice"
+
 # The release header picks the block back out of CHANGELOG.md for the right
 # version only.
 CHANGELOG="$REPO/CHANGELOG.md"
 {
     printf '# Changelog\n\n## [Unreleased]\n\n'
+    printf '## [0.0.30] - 2026-01-03\n\n### Notices\n- **Only a notice**\n  - Nothing to do.\n\n### Features\n- Only a notice\n\n'
     printf '%s\n\n' "$NOTICES"
     printf '%s\n\n' "$NESTED"
     printf '%s\n\n' "$SECTION"
@@ -408,6 +445,9 @@ NOTICES_HEADER=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.6 
 assert_contains "$NOTICES_HEADER" $'### Breaking Changes\n\nRead these before upgrading.\n\n- **Both kinds of note (#12)**\n  - Act on this.' "header carries breaking changes beside notices"
 assert_contains "$NOTICES_HEADER" $'### Notices\n\nNothing to do for these, but they are worth knowing before upgrading.\n\n- **Both kinds of note (#12)**\n  - Just so you know.\n- **Bundle PDFium in the image (#11)**' "header carries the notices"
 assert_not_contains "$HEADER" "### Notices" "header notices without a notice"
+NOTICES_ONLY_HEADER=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.30 "$CHANGELOG")
+assert_contains "$NOTICES_ONLY_HEADER" $'### Notices\n\nNothing to do for these, but they are worth knowing before upgrading.\n\n- **Only a notice**\n  - Nothing to do.' "header with only notices"
+assert_not_contains "$NOTICES_ONLY_HEADER" "Breaking" "header with only notices has a breaking block"
 HEADER_NONE=$(cd "$SCRIPT_DIR/.." && ./scripts/release-notes-header.sh 0.0.9 "$CHANGELOG" 2> "$REPO/stderr.txt")
 assert_not_contains "$HEADER_NONE" "Breaking" "header without a block"
 assert_not_contains "$HEADER_NONE" "Notices" "header without a notices block"

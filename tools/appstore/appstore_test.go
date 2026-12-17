@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -649,6 +650,39 @@ func TestChangesLeaveOutReleaseCommits(t *testing.T) {
 	list, err := r.appLog(ctx, "--format=%s", "ios-v0.1.0", head)
 	require.NoError(t, err)
 	assert.Equal(t, "[Feature] A change\n[Fix] Quote a release", list, "the preview counts only real changes, newest first")
+}
+
+func TestChangesIgnoreShowSignature(t *testing.T) {
+	t.Parallel()
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("signing a commit needs ssh-keygen")
+	}
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	_, err = r.git(ctx, "tag", "ios-v0.1.0")
+	require.NoError(t, err)
+	key := filepath.Join(t.TempDir(), "key")
+	require.NoError(t, exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-N", "", "-f", key).Run())
+	for _, args := range [][]string{
+		{"config", "gpg.format", "ssh"},
+		{"config", "user.signingkey", key},
+		{"config", "commit.gpgsign", "true"},
+		// Someone's own git config can show signatures in every log, which
+		// prints lines among the commits.
+		{"config", "log.showSignature", "true"},
+	} {
+		_, err := r.git(ctx, args...)
+		require.NoError(t, err)
+	}
+	head := appCommit(t, r, "mobile/ios/Shisho/A.swift", "[Feature] A signed change")
+
+	list, err := r.appLog(ctx, "--format=%s", "ios-v0.1.0", head)
+	require.NoError(t, err)
+	assert.Equal(t, "[Feature] A signed change", list)
+	changes, err := r.changes(ctx, "ios-v0.1.0", head)
+	require.NoError(t, err)
+	assert.Equal(t, "[Feature] A signed change\n\n\n---", changes)
 }
 
 // appCommit commits file in r, named subject, and returns its hash.

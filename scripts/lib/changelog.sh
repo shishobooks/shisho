@@ -37,6 +37,21 @@ BREAKING_HEADING_RE='breaking[[:space:]]+changes?'
 NOTICES_HEADING_RE='notices?'
 ANY_SECTION_HEADING_RE="^#{1,6}[[:space:]]+($BREAKING_HEADING_RE|$NOTICES_HEADING_RE)[[:space:]]*\$"
 
+# A fenced code block opens on a run of three or more backticks or tildes, and
+# closes only on a run of the same character at least as long with nothing
+# after it, as in CommonMark, so a fence quoted inside a longer or different
+# fence stays content.
+FENCE_OPEN_RE='^[[:space:]]*(`{3,}|~{3,})'
+FENCE_CLOSE_RE='^[[:space:]]*(`{3,}|~{3,})[[:space:]]*$'
+
+# closes_fence <line> <opening-run>
+# Returns 0 when the line closes the fence that the run opened.
+closes_fence() {
+    [[ "$1" =~ $FENCE_CLOSE_RE ]] || return 1
+    local run="${BASH_REMATCH[1]}"
+    [[ "${run:0:1}" == "${2:0:1}" ]] && (( ${#run} >= ${#2} ))
+}
+
 # section_from_body <sha> <heading-re>
 # Prints the content under the first heading in the commit body whose text
 # matches heading-re (BREAKING_HEADING_RE or NOTICES_HEADING_RE) and returns 0
@@ -54,14 +69,19 @@ section_from_body() {
     local heading_re="^#{1,6}[[:space:]]+$2[[:space:]]*\$"
     local in_section=false
     local found=1
-    local in_fence=false
+    local in_fence=false fence_run=""
     local section_level=0
     # Level of the other kind of section the scan is inside, or 0.
     local other_level=0
     local line lower hashes level
     while IFS= read -r line; do
-        if [[ "$line" =~ ^[[:space:]]*(\`\`\`|~~~) ]]; then
-            if [[ "$in_fence" == "true" ]]; then in_fence=false; else in_fence=true; fi
+        if [[ "$in_fence" == "true" ]] || [[ "$line" =~ $FENCE_OPEN_RE ]]; then
+            if [[ "$in_fence" == "false" ]]; then
+                in_fence=true
+                fence_run="${BASH_REMATCH[1]}"
+            elif closes_fence "$line" "$fence_run"; then
+                in_fence=false
+            fi
             if [[ "$in_section" == "true" ]]; then
                 printf '%s\n' "$line"
             fi
@@ -125,7 +145,7 @@ indent_notes() {
     local line lead trimmed lower i indent
     local in_bullet=false
     local in_fence=false
-    local fence_indent="" fence_pad=""
+    local fence_run="" fence_indent="" fence_pad=""
     # Content column of each open item, outermost first; n of them are open.
     local open_content=()
     local n=0
@@ -139,7 +159,7 @@ indent_notes() {
     local trailer_re='^[a-z][a-z-]*-by:[[:space:]]'
     while IFS= read -r line; do
         if [[ "$in_fence" == "true" ]]; then
-            if [[ "$line" =~ ^[[:space:]]*(\`\`\`|~~~) ]]; then
+            if closes_fence "$line" "$fence_run"; then
                 in_fence=false
                 printf '%s%s\n' "$fence_pad" "${line#"${line%%[![:space:]]*}"}"
             else
@@ -161,11 +181,12 @@ indent_notes() {
                 indent=$(( indent + 1 ))
             fi
         done
-        if [[ "$trimmed" =~ ^(\`\`\`|~~~) ]]; then
+        if [[ "$trimmed" =~ $FENCE_OPEN_RE ]]; then
             # The fence's own indentation is removed from its content so the
             # block nests inside its item wherever it was written. Text right
             # after the closing fence continues that item.
             in_fence=true
+            fence_run="${BASH_REMATCH[1]}"
             fence_indent="$lead"
             while (( n > 0 )) && (( indent < open_content[n-1] )); do n=$(( n - 1 )); done
             depth=$(( n > 0 ? n - 1 : 0 ))
@@ -215,6 +236,13 @@ indent_notes() {
     done
 }
 
+# noted_entry <subject> <section-lines>
+# Prints the subject as a bold bullet with the section's notes nested under it.
+noted_entry() {
+    printf -- '- **%s**\n' "$1"
+    printf '%s\n' "$2" | indent_notes
+}
+
 generate_changelog_section() {
     local version="$1"
     local commit_range="$2"
@@ -228,7 +256,7 @@ generate_changelog_section() {
     local commits_breaking=""
     local commits_notices=""
 
-    local sha subject commit_cat marker commit_msg notes raw_notes has_section
+    local sha subject commit_cat marker commit_msg raw_notes has_section
     while IFS= read -r sha; do
         [[ -z "$sha" ]] && continue
         subject=$(git show -s --format=%s "$sha")
@@ -276,19 +304,11 @@ generate_changelog_section() {
             has_section=false
         fi
         if [[ "$marker" == "!" || "$has_section" == "true" ]]; then
-            notes=$(printf '%s\n' "$raw_notes" | indent_notes)
-            commits_breaking+="- **$commit_msg**"$'\n'
-            if [[ -n "$notes" ]]; then
-                commits_breaking+="$notes"$'\n'
-            fi
+            commits_breaking+="$(noted_entry "$commit_msg" "$raw_notes")"$'\n'
         fi
 
         if raw_notes=$(section_from_body "$sha" "$NOTICES_HEADING_RE"); then
-            notes=$(printf '%s\n' "$raw_notes" | indent_notes)
-            commits_notices+="- **$commit_msg**"$'\n'
-            if [[ -n "$notes" ]]; then
-                commits_notices+="$notes"$'\n'
-            fi
+            commits_notices+="$(noted_entry "$commit_msg" "$raw_notes")"$'\n'
         fi
     done < <(git log --pretty=tformat:"%H" $commit_range)
 
