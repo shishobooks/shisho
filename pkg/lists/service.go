@@ -7,10 +7,12 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/database"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 	"github.com/uptrace/bun"
 )
 
@@ -78,7 +80,8 @@ type ListListsOptions struct {
 
 // DeliverableBooks matches the books a reader can receive: books in
 // LibraryIDs (nil means every library) with a main file of one of
-// MainFileTypes (an empty list matches no book).
+// MainFileTypes that could be delivered (delivery.BooksWithMainFiles; an
+// empty list matches no book).
 type DeliverableBooks struct {
 	LibraryIDs    []int
 	MainFileTypes []string
@@ -121,7 +124,7 @@ func (svc *Service) whereDeliverable(q *bun.SelectQuery, d *DeliverableBooks) *b
 	books := svc.db.NewSelect().
 		TableExpr("list_books AS dlb").
 		Column("dlb.list_id").
-		Where("dlb.book_id IN (SELECT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(d.MainFileTypes), models.FileRoleMain)
+		Where("dlb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, d.MainFileTypes))
 	if d.LibraryIDs != nil {
 		books = books.Join("JOIN books AS db ON db.id = dlb.book_id").
 			Where("db.library_id IN (?)", bun.List(d.LibraryIDs))
@@ -330,7 +333,8 @@ func (svc *Service) GetListBookCount(ctx context.Context, listID int, libraryIDs
 type ListBooksOptions struct {
 	ListID     int
 	LibraryIDs []int // Filter by user's accessible libraries (nil = all)
-	// MainFileTypes keeps only books with a main file of one of these types.
+	// MainFileTypes keeps only books with a main file of one of these types
+	// that could be delivered (delivery.BooksWithMainFiles).
 	// Nil means no filter; an empty list matches no book.
 	MainFileTypes []string
 	// Search keeps only books matching this full-text query. Empty means no
@@ -377,7 +381,8 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 			return sq.Order("f.file_type ASC", "f.id ASC")
 		}).
 		Relation("Book.Files.Publisher").
-		// OPDS types a File of several Tracks' acquisition link from them.
+		// delivery.Resolve needs a File's Tracks to pass over one that would
+		// go as a zip of them.
 		Relation("Book.Files.Tracks", func(sq *bun.SelectQuery) *bun.SelectQuery {
 			return sq.Order("ft.sort_order ASC")
 		}).
@@ -392,7 +397,7 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 	}
 
 	if opts.MainFileTypes != nil {
-		q = q.Where("lb.book_id IN (SELECT DISTINCT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(opts.MainFileTypes), models.FileRoleMain)
+		q = q.Where("lb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
 	}
 
 	if ftsQuery := search.BuildPrefixQuery(opts.Search); ftsQuery != "" {
@@ -445,9 +450,9 @@ func orderListBooks(q *bun.SelectQuery, sort string, readerID *int) *bun.SelectQ
 	case models.ListSortAddedAtAsc:
 		q = q.Order("lb.added_at ASC")
 	case models.ListSortTitleAsc:
-		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) ASC")
+		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) COLLATE " + sqliteconn.UintCollation + " ASC")
 	case models.ListSortTitleDesc:
-		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) DESC")
+		q = q.OrderExpr("(SELECT sort_title FROM books WHERE id = lb.book_id) COLLATE " + sqliteconn.UintCollation + " DESC")
 	case models.ListSortAuthorAsc:
 		q = q.OrderExpr("(SELECT p.sort_name FROM authors a JOIN persons p ON p.id = a.person_id WHERE a.book_id = lb.book_id LIMIT 1) ASC NULLS LAST")
 	case models.ListSortAuthorDesc:

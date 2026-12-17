@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/htmlutil"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
@@ -23,7 +24,7 @@ type Metadata struct {
 	Genres          []string                     // parsed from ©gen (comma-separated)
 	Tags            []string                     // from ----:com.shisho:tags freeform atom
 	Description     string                       // from desc
-	Publisher       string                       // from ©pub
+	Publisher       string                       // from ©pub or ----:com.apple.iTunes:PUBLISHER
 	URL             string                       // from com.shisho:url freeform
 	ReleaseDate     *time.Time                   // parsed from rldt or ©day
 	Comment         string                       // from ©cmt
@@ -194,32 +195,28 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 				Value: asin,
 			})
 		}
+		// Extract ISBN from the freeform taggers write beside ASIN
+		isbn := raw.freeform["com.apple.iTunes:ISBN"]
+		if typ := identifiers.DetectType(isbn, "ISBN"); typ != identifiers.TypeUnknown {
+			meta.Identifiers = append(meta.Identifiers, mediafile.ParsedIdentifier{
+				Type:  string(typ),
+				Value: identifiers.NormalizeValue(string(typ), isbn),
+			})
+		}
 	}
 
-	// Set publisher
+	// Set publisher - prefer ©pub, fall back to the iTunes-style freeform
 	meta.Publisher = raw.publisher
+	if meta.Publisher == "" {
+		meta.Publisher = raw.freeform["com.apple.iTunes:PUBLISHER"]
+	}
 
 	// Parse release date - prefer rldt, fall back to ©day
-	var releaseDate *time.Time
 	dateStr := raw.releaseDate
 	if dateStr == "" {
 		dateStr = raw.year
 	}
-	if dateStr != "" {
-		formats := []string{
-			"2006-01-02",
-			"2006-01-02T15:04:05Z",
-			"2006-01-02T15:04:05-07:00",
-			"2006",
-		}
-		for _, format := range formats {
-			if t, err := time.Parse(format, dateStr); err == nil {
-				releaseDate = &t
-				break
-			}
-		}
-	}
-	meta.ReleaseDate = releaseDate
+	meta.ReleaseDate = parseDate(dateStr)
 
 	// Copy chapters
 	meta.Chapters = raw.chapters
@@ -228,6 +225,23 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 	meta.UnknownAtoms = raw.unknownAtoms
 
 	return meta
+}
+
+// parseDate reads the text of a ©day or rldt atom, returning nil when it is
+// not a date.
+func parseDate(s string) *time.Time {
+	formats := []string{
+		"2006-01-02",
+		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05-07:00",
+		"2006",
+	}
+	for _, format := range formats {
+		if t, err := time.Parse(format, s); err == nil {
+			return &t
+		}
+	}
+	return nil
 }
 
 // convertChaptersToParsed converts mp4.Chapter slice to mediafile.ParsedChapter slice.

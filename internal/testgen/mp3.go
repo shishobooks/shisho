@@ -275,3 +275,13 @@ func putSyncsafe(b []byte, n int) {
 	b[2] = byte(n >> 7 & 0x7F)
 	b[3] = byte(n & 0x7F)
 }
+
+// SilentMP3 returns the given number of frames of silent MPEG-1 Layer III
+// audio (128 kbps, 44.1 kHz, mono, about 26 ms each) with no tag. A frame of
+// zero side information and main data decodes as silence, so it needs no
+// encoder, and the MP3 parser and generators accept it without ffmpeg.
+func SilentMP3(frames int) []byte {
+	frame := make([]byte, 417)
+	copy(frame, []byte{0xFF, 0xFB, 0x90, 0xC0})
+	return bytes.Repeat(frame, frames)
+}

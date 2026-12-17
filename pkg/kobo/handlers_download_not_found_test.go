@@ -17,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A file whose path is missing from disk returns a 404 whose message says
-// "File not found." on the Kobo download route, for GET and HEAD alike.
-func TestHandleDownload_MissingFileOnDisk_ReturnsFileNotFound(t *testing.T) {
+// A file whose path is missing from disk returns a 404 saying it is missing
+// from its library folder on the Kobo download route, for GET and HEAD alike.
+func TestHandleDownload_MissingFileOnDisk_SaysItIsMissing(t *testing.T) {
 	t.Parallel()
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -78,7 +78,7 @@ func TestHandleDownload_MissingFileOnDisk_ReturnsFileNotFound(t *testing.T) {
 			require.ErrorAs(t, err, &codeErr)
 			assert.Equal(t, http.StatusNotFound, codeErr.HTTPCode)
 			assert.Equal(t, "not_found", codeErr.Code)
-			assert.Equal(t, "File not found.", codeErr.Message)
+			assert.Equal(t, "This file is missing from its library folder.", codeErr.Message)
 		})
 	}
 }

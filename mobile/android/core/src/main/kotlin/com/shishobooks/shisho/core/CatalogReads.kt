@@ -430,7 +430,7 @@ fun resourceBooks(db: Db, kind: ResourceKind, id: Long, narrated: Boolean = fals
     val filter = when (kind) {
         ResourceKind.Series -> {
             fun membership(value: String) = "(SELECT $value FROM book_series WHERE book_id = b.id AND series_id = $id ORDER BY position LIMIT 1)"
-            order = "${membership("number")} IS NULL, ${membership("number")}, ${membership("COALESCE(number_end, number)")}, b.sort_title, b.id"
+            order = "${membership("number")} IS NULL, ${membership("number")}, ${membership("COALESCE(number_end, number)")}, b.sort_title COLLATE ${UintCollation.NAME}, b.id"
             "book_series WHERE series_id"
         }
         ResourceKind.Person -> if (narrated) "book_narrators WHERE person_id" else "book_authors WHERE person_id"
@@ -496,7 +496,7 @@ fun listBooks(db: Db, listId: Long, limit: Int? = null): List<BookSummary> {
     val order = when (sort) {
         "manual" -> listBookOrder("lb")
         "added_at_asc" -> "lb.added_at ASC"
-        "title_asc", "title_desc" -> "b.sort_title COLLATE NOCASE $direction"
+        "title_asc", "title_desc" -> "b.sort_title COLLATE ${UintCollation.NAME} $direction"
         "author_asc", "author_desc" -> {
             val author = "(SELECT sort_name FROM book_authors WHERE book_id = b.id ORDER BY position LIMIT 1)"
             "$author IS NULL, $author COLLATE NOCASE $direction"
@@ -566,7 +566,7 @@ private fun relatedAuthor(db: Db, bookId: Long, libraryId: Long, limit: Int): Bo
     val released = "(SELECT MAX(release_date) FROM book_files WHERE book_id = b.id)"
     val number = "(SELECT number FROM book_series WHERE book_id = b.id ORDER BY position LIMIT 1)"
     val books = summaries(
-        db, " WHERE $mine ORDER BY $released IS NULL, $released, $number IS NULL, $number, b.title, b.id LIMIT $limit", libraryId, personId,
+        db, " WHERE $mine ORDER BY $released IS NULL, $released, $number IS NULL, $number, b.title COLLATE ${UintCollation.NAME}, b.id LIMIT $limit", libraryId, personId,
     )
     val years = db.query(
         "SELECT book_id, MAX(release_date) FROM book_files WHERE book_id IN (${idList(books.map { it.id })}) AND release_date IS NOT NULL GROUP BY book_id",

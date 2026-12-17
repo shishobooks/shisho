@@ -102,7 +102,7 @@ To use it, follow [Setup](#setup) in the Kindle's web browser and bookmark the f
 
 **Symptom:** The browser opens, but an expected library or book is absent, or a saved book, cover, or download link returns **not found**.
 
-**Likely cause:** The Device's **Which books** setting leaves it out, its Delivery Rules have no rule for the book's file types, the owning user lacks library access, a file-type filter is active, or the expected file is a supplement. A book or file the Device doesn't reach, or in a library the user cannot access, returns **not found**.
+**Likely cause:** The Device's **Which books** setting leaves it out, its Delivery Rules have no rule for the book's file types, the owning user lacks library access, a file-type filter is active, the expected file is a supplement, or the book is an [audiobook of several files](./supported-formats.md#audiobooks-of-several-files) that would download as a zip, which the browser is never offered. A book or file the Device doesn't reach, or in a library the user cannot access, returns **not found**.
 
 **Verify:** Check **Which books** and **Delivery Rules** under **Advanced**, and the type on the Device's page and the user's library access, clear the filter, and confirm the book has a main file.
 

@@ -41,7 +41,7 @@ func requireErrcodesNotFound(t *testing.T, rr *httptest.ResponseRecorder, messag
 }
 
 // A page request for a CBZ or PDF whose source is gone from disk must return
-// the same "File not found." 404 as the download and stream routes, whether or
+// the same 404 as the download and stream routes, whether or
 // not the page was rendered into the page cache before the file disappeared.
 func TestGetPage_MissingSourceOnDisk_Returns404(t *testing.T) {
 	t.Parallel()
@@ -80,7 +80,7 @@ func TestGetPage_MissingSourceOnDisk_Returns404(t *testing.T) {
 			require.NoError(t, os.Remove(filePath))
 
 			rr := executeRequestWithUser(t, e, httptest.NewRequest(http.MethodGet, url, nil), user)
-			requireErrcodesNotFound(t, rr, "File not found.")
+			requireErrcodesNotFound(t, rr, "This file is missing from its library folder.")
 		})
 	}
 }

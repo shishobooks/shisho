@@ -89,8 +89,35 @@ func TestFiles_DownloadAndStreamWithRanges(t *testing.T) {
 	for _, path := range []string{"/mobile/files/7/download", "/mobile/files/7/stream", "/mobile/files/8/stream", "/mobile/files/99/download"} {
 		assert.Equal(t, http.StatusNotFound, f.rangeCall(http.MethodGet, path, credential, "").Code, path)
 	}
+	// The one missing from disk says so.
+	for _, path := range []string{"/mobile/files/8/download", "/mobile/files/8/stream"} {
+		rec := f.rangeCall(http.MethodGet, path, credential, "")
+		assert.Equal(t, http.StatusNotFound, rec.Code, path)
+		assert.Contains(t, rec.Body.String(), "This file is missing from its library folder.", path)
+	}
 	// Without the credential, nothing.
 	assert.Equal(t, http.StatusUnauthorized, f.rangeCall(http.MethodGet, "/mobile/files/5/stream", "", "").Code)
+}
+
+// An Original File's download name pads its series number to the series'
+// width, as the server's own downloads do.
+func TestFiles_DownloadNamePadsToTheSeriesWidth(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ebook := filepath.Join(t.TempDir(), "dune.epub")
+	require.NoError(t, os.WriteFile(ebook, []byte("epub bytes"), 0o600))
+	f.addLibrary(1, "Mine")
+	f.addBook(1, 1, "Dune Messiah")
+	f.addBook(2, 1, "Chapterhouse")
+	f.exec(`INSERT INTO series (id, library_id, name, name_source, sort_name, sort_name_source) VALUES (1, 1, 'Dune Chronicles', 'file', 'Dune Chronicles', 'file')`)
+	f.exec(`INSERT INTO book_series (book_id, series_id, series_number, sort_order) VALUES (1, 1, 2, 1), (2, 1, 12, 1)`)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (5, 1, 1, ?, 'epub', 10)`, ebook)
+	f.addUser(1)
+	credential := f.signIn()
+
+	rec := f.rangeCall(http.MethodGet, "/mobile/files/5/download", credential, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Content-Disposition"), `filename="Dune Chronicles 02 - Dune Messiah.epub"`)
 }
 
 // AVPlayer can't set headers, so a stream also takes the credential and

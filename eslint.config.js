@@ -426,9 +426,10 @@ export default tseslint.config(
     // e2e/fixtures.ts extends Playwright's test with fixtures that point each
     // browser project at its own API server; importing test from
     // @playwright/test directly skips them. Keeping every value import in
-    // fixtures.ts leaves one place to add shared setup.
+    // fixtures.ts leaves one place to add shared setup. globalSetup.ts runs
+    // before any test and launches the browsers itself.
     files: ["e2e/**/*.ts"],
-    ignores: ["e2e/fixtures.ts"],
+    ignores: ["e2e/fixtures.ts", "e2e/globalSetup.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",

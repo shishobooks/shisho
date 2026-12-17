@@ -11,13 +11,12 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
-	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
-// TrackZipContentType is the media type of a zip of a File's Tracks
-// (TrackOriginal).
+// TrackZipContentType is the media type of a zip of a File's Tracks: its
+// Original, or an MP3 File's Generated File.
 const TrackZipContentType = "application/zip"
 
 // errZipAbandoned stops building a zip of Tracks once its response has
@@ -77,29 +76,31 @@ func zipTracks(tracks []*models.FileTrack) []zipTrack {
 // serveTrackZip sends a zip of tracks, in order and stored rather than
 // compressed, since audio doesn't compress. Every Track is checked before
 // anything is sent, so one missing from disk is a 404 and one that can't be
-// read a 500, as httputil.ServeFile answers them; HEAD only stats them. Each
-// Track is then opened only while it is written, so a File of hundreds of
-// Tracks holds one open at a time. The zip is built as it is sent, so its
+// read a 500, as httputil.ServeFile answers them, for HEAD too, which the web
+// app sends before the GET. A canceled request stops checking. Each Track is
+// then opened only while it is written, so a File of hundreds of Tracks holds
+// one open at a time. The zip is built as it is sent, so its
 // size isn't known up front and Range is ignored.
 func serveTrackZip(c echo.Context, tracks []zipTrack, opts ...httputil.ServeOption) error {
 	head := c.Request().Method == http.MethodHead
 	modTimes := make([]time.Time, len(tracks))
 	for i, track := range tracks {
+		if err := c.Request().Context().Err(); err != nil {
+			return errors.WithStack(err)
+		}
 		info, err := os.Stat(track.path)
 		if os.IsNotExist(err) {
-			return errcodes.NotFound("File")
+			return missingTrack()
 		}
 		if err != nil {
 			return errors.WithStack(err)
 		}
 		if info.IsDir() {
-			return errcodes.NotFound("File")
+			return missingTrack()
 		}
 		modTimes[i] = info.ModTime()
-		if !head {
-			if err := checkReadable(track.path); err != nil {
-				return err
-			}
+		if err := checkReadable(track.path); err != nil {
+			return err
 		}
 	}
 	if head {
@@ -124,7 +125,7 @@ func serveTrackZip(c echo.Context, tracks []zipTrack, opts ...httputil.ServeOpti
 func checkReadable(path string) error {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
-		return errcodes.NotFound("File")
+		return missingTrack()
 	}
 	if err != nil {
 		return errors.WithStack(err)

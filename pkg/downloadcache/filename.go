@@ -2,41 +2,62 @@ package downloadcache
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/filenames"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
 
-// volumePattern matches volume indicators in titles (e.g., "v1", "V2", "vol. 3").
-var volumePattern = regexp.MustCompile(`(?i)\bv(?:ol\.?)?\s*(\d+)`)
+// volumePattern matches volume indicators in titles (e.g., "v1", "V2",
+// "vol. 3", "v1.5"), with a range's end ("v1-3").
+var volumePattern = regexp.MustCompile(`(?i)\bv(?:ol\.?)?\s*\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?`)
 
-// volumeNumberPattern extracts just the number from a volume match for replacement.
-var volumeNumberPattern = regexp.MustCompile(`(\d+)$`)
+// chapterPattern matches the chapter number a normalized CBZ title ends
+// with ("c5", "c5.5", "c5-7"). Only at the end, and only lowercase, so a
+// word such as "C3PO" isn't one.
+var chapterPattern = regexp.MustCompile(`\bc\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?$`)
 
-// padVolumeNumber pads volume numbers in titles to at least 3 digits for lexicographic sorting.
-// e.g., "Manga v1" becomes "Manga v001", "Manga vol. 10" becomes "Manga vol. 010".
-func padVolumeNumber(title string) string {
-	return volumePattern.ReplaceAllStringFunc(title, func(match string) string {
-		// Find the number at the end of the match
-		return volumeNumberPattern.ReplaceAllStringFunc(match, func(numStr string) string {
-			if len(numStr) < 3 {
-				return fmt.Sprintf("%03s", numStr)
+// numberPattern matches each number within a volume or chapter match, with
+// its fraction.
+var numberPattern = regexp.MustCompile(`\d+(?:\.\d+)?`)
+
+// padVolumeNumber pads the volume and chapter numbers in a title to width
+// digits, whatever they were written with, so "Manga v1" becomes "Manga v01"
+// with a width of 2, and an old "Manga v010" becomes "Manga v10". A width of
+// 0, for a book in no series, leaves the title as it is.
+func padVolumeNumber(title string, width int) string {
+	if width == 0 {
+		return title
+	}
+	pad := func(match string) string {
+		return numberPattern.ReplaceAllStringFunc(match, func(number string) string {
+			whole, fraction, hasFraction := strings.Cut(number, ".")
+			if whole = strings.TrimLeft(whole, "0"); whole == "" {
+				whole = "0"
 			}
-			return numStr
+			whole = padDigits(whole, width)
+			if hasFraction {
+				return whole + "." + fraction
+			}
+			return whole
 		})
-	})
+	}
+	title = volumePattern.ReplaceAllStringFunc(title, pad)
+	return chapterPattern.ReplaceAllStringFunc(title, pad)
 }
 
 // padSeriesNumber formats a series number with its whole part padded to at
-// least three digits, as padVolumeNumber pads a title's volume, so names
-// sort in series order: 2 becomes "002" and 1.5 "001.5".
-func padSeriesNumber(n float64) string {
+// least width digits (seriesNumberWidth): 2 becomes "02" and 1.5 "01.5" with
+// a width of 2.
+func padSeriesNumber(n float64, width int) string {
 	if n == 0 {
 		// Negative zero formats as "-0".
 		n = 0
@@ -46,25 +67,48 @@ func padSeriesNumber(n float64) string {
 		return formatted
 	}
 	whole, fraction, _ := strings.Cut(formatted, ".")
-	if len(whole) < 3 {
-		whole = strings.Repeat("0", 3-len(whole)) + whole
-	}
+	whole = padDigits(whole, width)
 	if fraction != "" {
 		return whole + "." + fraction
 	}
 	return whole
 }
 
+// padDigits left-pads digits with zeros to width.
+func padDigits(digits string, width int) string {
+	if len(digits) >= width {
+		return digits
+	}
+	return strings.Repeat("0", width-len(digits)) + digits
+}
+
+// seriesNumberWidth is how many digits a book's series numbers are padded to
+// in its download name: as many as the whole part of the highest number in
+// membership's series has, counting the book's own numbers too. A series' files then sort in order by
+// name, and a trilogy's are named 1 to 3 rather than 001 to 003. A file
+// downloaded before the series reached 10 or 100 keeps its shorter name,
+// which file managers that sort numbers by value still order correctly.
+func seriesNumberWidth(membership *models.BookSeries) int {
+	width := 1
+	for _, n := range []*float64{membership.SeriesHighestNumber, membership.SeriesNumber, membership.SeriesNumberEnd} {
+		if n != nil && *n >= 1 {
+			width = max(width, len(strconv.FormatFloat(math.Floor(*n), 'f', 0, 64)))
+		}
+	}
+	return width
+}
+
 // DownloadFilenames returns the name a file delivered as deliveredType
 // downloads under. Every delivered File Type has the same shape:
 //
-//	Author - Series 002 - Title.ext
-//	Author - Series 002 - Title (Narrator).m4b
+//	Author - Series 2 - Title.ext
+//	Author - Series 2 - Title (Narrator).m4b
 //
-// A part that is empty after sanitizing is left out, and a name too long
-// for a filesystem is shortened. The series part is left
-// out when the title carries its own volume marker, unless the book is an
-// omnibus, whose range the title cannot show. Every part goes through
+// The series number, and a volume number in the title, are padded to the
+// series' width (seriesNumberWidth). A part that is empty after sanitizing
+// is left out, and a name too long for a filesystem is shortened. The
+// series part is left out when the title carries its own volume marker,
+// unless the book is an omnibus, whose range the title cannot show. Every part goes through
 // filenames.Clean, and a KePub's through filenames.CleanASCII. A
 // title that sanitizes to nothing, such as a Japanese title in a KePub,
 // becomes "File <file ID>", so the name is never empty and two files of one
@@ -93,7 +137,7 @@ func DownloadFilenames(book *models.Book, file *models.File, deliveredType strin
 // supplement's own name after it, its Name or else its filename, so a
 // book's files sort together:
 //
-//	Author - Series 002 - Title - Supplement.pdf
+//	Author - Series 2 - Title - Supplement.pdf
 //
 // A supplement name that sanitizes to nothing becomes "File <file ID>".
 func OriginalFilenames(book *models.Book, file *models.File, ext string) (name, ascii string) {
@@ -120,12 +164,56 @@ func supplementName(book *models.Book, file *models.File) string {
 	}
 	base := filepath.Base(file.Filepath)
 	stem := strings.TrimSuffix(base, models.FileExtensionForPath(base))
-	if title := strings.TrimSpace(book.Title); title != "" && len(stem) > len(title) && strings.EqualFold(stem[:len(title)], title) && strings.ContainsRune(" -_.", rune(stem[len(title)])) {
-		if rest := strings.TrimLeft(stem[len(title):], " -_."); rest != "" {
+	if n := titlePrefixLength(stem, strings.TrimSpace(book.Title)); n > 0 && n < len(stem) && strings.ContainsRune(" -_.", rune(stem[n])) {
+		if rest := strings.TrimLeft(stem[n:], " -_."); rest != "" {
 			return rest
 		}
 	}
 	return stem
+}
+
+// titleRunPattern splits a title into runs of digits and runs of the rest.
+var titleRunPattern = regexp.MustCompile(`\d+|\D+`)
+
+// titlePrefixLength is the length of the start of stem that is title, case
+// aside and each whole number with any leading zeros, as a CBZ's filename
+// keeps the padding its normalized title drops ("Saga v001" for "Saga v1"),
+// or 0 when stem doesn't start with title. A fraction's digits match only as
+// written, since "1.05" isn't "1.5".
+func titlePrefixLength(stem, title string) int {
+	if title == "" {
+		return 0
+	}
+	var pattern strings.Builder
+	pattern.WriteString("(?i)^")
+	prev := ""
+	for _, run := range titleRunPattern.FindAllString(title, -1) {
+		fraction := strings.HasSuffix(prev, ".")
+		prev = run
+		if !isDigit(run[0]) || fraction {
+			pattern.WriteString(regexp.QuoteMeta(run))
+		} else if digits := strings.TrimLeft(run, "0"); digits != "" {
+			pattern.WriteString("0*" + digits)
+		} else {
+			pattern.WriteString("0+")
+		}
+	}
+	loc := regexp.MustCompile(pattern.String()).FindStringIndex(stem)
+	if loc == nil {
+		return 0
+	}
+	// A number the title ends with matches only a whole number: "Saga v1"
+	// isn't the start of "Saga v12" or "Saga v1.5".
+	if n := loc[1]; isDigit(title[len(title)-1]) && n < len(stem) {
+		if isDigit(stem[n]) || (stem[n] == '.' && n+1 < len(stem) && isDigit(stem[n+1])) {
+			return 0
+		}
+	}
+	return loc[1]
+}
+
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 // filenameParts is what a download name is built from beyond the book's
@@ -143,15 +231,31 @@ type filenameParts struct {
 // applied to each part.
 func buildDownloadFilename(book *models.Book, file *models.File, deliveredType string, clean func(string) string) string {
 	parts := filenameParts{titleSource: file.ResolveTitle(book.Title), narrators: true}
-	return buildFilename(book, file, parts, "."+models.DeliveredFileTypeExtension(deliveredType), clean)
+	return buildFilename(book, file, parts, "."+DeliveredExtension(file, deliveredType), clean)
+}
+
+// DeliveredExtension is the extension, without its dot, of file delivered as
+// deliveredType: a zip for an MP3 File of several Tracks, which is
+// delivered as a zip of them, and the delivered File Type's otherwise.
+func DeliveredExtension(file *models.File, deliveredType string) string {
+	if filegen.GeneratesTrackZip(file, deliveredType) {
+		return "zip"
+	}
+	return models.DeliveredFileTypeExtension(deliveredType)
 }
 
 // buildFilename builds a download name from parts with clean applied to
 // each, and ext, including its dot, as the extension.
 func buildFilename(book *models.Book, file *models.File, parts filenameParts, ext string, clean func(string) string) string {
 	titleSource := parts.titleSource
-	// Pad volume numbers for lexicographic sorting, then sanitize.
-	title := clean(padVolumeNumber(titleSource))
+	seriesName, membership := getFirstSeries(book)
+	width := 0
+	if membership != nil {
+		width = seriesNumberWidth(membership)
+	}
+
+	// Pad volume numbers for sorting, then sanitize.
+	title := clean(padVolumeNumber(titleSource, width))
 	supplement := ""
 	if parts.supplement != "" || file.FileRole == models.FileRoleSupplement {
 		supplement = clean(parts.supplement)
@@ -170,15 +274,14 @@ func buildFilename(book *models.Book, file *models.File, parts filenameParts, ex
 
 	// A title volume marker suppresses a redundant single position, but an
 	// omnibus still needs its complete range represented in the filename.
-	seriesName, number, numberEnd := getFirstSeries(book)
 	seriesName = clean(seriesName)
 	titleHasVolume := volumePattern.MatchString(titleSource)
-	if seriesName == "" || (titleHasVolume && numberEnd == nil) {
+	if seriesName == "" || (titleHasVolume && membership.SeriesNumberEnd == nil) {
 		seriesName = ""
-	} else if number != nil {
-		seriesName += " " + padSeriesNumber(*number)
-		if numberEnd != nil {
-			seriesName += "-" + padSeriesNumber(*numberEnd)
+	} else if membership.SeriesNumber != nil {
+		seriesName += " " + padSeriesNumber(*membership.SeriesNumber, width)
+		if membership.SeriesNumberEnd != nil {
+			seriesName += "-" + padSeriesNumber(*membership.SeriesNumberEnd, width)
 		}
 	}
 
@@ -291,11 +394,11 @@ func getFirstNarratorName(file *models.File) string {
 	return ""
 }
 
-// getFirstSeries returns the name and number range of the first series by sort order.
-// Returns an empty name and nil numbers if there is no series.
-func getFirstSeries(book *models.Book) (string, *float64, *float64) {
+// getFirstSeries returns the name and membership of the first series by sort
+// order. Returns an empty name and nil membership if there is no series.
+func getFirstSeries(book *models.Book) (string, *models.BookSeries) {
 	if len(book.BookSeries) == 0 {
-		return "", nil, nil
+		return "", nil
 	}
 
 	// Sort series by SortOrder
@@ -307,7 +410,7 @@ func getFirstSeries(book *models.Book) (string, *float64, *float64) {
 
 	first := series[0]
 	if first.Series != nil {
-		return first.Series.Name, first.SeriesNumber, first.SeriesNumberEnd
+		return first.Series.Name, first
 	}
-	return "", nil, nil
+	return "", nil
 }

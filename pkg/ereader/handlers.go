@@ -619,11 +619,14 @@ func (h *handler) Download(c echo.Context) error {
 		content.WriteString(descriptionHTML(*book.Description))
 	}
 
-	// Listings hide a book with nothing to deliver, but its page is still
-	// reachable by URL.
-	deliveries := delivery.Resolve(r.Rules, book).All()
+	// Listings hide a book with no File its rules deliver, but its page is
+	// still reachable by URL.
+	resolved := delivery.Resolve(r.Rules, book)
+	deliveries := resolved.All()
 	kindle := r.Device.DeviceType == devices.DeviceTypeKindle
 	switch {
+	case resolved.OnlyTrackZips:
+		content.WriteString(`<p><b>Not delivered to this Device.</b> Its audiobook is in several files, which download only from Shisho's web app.</p>`)
 	case len(deliveries) == 0:
 		content.WriteString(`<p><b>Not delivered to this Device.</b> Its Delivery Rules have no rule for this book's file types.</p>`)
 	case kindle && deliveries[0].DeliveredFileType == models.FileTypeAZW3 && hasMainFile(book, models.FileTypeMOBI):
@@ -756,7 +759,7 @@ func (h *handler) serveDownload(c echo.Context, deliveredType string, opts ...ht
 	}
 
 	// Check if source file exists
-	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := books.RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 

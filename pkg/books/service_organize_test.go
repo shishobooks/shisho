@@ -457,3 +457,71 @@ func TestOrganizeBookFiles_MixedLayout_PromotesRootLevelFileIntoBookFolder(t *te
 	}
 	assert.True(t, foundM4b, "expected to find the m4b file in the DB")
 }
+
+// A book's files share the folder its main CBZ is organized into, which a
+// supplement's own type or a series number that differs from the title's
+// would otherwise change.
+func TestOrganizeBookFiles_RootLevel_SupplementJoinsTheCBZFolder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		seriesNumber *float64
+		folder       string
+	}{
+		{"no series", nil, "Saga v001"},
+		{"series number differs from the title's", float64Pointer(2), "Saga v002"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			db := testdb.New(t)
+			svc := NewService(db, appsettings.NewService(db))
+
+			libDir := t.TempDir()
+			library := &models.Library{Name: "Comics", CoverAspectRatio: "book", OrganizeFileStructure: true}
+			_, err := db.NewInsert().Model(library).Exec(ctx)
+			require.NoError(t, err)
+			_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libDir}).Exec(ctx)
+			require.NoError(t, err)
+
+			book := &models.Book{
+				LibraryID: library.ID, Title: "Saga v1", TitleSource: models.DataSourceFilepath,
+				SortTitle: "Saga v1", SortTitleSource: models.DataSourceFilepath,
+				AuthorSource: models.DataSourceFilepath, Filepath: filepath.Join(libDir, "Saga v001"),
+			}
+			_, err = db.NewInsert().Model(book).Exec(ctx)
+			require.NoError(t, err)
+			if tc.seriesNumber != nil {
+				series := &models.Series{LibraryID: library.ID, Name: "Saga", NameSource: models.DataSourceManual, SortName: "Saga", SortNameSource: models.DataSourceManual}
+				_, err = db.NewInsert().Model(series).Exec(ctx)
+				require.NoError(t, err)
+				_, err = db.NewInsert().Model(&models.BookSeries{BookID: book.ID, SeriesID: series.ID, SeriesNumber: tc.seriesNumber, SortOrder: 1}).Exec(ctx)
+				require.NoError(t, err)
+			}
+			for _, f := range []struct{ name, fileType, role string }{
+				{"Saga v001.cbz", models.FileTypeCBZ, models.FileRoleMain},
+				{"Saga v001 - Notes.pdf", models.FileTypePDF, models.FileRoleSupplement},
+			} {
+				path := filepath.Join(libDir, f.name)
+				require.NoError(t, os.WriteFile(path, []byte(f.name), 0o644))
+				file := &models.File{
+					LibraryID: library.ID, BookID: book.ID, FileType: f.fileType, FileRole: f.role,
+					Filepath: path, FilesizeBytes: int64(len(f.name)),
+				}
+				_, err = db.NewInsert().Model(file).Exec(ctx)
+				require.NoError(t, err)
+			}
+
+			loaded, err := svc.RetrieveBook(ctx, RetrieveBookOptions{ID: &book.ID})
+			require.NoError(t, err)
+			require.NoError(t, svc.OrganizeBookFiles(ctx, loaded))
+
+			reloaded, err := svc.RetrieveBook(ctx, RetrieveBookOptions{ID: &book.ID})
+			require.NoError(t, err)
+			require.Len(t, reloaded.Files, 2)
+			for _, f := range reloaded.Files {
+				assert.Equal(t, filepath.Join(libDir, tc.folder), filepath.Dir(f.Filepath), f.FileType)
+			}
+		})
+	}
+}

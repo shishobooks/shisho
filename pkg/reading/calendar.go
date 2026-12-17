@@ -10,6 +10,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 )
 
 // StatsHeatmap returns user's Session time on each day of year, or of the
@@ -429,8 +430,10 @@ func (r *bookRefs) resolve(ctx context.Context, svc *Service, user *models.User)
 	return refs, nil
 }
 
+// compareRefs orders books by title, case aside, with each title's numbers
+// read by value as the library's title sort reads them.
 func compareRefs(a, b ReadingStatsBookRef) int {
-	return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Key, b.Key))
+	return cmp.Or(sqliteconn.CompareUint(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Key, b.Key))
 }
 
 // ReadThroughSessions lists userID's Reading Sessions of readThroughID, in

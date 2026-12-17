@@ -9,6 +9,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/sortname"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 )
 
 // card is the rows of a draft going to one place, by their place in the
@@ -133,9 +134,10 @@ func (v *view) buildCards() {
 		c.section = sectionOrder[least]
 	}
 
-	// Cards are in title order, as the library sorts titles, so a long
-	// section can be scanned for a book. Their order changes nothing that
-	// applying does: rows of one Book share a card.
+	// Cards are in title order, numbers read by value as the library sorts
+	// titles (sqliteconn.CompareUint), so a long section can be scanned for a
+	// book. Their order changes nothing that applying does: rows of one Book
+	// share a card.
 	titles := make([]string, len(v.cards))
 	for k, c := range v.cards {
 		titles[k] = v.cardSortKey(c)
@@ -144,7 +146,7 @@ func (v *view) buildCards() {
 	for k := range order {
 		order[k] = k
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(titles[a], titles[b]) })
+	slices.SortStableFunc(order, func(a, b int) int { return sqliteconn.CompareUint(titles[a], titles[b]) })
 	sorted := make([]card, len(v.cards))
 	for to, from := range order {
 		sorted[to] = v.cards[from]

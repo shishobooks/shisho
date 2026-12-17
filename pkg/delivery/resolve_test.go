@@ -152,6 +152,23 @@ func TestResolve_UserDefault(t *testing.T) {
 			ebook: []delivered{{0, models.FileTypeEPUB}}, audiobook: []delivered{{1, models.FileTypeM4B}},
 		},
 		{
+			name:      "following the built-in rules, M4B outranks MP3",
+			files:     []testFile{{fileType: models.FileTypeMP3}, {fileType: models.FileTypeM4B}},
+			audiobook: []delivered{{1, models.FileTypeM4B}},
+		},
+		{
+			name:      "following the built-in rules, an MP3 goes as itself",
+			files:     []testFile{{fileType: models.FileTypeMP3}, {fileType: models.FileTypeEPUB}},
+			ebook:     []delivered{{1, models.FileTypeEPUB}},
+			audiobook: []delivered{{0, models.FileTypeMP3}},
+		},
+		{
+			name:      "a custom list can put MP3 ahead of M4B",
+			rules:     []Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3}, {SourceFileType: models.FileTypeM4B, DeliveredFileType: models.FileTypeM4B}},
+			files:     []testFile{{fileType: models.FileTypeM4B}, {fileType: models.FileTypeMP3}},
+			audiobook: []delivered{{1, models.FileTypeMP3}},
+		},
+		{
 			name:  "a File Type with no rule is not delivered",
 			rules: []Rule{{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB}},
 			files: []testFile{{fileType: models.FileTypeM4B}, {fileType: models.FileTypeCBZ}},
@@ -246,6 +263,7 @@ func TestService_SaveUserDefault_RefusesInvalidLists(t *testing.T) {
 		}},
 		{name: "a File Type no Conversion reaches", rules: []Rule{{SourceFileType: models.FileTypePDF, DeliveredFileType: models.FileTypeEPUB}}},
 		{name: "an unknown source File Type", rules: []Rule{{SourceFileType: "cbr", DeliveredFileType: "cbr"}}},
+		{name: "an MP3 delivered as M4B", rules: []Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B}}},
 	}
 
 	for _, tt := range tests {
@@ -278,6 +296,7 @@ func TestService_UserDefault_CustomListIsKeptInOrderAndResets(t *testing.T) {
 	custom := []Rule{
 		{SourceFileType: models.FileTypeCBZ, DeliveredFileType: models.FileTypeEPUB},
 		{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeKePub},
+		{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3},
 	}
 	saved, err := service.SaveUserDefault(ctx, 1, custom)
 	require.NoError(t, err)

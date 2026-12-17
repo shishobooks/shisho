@@ -9,8 +9,8 @@ Shisho has native support for eight main-file formats. See [Reading and Playback
 | **EPUB** | Yes | Package metadata, navigation, embedded cover data, and [word count](#word-count) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | EPUB with supported current metadata and [edited chapters](./metadata.md#chapters) applied |
 | **KePub** (`.kepub.epub`, `.kepub`) | Yes | The same as EPUB; see [KePub](#kepub) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | KePub with supported current metadata and [edited chapters](./metadata.md#chapters) applied, Kobo markup kept |
 | **CBZ** | Yes | `ComicInfo.xml`, page images, and detected chapters | Comic reader | CBZ with supported current metadata applied and chapters written as [folders](#cbz-downloads) |
-| **M4B** (`.m4b`, `.m4a`) | Yes | Audiobook metadata, chapters, audio details, and embedded cover data; see [M4B and M4A](#m4b-and-m4a) | Audiobook player | M4B with supported current metadata applied; for an [audiobook of several files](#audiobooks-of-several-files), a zip of the unmodified files |
-| **MP3** | Yes | ID3 tags, chapters, audio details, and embedded cover data; see [MP3](#mp3) | Audiobook player | None: the unmodified `.mp3`, or for an [audiobook of several files](#audiobooks-of-several-files), a zip of them |
+| **M4B** (`.m4b`, `.m4a`) | Yes | Audiobook metadata, chapters, audio details, and embedded cover data; see [M4B and M4A](#m4b-and-m4a) | Audiobook player | M4B with supported current metadata applied; for an [audiobook of several files](#audiobooks-of-several-files), its files joined into one M4B |
+| **MP3** | Yes | ID3 tags, chapters, audio details, and embedded cover data; see [MP3](#mp3) | Audiobook player | MP3 with supported current metadata and chapters applied; for an [audiobook of several files](#audiobooks-of-several-files), a zip of them |
 | **PDF** | Yes | Document metadata, page count, bookmarks, and a rendered cover | PDF reader | PDF with supported current metadata and bookmarks applied |
 | **MOBI** (`.mobi`, `.azw`, `.prc`) | Yes | Embedded metadata, table of contents, cover, and [word count](#word-count); see [MOBI and AZW3](#mobi-and-azw3) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | MOBI with supported current metadata, cover, and [edited chapters](./metadata.md#chapters) applied |
 | **AZW3** (`.azw3`) | Yes | Embedded metadata, table of contents, cover, and [word count](#word-count); see [MOBI and AZW3](#mobi-and-azw3) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | AZW3 with supported current metadata, cover, and [edited chapters](./metadata.md#chapters) applied |
@@ -27,13 +27,13 @@ Shisho never imports a DRM-protected file of any format, such as an EPUB or PDF 
 
 ## Download Filenames
 
-A generated download is named `Author - Series 002 - Title.epub`, and an audiobook adds its narrator: `Author - Series 002 - Title (Narrator).m4b`. Series and volume numbers are padded to three digits so a series sorts in order by filename. A supplement is named after its book, followed by its own name, such as `Author - Series 002 - Title - Map.pdf`. A Kindle names its downloads from the link instead, as [eReader Browser](./ereader-browser.md) describes.
+A generated download is named `Author - Series 2 - Title.epub`, and an audiobook adds its narrator: `Author - Series 2 - Title (Narrator).m4b`. Series and volume numbers are padded to as many digits as the series' highest number has, such as `02` in a series of 12, so a series sorts in order by filename. A supplement is named after its book, followed by its own name, such as `Author - Series 2 - Title - Map.pdf`. A Kindle names its downloads from the link instead, as [eReader Browser](./ereader-browser.md) describes.
 
 Accented letters become plain ones, so `Les Misérables` downloads as `Les Miserables`, and characters that are invalid in filenames are removed. A KePub's name also drops letters of other scripts, such as Japanese or Cyrillic, which other downloads keep. The book's metadata keeps every character.
 
 ## First Downloads
 
-The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. An AZW3 converted from another file type shows its size, but its first download starts only once the whole book is built. Later downloads of the same file show their size while it stays in the download cache.
+The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. The same goes for an MP3 or M4B audiobook of several files. An AZW3 converted from another file type shows its size, but its first download starts only once the whole file is built. Only a few audiobooks are re-encoded at once, so on a busy server an M4B whose files need it (see [Audiobooks of Several Files](#audiobooks-of-several-files)) can wait for others to finish before its download starts. Later downloads of the same file show their size while it stays in the download cache.
 
 ## KePub
 
@@ -54,10 +54,10 @@ An audiobook split into several `.m4a` or `.m4b` files becomes one M4B audiobook
 - Title from the album tag. A book of one MP3 falls back to its title tag, and then to its folder's name.
 - Authors from the artist tag, or the album artist tag when there is none.
 - Narrators from the composer tag.
-- Series, genre, description, publisher, and release date, from the first file.
+- Series, genre, tags, description, publisher, release date, and the link to the file's webpage as its URL, from the first file.
 - Chapters, audio details, and the embedded cover.
 
-Shisho writes no metadata into MP3 files, so downloads send them as they are on disk.
+A downloaded MP3 has its tags replaced with Shisho's metadata and chapters. Its audio is sent as it is on disk.
 
 ## Audiobooks of Several Files
 
@@ -76,6 +76,8 @@ The Hobbit/
 ```
 
 Each file's embedded chapters become the audiobook's chapters. A file without any adds one chapter where it starts, named from its title tag, or else from its name without the extension and leading track number.
+
+A download of an MP3 audiobook of several files is a zip of them, each carrying the book's metadata and its own chapters, and named in play order with the book's title, such as `01 - The Hobbit.mp3`. An M4B audiobook of several files downloads as one M4B joined with FFmpeg, which [the Docker image includes](./deployment-and-maintenance.md). Its audio is copied when the files share their encoding, and otherwise re-encoded, which takes longer (see [First Downloads](#first-downloads)). If you run Shisho outside the image, install `ffmpeg` on its `PATH`; without it, the M4B downloads as a zip of its unmodified files. **Download unmodified file** sends a zip of the files as they are on disk. OPDS apps and the eReader browser are never offered a zip and don't list a book that only has one, so download those audiobooks from the web app.
 
 Every scan joins the files again from what is on disk. A file added beside them joins the audiobook, and one removed or replaced updates its file list, duration, and chapters. Listening positions and bookmarks keep their times, so after a file before them is removed, they point at later audio than before.
 

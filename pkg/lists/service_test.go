@@ -812,3 +812,33 @@ func TestService_ListBooks_PagesWithoutRepeatsOnTies(t *testing.T) {
 		assert.Len(t, seen, len(bookIDs), sort)
 	}
 }
+
+// A List sorted by title reads the numbers in sort titles by value.
+func TestService_ListBooks_SortByTitleReadsNumbersByValue(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	user := createTestUser(t, db, "reader")
+	library := createTestLibrary(t, db, "testlib")
+	v10 := createTestBook(t, db, library.ID, "Saga v10")
+	v2 := createTestBook(t, db, library.ID, "Saga v2")
+	v1 := createTestBook(t, db, library.ID, "Saga v1")
+	list, err := svc.CreateList(ctx, CreateListOptions{UserID: user.ID, Name: "Saga"})
+	require.NoError(t, err)
+	require.NoError(t, svc.AddBooks(ctx, AddBooksOptions{ListID: list.ID, BookIDs: []int{v10.ID, v2.ID, v1.ID}, AddedByUserID: user.ID}))
+
+	for sort, want := range map[string][]int{
+		models.ListSortTitleAsc:  {v1.ID, v2.ID, v10.ID},
+		models.ListSortTitleDesc: {v10.ID, v2.ID, v1.ID},
+	} {
+		listBooks, err := svc.ListBooks(ctx, ListBooksOptions{ListID: list.ID, Sort: sort})
+		require.NoError(t, err)
+		got := make([]int, len(listBooks))
+		for i, lb := range listBooks {
+			got[i] = lb.BookID
+		}
+		assert.Equal(t, want, got, sort)
+	}
+}

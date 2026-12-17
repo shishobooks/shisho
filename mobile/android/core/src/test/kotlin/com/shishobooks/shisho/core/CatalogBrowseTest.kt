@@ -280,6 +280,39 @@ class CatalogBrowseTest {
         assertEquals(BookStanding("read", null), standing())
     }
 
+    /**
+     * Title sorts read the numbers in sort titles by value, as the server's
+     * do: v2 before v10, and a sort title stored padded with unpadded ones.
+     */
+    @Test
+    fun titleSortsReadNumbersByValue() = runBlocking {
+        val list = """
+            {"kind":"list","id":7,"list":{"id":7,"name":"Saga","is_ordered":false,"default_sort":"title_asc","owner":{"id":1,"username":"me"},
+             "permission":"owner","books":[{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},
+             {"book_id":2,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},{"book_id":3,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}}
+        """
+        val store = CatalogFixture.store()
+        store.startOverIfNeeded()
+        store.apply(
+            page(listOf(library(1, "Fiction"), book(1, "Saga v10"), book(2, "Saga v2"), book(3, "Saga v001"), list) + CatalogFixture.resources, 9),
+            access = access(listOf(1), lists = listOf(7)),
+        )
+        val ascending = listOf("Saga v001", "Saga v2", "Saga v10")
+        assertEquals(ascending, store.read { books(it, null, sort = "title:asc") }.map { it.title })
+        assertEquals(ascending.reversed(), store.read { books(it, null, sort = "title:desc") }.map { it.title })
+        assertEquals(ascending, store.read { listBooks(it, 7) }.map { it.title })
+    }
+
+    @Test
+    fun theAuthorsBooksTieOnTitleNumbersByValue() = runBlocking {
+        fun unnumbered(id: Int, title: String) = book(id, title).replace(Regex("\"series\":\\[[^\\]]*\\]"), "\"series\":[]")
+        val store = CatalogFixture.store()
+        store.startOverIfNeeded()
+        store.apply(page(listOf(library(1, "Fiction"), unnumbered(1, "Saga v10"), unnumbered(2, "Saga v2")) + CatalogFixture.resources, 9), access = access(listOf(1)))
+        val related = assertNotNull(store.read { related(it, 1) })
+        assertEquals(listOf("Saga v2", "Saga v10"), related.author?.lines?.map { it.book.title }, "undated and unnumbered, so by title")
+    }
+
     private val favorites = """
         {"kind":"list","id":7,"list":{"id":7,"name":"Favorites","is_ordered":true,"default_sort":"manual","owner":{"id":3,"username":"ann"},
          "permission":"viewer","shares":[{"user":{"id":4,"username":"bob"},"permission":"editor"}],

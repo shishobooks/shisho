@@ -136,6 +136,8 @@ final class CatalogStore: Sendable {
     init(path: String) throws {
         var configuration = Configuration()
         configuration.foreignKeysEnabled = true
+        // Title sorts read numbers by value, as the server's do.
+        configuration.prepareDatabase { $0.add(collation: UintCollation.collation) }
         pool = try DatabasePool(path: path, configuration: configuration)
         try CatalogStore.migrator.migrate(pool)
         // A migration that changes what the reading record laid over holds

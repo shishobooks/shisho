@@ -44,7 +44,7 @@ object LibrarySort {
     }
 
     private fun clauses(field: String, direction: String): List<String> = when (field) {
-        "title" -> nullsLast("b.sort_title", direction)
+        "title" -> nullsLast("b.sort_title COLLATE ${UintCollation.NAME}", direction)
         "author" -> nullsLast("(SELECT sort_name FROM book_authors WHERE book_id = b.id ORDER BY position LIMIT 1)", direction)
         // The first Series: its name, then single numbers before ranges,
         // then the number, then a range's end.

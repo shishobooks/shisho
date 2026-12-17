@@ -83,8 +83,34 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /app/shisho -ins
 # =============================================================================
 FROM alpine:3.23
 
-# Install certificates for outbound HTTPS and su-exec for dropping privileges
-RUN apk add --no-cache ca-certificates su-exec
+# Install certificates for outbound HTTPS, su-exec for dropping privileges,
+# and ffmpeg, which the server runs to join an M4B's Tracks and plugins run
+# through shisho.ffmpeg (ADR 0036).
+RUN apk add --no-cache ca-certificates su-exec ffmpeg
+
+# ffmpeg and its libraries are GPL and LGPL, so the image carries a notice
+# naming every installed package's license and where Alpine publishes its
+# source. The list is generated, so it follows Alpine's package updates.
+COPY <<'EOF' /usr/share/licenses/NOTICE
+This image runs Shisho (https://github.com/shishobooks/shisho), which is
+MIT-licensed, on Alpine Linux. Shisho runs FFmpeg as a separate program and
+does not link it.
+
+Every package below is installed unmodified from Alpine Linux's
+repositories. Each line gives the package and version, its architecture,
+the Alpine package it is built from in braces, and its license as SPDX
+identifiers in parentheses. FFmpeg is licensed GPL-2.0-or-later AND
+LGPL-2.1-or-later, and LAME (lame-libs) LGPL-2.0-or-later.
+
+- License texts: https://spdx.org/licenses/
+- Build recipes, by the package in braces, under main/ or community/:
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/@BRANCH@-stable
+- Source archives: https://distfiles.alpinelinux.org/distfiles/v@BRANCH@/
+
+EOF
+RUN branch=$(cut -d . -f 1,2 /etc/alpine-release) && \
+    sed -i "s/@BRANCH@/$branch/g" /usr/share/licenses/NOTICE && \
+    apk list --installed | sort >> /usr/share/licenses/NOTICE
 
 # Create default non-root user
 RUN addgroup -g 1000 shisho && \

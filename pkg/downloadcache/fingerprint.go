@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -57,7 +58,14 @@ import (
 //     cover-image property, and kobo.js, prefixed elements in content
 //     documents get spans as unprefixed ones do, and a self-closed prefixed
 //     head is closed by its own name.
-const GeneratorVersion = 12
+//   - 13: M4B downloads write the publisher, release date, URL, and ISBN,
+//     a QuickTime chapter track when the source has none, chapters that
+//     start after 0 where they start, and ffmpeg's chpl layout (pkg/mp4,
+//     pkg/filegen/m4b.go); MP3 downloads write the URL, the people and
+//     publishing Shisho holds, and no chapters a user cleared
+//     (pkg/filegen/mp3.go); CBZ downloads keep their entries' dates
+//     (pkg/filegen/cbz.go).
+const GeneratorVersion = 13
 
 // Fingerprint represents the metadata that affects file generation.
 // Changes to any of these fields should invalidate the cached file.
@@ -78,14 +86,41 @@ type Fingerprint struct {
 	Cover            *FingerprintCover       `json:"cover,omitempty"`
 	CoverPage        *int                    `json:"cover_page,omitempty"` // For page-based files (CBZ, PDF): page index of cover
 	Chapters         []FingerprintChapter    `json:"chapters,omitempty"`
-	Format           string                  `json:"format,omitempty"` // Delivered File Type
-	SourceFileType   string                  `json:"source_file_type"` // The File's own File Type
-	Name             *string                 `json:"name,omitempty"`   // File name (edition name)
-	Language         *string                 `json:"language,omitempty"`
-	Abridged         *bool                   `json:"abridged,omitempty"`
-	ReadingDirection *string                 `json:"reading_direction,omitempty"`
-	SourceModTime    time.Time               `json:"source_mod_time"`
-	SourceSize       int64                   `json:"source_size"`
+	// ChaptersCleared sets a File whose chapters the user deleted apart from
+	// one that never had any, whose download keeps its source's own.
+	ChaptersCleared bool `json:"chapters_cleared,omitempty"`
+	// PublisherCleared and IdentifiersReplaced do the same for a publisher
+	// and identifiers an M4B holds and Shisho doesn't.
+	PublisherCleared    bool      `json:"publisher_cleared,omitempty"`
+	IdentifiersReplaced bool      `json:"identifiers_replaced,omitempty"`
+	Format              string    `json:"format,omitempty"` // Delivered File Type
+	SourceFileType      string    `json:"source_file_type"` // The File's own File Type
+	Name                *string   `json:"name,omitempty"`   // File name (edition name)
+	Language            *string   `json:"language,omitempty"`
+	Abridged            *bool     `json:"abridged,omitempty"`
+	ReadingDirection    *string   `json:"reading_direction,omitempty"`
+	SourceModTime       time.Time `json:"source_mod_time"`
+	SourceSize          int64     `json:"source_size"`
+	// Tracks is set only for a File of several Tracks, every one of which
+	// its Generated File is made from, so a File of one Track keeps the
+	// fingerprint it had before Tracks were fingerprinted.
+	Tracks []FingerprintTrack `json:"tracks,omitempty"`
+}
+
+// FingerprintTrack is one Track of a File, in play order: its path, the
+// size and modified time of what is on disk there, and what the Scan read
+// from it that a Generated File is made with: its length places chapters,
+// its format decides whether a join copies, and its title names a zip entry.
+type FingerprintTrack struct {
+	Path            string    `json:"path"`
+	Size            int64     `json:"size"`
+	ModTime         time.Time `json:"mod_time"`
+	DurationSeconds float64   `json:"duration_seconds,omitempty"`
+	Title           *string   `json:"title,omitempty"`
+	Codec           *string   `json:"codec,omitempty"`
+	SampleRateHz    *int      `json:"sample_rate_hz,omitempty"`
+	Channels        *int      `json:"channels,omitempty"`
+	BitrateBps      *int      `json:"bitrate_bps,omitempty"`
 }
 
 // FingerprintAuthor represents author information for fingerprinting.
@@ -225,6 +260,22 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 		if info, err := os.Stat(file.Filepath); err == nil {
 			fp.SourceModTime = info.ModTime()
 			fp.SourceSize = info.Size()
+		}
+	}
+
+	if file.IsMultiTrack() {
+		tracks := slices.Clone(file.Tracks)
+		models.SortTracks(tracks)
+		for _, t := range tracks {
+			track := FingerprintTrack{
+				Path: t.Filepath, DurationSeconds: t.DurationSeconds, Title: t.Title,
+				Codec: t.Codec, SampleRateHz: t.SampleRateHz, Channels: t.Channels, BitrateBps: t.BitrateBps,
+			}
+			if info, err := os.Stat(t.Filepath); err == nil {
+				track.Size = info.Size()
+				track.ModTime = info.ModTime()
+			}
+			fp.Tracks = append(fp.Tracks, track)
 		}
 	}
 
@@ -373,6 +424,9 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 	} else {
 		fp.Chapters = []FingerprintChapter{}
 	}
+	fp.ChaptersCleared = file.ChaptersCleared()
+	fp.PublisherCleared = file.PublisherCleared()
+	fp.IdentifiersReplaced = file.IdentifiersReplaced()
 
 	return fp, nil
 }

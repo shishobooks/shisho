@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/cbz"
@@ -166,13 +167,20 @@ func (p *cbzPrepared) Size() (int64, bool) {
 // bytes reach a download about once per page.
 func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 	destZip := zip.NewWriter(w)
+	// Entries copied from the source keep its dates, and the ComicInfo.xml
+	// Shisho writes is dated now: an entry without a date reads as
+	// 1 January 1980.
+	written := time.Now()
 
 	// Process non-image files (including existing ComicInfo.xml)
 	for _, srcZipFile := range p.otherFiles {
-		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
-			Name:   srcZipFile.Name,
-			Method: srcZipFile.Method,
-		})
+		header := &zip.FileHeader{Name: srcZipFile.Name, Method: srcZipFile.Method}
+		if strings.ToLower(srcZipFile.Name) == "comicinfo.xml" {
+			header.Modified = written
+		} else {
+			dateLikeSource(header, srcZipFile)
+		}
+		destZipFile, err := destZip.CreateHeader(header)
 		if err != nil {
 			return NewGenerationError(models.FileTypeCBZ, err, "failed to create file in destination CBZ")
 		}
@@ -195,7 +203,11 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 	// If no ComicInfo.xml existed, add one
 	if p.appendComicInfo {
-		destZipFile, err := destZip.Create("ComicInfo.xml")
+		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
+			Name:     "ComicInfo.xml",
+			Method:   zip.Deflate,
+			Modified: written,
+		})
 		if err != nil {
 			return NewGenerationError(models.FileTypeCBZ, err, "failed to create ComicInfo.xml in destination CBZ")
 		}
@@ -212,8 +224,9 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 // processedPage is a page ready to be written.
 type processedPage struct {
-	name string
-	data []byte
+	name   string
+	data   []byte
+	source *zip.File
 }
 
 // writePages processes pages in parallel and writes them in order, holding
@@ -225,7 +238,9 @@ func (p *cbzPrepared) writePages(ctx context.Context, destZip *zip.Writer) error
 			// Keep the extension processing gave the page.
 			name = strings.TrimSuffix(p.pagePaths[i], path.Ext(p.pagePaths[i])) + path.Ext(page.name)
 		}
-		destZipFile, err := destZip.Create(name)
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		dateLikeSource(header, page.source)
+		destZipFile, err := destZip.CreateHeader(header)
 		if err != nil {
 			return errors.Wrap(err, "failed to create image file in destination CBZ")
 		}
@@ -258,7 +273,32 @@ func processCBZPage(imgFile *zip.File) (processedPage, error) {
 	if processed.Ext != ext {
 		newName = strings.TrimSuffix(imgFile.Name, filepath.Ext(imgFile.Name)) + processed.Ext
 	}
-	return processedPage{name: newName, data: processed.Data}, nil
+	return processedPage{name: newName, data: processed.Data, source: imgFile}, nil
+}
+
+// undatedZipEntry is the time archive/zip reads for an entry with no date
+// at all: MS-DOS date and time zero.
+var undatedZipEntry = time.Date(1979, 11, 30, 0, 0, 0, 0, time.UTC)
+
+// dateLikeSource dates header as the source entry src is dated. An entry
+// without a date reads as 30 November 1979, MS-DOS date zero, and gets
+// none, as does one dated before 1970, which no date a zip writes can hold. One dated only in MS-DOS form holds a wall-clock time in a zone the
+// zip doesn't record, which archive/zip reads as UTC, so it keeps just those
+// fields: through Modified it would gain an extended timestamp claiming UTC,
+// shown shifted by the reader's time zone. archive/zip gives an entry with an
+// extended timestamp and an MS-DOS date the zone between them, never UTC
+// itself.
+func dateLikeSource(header *zip.FileHeader, src *zip.File) {
+	switch {
+	case src.ModifiedDate == 0 && src.ModifiedTime == 0 && src.Modified.Equal(undatedZipEntry): //nolint:staticcheck // the MS-DOS fields tell an undated entry from one with an extended timestamp
+	case src.Modified.Unix() < 0:
+		// archive/zip writes an extended timestamp as unsigned seconds since
+		// 1970, so an earlier one would wrap into the future.
+	case src.Modified.Location() == time.UTC && (src.ModifiedDate != 0 || src.ModifiedTime != 0): //nolint:staticcheck // the MS-DOS fields are the only date such an entry has
+		header.ModifiedDate, header.ModifiedTime = src.ModifiedDate, src.ModifiedTime //nolint:staticcheck // as above
+	default:
+		header.Modified = src.Modified
+	}
 }
 
 // cbzComicInfo represents ComicInfo.xml structure for CBZ generation.

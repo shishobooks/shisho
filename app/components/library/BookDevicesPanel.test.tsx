@@ -101,6 +101,12 @@ describe("BookDevicesPanel", () => {
         device_type: "browser",
         not_delivered_reason: "outside_scope",
       }),
+      line({
+        device_id: "phone",
+        device_name: "Phone",
+        device_type: "opds",
+        not_delivered_reason: "track_zip",
+      }),
     ]);
 
     const kobo = await row("Kobo");
@@ -116,6 +122,9 @@ describe("BookDevicesPanel", () => {
     );
     expect((await row("Tablet")).getByText(/Not delivered/)).toHaveTextContent(
       "Not delivered · Not among the books it can reach",
+    );
+    expect((await row("Phone")).getByText(/Not delivered/)).toHaveTextContent(
+      "Not delivered · Its audiobook is in several files, which download only from the web app",
     );
     expect(
       screen.getByRole("link", { name: "Manage Devices" }),

@@ -48,6 +48,8 @@ MEDIA3_FILES=(
 )
 
 # The NDK that GitHub's Ubuntu runners have installed, so CI needn't fetch it.
+# The app's own native build (app/build.gradle.kts) reads it from here, so
+# one NDK builds everything the app ships.
 NDK_VERSION=29.0.14206865
 # The app's minSdk.
 MIN_SDK=29

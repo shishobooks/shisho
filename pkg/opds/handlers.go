@@ -409,7 +409,7 @@ func (h *handler) download(c echo.Context) error {
 	}
 
 	// Check if source file exists
-	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := books.RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 

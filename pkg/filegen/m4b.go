@@ -5,11 +5,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/covers"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
@@ -97,9 +99,9 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		Bitrate:     src.Bitrate,
 		Chapters:    src.Chapters,
 		Freeform:    src.Freeform,
-		Publisher:   src.Publisher,
-		URL:         src.URL,
-		ReleaseDate: src.ReleaseDate,
+
+		// From Shisho alone, so one the user removed doesn't come back
+		ReleaseDate: file.ReleaseDate,
 
 		// Always tag as audiobook. Some source files have no stik atom,
 		// which causes audiobook players to treat them as generic music.
@@ -113,9 +115,12 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		UnknownAtoms: src.UnknownAtoms,
 	}
 
-	// Use database chapters if available, otherwise preserve source chapters
-	if file != nil && len(file.Chapters) > 0 {
+	// Use database chapters if available, otherwise preserve source chapters,
+	// unless the user deleted them
+	if len(file.Chapters) > 0 {
 		meta.Chapters = convertModelChaptersToMP4(file.Chapters, src.Duration)
+	} else if file.ChaptersCleared() {
+		meta.Chapters = nil
 	}
 
 	// Set description from book if available. Mirror into ©cmt (Comment) too
@@ -125,13 +130,22 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		meta.Comment = *book.Description
 	}
 
-	// Set publisher from file if available
-	if file.Publisher != nil {
-		meta.Publisher = file.Publisher.Name
+	// The source's date, when Shisho has none, is one the user removed.
+	// Text that isn't a date was never Shisho's to remove.
+	if file.ReleaseDate == nil && src.ReleaseDate != nil {
+		meta.Year = ""
 	}
 
-	// Set URL from file if available
-	if file.URL != nil && *file.URL != "" {
+	// The source's publisher stays until Shisho has read it or the user
+	// removed it: Shisho used not to read every tag that holds one.
+	if file.Publisher != nil {
+		meta.Publisher = file.Publisher.Name
+	} else if !file.PublisherCleared() {
+		meta.Publisher = src.Publisher
+	}
+
+	// URL comes from Shisho alone, as the release date does
+	if file.URL != nil {
 		meta.URL = *file.URL
 	}
 
@@ -153,11 +167,6 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		} else {
 			meta.Freeform["com.pilabor.tone:ABRIDGED"] = "false"
 		}
-	}
-
-	// Set release date from file if available
-	if file.ReleaseDate != nil {
-		meta.ReleaseDate = file.ReleaseDate
 	}
 
 	// Build genres from book model, or preserve source genres if none in book
@@ -238,6 +247,13 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		}
 	}
 
+	// The source's ISBN tag is carried over with its other freeform atoms
+	// when Shisho has no ISBN. That is for one Shisho never read, so one it
+	// read goes once the identifiers were changed.
+	if file.IdentifiersReplaced() && slices.ContainsFunc(src.Identifiers, isISBN) {
+		delete(meta.Freeform, "com.apple.iTunes:ISBN")
+	}
+
 	// Convert file identifiers to parsed identifiers for writing
 	if len(file.Identifiers) > 0 {
 		for _, id := range file.Identifiers {
@@ -249,6 +265,10 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 	}
 
 	return meta
+}
+
+func isISBN(id mediafile.ParsedIdentifier) bool {
+	return id.Type == string(identifiers.TypeISBN13) || id.Type == string(identifiers.TypeISBN10)
 }
 
 // loadCover reads the cover image from the file system and sets it on the metadata.

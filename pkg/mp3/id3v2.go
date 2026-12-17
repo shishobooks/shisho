@@ -229,6 +229,7 @@ var v22FrameIDs = map[string]string{
 	"TPA": "TPOS",
 	"TLA": "TLAN",
 	"TXX": "TXXX",
+	"WAF": "WOAF",
 	"COM": "COMM",
 	"PIC": "PIC",
 	"GP1": "GRP1",
@@ -437,6 +438,14 @@ func (t *id3v2Tag) firstText(id string) string {
 		return values[0]
 	}
 	return ""
+}
+
+// link returns the URL of the link frame id, or "".
+func (t *id3v2Tag) link(id string) string {
+	f, _ := t.frame(id)
+	// Anything after a terminator is to be ignored.
+	url, _ := splitTerminated(encodingLatin1, f.data)
+	return strings.TrimSpace(decodeLatin1(url))
 }
 
 // userText returns the first value of the TXXX frame whose description

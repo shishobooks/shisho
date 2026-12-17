@@ -310,6 +310,28 @@ func (f *File) HasName() bool {
 	return f != nil && f.Name != nil && strings.TrimSpace(*f.Name) != ""
 }
 
+// ChaptersCleared reports whether a user deleted every chapter of the file,
+// rather than none having been found: an empty list saved as a manual edit.
+// Chapters must be loaded.
+func (f *File) ChaptersCleared() bool {
+	return f != nil && len(f.Chapters) == 0 && f.ChapterSource != nil && *f.ChapterSource == DataSourceManual
+}
+
+// PublisherCleared reports whether a user removed the file's publisher,
+// rather than none having been found.
+func (f *File) PublisherCleared() bool {
+	return f != nil && f.PublisherID == nil && f.Publisher == nil &&
+		f.PublisherSource != nil && *f.PublisherSource == DataSourceManual
+}
+
+// IdentifiersReplaced reports whether the file's identifiers were last set by
+// a user, a sidecar or a plugin, not read from the file. One the file holds
+// and Shisho doesn't was then left out on purpose, not just never read.
+func (f *File) IdentifiersReplaced() bool {
+	return f != nil && f.IdentifierSource != nil && *f.IdentifierSource != "" &&
+		GetDataSourcePriority(*f.IdentifierSource) < DataSourceFileMetadataPriority
+}
+
 func (f *File) CoverExtension() string {
 	if f.CoverMimeType == nil {
 		return ""

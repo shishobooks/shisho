@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
 
 // extensionsToScan maps each built-in extension to the mime types the detector
@@ -114,11 +114,7 @@ func generateCBZFileName(metadata *mediafile.ParsedMetadata, filename string) st
 			if metadata.SeriesNumberUnit != nil && *metadata.SeriesNumberUnit == models.SeriesNumberUnitChapter {
 				prefix = "c"
 			}
-			formatted := formatSeriesNumber(*metadata.SeriesNumber)
-			if metadata.SeriesNumberEnd != nil {
-				formatted += "-" + formatSeriesNumber(*metadata.SeriesNumberEnd)
-			}
-			return metadata.Series + " " + prefix + formatted
+			return metadata.Series + " " + prefix + seriesnum.FormatRange(*metadata.SeriesNumber, metadata.SeriesNumberEnd)
 		}
 		return metadata.Series
 	}
@@ -128,8 +124,8 @@ func generateCBZFileName(metadata *mediafile.ParsedMetadata, filename string) st
 }
 
 // cleanCBZFilename removes author brackets, parenthesized metadata, and extension from a CBZ filename,
-// then normalizes series number indicators (e.g., "v02" -> "v002", "Ch.5" -> "c005").
-// Example: "[Author Name] Comic Title v01 (2020) (Digital).cbz" -> "Comic Title v001".
+// then normalizes series number indicators (e.g., "v02" -> "v2", "Ch.5" -> "c5").
+// Example: "[Author Name] Comic Title v01 (2020) (Digital).cbz" -> "Comic Title v1".
 func cleanCBZFilename(filename string) string {
 	// Remove extension
 	name := strings.TrimSuffix(filename, filepath.Ext(filename))
@@ -144,24 +140,12 @@ func cleanCBZFilename(filename string) string {
 	name = strings.TrimSpace(name)
 	name = multiSpaceRE.ReplaceAllString(name, " ")
 
-	// Normalize series number indicators (v02 -> v002, Ch.5 -> c005)
+	// Normalize series number indicators (v02 -> v2, Ch.5 -> c5)
 	if normalized, _, hasNumber := fileutils.NormalizeSeriesNumberInTitle(name, models.FileTypeCBZ); hasNumber {
 		return normalized
 	}
 
 	return name
-}
-
-// formatSeriesNumber formats a series number as a zero-padded string for
-// lexicographic sorting (e.g., 1 -> "001", 42 -> "042", 1.5 -> "001.5").
-func formatSeriesNumber(num float64) string {
-	if num == float64(int(num)) {
-		return fmt.Sprintf("%03d", int(num))
-	}
-	intPart := int(num)
-	fracStr := strconv.FormatFloat(num-float64(intPart), 'f', -1, 64)
-	// fracStr is like "0.5", strip the leading "0"
-	return fmt.Sprintf("%03d%s", intPart, fracStr[1:])
 }
 
 // isMainFileExtension returns true if the extension is a main file type.

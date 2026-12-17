@@ -113,10 +113,10 @@ func TestIdentifyApply_ScalarClear_ThenOrdinaryScan_M4B(t *testing.T) {
 	require.NoError(t, err)
 	metadata.Subtitle = "Embedded Subtitle"
 	metadata.Description = "Embedded description"
+	metadata.URL = "https://example.com/embedded"
 	if metadata.Freeform == nil {
 		metadata.Freeform = map[string]string{}
 	}
-	metadata.Freeform["com.shisho:url"] = "https://example.com/embedded"
 	metadata.Freeform["com.pilabor.tone:LANGUAGE"] = "fr"
 	metadata.Freeform["com.pilabor.tone:ABRIDGED"] = "true"
 	require.NoError(t, mp4.Write(path, metadata, mp4.WriteOptions{}))

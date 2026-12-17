@@ -37,6 +37,24 @@ func (f *fixture) bookFiles(lib *models.Library, title string, mainTypes []strin
 	return b
 }
 
+// withTracks gives b's File of fileType n Tracks, in the database and on the
+// File, as a Scan of n audio files would.
+func (f *fixture) withTracks(b *models.Book, fileType string, n int) *models.Book {
+	f.t.Helper()
+	for _, file := range b.Files {
+		if file.FileType != fileType {
+			continue
+		}
+		var tracks []*models.FileTrack
+		for i := range n {
+			tracks = append(tracks, &models.FileTrack{Filepath: fmt.Sprintf("%s/%s-%02d.%s", b.Filepath, fileType, i+1, fileType), FilesizeBytes: 1, DurationSeconds: 1})
+		}
+		require.NoError(f.t, f.svc.bookService.CreateFileTracks(context.Background(), file, tracks))
+		file.Tracks = tracks
+	}
+	return b
+}
+
 func deliversAs(rules []delivery.Rule, book *models.Book, fileType string) bool {
 	return slices.ContainsFunc(delivery.Resolve(rules, book).All(), func(d delivery.Delivery) bool {
 		return d.DeliveredFileType == fileType
@@ -60,6 +78,11 @@ func TestDeliveredAs_MatchesResolve(t *testing.T) {
 		f.bookFiles(lib, "KePub and EPUB", []string{models.FileTypeKePub, models.FileTypeEPUB}),
 		f.bookFiles(lib, "EPUB and M4B", []string{models.FileTypeEPUB, models.FileTypeM4B}),
 		f.bookFiles(lib, "M4B only", []string{models.FileTypeM4B}),
+		f.withTracks(f.bookFiles(lib, "M4B of Tracks", []string{models.FileTypeM4B}), models.FileTypeM4B, 2),
+		f.withTracks(f.bookFiles(lib, "MP3 of one Track", []string{models.FileTypeMP3}), models.FileTypeMP3, 1),
+		f.withTracks(f.bookFiles(lib, "MP3 of Tracks", []string{models.FileTypeMP3}), models.FileTypeMP3, 2),
+		f.withTracks(f.bookFiles(lib, "MP3 of Tracks and M4B", []string{models.FileTypeMP3, models.FileTypeM4B}), models.FileTypeMP3, 2),
+		f.withTracks(f.bookFiles(lib, "MP3 of Tracks and EPUB", []string{models.FileTypeMP3, models.FileTypeEPUB}), models.FileTypeMP3, 2),
 		f.bookFiles(lib, "MOBI and AZW3", []string{models.FileTypeMOBI, models.FileTypeAZW3}),
 		f.bookFiles(lib, "PDF only", []string{models.FileTypePDF}),
 		f.bookFiles(lib, "EPUB with PDF supplement", []string{models.FileTypeEPUB}, models.FileTypePDF),
@@ -89,6 +112,12 @@ func TestDeliveredAs_MatchesResolve(t *testing.T) {
 			{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
 			{SourceFileType: models.FileTypeMOBI, DeliveredFileType: models.FileTypeMOBI},
 			{SourceFileType: models.FileTypeAZW3, DeliveredFileType: models.FileTypeAZW3},
+		},
+		// A File that would go as a zip of its Tracks counts as absent, so
+		// the M4B rule after the MP3 one still wins for a book with both.
+		"mp3 first": {
+			{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3},
+			{SourceFileType: models.FileTypeM4B, DeliveredFileType: models.FileTypeM4B},
 		},
 		"nothing": {},
 	}

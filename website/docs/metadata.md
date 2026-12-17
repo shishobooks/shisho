@@ -144,6 +144,8 @@ Edited EPUB, KePub, MOBI, and AZW3 chapters appear in the web reader's table of 
 
 CBZ chapters are written into generated CBZ downloads as folders of pages; see [CBZ Downloads](./supported-formats.md#cbz-downloads).
 
+Edited M4B and MP3 chapters are written into downloads of the audiobook. When you delete every chapter, the download has none, even if the file on disk has its own.
+
 ## Fetch Chapters from Audible
 
 For an M4B or MP3 file, a user whose role has Books Write can choose **Fetch from Audible** above the file's chapters, which opens chapter editing with the fetch dialog. Enter an ASIN if the file has none. Shisho sends the ASIN to [Audnexus](https://audnex.us), an external service that provides Audible chapter data.

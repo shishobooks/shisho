@@ -9,6 +9,7 @@ import { useBookDevices } from "@/hooks/queries/devices";
 import { cn } from "@/libraries/utils";
 import {
   NotDeliveredOutsideScope,
+  NotDeliveredTrackZip,
   type Book,
   type BookDelivery,
   type BookDevice,
@@ -47,6 +48,9 @@ const editionLabel = (file: File, files: File[]): string => {
 const whyNot = (line: BookDevice, mainFiles: File[]): string => {
   if (line.not_delivered_reason === NotDeliveredOutsideScope) {
     return "Not among the books it can reach";
+  }
+  if (line.not_delivered_reason === NotDeliveredTrackZip) {
+    return "Its audiobook is in several files, which download only from the web app";
   }
   const types = [...new Set(mainFiles.map((f) => fileTypeLabel(f.file_type)))];
   return types.length > 0

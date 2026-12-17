@@ -235,7 +235,7 @@ func (h *publicHandler) serveDownload(c echo.Context, deliveredType string) erro
 		(file.FileRole == models.FileRoleSupplement && deliveredType != file.FileType) {
 		return errcodes.NotFound("File")
 	}
-	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := books.RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 

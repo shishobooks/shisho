@@ -549,6 +549,32 @@ final class CatalogBrowseTests: XCTestCase {
         XCTAssertEqual(sorted, ["Dune Messiah", "Dune"])
     }
 
+    /// Title sorts read the numbers in sort titles by value, as the server's
+    /// do: v2 before v10, and a sort title stored padded with unpadded ones.
+    func testTitleSortsReadNumbersByValue() throws {
+        let list = """
+        {"kind":"list","id":7,"list":{"id":7,"name":"Saga","is_ordered":false,"default_sort":"title_asc","owner":{"id":1,"username":"me"},
+         "permission":"owner","books":[{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},
+         {"book_id":2,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},{"book_id":3,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}}
+        """
+        try store.apply(page(#"{"entries":[\#(library(1, "Fiction")),\#(book(1, "Saga v10")),\#(book(2, "Saga v2")),\#(book(3, "Saga v001")),\#(resources),\#(list)],"cursor":9}"#),
+                        access: Shishoapp.FeedAccess(libraryIds: [1], listIds: [7]))
+        let titles = { (sort: String) in try self.store.pool.read { try CatalogStore.books($0, libraryID: nil, sort: sort) }.map(\.title) }
+        XCTAssertEqual(try titles("title:asc"), ["Saga v001", "Saga v2", "Saga v10"])
+        XCTAssertEqual(try titles("title:desc"), ["Saga v10", "Saga v2", "Saga v001"])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 7) }.map(\.title), ["Saga v001", "Saga v2", "Saga v10"])
+    }
+
+    func testTheAuthorsBooksTieOnTitleNumbersByValue() throws {
+        let unnumbered = { (id: Int, title: String) in
+            self.book(id, title).replacingOccurrences(of: #""series":\[[^\]]*\]"#, with: #""series":[]"#, options: .regularExpression)
+        }
+        try store.apply(page(#"{"entries":[\#(library(1, "Fiction")),\#(unnumbered(1, "Saga v10")),\#(unnumbered(2, "Saga v2")),\#(resources)],"cursor":9}"#),
+                        access: Shishoapp.FeedAccess(libraryIds: [1], listIds: []))
+        let related = try XCTUnwrap(store.pool.read { try CatalogStore.related($0, bookID: 1) })
+        XCTAssertEqual(related.author?.lines.map(\.book.title), ["Saga v2", "Saga v10"], "undated and unnumbered, so by title")
+    }
+
     /// A cover's progress follows this device's own place, offline too, but
     /// the player saving its place every few seconds doesn't run every grid
     /// again: only a change in the whole percent the cover shows does.
