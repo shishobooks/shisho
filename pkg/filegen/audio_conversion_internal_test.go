@@ -52,8 +52,27 @@ func TestTranscodeTarget(t *testing.T) {
 		"a low bitrate raised":  {[]*models.FileTrack{track(44100, 1, 8000)}, 44100, 1, 32000},
 		"surround to stereo":    {[]*models.FileTrack{track(48000, 6, 64000)}, 48000, 2, 64000},
 		"nothing known":         {[]*models.FileTrack{{}}, 44100, 1, 64000},
+		"estimated from size":   {[]*models.FileTrack{{FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 44100, 1, 128000},
 	} {
 		sampleRate, channels, bitrate := transcodeTarget(tt.tracks)
 		assert.Equal(t, []int{tt.sampleRate, tt.channels, tt.bitrate}, []int{sampleRate, channels, bitrate}, name)
+	}
+}
+
+// A Track whose file doesn't say its bitrate, as some encoders leave out,
+// counts at its size over its length, so its Conversion keeps its quality.
+func TestAverageBitrate(t *testing.T) {
+	t.Parallel()
+	bitrate := 96000
+	for name, tt := range map[string]struct {
+		tracks []*models.FileTrack
+		want   int
+	}{
+		"the file's own":      {[]*models.FileTrack{{BitrateBps: &bitrate, FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 96000},
+		"estimated from size": {[]*models.FileTrack{{FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 128000},
+		"averaged":            {[]*models.FileTrack{{BitrateBps: &bitrate}, {FilesizeBytes: 20000 * 60, DurationSeconds: 60}}, 128000},
+		"nothing known":       {[]*models.FileTrack{{FilesizeBytes: 1000}}, 0},
+	} {
+		assert.Equal(t, tt.want, averageBitrate(tt.tracks), name)
 	}
 }

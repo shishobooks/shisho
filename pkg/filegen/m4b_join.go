@@ -301,7 +301,6 @@ func decodeTracksArgs(tracks []*models.FileTrack, sampleRate, channels int) []st
 
 // transcodeTarget picks a transcode's sample rate, channels and bitrate.
 func transcodeTarget(tracks []*models.FileTrack) (sampleRate, channels, bitrate int) {
-	var bitrateSum, bitrateCount int
 	for _, t := range tracks {
 		if t.SampleRateHz != nil {
 			sampleRate = max(sampleRate, *t.SampleRateHz)
@@ -309,18 +308,14 @@ func transcodeTarget(tracks []*models.FileTrack) (sampleRate, channels, bitrate 
 		if t.Channels != nil {
 			channels = max(channels, *t.Channels)
 		}
-		if t.BitrateBps != nil && *t.BitrateBps > 0 {
-			bitrateSum += *t.BitrateBps
-			bitrateCount++
-		}
 	}
 	if sampleRate == 0 {
 		sampleRate = 44100
 	}
 	channels = min(max(channels, 1), 2)
 	bitrate = defaultTranscodeBitrate
-	if bitrateCount > 0 {
-		bitrate = min(max(bitrateSum/bitrateCount, minTranscodeBitrate), maxTranscodeBitrate)
+	if average := averageBitrate(tracks); average > 0 {
+		bitrate = min(max(average, minTranscodeBitrate), maxTranscodeBitrate)
 	}
 	return sampleRate, channels, bitrate
 }

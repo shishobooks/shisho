@@ -280,8 +280,8 @@ func mp3Bitrate(bitrate, sampleRate int) int {
 func averageBitrate(tracks []*models.FileTrack) int {
 	var sum, count int
 	for _, t := range tracks {
-		if t.BitrateBps != nil && *t.BitrateBps > 0 {
-			sum += *t.BitrateBps
+		if b := trackBitrate(t); b > 0 {
+			sum += b
 			count++
 		}
 	}
@@ -289,6 +289,19 @@ func averageBitrate(tracks []*models.FileTrack) int {
 		return 0
 	}
 	return sum / count
+}
+
+// trackBitrate is a Track's bitrate in bits per second: what its file says,
+// or else its size over its length, since some encoders leave the bitrate
+// out. It is 0 when neither is known.
+func trackBitrate(t *models.FileTrack) int {
+	if t.BitrateBps != nil && *t.BitrateBps > 0 {
+		return *t.BitrateBps
+	}
+	if t.FilesizeBytes > 0 && t.DurationSeconds > 0 {
+		return int(float64(t.FilesizeBytes) * 8 / t.DurationSeconds)
+	}
+	return 0
 }
 
 // nearest returns the value in sorted values nearest v, the lower on a tie.
