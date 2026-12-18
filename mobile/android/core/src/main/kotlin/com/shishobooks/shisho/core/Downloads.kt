@@ -44,6 +44,8 @@ data class DownloadRow(
      * queue passes it over until it's resumed.
      */
     val paused: Boolean = false,
+    /** How far a paused one had got when it was paused, from 0 to 1, or null when that wasn't known. */
+    val pausedFraction: Double? = null,
 ) {
     /** On its way and not paused: the queue's to transfer. */
     val waitsToTransfer: Boolean get() = state == DownloadState.Queued && !paused
@@ -202,6 +204,8 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
         val replacing: Boolean = false,
         /** Queued, and paused by the user. */
         val paused: Boolean = false,
+        /** How far it had got when paused ([DownloadRow.pausedFraction]). */
+        val pausedFraction: Double? = null,
     )
 
     /** Where the Book's Downloads stand, as its Download button shows it. */
@@ -293,7 +297,7 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
                 got += weight
                 known = true
             } else {
-                progress[file.fileId]?.let {
+                (progress[file.fileId] ?: file.pausedFraction?.takeIf { file.paused })?.let {
                     got += weight * it.coerceIn(0.0, 1.0)
                     known = true
                 }
@@ -309,10 +313,11 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 private fun downloadRow(row: Row) = DownloadRow(
     fileId = row.long("file_id"), fileType = row.string("file_type"), state = DownloadState.of(row.string("state")) ?: DownloadState.Failed,
     sizeBytes = row.long("size_bytes"), error = row.stringOrNull("error"), replacing = row.boolean("replacing"), paused = row.boolean("paused"),
+    pausedFraction = row.doubleOrNull("paused_fraction"),
 )
 
 fun downloads(db: Db): List<DownloadRow> =
-    db.query("SELECT file_id, file_type, state, size_bytes, error, replacing, paused FROM downloads ORDER BY requested_at, file_id", read = ::downloadRow)
+    db.query("SELECT file_id, file_type, state, size_bytes, error, replacing, paused, paused_fraction FROM downloads ORDER BY requested_at, file_id", read = ::downloadRow)
 
 /**
  * The Downloads on their way that a transfer can start: not paused ones
@@ -329,7 +334,7 @@ fun transferable(db: Db): List<DownloadRow> = db.query(
 )
 
 fun download(db: Db, fileId: Long): DownloadRow? =
-    db.first("SELECT file_id, file_type, state, size_bytes, error, replacing, paused FROM downloads WHERE file_id = ?", fileId, read = ::downloadRow)
+    db.first("SELECT file_id, file_type, state, size_bytes, error, replacing, paused, paused_fraction FROM downloads WHERE file_id = ?", fileId, read = ::downloadRow)
 
 /**
  * Finished Downloads whose File was replaced on the server, which the
@@ -383,7 +388,7 @@ fun storedDownloads(db: Db): List<StoredDownload> {
     data class Found(val row: DownloadRow, val bookId: Long, val name: String, val cover: String, val progress: Double?, val fileSize: Long)
     val found = db.query(
         """
-        SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, d.paused, f.display_name, f.book_id, f.cover_version,
+        SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, d.paused, d.paused_fraction, f.display_name, f.book_id, f.cover_version,
             f.size_bytes AS file_size,
             COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                 (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
@@ -510,7 +515,7 @@ fun isSupplement(db: Db, fileId: Long): Boolean =
     db.first("SELECT file_role FROM book_files WHERE id = ?", fileId) { it.string(0) } == "supplement"
 
 private const val BOOK_DOWNLOADS_SQL = """
-    SELECT f.id, f.book_id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused
+    SELECT f.id, f.book_id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused, d.paused_fraction
     FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
 """
 
@@ -520,6 +525,7 @@ private fun bookDownloadFile(row: Row) = BookDownloads.File(
     fileId = row.long("id"), sizeBytes = row.long("size_bytes"), state = DownloadState.of(row.stringOrNull("state")),
     supplement = row.string("file_role") == "supplement", replacing = row.booleanOrNull("replacing") ?: false,
     paused = row.booleanOrNull("paused") ?: false,
+    pausedFraction = row.doubleOrNull("paused_fraction"),
 )
 
 /** The Files a Book's Downloads are about: its Files a Download can be made of, and any other File of it with a Download. */
@@ -565,7 +571,7 @@ suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSec
                 VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued', size_bytes = excluded.size_bytes,
                     catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks, error = NULL, remove_pending = 0,
-                    paused = 0, requested_at = excluded.requested_at
+                    paused = 0, paused_fraction = NULL, requested_at = excluded.requested_at
                 """,
                 fileId, file.first, file.second, file.second, file.third, at + offset / 1000.0,
             )
@@ -597,15 +603,17 @@ suspend fun CatalogStore.markDownloadFailed(fileId: Long, message: String?) = wr
 
 /**
  * Pauses the Downloads of fileIds on their way and not paused already, and
- * returns them. Each keeps what it has so far, and the queue passes it over
- * until [resumeDownloads].
+ * returns them. Each keeps what it has so far, and how far it got, from
+ * fractions, or as at its last pause when it isn't running, and the queue
+ * passes it over until [resumeDownloads].
  */
-suspend fun CatalogStore.pauseDownloads(fileIds: List<Long>): List<Long> = setPaused(fileIds, true)
+suspend fun CatalogStore.pauseDownloads(fileIds: List<Long>, fractions: Map<Long, Double> = emptyMap()): List<Long> =
+    setPaused(fileIds, true, fractions)
 
 /** Resumes the paused Downloads of fileIds, and returns them. */
 suspend fun CatalogStore.resumeDownloads(fileIds: List<Long>): List<Long> = setPaused(fileIds, false)
 
-private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean): List<Long> {
+private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean, fractions: Map<Long, Double> = emptyMap()): List<Long> {
     if (fileIds.isEmpty()) return emptyList()
     return write { db ->
         val flag = if (paused) 1 else 0
@@ -613,6 +621,7 @@ private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean)
             "SELECT file_id FROM downloads WHERE file_id IN (${idList(fileIds)}) AND state = 'queued' AND paused != $flag ORDER BY requested_at, file_id",
         )
         if (changed.isNotEmpty()) db.execute("UPDATE downloads SET paused = $flag WHERE file_id IN (${idList(changed)})")
+        for (fileId in changed) fractions[fileId]?.let { db.execute("UPDATE downloads SET paused_fraction = ? WHERE file_id = ?", it, fileId) }
         changed
     }
 }

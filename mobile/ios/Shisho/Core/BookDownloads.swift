@@ -19,6 +19,8 @@ struct BookDownloads: Equatable, Sendable {
         var replacing = false
         /// Queued, and paused by the user.
         var paused = false
+        /// How far it had got when paused (`DownloadRow.pausedFraction`).
+        var pausedFraction: Double?
     }
 
     /// Where the Book's Downloads stand, as its Download button shows it.
@@ -139,7 +141,7 @@ struct BookDownloads: Equatable, Sendable {
             if file.state == .done {
                 got += weight
                 known = true
-            } else if let fraction = progress[file.fileID] {
+            } else if let fraction = progress[file.fileID] ?? (file.paused ? file.pausedFraction : nil) {
                 got += weight * min(1, max(0, fraction))
                 known = true
             }
@@ -164,7 +166,8 @@ extension CatalogStore {
     /// The Files a Book's Downloads are about: its main Files a Download can
     /// be made of, and any other File of it with a Download.
     private static let bookDownloadsSQL = """
-        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused
+        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused,
+            d.paused_fraction
         FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
         """
 
@@ -200,6 +203,7 @@ extension CatalogStore {
         BookDownloads.File(fileID: row["id"], sizeBytes: row["size_bytes"],
                            state: (row["state"] as String?).map { DownloadState(rawValue: $0) ?? .failed },
                            supplement: (row["file_role"] as String) == "supplement",
-                           replacing: (row["replacing"] as Bool?) ?? false, paused: (row["paused"] as Bool?) ?? false)
+                           replacing: (row["replacing"] as Bool?) ?? false, paused: (row["paused"] as Bool?) ?? false,
+                           pausedFraction: row["paused_fraction"])
     }
 }

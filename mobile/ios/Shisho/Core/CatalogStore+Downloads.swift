@@ -32,6 +32,9 @@ struct DownloadRow: Equatable, Sendable {
     /// Queued, but paused by the user: what it has so far stays, and the
     /// queue passes it over until it's resumed.
     var paused = false
+    /// How far a paused one had got when it was paused, from 0 to 1, or nil
+    /// when that wasn't known.
+    var pausedFraction: Double?
 }
 
 /// One Download, as the Downloads tab lists it.
@@ -98,6 +101,7 @@ extension CatalogStore {
     static func addDownloadPause(_ db: Database) throws {
         try db.alter(table: "downloads") { t in
             t.add(column: "paused", .boolean).notNull().defaults(to: false)
+            t.add(column: "paused_fraction", .double)
         }
     }
 
@@ -118,7 +122,8 @@ extension CatalogStore {
 
     static func downloads(_ db: Database) throws -> [DownloadRow] {
         try Row.fetchAll(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads ORDER BY requested_at, file_id
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused, paused_fraction FROM downloads
+            ORDER BY requested_at, file_id
             """).map(downloadRow)
     }
 
@@ -135,14 +140,16 @@ extension CatalogStore {
 
     static func download(_ db: Database, fileID: Int) throws -> DownloadRow? {
         try Row.fetchOne(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads WHERE file_id = ?
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused, paused_fraction FROM downloads
+            WHERE file_id = ?
             """, arguments: [fileID]).map(downloadRow)
     }
 
     private static func downloadRow(_ row: Row) -> DownloadRow {
         DownloadRow(fileID: row["file_id"], fileType: row["file_type"],
                     state: DownloadState(rawValue: row["state"]) ?? .failed, sizeBytes: row["size_bytes"], error: row["error"],
-                    replacing: row["replacing"], copy: (row["copy_id"] as String?).flatMap(UUID.init(uuidString:)), paused: row["paused"])
+                    replacing: row["replacing"], copy: (row["copy_id"] as String?).flatMap(UUID.init(uuidString:)), paused: row["paused"],
+                    pausedFraction: row["paused_fraction"])
     }
 
     /// Finished Downloads whose File was replaced on the server, which the
@@ -287,7 +294,7 @@ extension CatalogStore {
                 VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued',
                     size_bytes = excluded.size_bytes, catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks,
-                    error = NULL, remove_pending = 0, paused = 0, requested_at = excluded.requested_at
+                    error = NULL, remove_pending = 0, paused = 0, paused_fraction = NULL, requested_at = excluded.requested_at
                 """, arguments: [fileID, row["file_type"], row["size_bytes"], row["size_bytes"], row["track_key"],
                                  at.timeIntervalSince1970 + Double(offset) / 1000])
             queued.append(fileID)
@@ -315,11 +322,12 @@ extension CatalogStore {
     }
 
     /// Pauses the Downloads of fileIDs on their way and not paused already,
-    /// and returns them. Each keeps what it has so far, and the queue passes
-    /// it over until `resumeDownloads`.
+    /// and returns them. Each keeps what it has so far, and how far it got,
+    /// from fractions, or as it was at its last pause when it isn't
+    /// running, and the queue passes it over until `resumeDownloads`.
     @discardableResult
-    func pauseDownloads(_ fileIDs: [Int]) throws -> [Int] {
-        try setPaused(fileIDs, true)
+    func pauseDownloads(_ fileIDs: [Int], fractions: [Int: Double] = [:]) throws -> [Int] {
+        try setPaused(fileIDs, true, fractions: fractions)
     }
 
     /// Resumes the paused Downloads of fileIDs, and returns them.
@@ -328,7 +336,7 @@ extension CatalogStore {
         try setPaused(fileIDs, false)
     }
 
-    private func setPaused(_ fileIDs: [Int], _ paused: Bool) throws -> [Int] {
+    private func setPaused(_ fileIDs: [Int], _ paused: Bool, fractions: [Int: Double] = [:]) throws -> [Int] {
         guard !fileIDs.isEmpty else { return [] }
         let ids = fileIDs.map(String.init).joined(separator: ",")
         return try pool.write { db in
@@ -339,6 +347,10 @@ extension CatalogStore {
             guard !changed.isEmpty else { return [] }
             try db.execute(sql: "UPDATE downloads SET paused = ? WHERE file_id IN (\(changed.map(String.init).joined(separator: ",")))",
                            arguments: [paused])
+            for fileID in changed {
+                guard let fraction = fractions[fileID] else { continue }
+                try db.execute(sql: "UPDATE downloads SET paused_fraction = ? WHERE file_id = ?", arguments: [fraction, fileID])
+            }
             return changed
         }
     }

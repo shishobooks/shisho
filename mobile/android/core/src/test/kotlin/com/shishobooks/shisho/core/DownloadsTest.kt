@@ -135,6 +135,27 @@ class DownloadStoreTest {
         assertEquals(false, store.row(10)?.paused)
     }
 
+    /** A paused Download keeps how far it got, which its ring shows, until it's paused further along or asked for afresh. */
+    @Test
+    fun aPausedDownloadKeepsHowFarItGot() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        store.pauseDownloads(listOf(10, 11), mapOf(10L to 0.4))
+        assertEquals(0.4, store.row(10)?.pausedFraction)
+        assertNull(store.row(11)?.pausedFraction, "never running, nothing known")
+        assertEquals(0.4, store.read { bookDownloads(it, 1) }.files.first { it.fileId == 10L }.pausedFraction)
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10))
+        assertEquals(0.4, store.row(10)?.pausedFraction, "paused again before it ran, as far as before")
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10), mapOf(10L to 0.7))
+        assertEquals(0.7, store.row(10)?.pausedFraction)
+        store.markDownloadFailed(10, "gone")
+        store.queueDownloads(listOf(10))
+        store.pauseDownloads(listOf(10))
+        assertNull(store.row(10)?.pausedFraction, "asked for afresh")
+    }
+
     /** Paused is about a Download on its way: one that finishes anyway, as by opening it, or fails and is asked for again, isn't. */
     @Test
     fun finishingOrFailingEndsThePause() = runTest {
@@ -442,8 +463,9 @@ class DownloadRulesTest {
 
 /** A whole Book's Downloads: where they stand together for its Download button. */
 class BookDownloadsTest {
-    private fun file(id: Long, size: Long, state: DownloadState?, supplement: Boolean = false, replacing: Boolean = false, paused: Boolean = false) =
-        BookDownloads.File(id, size, state, supplement, replacing, paused)
+    private fun file(
+        id: Long, size: Long, state: DownloadState?, supplement: Boolean = false, replacing: Boolean = false, paused: Boolean = false, pausedFraction: Double? = null,
+    ) = BookDownloads.File(id, size, state, supplement, replacing, paused, pausedFraction)
 
     private fun book(vararg files: BookDownloads.File) = BookDownloads(1, files.toList())
 
@@ -488,6 +510,8 @@ class BookDownloadsTest {
     fun aBookPausedSaysSo() {
         val paused = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued, paused = true))
         assertEquals(BookDownloads.Phase.Paused(300.0 / 400, bytes = 400), paused.phase(emptyMap(), DownloadRules.Wait.Wifi), "paused, whatever the network")
+        val along = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued, paused = true, pausedFraction = 0.5))
+        assertEquals(BookDownloads.Phase.Paused(350.0 / 400, bytes = 400), along.phase(emptyMap()), "as far as it got when paused")
         assertEquals(listOf(11L), paused.cancellable)
         assertTrue(paused.isPaused)
         val some = book(file(10, 300, DownloadState.Queued), file(11, 100, DownloadState.Queued, paused = true))
@@ -565,6 +589,9 @@ class FileTransferTest {
                     return MockResponse.Builder().code(206).addHeader("Content-Range", "bytes $from-${from + 199}/${bytes.size}")
                         .addHeader("ETag", "\"v1\"")
                         .body(okio.Buffer().write(bytes.copyOfRange(from, from + 200))).build()
+                }
+                if (from != null && honorsRange && from >= bytes.size) {
+                    return MockResponse.Builder().code(416).addHeader("Content-Range", "bytes */${bytes.size}").build()
                 }
                 if (from != null && honorsRange) {
                     val start = rangeStartsAt ?: from
@@ -797,7 +824,20 @@ class FileTransferTest {
         client.download(5, into)
         assertEquals(listOf<String?>("\"v1\""), ifRanges)
         assertTrue(bytes.contentEquals(into.readBytes()))
-        assertFalse(ApiClient.validatorFile(into).exists(), "a finished transfer leaves nothing behind")
+        assertTrue(ApiClient.validatorFile(into).exists(), "the copy's name stays until the caller keeps the File")
+    }
+
+    /**
+     * A transfer stopped after its last byte, before the File was kept, as by
+     * a pause, has all of this copy: the next one finds it done rather than
+     * starting over.
+     */
+    @Test
+    fun aWholeCopyStoppedBeforeItWasKeptIsDone() = runTest {
+        val into = partial(1000)
+        assertEquals(1000L, client.download(5, into).bytes)
+        assertEquals(listOf<String?>("bytes=1000-"), ranges)
+        assertTrue(bytes.contentEquals(into.readBytes()))
     }
 
     /** A part that doesn't start where what's there ends isn't appended: it starts over. */

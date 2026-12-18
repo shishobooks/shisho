@@ -158,7 +158,7 @@ A book with a file on the phone has a small download mark on its cover. Press an
 
 Downloads go on in the background, and one that's interrupted carries on from where it stopped. Downloads go on for the account you're using; another account's wait until you switch back to it.
 
-A download on its way can be paused from the **Downloads** tab or the book's list of files. It stays paused until you resume it, even after the app closes or when **Download Currently Reading** or **Download the top of To Read** would start it. A running download keeps the [address](#sign-in) it started at while that address answers. To move it to the address the app uses now, such as your home address after you get home, pause and resume it. It carries on from where it was, except on an iPhone or iPad when the address changed, where it starts over.
+A download on its way can be paused from the **Downloads** tab, the book's list of files, or the file's page. It stays paused until you resume it, even after the app closes or when **Download Currently Reading** or **Download the top of To Read** would start it. A running download keeps the [address](#sign-in) it started at while that address answers. To move it to the address the app uses now, such as your home address after you get home, pause and resume it. It carries on from where it was, except on an iPhone or iPad when the address changed, where it starts over.
 
 Titles, authors, covers, and chapters come from the app's copy of your library, so an edit on the web shows in the app at its next sync without downloading anything again.
 

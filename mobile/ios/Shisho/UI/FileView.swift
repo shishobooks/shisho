@@ -225,8 +225,9 @@ struct FileView: View {
 
     // MARK: - Download and share
 
-    /// Download, or where its Download stands, and Share, which sends the
-    /// File out with Shisho's current metadata.
+    /// Download, or where its Download stands, with Pause or Resume while
+    /// it's on its way, and Share, which sends the File out with Shisho's
+    /// current metadata.
     @ViewBuilder
     private func fileActions(_ file: BookDetail.File) -> some View {
         let support = FileSupport(fileType: file.fileType, requires: file.requires)
@@ -235,8 +236,27 @@ struct FileView: View {
         // Side by side, or one over the other at accessibility text sizes.
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        let onItsWay = switch status {
+        case .waiting, .running, .paused: true
+        default: false
+        }
         VStack(spacing: 10) {
             layout {
+                if onItsWay {
+                    let paused = status == .paused
+                    Button {
+                        if paused {
+                            downloads?.resumeDownloads([file.id])
+                        } else {
+                            downloads?.pauseDownloads([file.id])
+                        }
+                    } label: {
+                        Label(paused ? "Resume" : "Pause", icon: paused ? .download : .pause)
+                    }
+                    .buttonStyle(OutlineButtonStyle(role: nil))
+                    .accessibilityLabel(paused ? String(localized: "Resume downloading \(file.label)") : String(localized: "Pause downloading \(file.label)"))
+                    .accessibilityIdentifier(paused ? "file.resumeDownload" : "file.pauseDownload")
+                }
                 Group {
                     switch status {
                     case .notDownloaded, .failed:
@@ -247,8 +267,9 @@ struct FileView: View {
                         .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
                         .accessibilityLabel(support.downloadLabel(file.label))
                     case .waiting, .running, .paused:
+                        // Short, as it shares the row with Pause and Share.
                         Button { downloads?.remove([file.id]) } label: {
-                            Label("Stop Download", icon: .x)
+                            Label("Stop", icon: .x)
                         }
                         .accessibilityLabel(String(localized: "Stop downloading \(file.label)"))
                     case .downloaded:

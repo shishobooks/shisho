@@ -639,6 +639,7 @@
     <string name="remove_download">Remove Download</string>
     <string name="stop_download">Stop Download</string>
     <string name="remove">Remove</string>
+    <string name="stop">Stop</string>
     <string name="cannot_download">Download %1$s, not supported in this version of the app</string>
     <string name="stop_downloading_book">Stop downloading this Book</string>
     <string name="stop_downloading_book_title">Stop downloading this Book?</string>

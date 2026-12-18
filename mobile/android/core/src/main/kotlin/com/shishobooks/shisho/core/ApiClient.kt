@@ -597,7 +597,9 @@ class ApiClient private constructor(
      * Downloads a File as it is into into, carrying on from what's there
      * already when the server can (Range), and starting over when it can't.
      * progress hears how far it has got, from 0 to 1, or null before the
-     * size is known.
+     * size is known. The name of the copy it came from stays beside it
+     * ([validatorFile]) for the caller to delete once it has kept the File,
+     * so a transfer stopped between the two finds it has all of it.
      */
     suspend fun download(fileId: Long, into: File, progress: (Double?) -> Unit = {}): Fetched =
         transfer("mobile/files/$fileId/download", into, resume = true, timeoutSeconds = null, progress = progress)
@@ -680,8 +682,12 @@ class ApiClient private constructor(
                             // ends can't be appended to it.
                             val followsOn = response.code != 206 || rangeStart(response.header("Content-Range")) == from
                             when {
-                                // What's there is the whole File already, or not
-                                // a part of this one: start over.
+                                // What's there is the whole of this copy, as when
+                                // a transfer stopped after its last byte, before
+                                // it was kept: it's done.
+                                response.code == 416 && from > 0 && copy != null && rangeTotal(response.header("Content-Range")) == from ->
+                                    return@coroutineScope Fetched(from, null)
+                                // Not a part of this one: start over.
                                 (response.code == 416 && from > 0) || !followsOn -> {
                                     into.delete()
                                     from = 0
@@ -734,7 +740,9 @@ class ApiClient private constructor(
                                 throw transportError(error)
                             }
                             if (total != null && got != total) throw ApiError.Unreachable("ended after $got of $total bytes")
-                            validator.delete()
+                            // The copy's name stays until the caller keeps the
+                            // File (download), so one stopped before that
+                            // still knows it has the whole of it.
                             progress(1.0)
                             Fetched(got, filename(response.header("Content-Disposition")), response.header("Content-Type"))
                         }

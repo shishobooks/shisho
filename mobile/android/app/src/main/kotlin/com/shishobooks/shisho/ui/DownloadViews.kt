@@ -186,7 +186,8 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                 }
             }
             is DownloadStatus.Waiting, is DownloadStatus.Running, DownloadStatus.Paused -> {
-                val fraction = (status as? DownloadStatus.Running)?.fraction
+                // Paused, it shows how far it got.
+                val fraction = (status as? DownloadStatus.Running)?.fraction ?: row?.pausedFraction?.takeIf { status == DownloadStatus.Paused }
                 // A replaced File's new copy comes with its old one still
                 // here, which stopping it removes too, so it asks.
                 val label2 = if (row?.replacing == true) text(R.string.downloading_again, label) else text(R.string.stop_downloading, label)
@@ -297,9 +298,10 @@ fun DownloadRing(fraction: Double?, moving: Boolean = true) {
 }
 
 /**
- * The File page's actions: Download, or where its Download stands, and
- * Share, which sends the File out with Shisho's current metadata. They sit
- * side by side, or one over the other at large text sizes.
+ * The File page's actions: Download, or where its Download stands, with
+ * Pause or Resume while it's on its way, and Share, which sends the File out
+ * with Shisho's current metadata. They sit side by side, or one over the
+ * other at large text sizes.
  */
 @Composable
 fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRow?, sizeBytes: Long, modifier: Modifier = Modifier) {
@@ -315,8 +317,9 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
                 tagged.needsConnection(!supported || online()), enabled = supported && online(),
                 description = listOfNotNull(if (supported) text(R.string.download_named, label) else text(R.string.cannot_download, label), value).joinToString(", "),
             )
+            // Short, as it shares the row with Pause and Share.
             is DownloadStatus.Waiting, is DownloadStatus.Running, DownloadStatus.Paused -> OutlineButton(
-                text(R.string.stop_download), Lucide.X, { downloads?.remove(listOf(fileId)) }, tagged,
+                text(R.string.stop), Lucide.X, { downloads?.remove(listOf(fileId)) }, tagged,
                 description = listOfNotNull(text(R.string.stop_downloading, label), value).joinToString(", "),
             )
             // Short, as it shares the row with Share; the line under them
@@ -327,13 +330,25 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
             )
         }
     }
+    val onItsWay = status is DownloadStatus.Waiting || status is DownloadStatus.Running || status == DownloadStatus.Paused
+    val pause: @Composable (Modifier) -> Unit = { width ->
+        val paused = status == DownloadStatus.Paused
+        OutlineButton(
+            text(if (paused) R.string.resume else R.string.pause), if (paused) Lucide.Download else Lucide.Pause,
+            { if (paused) downloads?.resumeDownloads(listOf(fileId)) else downloads?.pauseDownloads(listOf(fileId)) },
+            width.testTag(if (paused) "file.resumeDownload" else "file.pauseDownload"),
+            description = text(if (paused) R.string.resume_downloading else R.string.pause_downloading, label),
+        )
+    }
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
         val shares = supported && model.session != null
         if (Theme.largeText) {
+            if (onItsWay) pause(Modifier)
             download(Modifier)
             if (shares) ShareFileButton(fileId, label, enabled = online())
         } else {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                if (onItsWay) pause(Modifier.weight(1f))
                 download(Modifier.weight(1f))
                 if (shares) ShareFileButton(fileId, label, Modifier.weight(1f), enabled = online())
             }

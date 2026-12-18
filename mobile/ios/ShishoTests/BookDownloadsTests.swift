@@ -70,6 +70,9 @@ final class BookDownloadsTests: XCTestCase {
         let paused = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
                            File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
         XCTAssertEqual(paused.phase(progress: [:], wait: .wifi), .paused(300.0 / 400, bytes: 400), "paused, whatever the network")
+        let along = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                          File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true, pausedFraction: 0.5)])
+        XCTAssertEqual(along.phase(progress: [:]), .paused(350.0 / 400, bytes: 400), "as far as it got when paused")
         XCTAssertEqual(paused.cancellable, [11])
         XCTAssertTrue(paused.isPaused)
         let some = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false),

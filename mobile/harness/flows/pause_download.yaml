@@ -1,9 +1,8 @@
 # Pause a Download on its way from its Book's page, and resume it from the
-# Downloads tab (#1130). The server goes offline just before Download is
-# tapped, so the Download can't finish before it's paused: the app hasn't
-# heard yet, so Download still works, and the transfer can't get anywhere.
-# Paused, it's still paused after a relaunch with the server back, and
-# resumed there, it downloads.
+# Downloads tab (#1130). The app signs in through the harness's hold proxy,
+# which holds Files' downloads with nothing sent, so the Download stays on
+# its way, with the server online, until the flow lets it go. Paused, it's
+# still paused after a relaunch, and resumed there, it downloads.
 appId: ${APP_ID}
 name: Pause and resume a Download
 ---
@@ -11,7 +10,14 @@ name: Pause and resume a Download
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
-- runFlow: subflows/launch_signed_in.yaml
+- runScript:
+    file: scripts/hold_downloads.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/launch_signed_in.yaml
+    env:
+      SERVER: ${HOLD_SERVER}
 - runFlow:
     file: subflows/open_book.yaml
     env:
@@ -23,10 +29,6 @@ name: Pause and resume a Download
     centerElement: true
     timeout: 90000
 
-- runScript:
-    file: scripts/go_offline.js
-    env:
-      CONTROL: ${CONTROL}
 # A second tap stops a Download that has started, so it's tapped again only
 # while its Pause button, which a Download starting shows, hasn't.
 - runFlow:
@@ -47,10 +49,10 @@ name: Pause and resume a Download
       text: Paused
     timeout: 30000
 
-# Still paused after a relaunch, with the server back.
+# Still paused after a relaunch, with downloads let go.
 - stopApp
 - runScript:
-    file: scripts/go_online.js
+    file: scripts/release_downloads.js
     env:
       CONTROL: ${CONTROL}
 - launchApp:

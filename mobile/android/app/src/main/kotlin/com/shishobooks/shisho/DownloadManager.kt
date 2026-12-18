@@ -403,7 +403,8 @@ class DownloadManager(
             // Under the lock the worker starts transfers under, so it never
             // starts one paused meanwhile.
             val paused = claims.withLock {
-                store.pauseDownloads(fileIds).onEach { transfers[it]?.cancel() }
+                // How far each running got, which the ring shows while paused.
+                store.pauseDownloads(fileIds, progress.filterKeys { it in fileIds }).onEach { transfers[it]?.cancel() }
             }
             if (paused.isEmpty()) return@launch
             paused.forEach { failures.remove(it) }
@@ -657,6 +658,7 @@ class DownloadManager(
             // Download; its whole-File route is a zip of them. Only readers
             // fetch, and every File they open is one file.
             val kept = copies.publish(fileId, partial, fetched.bytes, fetched.contentType)
+            ApiClient.validatorFile(partial).delete()
             if (!kept) {
                 partial.delete()
                 // Not a cancel: the reader waiting on it says it failed.
@@ -978,6 +980,7 @@ class DownloadManager(
                         val kept = copies.publish(row.fileId, partial, fetched.bytes, fetched.contentType) {
                             fetchedCopies.remove(row.fileId)
                         }
+                        ApiClient.validatorFile(partial).delete()
                         if (kept) {
                             log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
                             arrived(row.fileId)

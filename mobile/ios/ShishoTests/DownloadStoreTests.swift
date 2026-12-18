@@ -147,6 +147,27 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.paused, false)
     }
 
+    /// A paused Download keeps how far it got, which its ring shows, until
+    /// it's paused further along or asked for afresh.
+    func testAPausedDownloadKeepsHowFarItGot() throws {
+        try store.queueDownloads([10, 11])
+        try store.pauseDownloads([10, 11], fractions: [10: 0.4])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.4)
+        XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.pausedFraction, "never running, nothing known")
+        XCTAssertEqual(try store.pool.read { try CatalogStore.bookDownloads($0, bookID: 1) }.files.first { $0.fileID == 10 }?.pausedFraction, 0.4)
+        try store.resumeDownloads([10])
+        try store.pauseDownloads([10])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.4,
+                       "paused again before it ran, as far as before")
+        try store.resumeDownloads([10])
+        try store.pauseDownloads([10], fractions: [10: 0.7])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.7)
+        try store.markDownloadFailed(fileID: 10, message: "gone")
+        try store.queueDownloads([10])
+        try store.pauseDownloads([10])
+        XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, "asked for afresh")
+    }
+
     /// Paused is about a Download on its way: one that finishes anyway, as
     /// by opening it in the reader, or fails and is asked for again, isn't.
     func testFinishingOrFailingEndsThePause() throws {

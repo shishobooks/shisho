@@ -52,9 +52,9 @@ type appProcess interface {
 type flowRun struct {
 	signoff bool
 	retry   []string
-	// device takes the device the flows drive, with the server at serverURL
+	// device takes the device the flows drive, with the server at serverURLs
 	// in its reach: on iOS, the worktree's simulator for purpose.
-	device                      func(ctx context.Context, r flowRun, serverURL string) (*flowDevice, error)
+	device                      func(ctx context.Context, r flowRun, serverURLs []string) (*flowDevice, error)
 	root, appPath, appID, flows string
 	shard, purpose              string
 	// serverBinary is the server the flows run against, or "" for one built
@@ -159,7 +159,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 	}
 	defer control.Close()
 
-	device, err := r.device(ctx, r, srv.URL)
+	device, err := r.device(ctx, r, []string{srv.URL, control.hold.URL})
 	if err != nil {
 		return err
 	}
@@ -178,6 +178,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 			"-e", "READER_USERNAME=" + readerUsername,
 			"-e", "READER_PASSWORD=" + readerPassword,
 			"-e", "CONTROL=" + control.URL,
+			"-e", "HOLD_SERVER=" + control.hold.URL,
 		}, offers...),
 	}
 	flowArgs, warmUp := warmUpKeyboard(r.flows, flowPaths, flowArgs, device.cloned)
@@ -265,6 +266,9 @@ func flowOffers(ctx context.Context, r flowRun, srv *server, paths []string) ([]
 type control struct {
 	URL      string
 	listener net.Listener
+	// hold is another address for the server, where a flow can hold
+	// Files' downloads (POST /downloads/hold).
+	hold *holdProxy
 
 	mu  sync.Mutex
 	app appProcess
@@ -275,7 +279,11 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	c := &control{}
+	hold, err := startHoldProxy(ctx, srv.URL)
+	if err != nil {
+		return nil, err
+	}
+	c := &control{hold: hold}
 	var mu sync.Mutex
 	var offlineAt, onlineAt time.Time
 	// A script that throws fails its flow with no message in Maestro's
@@ -310,11 +318,24 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// Files' downloads asked for through the hold proxy's address (HOLD_SERVER)
+	// get nothing, not even their headers, until POST /downloads/release,
+	// so a Download stays on its way with the server online.
+	mux.HandleFunc("POST /downloads/hold", func(w http.ResponseWriter, _ *http.Request) {
+		hold.hold()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /downloads/release", func(w http.ResponseWriter, _ *http.Request) {
+		hold.letGo()
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// The server comes back on the same address and seeded data, accepting
 	// its own range of app protocols. A flow that needs the server calls it
 	// first, in case an earlier flow left it offline, on a fresh database,
 	// or refusing the app.
 	mux.HandleFunc("POST /online", func(w http.ResponseWriter, r *http.Request) {
+		// Nor does it hold downloads an earlier flow left held.
+		hold.letGo()
 		srv.ownAppProtocols()
 		if err := srv.seededDatabase(r.Context()); err != nil {
 			fail(w, r, err)
@@ -523,6 +544,7 @@ type appPlaying struct {
 
 func (c *control) Close() {
 	_ = c.listener.Close()
+	c.hold.Close()
 }
 
 // maestroRun runs Maestro's tests on device, with args (its variables)

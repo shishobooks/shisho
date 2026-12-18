@@ -91,8 +91,11 @@ struct DownloadControl: View {
                 // Downloading needs the server, as listening and reading do.
                 .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
             case .waiting, .running, .paused:
-                let ring = DownloadRing(fraction: { if case .running(let fraction) = status { return fraction } else { return nil } }(),
-                                        moving: status != .paused)
+                // Paused, it shows how far it got.
+                let ring = DownloadRing(fraction: {
+                    if case .running(let fraction) = status { return fraction }
+                    return status == .paused ? row?.pausedFraction : nil
+                }(), moving: status != .paused)
                     .controlCircle(tinted: true)
                 if row?.replacing == true {
                     // A replaced File's new copy comes with its old one
