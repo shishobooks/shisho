@@ -16,6 +16,15 @@ cp "$work/go" "$work/golangci-lint"
 export PATH="$work:$PATH" CI=true
 unset GOMAXPROCS GITHUB_ACTIONS
 
+for mode in test lint; do
+    status=0
+    got=$("$script" "$mode" 2>&1) || status=$?
+    if [[ "$status" != 2 || "$got" != *"mise $mode:go"* ]]; then
+        echo "expected package usage for $mode, got '$got' and exit $status" >&2
+        exit 1
+    fi
+done
+
 expect() {
     local want=$1 got status=0
     shift
