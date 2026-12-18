@@ -426,3 +426,29 @@ func TestBookMetadataFile_DiscFolderJoinKeepsTheAudiobooksRole(t *testing.T) {
 		assert.Equal(t, []string{"Ann Author"}, authorNames(book), mode)
 	}
 }
+
+// A File a plugin's file parser reads doesn't replace the details of the
+// File that supplies them either: its values are the File's embedded
+// metadata, though stored with the plugin's source.
+func TestBookMetadataFile_PluginParsedFileDoesNotTakeOver(t *testing.T) {
+	t.Parallel()
+	pluginDir := t.TempDir()
+	tc := newTestContextWithPlugins(t, pluginDir)
+	installTestPlugin(t, tc, pluginDir, "newmeta-parser", newMetadataParserManifest, newMetadataParserMainJS)
+	require.NoError(t, tc.worker.pluginManager.LoadAll(tc.ctx))
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibraryWithOptions([]string{libraryPath}, false)
+	f := &metadataFileFixture{tc: tc, e: newBooksServer(t, tc), libraryPath: libraryPath}
+	book := f.addEPUB(t, "Older", "Alice Older")
+
+	require.NoError(t, os.WriteFile(filepath.Join(book.Filepath, "Older.newmeta"), []byte("content"), 0o644))
+	require.NoError(t, tc.runScan())
+	book = f.book(t, book.ID)
+	require.Len(t, book.Files, 2)
+	assert.Equal(t, "Older", book.Title)
+	assert.Equal(t, []string{"Alice Older"}, authorNames(book))
+
+	book = f.resync(t, book.ID, books.ResyncModeScan)
+	assert.Equal(t, "Older", book.Title)
+	assert.Equal(t, []string{"Alice Older"}, authorNames(book))
+}

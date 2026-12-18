@@ -1281,7 +1281,7 @@ func (w *Worker) scanFileCore(
 	if isMainFile {
 		// Only the file that supplies the book's details may replace
 		// book-level values that embedded metadata set; see
-		// bookMetadataOwnerID and keepOwnersBookValue.
+		// bookMetadataOwnerID and keepsOwnersBookValue.
 		ownsBook := bookMetadataOwnerID(book, file) == file.ID
 		// Title (from metadata)
 		title := strings.TrimSpace(metadata.Title)
@@ -1296,7 +1296,7 @@ func (w *Worker) scanFileCore(
 				applySeriesNumberUnit(metadata, unit, titleSource)
 			}
 		}
-		if !keepOwnersBookValue(ownsBook, titleSource, book.TitleSource, forceRefresh) && shouldUpdateScalar(title, book.Title, titleSource, book.TitleSource, bookRules) {
+		if !bookRules.keepsOwnersBookValue(ownsBook, titleSource, book.TitleSource) && shouldUpdateScalar(title, book.Title, titleSource, book.TitleSource, bookRules) {
 			logInfo("updating book title", logger.Data{"from": book.Title, "to": title})
 			book.Title = title
 			book.TitleSource = titleSource
@@ -1305,7 +1305,7 @@ func (w *Worker) scanFileCore(
 
 			// Regenerate sort title
 			newSortTitle := sortname.ForTitle(title)
-			if !keepOwnersBookValue(ownsBook, titleSource, book.SortTitleSource, forceRefresh) && shouldUpdateScalar(newSortTitle, book.SortTitle, titleSource, book.SortTitleSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, titleSource, book.SortTitleSource) && shouldUpdateScalar(newSortTitle, book.SortTitle, titleSource, book.SortTitleSource, bookRules) {
 				book.SortTitle = newSortTitle
 				book.SortTitleSource = titleSource
 				bookUpdateOpts.Columns = append(bookUpdateOpts.Columns, "sort_title", "sort_title_source")
@@ -1342,7 +1342,7 @@ func (w *Worker) scanFileCore(
 				existingSubtitleSource = *book.SubtitleSource
 			}
 			subtitleSource := metadata.SourceForField("subtitle")
-			if !keepOwnersBookValue(ownsBook, subtitleSource, existingSubtitleSource, forceRefresh) && shouldUpdateScalar(subtitle, existingSubtitle, subtitleSource, existingSubtitleSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, subtitleSource, existingSubtitleSource) && shouldUpdateScalar(subtitle, existingSubtitle, subtitleSource, existingSubtitleSource, bookRules) {
 				logInfo("updating book subtitle", logger.Data{"from": existingSubtitle, "to": subtitle})
 				book.Subtitle = &subtitle
 				book.SubtitleSource = &subtitleSource
@@ -1381,7 +1381,7 @@ func (w *Worker) scanFileCore(
 				existingDescriptionSource = *book.DescriptionSource
 			}
 			descSource := metadata.SourceForField("description")
-			if !keepOwnersBookValue(ownsBook, descSource, existingDescriptionSource, forceRefresh) && shouldUpdateScalar(description, existingDescription, descSource, existingDescriptionSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, descSource, existingDescriptionSource) && shouldUpdateScalar(description, existingDescription, descSource, existingDescriptionSource, bookRules) {
 				logInfo("updating book description", nil)
 				book.Description = &description
 				book.DescriptionSource = &descSource
@@ -1428,7 +1428,7 @@ func (w *Worker) scanFileCore(
 			}
 
 			authorSource := metadata.SourceForField("authors")
-			if !keepOwnersBookValue(ownsBook, authorSource, book.AuthorSource, forceRefresh) && shouldUpdateRelationship(authorNames, existingAuthorNames, authorSource, book.AuthorSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, authorSource, book.AuthorSource) && shouldUpdateRelationship(authorNames, existingAuthorNames, authorSource, book.AuthorSource, bookRules) {
 				logInfo("updating authors", logger.Data{"new_count": len(metadata.Authors), "old_count": len(book.Authors)})
 
 				// Collect authors for batch insert (replaces immediate delete + create)
@@ -1528,7 +1528,7 @@ func (w *Worker) scanFileCore(
 			// membership on every scan.
 			metadata.Series = w.canonicalAttachedSeriesName(ctx, metadata.Series, book)
 			seriesSource := metadata.SourceForField("series")
-			if !keepOwnersBookValue(ownsBook, seriesSource, existingSeriesSource, forceRefresh) && shouldUpdateParsedSeries(metadata, book.BookSeries, existingSeriesSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, seriesSource, existingSeriesSource) && shouldUpdateParsedSeries(metadata, book.BookSeries, existingSeriesSource, bookRules) {
 				logInfo("updating series", logger.Data{"new_count": 1, "old_count": len(book.BookSeries)})
 
 				// Collect series for batch insert (replaces immediate delete + create)
@@ -1651,7 +1651,7 @@ func (w *Worker) scanFileCore(
 			sort.Strings(existingGenreNames)
 
 			genreSource := metadata.SourceForField("genres")
-			if !keepOwnersBookValue(ownsBook, genreSource, existingGenreSource, forceRefresh) && shouldUpdateRelationship(metadata.Genres, existingGenreNames, genreSource, existingGenreSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, genreSource, existingGenreSource) && shouldUpdateRelationship(metadata.Genres, existingGenreNames, genreSource, existingGenreSource, bookRules) {
 				logInfo("updating genres", logger.Data{"new_count": len(metadata.Genres), "old_count": len(book.BookGenres)})
 
 				// Collect genres for batch insert (replaces immediate delete + create)
@@ -1752,7 +1752,7 @@ func (w *Worker) scanFileCore(
 			sort.Strings(existingTagNames)
 
 			tagSource := metadata.SourceForField("tags")
-			if !keepOwnersBookValue(ownsBook, tagSource, existingTagSource, forceRefresh) && shouldUpdateRelationship(metadata.Tags, existingTagNames, tagSource, existingTagSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, tagSource, existingTagSource) && shouldUpdateRelationship(metadata.Tags, existingTagNames, tagSource, existingTagSource, bookRules) {
 				logInfo("updating tags", logger.Data{"new_count": len(metadata.Tags), "old_count": len(book.BookTags)})
 
 				// Collect tags for batch insert (replaces immediate delete + create)

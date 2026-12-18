@@ -396,15 +396,22 @@ func bookMetadataOwnerID(book *models.Book, file *models.File) int {
 	return ownerID
 }
 
-// keepOwnersBookValue reports whether a normal scan must leave a book-level
+// keepsOwnersBookValue reports whether a normal scan must leave a book-level
 // value alone because it came from embedded metadata and the file being
 // scanned does not own the book. All embedded formats share one priority, so
 // without this a book with an EPUB and a PDF would take each field from
 // whichever file a scan reached last. Another file still fills fields that
 // are empty or came from lower-priority sources, and a refresh of that file
 // still replaces them.
-func keepOwnersBookValue(ownsBook bool, newSource, existingSource string, forceRefresh bool) bool {
-	return !forceRefresh && !ownsBook && fileFormatSources[newSource] && fileFormatSources[existingSource]
+func (r scanRules) keepsOwnersBookValue(ownsBook bool, newSource, existingSource string) bool {
+	return !r.forceRefresh && !ownsBook && r.embedded(newSource) && r.embedded(existingSource)
+}
+
+// embedded reports whether source is a file's embedded metadata: a built-in
+// format's, or what the plugin file parser that read this file found, which
+// is stored with the plugin's source.
+func (r scanRules) embedded(source string) bool {
+	return fileFormatSources[source] || (r.parserSource != "" && source == r.parserSource)
 }
 
 // filesWithOwnerLast returns the book's files with the metadata owner moved to
