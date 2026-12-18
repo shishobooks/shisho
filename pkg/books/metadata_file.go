@@ -17,8 +17,9 @@ import (
 // otherwise: the first main File to arrive in a Book takes the role and
 // keeps it, and when it leaves, is deleted, or becomes a supplement, the
 // oldest main File left takes over. A write where some other File should
-// take the role, such as a Combine or a new Book named after one of the
-// Files moved into it, records it here.
+// take the role records it here: a Combine, a new Book named after one of
+// the Files moved into it, and a disc folder's File joining its parent's
+// Book after the parent's audiobook File merged into it.
 func recordMetadataFile(ctx context.Context, tx bun.Tx, bookID, fileID int, replacing ...int) error {
 	q := tx.NewUpdate().Model((*models.Book)(nil)).
 		Set("metadata_file_id = ?", fileID).

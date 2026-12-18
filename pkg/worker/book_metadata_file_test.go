@@ -306,7 +306,7 @@ func TestBookMetadataFile_MoveAudioFileToBookDoesNotTakeOver(t *testing.T) {
 	older := f.addEPUB(t, "Older", "Alice Older")
 	newer := f.addEPUB(t, "Newer", "Bob Newer")
 
-	deleted, err := f.tc.bookService.MoveAudioFileToBook(f.tc.ctx, older.Files[0].ID, older.ID, newer.ID)
+	deleted, err := f.tc.bookService.MoveAudioFileToBook(f.tc.ctx, older.Files[0].ID, older.ID, newer.ID, false)
 	require.NoError(t, err)
 	require.NotNil(t, deleted)
 
@@ -380,4 +380,49 @@ func TestBookMetadataFile_RefreshIndexesEachFilesNewPeople(t *testing.T) {
 	people, _, err := f.tc.searchService.SearchPeople(f.tc.ctx, book.LibraryID, "Zed Quill", 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, people, 1)
+}
+
+// A scan joins a disc folder that an older Shisho made a Book of with its
+// parent's Book. When the disc's File comes first in play order it keeps its
+// id and the parent's audiobook File, which supplied the parent's details,
+// merges into it. The combined File then joins the parent's Book and
+// supplies them, not an EPUB that was added after the audiobook.
+func TestBookMetadataFile_DiscFolderJoinKeepsTheAudiobooksRole(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	f := newMetadataFileFixture(t, false)
+	bookDir := testgen.CreateSubDir(t, f.libraryPath, "Saga")
+	testgen.GenerateM4B(t, bookDir, "Epilogue.m4b", testgen.M4BOptions{Title: "Saga", Artist: "Ann Author", Composer: "Narrator", Duration: 2})
+	require.NoError(t, f.tc.runScan())
+	testgen.GenerateEPUB(t, bookDir, "Saga.epub", testgen.EPUBOptions{Title: "Saga: The Ebook", Authors: []string{"Eb Author"}})
+	require.NoError(t, f.tc.runScan())
+	parent := f.bookTitled(t, "Saga")
+	require.Len(t, parent.Files, 2)
+
+	// The state an older Shisho left: the disc folder is a Book of its own.
+	cd1 := testgen.CreateSubDir(t, bookDir, "CD1")
+	p := testgen.GenerateM4B(t, cd1, "Part.m4b", testgen.M4BOptions{Title: "Saga", Artist: "Ann Author", Composer: "Narrator", Duration: 2})
+	stat, err := os.Stat(p)
+	require.NoError(t, err)
+	old := &models.Book{LibraryID: 1, Filepath: cd1, Title: "CD1", TitleSource: models.DataSourceFilepath, SortTitle: "CD1", SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
+	require.NoError(t, f.tc.bookService.CreateBook(f.tc.ctx, old))
+	mod := stat.ModTime()
+	duration := 2.0
+	disc := &models.File{LibraryID: 1, BookID: old.ID, Filepath: p, FileType: models.FileTypeM4B, FileRole: models.FileRoleMain, FilesizeBytes: stat.Size(), FileModifiedAt: &mod, AudiobookDurationSeconds: &duration}
+	require.NoError(t, f.tc.bookService.CreateFileWithTracks(f.tc.ctx, disc, []*models.FileTrack{{Filepath: p, FilesizeBytes: stat.Size(), FileModifiedAt: &mod, DurationSeconds: 2}}))
+
+	require.NoError(t, f.tc.runScan())
+
+	allBooks := f.tc.listBooks()
+	require.Len(t, allBooks, 1)
+	require.Equal(t, parent.ID, allBooks[0].ID)
+	files := f.tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.Equal(t, disc.ID, files[0].ID, "the disc's File comes first, so it keeps its id")
+	assert.Equal(t, []string{"Part.m4b", "Epilogue.m4b"}, trackNames(files[0]))
+	for _, mode := range resyncModes {
+		book := f.resync(t, parent.ID, mode)
+		assert.Equal(t, "Saga", book.Title, mode)
+		assert.Equal(t, []string{"Ann Author"}, authorNames(book), mode)
+	}
 }

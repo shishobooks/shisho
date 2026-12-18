@@ -438,8 +438,10 @@ func mergeEmptyBookInto(ctx context.Context, tx bun.Tx, sourceBookID, targetBook
 // disc folder that was its own Book joins its parent directory's Book. The
 // Book it leaves, when left with no main File, merges into the other: its
 // remaining Files and reading data move over and it is deleted, which the
-// returned DeletedBook reports.
-func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID, toBookID int) (*DeletedBook, error) {
+// returned DeletedBook reports. With takesDetails the File supplies the
+// other Book's details from then on, as when the File that did merged into
+// it.
+func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID, toBookID int, takesDetails bool) (*DeletedBook, error) {
 	var deleted *DeletedBook
 	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		deleted = nil
@@ -454,6 +456,11 @@ func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID,
 		}
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return ErrStaleAudioRegroup
+		}
+		if takesDetails {
+			if err := recordMetadataFile(ctx, tx, toBookID, fileID); err != nil {
+				return err
+			}
 		}
 		deleted, err = mergeEmptyBookInto(ctx, tx, fromBookID, toBookID)
 		return err
