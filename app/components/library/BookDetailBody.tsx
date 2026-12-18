@@ -146,6 +146,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // and delete all require Books Write. List membership is governed by the
   // list's own permission and stays available to everyone.
   const canWriteBooks = useCan("books:write") && !isShareLink;
+  const combinableGroups = combinableFileGroups(book.files);
   // Shares Write creates links, and either shares operation lists them.
   const canWriteShares = useCan("shares:write") && !isShareLink;
   const canListShares =
@@ -333,7 +334,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
       {
         label: "Combine Files",
         icon: Combine,
-        visible: canWriteBooks && combinableFileGroups(book.files).length > 0,
+        visible: canWriteBooks && combinableGroups.length > 0,
         onSelect: () => {
           setCombineFileType(undefined);
           setShowCombineDialog(true);
@@ -459,7 +460,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onCancelDownload={downloads.cancel}
         onClearPosition={() => setFileToClear(file)}
         onCombineFiles={
-          combinableFileGroups(book.files).some((g) => g.files.includes(file))
+          combinableGroups.some((g) => g.files.includes(file))
             ? () => {
                 setCombineFileType(file.file_type);
                 setShowCombineDialog(true);

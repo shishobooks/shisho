@@ -1,7 +1,9 @@
 package fileutils
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
@@ -426,4 +428,11 @@ func TestGenerateUniqueFilepath_KePubKeepsItsExtension(t *testing.T) {
 	t.Parallel()
 	taken := func(path string) bool { return path == "/lib/Book/Title.kepub.epub" }
 	assert.Equal(t, "/lib/Book/Title (1).kepub.epub", generateUniqueFilepath("/lib/Book/Title.kepub.epub", "", taken))
+}
+
+func TestGenerateOrganizedFolderName_CutsALongTitleBetweenCharacters(t *testing.T) {
+	t.Parallel()
+	name := GenerateOrganizedFolderName(OrganizedNameOptions{Title: strings.Repeat("日", 67)})
+	assert.True(t, utf8.ValidString(name), "name %q", name)
+	assert.Equal(t, strings.Repeat("日", 66), name)
 }

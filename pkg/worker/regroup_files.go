@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -22,6 +23,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sidecar"
+	"golang.org/x/text/unicode/norm"
 )
 
 // SplitAudioFile splits a main audiobook File of several Tracks into one
@@ -45,10 +47,16 @@ func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) 
 		defer w.searchService.ReindexAffected(ctx, affected)
 	}
 
+	// What is read to name the Files is kept for their scans.
+	ctx = withAudioPlans(ctx)
+	names, err := w.namesForSplit(ctx, file)
+	if err != nil {
+		return nil, err
+	}
 	parts, source := splitEditedChapters(file)
 	ids, err := w.bookService.SplitAudioFile(ctx, books.AudioSplit{
 		File:            file,
-		Names:           w.namesForSplit(ctx, file),
+		Names:           names,
 		Chapters:        parts,
 		ChapterSource:   source,
 		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
@@ -150,21 +158,25 @@ func namedAsPart(files []*models.File) bool {
 }
 
 // namesForSplit returns the name each Track's File takes in a Split of file,
-// or "" for one its own scan names well.
-func (w *Worker) namesForSplit(ctx context.Context, file *models.File) []string {
+// or "" for one its own scan names well. What it reads of each Track is
+// kept in ctx's audio plans for that scan.
+func (w *Worker) namesForSplit(ctx context.Context, file *models.File) ([]string, error) {
 	embedded := make([]string, len(file.Tracks))
 	same := true
 	for i, t := range file.Tracks {
-		// The title a scan of the Track as a File of its own gives it. A
-		// Track that can't be read gets none, so its file names it.
-		row := *t
-		md, err := w.parseAudioFile(ctx, file.FileType, []*models.FileTrack{&row})
-		if err != nil {
-			logger.FromContext(ctx).Warn("failed to read the title of a Track to split", logger.Data{"file_id": file.ID, "path": t.Filepath, "error": err.Error()})
-		} else {
-			embedded[i] = strings.TrimSpace(md.Title)
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WithStack(err)
 		}
-		same = same && embedded[i] == embedded[0]
+		// A Track that can't be read gets no title, so its file names it.
+		title, err := w.splitTrackTitle(ctx, file.FileType, t.Filepath)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, errors.WithStack(ctxErr)
+			}
+			logger.FromContext(ctx).Warn("failed to read the title of a Track to split", logger.Data{"file_id": file.ID, "path": t.Filepath, "error": err.Error()})
+		}
+		embedded[i] = title
+		same = same && strings.EqualFold(embedded[i], embedded[0])
 	}
 	bookTitle := ""
 	if file.Book != nil {
@@ -176,7 +188,27 @@ func (w *Worker) namesForSplit(ctx context.Context, file *models.File) []string 
 			embedded[i] = *file.Name
 		}
 	}
-	return splitFileNames(models.TrackPaths(file.Tracks), embedded, bookTitle)
+	return splitFileNames(models.TrackPaths(file.Tracks), embedded, bookTitle), nil
+}
+
+// splitTrackTitle returns the title a scan of the Track at path gives it as
+// a File of its own, and keeps what it read for that scan.
+func (w *Worker) splitTrackTitle(ctx context.Context, fileType, path string) (string, error) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	md, err := w.parseAudioTrack(ctx, path, fileType)
+	if err != nil {
+		return "", err
+	}
+	if plans := audioPlansFrom(ctx); plans != nil {
+		plans.mu.Lock()
+		plans.keepParsedLocked(path, &parsedTrack{md: md, size: stat.Size(), modTime: stat.ModTime()}, w.coverBudget())
+		plans.mu.Unlock()
+	}
+	row := &models.FileTrack{Filepath: path}
+	return strings.TrimSpace(combineAudioMetadata(fileType, []*models.FileTrack{row}, []*mediafile.ParsedMetadata{md}).Title), nil
 }
 
 // bracedNarratorRE matches the `{Narrator}` an audiobook's file name holds,
@@ -208,7 +240,7 @@ func splitFileNames(paths, embedded []string, bookTitle string) []string {
 			continue
 		}
 		stem := strings.TrimSuffix(filepath.Base(p), models.FileExtensionForPath(p))
-		names[i] = titledStem(strings.TrimSpace(bracedNarratorRE.ReplaceAllString(stem, "")), titleOf(i))
+		names[i] = titledStem(strings.TrimSpace(bracedNarratorRE.ReplaceAllString(stem, "")), titleOf(i), bookTitle)
 	}
 	for _, name := range names {
 		if name == "" {
@@ -229,25 +261,59 @@ func splitFileNames(paths, embedded []string, bookTitle string) []string {
 	return names
 }
 
-// titledStem returns a file name without its extension that holds title as
-// whole words, adding it in front when it doesn't. A name that starts with
-// the title as a file name can hold it gets the characters back that one
-// can't, such as a colon.
-func titledStem(stem, title string) string {
+// titledStem returns a file name without its extension that holds title,
+// or the Book's, as whole words, adding title in front when it holds
+// neither. Words are runs of letters and digits, so "Dune - Part One" holds
+// "Dune: Part One". A name that starts with the title gets it back as
+// written, with the characters a file name can't hold, such as a colon.
+func titledStem(stem, title, bookTitle string) string {
 	if title == "" || stem == "" {
 		return cmp.Or(stem, title)
 	}
-	onDisk := fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{Title: title})
-	re := regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(` + regexp.QuoteMeta(onDisk) + `)(?:$|[^\pL\pN])`)
-	m := re.FindStringSubmatchIndex(stem)
-	switch {
-	case m == nil:
-		return title + " - " + stem
-	case m[2] == 0:
-		return title + stem[m[3]:]
-	default:
-		return stem
+	stem = norm.NFC.String(stem)
+	have := words(stem)
+	for _, t := range []string{title, bookTitle} {
+		want := words(norm.NFC.String(t))
+		if len(want) == 0 {
+			continue
+		}
+		for k := 0; k+len(want) <= len(have); k++ {
+			if !slices.EqualFunc(have[k:k+len(want)], want, func(a, b word) bool { return strings.EqualFold(a.text, b.text) }) {
+				continue
+			}
+			if have[k].start == 0 {
+				return t + stem[have[k+len(want)-1].end:]
+			}
+			return stem
+		}
 	}
+	return title + " - " + stem
+}
+
+// word is a run of letters and digits in a string, with where it starts
+// and ends.
+type word struct {
+	text       string
+	start, end int
+}
+
+func words(s string) []word {
+	var out []word
+	start := -1
+	for i, r := range s {
+		inWord := unicode.IsLetter(r) || unicode.IsNumber(r)
+		switch {
+		case inWord && start < 0:
+			start = i
+		case !inWord && start >= 0:
+			out = append(out, word{s[start:i], start, i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		out = append(out, word{s[start:], start, len(s)})
+	}
+	return out
 }
 
 // checkCombinable refuses Files a Combine can't join: any that isn't a main

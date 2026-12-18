@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -82,6 +83,24 @@ func (p *audioPlans) takeParsed(path string) *mediafile.ParsedMetadata {
 		return nil
 	}
 	return entry.md
+}
+
+// keepParsedLocked holds what was read of path for the scan that reads it
+// next. A cover past budget isn't held, so that Track is read again. The
+// caller holds p.mu.
+func (p *audioPlans) keepParsedLocked(path string, parsed *parsedTrack, budget int) {
+	if n := len(parsed.md.CoverData); n > 0 {
+		if p.coverBytes+n > budget {
+			return
+		}
+		p.coverBytes += n
+	}
+	p.parsed[path] = parsed
+}
+
+// coverBudget is the most cover bytes a Scan's audio plans hold at once.
+func (w *Worker) coverBudget() int {
+	return cmp.Or(w.parsedCoverBudget, defaultParsedCoverBudget)
 }
 
 type audioPlansKey struct{}
@@ -601,10 +620,6 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	// only within the budget: past it, that Track is read again. The plans
 	// last the whole Scan, so they let go of what they read, and the cache,
 	// which hands each entry out once, holds the only reference.
-	budget := w.parsedCoverBudget
-	if budget == 0 {
-		budget = defaultParsedCoverBudget
-	}
 	for _, plan := range groups {
 		coverKept := false
 		for _, t := range plan.tracks {
@@ -618,15 +633,10 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 					md := *parsed.md
 					md.CoverData, md.CoverMimeType = nil, ""
 					parsed.md = &md
-				} else {
-					coverKept = true
-					if plans.coverBytes+len(parsed.md.CoverData) > budget {
-						continue
-					}
-					plans.coverBytes += len(parsed.md.CoverData)
 				}
+				coverKept = true
 			}
-			plans.parsed[t.path] = parsed
+			plans.keepParsedLocked(t.path, parsed, w.coverBudget())
 		}
 	}
 	for _, plan := range groups {
@@ -1189,7 +1199,7 @@ func sharedTrackTitle(parsed []*mediafile.ParsedMetadata) bool {
 		return false
 	}
 	for _, p := range parsed[1:] {
-		if strings.TrimSpace(p.TrackTitle) != first {
+		if !strings.EqualFold(strings.TrimSpace(p.TrackTitle), first) {
 			return false
 		}
 	}

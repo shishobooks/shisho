@@ -17,6 +17,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/libraries"
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1683,4 +1684,10 @@ func TestMatchMovedAudioFiles_ContentPicksTheFolderOfOneFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, bravo.ID, found[0].file.ID)
+}
+
+func TestSharedTrackTitle_IgnoresCase(t *testing.T) {
+	t.Parallel()
+	parsed := []*mediafile.ParsedMetadata{{TrackTitle: "Tidewater"}, {TrackTitle: " TIDEWATER "}}
+	assert.True(t, sharedTrackTitle(parsed))
 }
