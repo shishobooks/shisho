@@ -26,7 +26,7 @@ A library's settings can also list tag namespaces, which group tags such as `Cir
 
 ## Directory Grouping
 
-Shisho works best when each book has its own directory. Supported main files in that directory, such as an EPUB and an M4B edition, can be grouped as one book. Files discovered beside the main files may be tracked as [supplements](./supplement-files.md).
+Shisho works best when each book has its own directory. Supported main files in that directory, such as an EPUB and an M4B edition, can be grouped as one book. Files directly in a library path that share a name apart from the extension, such as `Story.epub` and `Story.pdf`, are grouped as one book the same way. Files discovered beside the main files may be tracked as [supplements](./supplement-files.md).
 
 A simple unmanaged layout is:
 
