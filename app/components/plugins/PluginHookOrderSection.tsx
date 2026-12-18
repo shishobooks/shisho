@@ -7,6 +7,7 @@ import {
   type PluginHookType,
   type PluginMode,
 } from "@/hooks/queries/plugins";
+import { useCan } from "@/hooks/useCan";
 import type { PluginResponse } from "@/types";
 
 interface PluginHookOrderSectionProps {
@@ -48,6 +49,7 @@ export const PluginHookOrderSection = ({
   installed,
 }: PluginHookOrderSectionProps) => {
   const caps = installed.capabilities;
+  const canWrite = useCan("config:write");
 
   const activeHooks = useMemo(
     () => HOOK_TYPES.filter((ht) => caps?.[ht.capabilityKey] != null),
@@ -66,7 +68,7 @@ export const PluginHookOrderSection = ({
           className="inline-flex items-center gap-1 text-xs text-muted-foreground underline hover:text-foreground"
           to="/admin/plugins?advanced=order"
         >
-          Edit in advanced settings
+          {canWrite ? "Edit in advanced settings" : "View advanced settings"}
           <ExternalLink aria-hidden="true" className="h-3 w-3" />
         </Link>
       </div>

@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { setAuth } from "@/testing/auth";
 import { PluginStatusActive, type PluginResponse } from "@/types";
 
 import { PluginHookOrderSection } from "./PluginHookOrderSection";
@@ -9,6 +10,8 @@ import { PluginHookOrderSection } from "./PluginHookOrderSection";
 const useAllPluginOrders = vi.fn((hookTypes: string[]) =>
   hookTypes.map(() => ({ data: [] })),
 );
+
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
 vi.mock("@/hooks/queries/plugins", () => ({
   useAllPluginOrders: (hookTypes: string[]) => useAllPluginOrders(hookTypes),
@@ -79,5 +82,29 @@ describe("PluginHookOrderSection", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Couldn't load the order")).toBeInTheDocument();
+  });
+
+  it("offers to edit the order to a role that can change it", () => {
+    setAuth({ permissions: ["config:read", "config:write"] });
+    render(
+      <MemoryRouter>
+        <PluginHookOrderSection installed={installed} />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("link", { name: "Edit in advanced settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers to view the order to a role that can't change it", () => {
+    setAuth({ permissions: ["config:read"] });
+    render(
+      <MemoryRouter>
+        <PluginHookOrderSection installed={installed} />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("link", { name: "View advanced settings" }),
+    ).toBeInTheDocument();
   });
 });

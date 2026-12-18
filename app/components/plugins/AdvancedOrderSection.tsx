@@ -275,6 +275,15 @@ export const AdvancedOrderSection = () => {
                   </Button>
                 </div>
               )}
+              {!canWrite && (
+                <div className="ml-auto text-xs">
+                  <span className="text-muted-foreground">Runs: </span>
+                  {
+                    MODE_OPTIONS.find((option) => option.value === item.mode)
+                      ?.label
+                  }
+                </div>
+              )}
             </div>
           ))}
         </div>

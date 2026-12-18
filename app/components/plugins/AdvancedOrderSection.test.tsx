@@ -37,6 +37,29 @@ describe("AdvancedOrderSection", () => {
       "/plugins/order/metadataEnricher",
     );
   });
+
+  it("says when each plugin runs to a role that can't change it", async () => {
+    setAuth({ permissions: ["config:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/plugins/order/metadataEnricher"
+        ? [
+            { scope: "shisho", plugin_id: "first", mode: "enabled" },
+            { scope: "shisho", plugin_id: "second", mode: "manual_only" },
+          ]
+        : [],
+    );
+
+    renderSection();
+
+    expect(
+      await screen.findByText("Only when manually identifying"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("For every new file")).toBeInTheDocument();
+    expect(screen.getAllByText("Runs:")).toHaveLength(2);
+    expect(
+      screen.queryByRole("combobox", { name: "When this plugin runs" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("AdvancedOrderSection save", () => {
