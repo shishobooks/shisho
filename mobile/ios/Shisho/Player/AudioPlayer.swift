@@ -319,6 +319,19 @@ final class AudioPlayer {
         play()
     }
 
+    /// The network changed, and address, a plain HTTP home address the
+    /// stream may come from, may be someone else's server on this one: a
+    /// stream from there stops before asking it for more, and loads again
+    /// from where it was at the address in use once one answers.
+    func addressDropped(_ address: URL) {
+        guard player != nil, !playingDownload, let streamURL, APIClient.url(streamURL, isAt: address) else { return }
+        log("file \(file?.fileID ?? 0): the network changed under the stream's address, loading it again")
+        let wasPlaying = isPlaying
+        pendingSeek = currentPosition()
+        teardownItem()
+        if wasPlaying { play() }
+    }
+
     private func showNeedsConnection(_ connection: Connection) {
         isPlaying = false
         isBuffering = false

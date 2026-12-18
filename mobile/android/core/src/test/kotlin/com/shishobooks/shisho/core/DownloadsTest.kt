@@ -8,7 +8,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.TimeUnit
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -434,11 +437,15 @@ class FileTransferTest {
     private var honorsRange = true
     private var rangeStartsAt: Int? = null
     private var shortPartOnce = false
+    private var slowOnce = false
 
     @BeforeTest
     fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath.endsWith("/mobile/server")) {
+                    return MockResponse.Builder().body("""{"protocol_min":1,"protocol_max":1,"instance_id":"one"}""").build()
+                }
                 val range = request.headers["Range"]
                 synchronized(ranges) {
                     ranges += range
@@ -460,6 +467,11 @@ class FileTransferTest {
                     return MockResponse.Builder().code(206).addHeader("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
                         .addHeader("ETag", "\"v1\"")
                         .body(okio.Buffer().write(bytes.copyOfRange(start, bytes.size))).build()
+                }
+                if (slowOnce) {
+                    slowOnce = false
+                    return MockResponse.Builder().code(200).addHeader("ETag", "\"v1\"")
+                        .throttleBody(100, 100, TimeUnit.MILLISECONDS).body(okio.Buffer().write(bytes)).build()
                 }
                 return MockResponse.Builder().code(200).addHeader("ETag", "\"v1\"")
                     .addHeader("Content-Disposition", "attachment; filename=\"Harbor Lights.m4b\"; filename*=UTF-8''Harbor%20Lights%20%C3%A9dition.m4b")
@@ -492,6 +504,25 @@ class FileTransferTest {
         assertTrue(bytes.contentEquals(into.readBytes()))
         assertEquals(1.0, heard.last())
         assertEquals(listOf<String?>(null), ranges)
+    }
+
+    /**
+     * A network change stops a transfer to a plain HTTP home address, which
+     * may be someone else's server on the new network, and it carries on from
+     * where it was once the address answers as the server again.
+     */
+    @Test
+    fun aNetworkChangeCutsOffATransferToAHomeAddressUntilItAnswersAgain() = runTest {
+        slowOnce = true
+        val into = into()
+        val client = client
+        val transfer = async(Dispatchers.IO) { client.download(5, into) }
+        Thread.sleep(350)
+        assertEquals(server.url("/").toString().trimEnd('/'), client.networkChanged())
+        assertEquals(1000L, transfer.await().bytes)
+        assertTrue(bytes.contentEquals(into.readBytes()))
+        val resumedFrom = synchronized(ranges) { ranges.last() }?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()
+        assertTrue(resumedFrom != null && resumedFrom > 0, "resumed from $resumedFrom")
     }
 
     @Test

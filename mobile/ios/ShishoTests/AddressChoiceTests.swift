@@ -212,7 +212,8 @@ final class AddressChoiceTests: XCTestCase {
         XCTAssertEqual(client.addressInUse, home)
 
         StubAddresses.set(StubAddresses.key(home), .shisho(instance: "two"))
-        client.networkChanged()
+        // Said, so transfers going there stop too.
+        XCTAssertEqual(client.networkChanged(), home)
         XCTAssertNil(client.addressInUse)
         StubAddresses.reset([StubAddresses.key(home): .shisho(instance: "two"), StubAddresses.key(away): .shisho(instance: "one")])
         _ = try await client.changes(cursor: 0, expiredThrough: 0)
@@ -220,7 +221,7 @@ final class AddressChoiceTests: XCTestCase {
         XCTAssertFalse(StubAddresses.seen.contains { $0.address == StubAddresses.key(home) && $0.credential != nil })
 
         // An HTTPS address in use stays: its certificate says whose it is.
-        client.networkChanged()
+        XCTAssertNil(client.networkChanged())
         XCTAssertEqual(client.addressInUse, away)
     }
 

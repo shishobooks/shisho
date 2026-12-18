@@ -387,17 +387,24 @@ final class APIClient: Sendable {
     /// its certificate saying whose it is, unless there's no network at
     /// all. A check running was made on the network before, so it decides
     /// nothing.
-    func networkChanged(available: Bool = true) {
-        let dropped = addresses.withLock { state -> Bool in
+    ///
+    /// Returns the plain HTTP local address dropped, or nil: transfers going
+    /// there, which the client doesn't make, stop too, since what answers
+    /// there may not be the server any more.
+    @discardableResult
+    func networkChanged(available: Bool = true) -> URL? {
+        let (dropped, untrusted) = addresses.withLock { state -> (Bool, URL?) in
             state.generation += 1
-            guard let inUse = state.inUse,
-                  !available || (inUse.scheme == "http" && ServerAddresses.isLocal(inUse)) else { return false }
+            guard let inUse = state.inUse else { return (false, nil) }
+            let trusted = inUse.scheme != "http" || !ServerAddresses.isLocal(inUse)
+            guard !available || !trusted else { return (false, nil) }
             state.inUse = nil
-            return true
+            return (true, trusted ? nil : inUse)
         }
         if dropped {
             notifyAddress(nil)
         }
+        return untrusted
     }
 
     /// A transfer made outside the client, as a background download or a

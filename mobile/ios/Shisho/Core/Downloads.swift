@@ -733,6 +733,19 @@ final class DownloadManager {
         pump()
     }
 
+    /// The network changed, and address, a plain HTTP home address, may be
+    /// someone else's server on this one: transfers going there stop before
+    /// they ask it for more, keeping what to carry on from, and go on at the
+    /// address in use once one answers, starting over at another.
+    func addressDropped(_ address: URL) {
+        for fileID in transfers.runningFiles {
+            guard let id = transfers.id(fileID: fileID), let url = tasks[id]?.originalRequest?.url,
+                  APIClient.url(url, isAt: address) else { continue }
+            log("file \(fileID): the network changed under its address, so it stops until an address answers")
+            pause(fileID: fileID)
+        }
+    }
+
     /// Tries the queue again, as when the app comes back to the front.
     func resume() {
         backgroundEventsArrived = []

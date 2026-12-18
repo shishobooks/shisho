@@ -585,6 +585,21 @@ class AudioPlayer(
         loaded = true
     }
 
+    /**
+     * The network changed, and address, the plain HTTP home address the
+     * stream may come from, may be someone else's server on this one: a
+     * stream from there stops before asking it for more, and loads again from
+     * where it was at the address in use once one answers.
+     */
+    fun addressDropped(address: String) {
+        if (!loaded || !owns || playingDownload || streamAddress != address) return
+        log("file ${file?.fileId ?: 0}: the network changed under the stream's address, loading it again")
+        val wasPlaying = isPlaying
+        placeAt(currentPosition())
+        teardownItem()
+        if (wasPlaying) play()
+    }
+
     /** The connection changed: back, the message that it's needed goes; gone while a stream waits, playback stops and says why. */
     fun connectionChanged(connection: Connection) {
         if (connection == Connection.Online) {

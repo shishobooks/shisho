@@ -129,6 +129,15 @@ class ApiClient private constructor(
      */
     private var generation = 0
 
+    /**
+     * The Download transfers running, by the address each goes to, so one at
+     * an address that stops being trusted can be cut off ([networkChanged]).
+     */
+    private val transfers = mutableMapOf<Call, String>()
+
+    /** Transfers cut off for that, which carry on at the address in use. */
+    private val cutOff = mutableSetOf<Call>()
+
     /** Why the last check found no address, which a request that can't go fails with. */
     private var lastProblem: ApiError? = null
 
@@ -249,18 +258,34 @@ class ApiClient private constructor(
      * answers again; the caller checks. An HTTPS address stays, its
      * certificate saying whose it is, unless there's no network at all. A
      * check running was made on the network before, so it decides nothing.
+     *
+     * Transfers to a plain HTTP local address stop too, since what answers
+     * there may not be the server any more: Downloads carry on at the
+     * address in use once one answers, and the caller stops a stream from
+     * there. Returns that address, or null.
      */
-    fun networkChanged(available: Boolean = true) {
-        val observer = synchronized(lock) {
+    fun networkChanged(available: Boolean = true): String? {
+        val (dropped, observer) = synchronized(lock) {
             generation++
-            val current = inUse ?: return
+            val current = inUse ?: return null
             val trusted = !ServerAddresses.isLocal(current) || current.toHttpUrlOrNull()?.isHttps == true
-            if (available && trusted) return
+            if (available && trusted) return null
             inUse = null
-            addressObserver
+            val untrusted = current.takeUnless { trusted }
+            for ((call, address) in transfers) {
+                if (address == untrusted) {
+                    cutOff += call
+                    call.cancel()
+                }
+            }
+            untrusted to addressObserver
         }
         observer?.invoke(null)
+        return dropped
     }
+
+    /** Whether call was cut off by a network change, rather than failing. */
+    private fun wasCutOff(call: Call): Boolean = synchronized(lock) { cutOff.remove(call) }
 
     /** Starts a check, for whoever needs its answer next. */
     private fun checkSoon() {
@@ -534,7 +559,9 @@ class ApiClient private constructor(
             // The server builds a shared File before answering, which can
             // outlast the usual wait for a read.
             val http = if (timeoutSeconds != null) http.newBuilder().readTimeout(timeoutSeconds, TimeUnit.SECONDS).build() else http
-            repeat(2) {
+            // Once more after what's there turns out not to fit, and once more
+            // after a network change cuts it off.
+            repeat(3) {
                 // Wherever the account's server is now, so a transfer started
                 // again after being cut off carries on from what's there at
                 // the address in use.
@@ -547,6 +574,7 @@ class ApiClient private constructor(
                     if (copy != null) header("If-Range", copy)
                 }.build()
                 val call = http.newCall(request)
+                synchronized(lock) { transfers[call] = address }
                 val fetched = coroutineScope<Fetched?> {
                     // A transfer that's stopped stops reading at once, so
                     // nothing else writes to its file meanwhile.
@@ -562,6 +590,7 @@ class ApiClient private constructor(
                             call.execute()
                         } catch (error: IOException) {
                             ensureActive()
+                            if (wasCutOff(call)) return@coroutineScope null
                             failedAt(address, error)
                             throw transportError(error)
                         }
@@ -616,6 +645,12 @@ class ApiClient private constructor(
                                 }
                             } catch (error: IOException) {
                                 ensureActive()
+                                // Cut off by a network change: it carries on
+                                // from here at the address in use.
+                                if (wasCutOff(call)) {
+                                    from = if (resume && validator.exists()) into.length() else 0
+                                    return@coroutineScope null
+                                }
                                 failedAt(address, error)
                                 throw transportError(error)
                             }
@@ -626,6 +661,10 @@ class ApiClient private constructor(
                         }
                     } finally {
                         stopping.cancel()
+                        synchronized(lock) {
+                            transfers.remove(call)
+                            cutOff.remove(call)
+                        }
                     }
                 }
                 if (fetched != null) return@withContext fetched

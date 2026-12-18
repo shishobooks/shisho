@@ -1557,7 +1557,10 @@ final class AppModel {
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        session?.client.networkChanged(available: available)
+        if let session, let dropped = session.client.networkChanged(available: available) {
+            session.downloads.addressDropped(dropped)
+            player?.addressDropped(dropped)
+        }
         downloadNetwork = !available ? .offline : wifi ? .wifi : .cellular
         session?.downloads.networkChanged(to: downloadNetwork)
         let wasOnWiFi = onWiFi

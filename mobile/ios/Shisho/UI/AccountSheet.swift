@@ -250,7 +250,7 @@ struct AccountSheet: View {
         let addresses = model.currentAccount?.addresses ?? []
         return VStack(alignment: .leading, spacing: 8) {
             Text("Addresses")
-                .font(.geist(.subheadline, weight: .semibold))
+                .font(.geist(.subheadline))
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.horizontal, 16)
                 .accessibilityAddTraits(.isHeader)
@@ -264,11 +264,11 @@ struct AccountSheet: View {
                 }
                 if model.addressInUse == nil {
                     Text("None answering")
-                        .font(.geist(.footnote))
+                        .font(.geist(.subheadline))
                         .foregroundStyle(Theme.mutedForeground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
-                        .frame(minHeight: 40)
+                        .padding(.vertical, 12)
                         .accessibilityIdentifier("account.addresses.none")
                     Divider().overlay(Theme.border)
                 }
@@ -291,7 +291,7 @@ struct AccountSheet: View {
             if addedUnreachable {
                 Text("Added, but it couldn't be reached just now. The app uses it whenever it answers.")
                     .font(.geist(.footnote))
-                    .foregroundStyle(Theme.foreground)
+                    .foregroundStyle(Theme.mutedForeground)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .accessibilityIdentifier("account.addresses.note")
@@ -311,17 +311,26 @@ struct AccountSheet: View {
 
     private func addressRow(_ address: URL, index: Int, count: Int) -> some View {
         let inUse = model.addressInUse == address
+        let text = Text(verbatim: address.absoluteString)
+            .font(.geist(.subheadline))
+            .foregroundStyle(Theme.foreground)
+            .accessibilityIdentifier("account.address.\(index)")
+        let badge = Badge(text: String(localized: "In use"))
+            .accessibilityIdentifier("account.address.\(index).inUse")
         return HStack(spacing: 10) {
-            Text(verbatim: address.absoluteString)
-                .font(.geist(.subheadline))
-                .foregroundStyle(Theme.foreground)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityIdentifier("account.address.\(index)")
-            if inUse {
-                Badge(text: String(localized: "In use"))
-                    .accessibilityIdentifier("account.address.\(index).inUse")
+            // The badge goes under the address when they don't fit side by
+            // side, and a long address wraps rather than hiding its middle.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    text.fixedSize()
+                    if inUse { badge }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    text.fixedSize(horizontal: false, vertical: true)
+                    if inUse { badge }
+                }
             }
+            .padding(.vertical, 4)
             Spacer(minLength: 0)
             Menu {
                 if index > 0 {
@@ -546,41 +555,34 @@ private struct AddAddressSheet: View {
     let added: (AppModel.AddedAddress) -> Void
 
     var body: some View {
+        // Laid out as the other one-field sheets are (ListFormSheet), and as
+        // Android's is: Cancel and Add in the bar, the field below.
         NavigationStack {
-            VStack(spacing: 18) {
-                LabeledInput(label: "Address", icon: .server, focused: focused) {
+            Form {
+                Section {
                     TextField(text: $text, prompt: Text(verbatim: "https://shisho.example.com")) {
                         Text("Address")
                     }
+                    .font(.geist(.body))
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .focused($focused)
+                    .disabled(busy)
                     .onSubmit(add)
+                    .onChange(of: text) { message = nil }
                     .accessibilityIdentifier("address.field")
-                }
-                if let message {
-                    NoticeCard(text: message, icon: .triangleAlert, tint: Theme.destructive) { EmptyView() }
-                        .accessibilityIdentifier("address.message")
-                }
-                Button(action: add) {
-                    ZStack {
-                        Text("Add").opacity(busy ? 0 : 1)
-                        if busy {
-                            ProgressView()
-                                .tint(Theme.primaryForeground)
-                        }
+                } footer: {
+                    if let message {
+                        Text(message)
+                            .font(.geist(.footnote))
+                            .foregroundStyle(Theme.destructive)
+                            .accessibilityIdentifier("address.message")
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .accessibilityIdentifier("address.save")
-                Spacer()
             }
-            .padding(20)
-            .background(Theme.background)
             .navigationTitle("Add Address")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -588,13 +590,23 @@ private struct AddAddressSheet: View {
                     Button("Cancel") { dismiss() }
                         .accessibilityIdentifier("address.cancel")
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Button("Add", action: add)
+                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .accessibilityIdentifier("address.save")
+                    }
+                }
             }
             .onAppear { focused = true }
             // Closing it cancels an address still being asked.
             .onDisappear { adding?.cancel() }
         }
         .tint(Theme.primary)
-        // Full height, so the keyboard leaves the Add button in view.
+        // Full height from the start: a medium sheet grows when the
+        // keyboard comes up, moving Add from under a tap.
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }

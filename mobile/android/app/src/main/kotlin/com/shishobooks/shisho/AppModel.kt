@@ -698,7 +698,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        if (now != before) session?.client?.networkChanged(now.available)
+        if (now != before) session?.client?.networkChanged(now.available)?.let { session?.player?.addressDropped(it) }
         session?.downloads?.networkChanged(downloadNetwork(now))
         if (!now.unmetered) {
             stopPrefetching()
