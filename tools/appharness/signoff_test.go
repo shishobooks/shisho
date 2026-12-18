@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -78,11 +80,35 @@ func TestSignoffsShareOneLockAcrossCheckouts(t *testing.T) {
 	untracked := filepath.Join(b, "dirty")
 	require.NoError(t, os.WriteFile(untracked, nil, 0o600))
 	_, err = lockSignoff(deadline, passes, b, second)
-	require.ErrorContains(t, err, "dirty")
+	require.ErrorContains(t, err, "must hold nothing else")
 	require.NoError(t, os.Remove(untracked))
 	unlock, err = lockSignoff(deadline, passes, b, second)
 	require.NoError(t, err)
 	unlock()
+}
+
+// A signoff interrupted during mise ios:test must stop the test runner
+// under mise before another worktree starts its build.
+func TestCancellingSignoffStopsTheBuildsChild(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- runCommand(ctx, root, "sh", "-c", "sleep 10 & echo $! > child; wait")
+	}()
+	var pid int
+	require.Eventually(t, func() bool {
+		data, _ := os.ReadFile(filepath.Join(root, "child"))
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return pid > 0
+	}, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.Error(t, <-done)
+	require.Eventually(t, func() bool {
+		return syscall.Kill(pid, 0) == syscall.ESRCH
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestASignoffSaysWhenMasterHasMovedOn(t *testing.T) {

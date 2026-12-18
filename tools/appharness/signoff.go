@@ -279,7 +279,12 @@ func runCommand(ctx context.Context, root, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return errors.Wrapf(cmd.Run(), "%s %s", name, strings.Join(args, " "))
+	// A cancelled signoff must stop the build under mise before giving
+	// the next worktree the lock.
+	stopWithProcessGroup(cmd)
+	err := cmd.Run()
+	killProcessGroup(ctx, cmd)
+	return errors.Wrapf(err, "%s %s", name, strings.Join(args, " "))
 }
 
 // behindBase reports whether base has commits HEAD doesn't. A checkout
