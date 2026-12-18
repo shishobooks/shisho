@@ -179,6 +179,7 @@ var fixtureSources = []string{
 	"tools/appharness/manual.go",
 	"internal/testgen",
 	"internal/mobigen",
+	"pkg/ffmpeg",
 	"pkg/mediafile",
 	"pkg/models",
 	"pkg/pdf",

@@ -38,10 +38,10 @@ func (r Result) All() []Delivery {
 // book's main Files wins, and every File it matches goes, so Files tied on
 // that rule all go. A rule matches a File of its source File Type only when
 // a chain of Conversions reaches its delivered File Type; a rule with no
-// path counts as unmatched. A File Type with no rule is never delivered, and
-// neither is a supplement. Nor is a File that would go as a zip of its
-// Tracks (DeliversTrackZip), which no Device can open, so the next rule gets
-// its chance; a book's Files need their Tracks loaded.
+// path counts as unmatched. A File Type with no rule is never delivered, and neither is a
+// supplement. Nor is a File that would go as a zip of its Tracks
+// (DeliversTrackZip), which no Device can open, so the next rule gets its
+// chance; a book's Files need their Tracks loaded.
 func Resolve(rules []Rule, book *models.Book) Result {
 	ebooks, ebookZips := resolveCategory(rules, book.Files, models.IsEbookFileType)
 	audiobooks, audiobookZips := resolveCategory(rules, book.Files, models.IsAudiobookFileType)
@@ -57,10 +57,18 @@ func Resolve(rules []Rule, book *models.Book) Result {
 // and an M4B of several Tracks delivered as M4B without ffmpeg to join them
 // (ADR 0036). file needs its Tracks loaded.
 func DeliversTrackZip(file *models.File, deliveredType string) bool {
-	if !file.IsMultiTrack() || deliveredType != file.FileType {
+	return file.IsMultiTrack() && tracksGoAsZip(file.FileType, deliveredType)
+}
+
+// tracksGoAsZip reports whether a File of sourceType with several Tracks
+// delivered as deliveredType goes as a zip of them: an MP3 delivered as
+// MP3, and an M4B delivered as M4B without ffmpeg to join them. Delivered
+// through a Conversion, every Track goes into what it makes.
+func tracksGoAsZip(sourceType, deliveredType string) bool {
+	if deliveredType != sourceType {
 		return false
 	}
-	return file.FileType == models.FileTypeMP3 || JoinUnavailable(file, deliveredType)
+	return sourceType == models.FileTypeMP3 || (sourceType == models.FileTypeM4B && !ffmpeg.Available())
 }
 
 // JoinUnavailable reports whether file delivered as deliveredType is an M4B
@@ -72,23 +80,33 @@ func JoinUnavailable(file *models.File, deliveredType string) bool {
 }
 
 // BooksWithMainFiles returns a query selecting the book_id of every main
-// File of one of fileTypes that could be delivered, so a listing that
-// filters by the types its rules deliver leaves out a book Resolve sends
-// nothing of. It skips a File that would go as a zip of its Tracks
+// File one of rules delivers, so a listing that filters by the rules a
+// Device follows (DeliveringRules) leaves out a book Resolve sends nothing
+// of. It skips a File that would go as a zip of its Tracks
 // (DeliversTrackZip), counting the Tracks in SQL since a listing loads no
-// Tracks. No Conversion starts from an audiobook File Type, so such a File
-// is delivered as its own type by any rule that delivers it.
-func BooksWithMainFiles(db bun.IDB, fileTypes []string) *bun.SelectQuery {
-	zipTypes := []string{models.FileTypeMP3}
-	if !ffmpeg.Available() {
-		zipTypes = append(zipTypes, models.FileTypeM4B)
+// Tracks; whether one does depends on the File Type its rule delivers it
+// as. Pass only rules that can deliver (DeliveringRules); an empty list
+// matches no book.
+func BooksWithMainFiles(db bun.IDB, rules []Rule) *bun.SelectQuery {
+	whole, single := []string{}, []string{}
+	for _, rule := range rules {
+		if tracksGoAsZip(rule.SourceFileType, rule.DeliveredFileType) {
+			single = append(single, rule.SourceFileType)
+		} else {
+			whole = append(whole, rule.SourceFileType)
+		}
 	}
-	return db.NewSelect().
+	q := db.NewSelect().
 		TableExpr("files AS dmf").
 		Column("dmf.book_id").
-		Where("dmf.file_type IN (?)", bun.List(fileTypes)).
-		Where("dmf.file_role = ?", models.FileRoleMain).
-		Where("NOT (dmf.file_type IN (?) AND (SELECT COUNT(*) FROM file_tracks AS dmt WHERE dmt.file_id = dmf.id) > 1)", bun.List(zipTypes))
+		Where("dmf.file_role = ?", models.FileRoleMain)
+	return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
+		q = q.Where("dmf.file_type IN (?)", bun.List(whole))
+		if len(single) > 0 {
+			q = q.WhereOr("dmf.file_type IN (?) AND (SELECT COUNT(*) FROM file_tracks AS dmt WHERE dmt.file_id = dmf.id) <= 1", bun.List(single))
+		}
+		return q
+	})
 }
 
 // resolveCategory returns the Files the earliest matching rule delivers, and
@@ -121,11 +139,11 @@ func resolveCategory(rules []Rule, files []*models.File, inCategory func(string)
 }
 
 // SourceMatch is one way a book can be delivered as a File Type: it has a
-// main File of SourceFileType and no main File of any type in Unless,
+// main File Rule delivers and no main File any rule in Unless delivers,
 // counting only Files that could be delivered (BooksWithMainFiles).
 type SourceMatch struct {
-	SourceFileType string
-	Unless         []string
+	Rule   Rule
+	Unless []Rule
 }
 
 // DeliveredAs returns the ways a book can be delivered as fileType under
@@ -139,12 +157,12 @@ type SourceMatch struct {
 // of its Tracks counts as absent, as BooksWithMainFiles applies the matches.
 func DeliveredAs(rules []Rule, fileType string) []SourceMatch {
 	matches := []SourceMatch{}
-	var earlierEbooks, earlierAudiobooks []string
+	var earlierEbooks, earlierAudiobooks []Rule
 	for _, rule := range rules {
 		if _, ok := models.ConversionChain(rule.SourceFileType, rule.DeliveredFileType); !ok {
 			continue
 		}
-		var earlier *[]string
+		var earlier *[]Rule
 		switch {
 		case models.IsEbookFileType(rule.SourceFileType):
 			earlier = &earlierEbooks
@@ -154,9 +172,9 @@ func DeliveredAs(rules []Rule, fileType string) []SourceMatch {
 			continue
 		}
 		if rule.DeliveredFileType == fileType {
-			matches = append(matches, SourceMatch{SourceFileType: rule.SourceFileType, Unless: slices.Clone(*earlier)})
+			matches = append(matches, SourceMatch{Rule: rule, Unless: slices.Clone(*earlier)})
 		}
-		*earlier = append(*earlier, rule.SourceFileType)
+		*earlier = append(*earlier, rule)
 	}
 	return matches
 }

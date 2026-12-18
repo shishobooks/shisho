@@ -4,8 +4,10 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,35 +105,41 @@ func takeTranscodes(t *testing.T, n int) {
 	}
 }
 
-func TestAcquireTranscode_TwoAtATime(t *testing.T) {
+// A transcode may run on every core but one, as many as Go lets the server
+// use (fewer in a container limited to fewer), and two at least.
+func TestAcquireTranscode_OnePerCoreButOne(t *testing.T) {
+	slots := max(2, runtime.GOMAXPROCS(0)-1)
 	first, err := AcquireTranscode(t.Context())
 	require.NoError(t, err)
-	takeTranscodes(t, 1)
+	// A failed assertion mustn't keep the slot from the tests after.
+	first = sync.OnceFunc(first)
+	t.Cleanup(first)
+	takeTranscodes(t, slots-1)
 
-	third := make(chan func(), 1)
+	next := make(chan func(), 1)
 	go func() {
 		r, err := AcquireTranscode(context.Background())
 		if err == nil {
-			third <- r
+			next <- r
 		}
 	}()
 	select {
-	case <-third:
-		t.Fatal("a third transcode started while two ran")
+	case <-next:
+		t.Fatal("a transcode started while every slot was taken")
 	case <-time.After(50 * time.Millisecond):
 	}
 
 	first()
 	select {
-	case r := <-third:
+	case r := <-next:
 		r()
 	case <-time.After(5 * time.Second):
-		t.Fatal("the third transcode never started after the first ended")
+		t.Fatal("the waiting transcode never started after the first ended")
 	}
 }
 
 func TestAcquireTranscode_StopsWaitingWhenCanceled(t *testing.T) {
-	takeTranscodes(t, 2)
+	takeTranscodes(t, cap(transcodes))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -145,8 +153,8 @@ func TestTranscode_YieldsItsSlotWhileTheOutputWaits(t *testing.T) {
 	if !Available() {
 		t.Skip("ffmpeg not available")
 	}
-	// The other slot is busy, so the stalled transcode holds the last.
-	takeTranscodes(t, 1)
+	// Every other slot is busy, so the stalled transcode holds the last.
+	takeTranscodes(t, cap(transcodes)-1)
 	stalled, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var out countingWriter
@@ -182,6 +190,72 @@ func TestTranscode_YieldsItsSlotWhileTheOutputWaits(t *testing.T) {
 	release, err = AcquireTranscode(ctx)
 	require.NoError(t, err, "the slot is free once the transcode ends")
 	release()
+}
+
+// A writer move keeps, as a zip's is, writes straight to the output once
+// the transcode ends: a write that stalls then gives up no slot, since the
+// transcode has none, and takes none back.
+func TestTranscode_KeptWriterWritesStraightThroughOnceItEnds(t *testing.T) {
+	if !Available() {
+		t.Skip("ffmpeg not available")
+	}
+	var ended atomic.Bool
+	out := writerFunc(func(p []byte) (int, error) {
+		if ended.Load() {
+			time.Sleep(2 * yieldAfter)
+		}
+		return len(p), nil
+	})
+	var kept io.Writer
+	require.NoError(t, Transcode(t.Context(), out, func(w io.Writer, r io.Reader) error {
+		kept = w
+		_, err := io.Copy(w, r)
+		return err
+	}, "-f", "lavfi", "-i", "anullsrc=d=0.1", "-f", "u8", "pipe:1"))
+
+	ended.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		_, err := kept.Write([]byte("end"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the write waited on a slot the transcode had given up")
+	}
+
+	// Every slot is free: the write gave up none it didn't hold.
+	takeTranscodes(t, cap(transcodes))
+	assert.Zero(t, TranscodesWaiting())
+}
+
+// An output that stalls past yieldAfter and then panics gives up the slot
+// once: the transcode's end doesn't give it up again.
+func TestTranscode_PanickingOutputGivesUpItsSlotOnce(t *testing.T) {
+	if !Available() {
+		t.Skip("ffmpeg not available")
+	}
+	done := make(chan any, 1)
+	go func() {
+		defer func() { done <- recover() }()
+		_ = Transcode(t.Context(), writerFunc(func([]byte) (int, error) {
+			time.Sleep(2 * yieldAfter)
+			panic("the disk is gone")
+		}), func(w io.Writer, r io.Reader) error {
+			_, err := io.Copy(w, r)
+			return err
+		}, "-f", "lavfi", "-i", "anullsrc=d=1", "-f", "u8", "pipe:1")
+	}()
+	select {
+	case recovered := <-done:
+		assert.Equal(t, "the disk is gone", recovered)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the transcode's end waited to give up a slot it had given up")
+	}
+	// Every slot is free, and no other was taken in its place.
+	takeTranscodes(t, cap(transcodes))
 }
 
 type writerFunc func([]byte) (int, error)

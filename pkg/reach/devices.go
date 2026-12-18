@@ -62,6 +62,8 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 		switch {
 		case resolved.OnlyTrackZips:
 			line.NotDeliveredReason = NotDeliveredTrackZip
+		case len(line.Deliveries) == 0 && needsMissingFFmpeg(rules[device.ID], book):
+			line.NotDeliveredReason = NotDeliveredNeedsFFmpeg
 		case len(line.Deliveries) == 0:
 			line.NotDeliveredReason = NotDeliveredNoRule
 		}
@@ -196,4 +198,20 @@ func booksOf(files []*models.File) []*models.Book {
 		last.Files = append(last.Files, f)
 	}
 	return books
+}
+
+// needsMissingFFmpeg reports whether a rule for one of the book's main Files
+// names a Conversion that ffmpeg's absence keeps from running.
+func needsMissingFFmpeg(rules []delivery.Rule, book *models.Book) bool {
+	for _, file := range book.Files {
+		if file.FileRole != models.FileRoleMain {
+			continue
+		}
+		for _, rule := range rules {
+			if rule.SourceFileType == file.FileType && models.NeedsMissingFFmpeg(rule.SourceFileType, rule.DeliveredFileType) {
+				return true
+			}
+		}
+	}
+	return false
 }

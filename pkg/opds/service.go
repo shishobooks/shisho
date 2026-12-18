@@ -190,7 +190,7 @@ func (svc *Service) BuildListsFeed(ctx context.Context, baseURL string, r *reach
 // Only books in r with something to deliver are included. The caller checks
 // that the user can view the list.
 func (svc *Service) BuildListBooksFeed(ctx context.Context, baseURL string, r *reach.Reach, listID int, query string, limit, offset int) (*Feed, error) {
-	types := r.SourceFileTypes()
+	delivering := r.DeliveringRules()
 	libraryIDs := r.LibraryIDs()
 
 	list, err := svc.listsService.RetrieveList(ctx, lists.RetrieveListOptions{ID: &listID})
@@ -201,7 +201,7 @@ func (svc *Service) BuildListBooksFeed(ctx context.Context, baseURL string, r *r
 	listBooks, total, err := svc.listsService.ListBooksWithTotal(ctx, lists.ListBooksOptions{
 		ListID:        listID,
 		LibraryIDs:    libraryIDs,
-		MainFileTypes: types,
+		MainFileRules: delivering,
 		Search:        query,
 		ReaderID:      &r.User.ID,
 		Sort:          list.DefaultSort,
@@ -371,7 +371,7 @@ func (svc *Service) BuildLibraryCatalogFeed(ctx context.Context, baseURL string,
 
 // BuildLibraryAllBooksFeed builds an acquisition feed with all books in a library.
 func (svc *Service) BuildLibraryAllBooksFeed(ctx context.Context, baseURL string, rules []delivery.Rule, libraryID, limit, offset int, sort []sortspec.SortLevel, readerID *int) (*Feed, error) {
-	types := delivery.SourceFileTypes(rules)
+	delivering := delivery.DeliveringRules(rules)
 
 	lib, err := svc.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 		ID: &libraryID,
@@ -384,7 +384,7 @@ func (svc *Service) BuildLibraryAllBooksFeed(ctx context.Context, baseURL string
 		Limit:         &limit,
 		Offset:        &offset,
 		LibraryID:     &libraryID,
-		MainFileTypes: types,
+		MainFileRules: delivering,
 		Sort:          sort,
 		ReaderID:      readerID,
 	})
@@ -428,7 +428,7 @@ func (svc *Service) BuildLibrarySeriesListFeed(ctx context.Context, baseURL stri
 		Limit:         &limit,
 		Offset:        &offset,
 		LibraryID:     &libraryID,
-		MainFileTypes: delivery.SourceFileTypes(rules),
+		MainFileRules: delivery.DeliveringRules(rules),
 	})
 	if err != nil {
 		return nil, err
@@ -485,7 +485,7 @@ func (svc *Service) retrieveLibrarySeries(ctx context.Context, libraryID, series
 
 // BuildLibrarySeriesBooksFeed builds an acquisition feed with books in a series.
 func (svc *Service) BuildLibrarySeriesBooksFeed(ctx context.Context, baseURL string, rules []delivery.Rule, libraryID, seriesID, limit, offset int, sort []sortspec.SortLevel, readerID *int) (*Feed, error) {
-	types := delivery.SourceFileTypes(rules)
+	delivering := delivery.DeliveringRules(rules)
 
 	lib, err := svc.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 		ID: &libraryID,
@@ -504,7 +504,7 @@ func (svc *Service) BuildLibrarySeriesBooksFeed(ctx context.Context, baseURL str
 		Offset:        &offset,
 		LibraryID:     &libraryID,
 		SeriesID:      &seriesID,
-		MainFileTypes: types,
+		MainFileRules: delivering,
 		Sort:          sort,
 		ReaderID:      readerID,
 	})
@@ -542,11 +542,11 @@ type AuthorInfo struct {
 }
 
 // ListAuthorsInLibrary lists distinct authors in a library with book counts.
-// When fileTypes is non-nil, it counts only books with a main file of one of
-// those types that could be delivered (delivery.BooksWithMainFiles) and
-// leaves out authors with no such book, so a list never
-// leads to an empty page; an empty list matches no author.
-func (svc *Service) ListAuthorsInLibrary(ctx context.Context, libraryID int, fileTypes []string, limit, offset int) ([]AuthorInfo, int, error) {
+// When rules is non-nil, it counts only books with a main file one of
+// rules delivers (delivery.BooksWithMainFiles) and leaves out authors with
+// no such book, so a list never leads to an empty page; an empty list
+// matches no author.
+func (svc *Service) ListAuthorsInLibrary(ctx context.Context, libraryID int, rules []delivery.Rule, limit, offset int) ([]AuthorInfo, int, error) {
 	// authorBooks selects one row per (author, book) pair in the library.
 	authorBooks := func() *bun.SelectQuery {
 		q := svc.db.NewSelect().
@@ -554,8 +554,8 @@ func (svc *Service) ListAuthorsInLibrary(ctx context.Context, libraryID int, fil
 			Join("INNER JOIN authors a ON a.person_id = p.id").
 			Join("INNER JOIN books b ON b.id = a.book_id").
 			Where("b.library_id = ?", libraryID)
-		if fileTypes != nil {
-			q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(svc.db, fileTypes))
+		if rules != nil {
+			q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(svc.db, rules))
 		}
 		return q
 	}
@@ -594,7 +594,7 @@ func (svc *Service) BuildLibraryAuthorsListFeed(ctx context.Context, baseURL str
 		return nil, err
 	}
 
-	authors, total, err := svc.ListAuthorsInLibrary(ctx, libraryID, delivery.SourceFileTypes(rules), limit, offset)
+	authors, total, err := svc.ListAuthorsInLibrary(ctx, libraryID, delivery.DeliveringRules(rules), limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +649,7 @@ func (svc *Service) BuildLibraryAuthorsListFeed(ctx context.Context, baseURL str
 // generates itself is already canonical; the change only affects OPDS
 // clients that hand-craft URLs with non-canonical casing — those now
 // resolve instead of 404ing.
-func (svc *Service) ListBooksByAuthor(ctx context.Context, libraryID int, authorName string, fileTypes []string, limit, offset int, sort []sortspec.SortLevel, readerID *int) ([]*models.Book, int, error) {
+func (svc *Service) ListBooksByAuthor(ctx context.Context, libraryID int, authorName string, rules []delivery.Rule, limit, offset int, sort []sortspec.SortLevel, readerID *int) ([]*models.Book, int, error) {
 	person, err := svc.peopleService.RetrievePerson(ctx, people.RetrievePersonOptions{
 		Name:      &authorName,
 		LibraryID: &libraryID,
@@ -670,7 +670,7 @@ func (svc *Service) ListBooksByAuthor(ctx context.Context, libraryID int, author
 		Offset:        &offset,
 		LibraryID:     &libraryID,
 		PersonID:      &person.ID,
-		MainFileTypes: fileTypes,
+		MainFileRules: rules,
 		Sort:          sort,
 		ReaderID:      readerID,
 	})
@@ -678,7 +678,7 @@ func (svc *Service) ListBooksByAuthor(ctx context.Context, libraryID int, author
 
 // BuildLibraryAuthorBooksFeed builds an acquisition feed with books by an author.
 func (svc *Service) BuildLibraryAuthorBooksFeed(ctx context.Context, baseURL string, rules []delivery.Rule, libraryID int, authorName string, limit, offset int, sort []sortspec.SortLevel, readerID *int) (*Feed, error) {
-	types := delivery.SourceFileTypes(rules)
+	delivering := delivery.DeliveringRules(rules)
 
 	lib, err := svc.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 		ID: &libraryID,
@@ -687,7 +687,7 @@ func (svc *Service) BuildLibraryAuthorBooksFeed(ctx context.Context, baseURL str
 		return nil, err
 	}
 
-	booksResult, total, err := svc.ListBooksByAuthor(ctx, libraryID, authorName, types, limit, offset, sort, readerID)
+	booksResult, total, err := svc.ListBooksByAuthor(ctx, libraryID, authorName, delivering, limit, offset, sort, readerID)
 	if err != nil {
 		return nil, err
 	}
@@ -718,7 +718,7 @@ func (svc *Service) BuildLibraryAuthorBooksFeed(ctx context.Context, baseURL str
 
 // BuildLibrarySearchFeed builds an acquisition feed with search results.
 func (svc *Service) BuildLibrarySearchFeed(ctx context.Context, baseURL string, rules []delivery.Rule, libraryID int, query string, limit, offset int, sort []sortspec.SortLevel, readerID *int) (*Feed, error) {
-	types := delivery.SourceFileTypes(rules)
+	delivering := delivery.DeliveringRules(rules)
 
 	lib, err := svc.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 		ID: &libraryID,
@@ -731,7 +731,7 @@ func (svc *Service) BuildLibrarySearchFeed(ctx context.Context, baseURL string, 
 		Limit:         &limit,
 		Offset:        &offset,
 		LibraryID:     &libraryID,
-		MainFileTypes: types,
+		MainFileRules: delivering,
 		Search:        &query,
 		Sort:          sort,
 		ReaderID:      readerID,

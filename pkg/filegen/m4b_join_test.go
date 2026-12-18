@@ -343,16 +343,21 @@ func probeSampleRate(t *testing.T, path string) int {
 	return rate
 }
 
-// A File of several Tracks has no Conversion yet: a generator for another
-// File Type would read only its first Track.
-func TestGeneratorForFile_MultiTrackFileHasNoConversion(t *testing.T) {
+// A File of several Tracks converts to the other audio File Type, which
+// reads every Track, and to nothing else.
+func TestGeneratorForFile_MultiTrackFileConverts(t *testing.T) {
 	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
 	file := &models.File{FileType: models.FileTypeM4B, Filepath: "/a.m4b", Tracks: []*models.FileTrack{
 		{SortOrder: 1, Filepath: "/a.m4b"}, {SortOrder: 2, Filepath: "/b.m4b"},
 	}}
-	_, err := filegen.GeneratorForFile(file, models.FileTypeMP3)
-	require.ErrorIs(t, err, filegen.ErrNotImplemented)
+	gen, err := filegen.GeneratorForFile(file, models.FileTypeMP3)
+	require.NoError(t, err)
+	assert.Equal(t, models.FileTypeMP3, gen.SupportedType())
+	_, err = filegen.GeneratorForFile(file, models.FileTypeEPUB)
+	require.ErrorIs(t, err, filegen.ErrNoConversion)
 	file.FileType = models.FileTypeMP3
-	_, err = filegen.GeneratorForFile(file, models.FileTypeM4B)
-	require.ErrorIs(t, err, filegen.ErrNotImplemented)
+	gen, err = filegen.GeneratorForFile(file, models.FileTypeM4B)
+	require.NoError(t, err)
+	assert.Equal(t, models.FileTypeM4B, gen.SupportedType())
 }

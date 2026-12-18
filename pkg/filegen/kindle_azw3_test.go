@@ -204,7 +204,7 @@ func TestEPUBToAZW3_ReadsBack(t *testing.T) {
 func TestConversionChainsToAZW3_ReadBack(t *testing.T) {
 	t.Parallel()
 	for fileType, sample := range chainSamples(t) {
-		if fileType == models.FileTypeEPUB || fileType == models.FileTypeAZW3 {
+		if fileType == models.FileTypeEPUB || fileType == models.FileTypeAZW3 || models.IsAudiobookFileType(fileType) {
 			continue
 		}
 		t.Run(fileType, func(t *testing.T) {
