@@ -78,7 +78,10 @@ type Options struct {
 	// it holds "urn:isbn:..." in some files.
 	Source string
 	// ASIN is the ASIN record (113). Calibre writes the book's UUID here.
-	ASIN     string
+	ASIN string
+	// ASINAlt is the second ASIN record (504), which Kindle's own files
+	// carry.
+	ASINAlt  string
 	Subjects []string // one subject record (105) each, written as given
 	HasCover bool
 	// CoverMimeType is "image/jpeg" (default, what Calibre writes for MOBI6)
@@ -585,6 +588,7 @@ func buildEXTH(opts Options, spec mobiHeaderSpec, encode func(string) []byte) []
 		addString(105, subject)
 	}
 	addString(113, opts.ASIN)
+	addString(504, opts.ASINAlt)
 	addString(112, opts.Source)
 	addString(501, "EBOK")
 	addString(106, opts.PublishingDate)

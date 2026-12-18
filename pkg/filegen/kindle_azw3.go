@@ -49,11 +49,13 @@ func (epubToAZW3) prepare(ctx context.Context, in stepInput) (Prepared, error) {
 		return nil, err
 	}
 	book.Identifier = kindleFileIdentifier(in.file)
-	// The EPUB keeps the unique identifier it must have when the user
-	// cleared the identifiers, which an AZW3 has no need of.
-	if models.ClearedFieldsOf(in.book, in.file).Identifiers {
+	// The EPUB keeps the unique identifier and language it must have when
+	// the user cleared them, which an AZW3 has no need of.
+	cleared := models.ClearedFieldsOf(in.book, in.file)
+	if cleared.Identifiers {
 		book.Metadata.Identifiers = &mobi.Identifiers{}
 	}
+	book.Metadata.Cleared.Language = cleared.Language
 	return &preparedAZW3{book: book}, nil
 }
 

@@ -558,7 +558,11 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 		switch {
 		case replaced[r.typ]:
 			continue
-		case dropASIN && (r.typ == exthASIN || r.typ == exthASINAlt) && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
+		case dropASIN && r.typ == exthASIN && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
+			continue
+		// A scan doesn't read the second ASIN record, so only a clear says
+		// anything about it.
+		case cleared.Identifiers && r.typ == exthASINAlt && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
 			continue
 		case dropSourceISBN && r.typ == exthSource && strings.HasPrefix(strings.ToLower(h.decode(r.data)), "urn:isbn:"):
 			continue

@@ -355,10 +355,13 @@ func TestRewrite_ClearedFieldsRemoveFileValues(t *testing.T) {
 	}})
 	after := parseBytes(t, out)
 	assert.Empty(t, after.Identifiers)
-	// A reader falls back to the header's locale for the language.
-	rec, err := openPDB(t, out).record(0, maxHeaderRecord)
-	require.NoError(t, err)
-	assert.Zero(t, binary.BigEndian.Uint32(rec[offLocale:]))
+	// A reader falls back to each header's locale for the language.
+	db := openPDB(t, out)
+	for _, i := range headerRecords(t, db) {
+		rec, err := db.record(i, maxHeaderRecord)
+		require.NoError(t, err)
+		assert.Zero(t, binary.BigEndian.Uint32(rec[offLocale:]), "header record %d", i)
+	}
 	assert.Empty(t, after.Authors)
 	assert.Empty(t, after.Description)
 	assert.Empty(t, after.Publisher)
@@ -366,6 +369,31 @@ func TestRewrite_ClearedFieldsRemoveFileValues(t *testing.T) {
 	assert.Nil(t, after.Language)
 	assert.Empty(t, after.Genres)
 	assert.Equal(t, before.Title, after.Title)
+}
+
+// headerRecords returns the indexes of a file's header records: 0, and a
+// combo file's KF8 header after its boundary.
+func headerRecords(t *testing.T, db *pdb) []int {
+	t.Helper()
+	records := []int{0}
+	if boundary, ok := headerAt(t, db, 0).number(exthKF8Boundary); ok {
+		records = append(records, int(boundary))
+	}
+	return records
+}
+
+// The second ASIN record goes only with identifiers the user cleared: a
+// scan doesn't read it, so Shisho having no ASIN says nothing about it.
+func TestRewrite_SecondASINRecord(t *testing.T) {
+	t.Parallel()
+
+	opts := calibreOptions(testgen.MOBIKindKF8)
+	opts.ASINAlt = "B00ALTASIN"
+	_, out := rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ISBNs: []string{"9780306406157"}}})
+	assert.Equal(t, []string{"B00ALTASIN"}, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
+
+	_, out = rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{Identifiers: true}})
+	assert.Empty(t, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
 }
 
 func TestRewrite_PublisherReplacesImprint(t *testing.T) {

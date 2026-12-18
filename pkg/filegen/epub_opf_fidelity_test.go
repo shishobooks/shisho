@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -323,6 +324,12 @@ func TestEPUBGenerator_ClearedIdentifiersAndLanguage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, meta.Identifiers)
 	assert.Nil(t, meta.Language)
+	// Nor does the header's locale, which a reader falls back to: record
+	// 0, the KF8 header, starts where the record list's first entry says.
+	data, err := os.ReadFile(azw3Path)
+	require.NoError(t, err)
+	header := binary.BigEndian.Uint32(data[78:])
+	assert.Zero(t, binary.BigEndian.Uint32(data[header+92:]), "the header's locale")
 }
 
 func TestEPUBGenerator_RetitleDropsStaleTitleAttributes(t *testing.T) {

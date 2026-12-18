@@ -753,7 +753,11 @@ func (l *kf8Layout) headerRecord(at kf8Indexes) ([]byte, error) {
 		be.PutUint32(rec[off:], nullIndex) // orthographic and inflection indexes
 	}
 	be.PutUint32(rec[offFirstNonBook:], u32(at.firstNonBook))
-	be.PutUint32(rec[offLocale:], languageLocale(l.book.Metadata.Language))
+	locale := languageLocale(l.book.Metadata.Language)
+	if l.book.Metadata.Language == "" && l.book.Metadata.Cleared.Language {
+		locale = 0 // neutral
+	}
+	be.PutUint32(rec[offLocale:], locale)
 	be.PutUint32(rec[104:], 8) // the reader version the book needs
 	firstImage := uint32(nullIndex)
 	if len(l.resources) > 0 {
