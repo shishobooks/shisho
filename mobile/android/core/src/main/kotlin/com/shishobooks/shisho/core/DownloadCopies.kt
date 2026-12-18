@@ -131,6 +131,24 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
         return gathered(tracks, tracks.filter { !File(staging, TrackList.fileName(it, fileType)).isFile })
     }
 
+    /**
+     * The finished Downloads of several Tracks whose folder doesn't hold
+     * every Track, whole: one played closed up would put every time after
+     * the gap in the wrong place, and sync it. Queued again, only what's
+     * gone downloads, and the File streams meanwhile.
+     */
+    suspend fun incomplete(): List<Long> {
+        val rows = store.read { db ->
+            db.query("SELECT file_id, file_type, catalog_tracks FROM downloads WHERE state = 'done' AND catalog_tracks != ''") {
+                Triple(it.long("file_id"), it.string("file_type"), it.string("catalog_tracks"))
+            }
+        }
+        return rows.filter { (fileId, fileType, key) ->
+            val stored = TrackList.stored(location(fileId, fileType))
+            TrackList.key(stored.map { it.first }) != key || stored.any { (track, file) -> file.length() != track.sizeBytes }
+        }.map { it.first }
+    }
+
     /** Deletes a File's Download and the Tracks gathered for it. */
     fun delete(fileId: Long, fileType: String) {
         location(fileId, fileType).deleteRecursively()
@@ -172,9 +190,10 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
         // copy, linked rather than copied, so only the changed ones download.
         val old = location(fileId, row.fileType)
         if (old.isDirectory) {
-            for (name in names) {
+            for ((track, name) in tracks.zip(names)) {
                 val source = File(old, name)
-                if (name in gathered || !source.isFile) continue
+                // One cut short downloads again.
+                if (name in gathered || !source.isFile || source.length() != track.sizeBytes) continue
                 staging.mkdirs()
                 try {
                     Files.createLink(File(staging, name).toPath(), source.toPath())

@@ -270,6 +270,31 @@ class DownloadCopiesTest {
         assertFalse(stray.exists(), "a part of a Track the File doesn't have goes")
     }
 
+    /**
+     * A finished Download of several Tracks that lost one, or holds one cut
+     * short, would play the rest closed up, every time after it wrong: it
+     * downloads again, only what's gone.
+     */
+    @Test
+    fun aDownloadMissingATrackIsIncomplete() = runTest {
+        setUp()
+        store.queueDownloads(listOf(10))
+        publish(1, "a")
+        publish(2, "bb")
+        assertEquals(DownloadCopies.Next.Placed, publish(3, "ccc"))
+        assertEquals(emptyList(), copies.incomplete())
+
+        val (first, second, third) = TrackList.stored(copies.location(10, "mp3")).map { it.second }
+        third.writeText("c")
+        assertEquals(listOf(10L), copies.incomplete(), "a Track cut short")
+        second.delete()
+        assertEquals(listOf(10L), copies.incomplete(), "a Track gone")
+
+        store.requeueDownloads(listOf(10))
+        assertEquals(listOf(102L, 103L), missing(), "the Tracks still whole are kept")
+        assertEquals("a", first.readText())
+    }
+
     @Test
     fun deletingADownloadDeletesItsTracks() = runTest {
         setUp()

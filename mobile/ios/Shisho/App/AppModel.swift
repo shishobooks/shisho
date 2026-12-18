@@ -277,10 +277,12 @@ final class AppModel {
                 self?.player?.downloadChanged(fileID: fileID)
             }
             let accountID = session.account.id
-            session.downloads.onNeedsSync = { [weak self] recheckProtocol in
+            let needsSync = { [weak self] (recheckProtocol: Bool) in
                 if recheckProtocol { self?.protocolCheckedAt[accountID] = nil }
                 Task { await self?.syncNow() }
             }
+            session.downloads.onNeedsSync = needsSync
+            player.onNeedsSync = needsSync
             session.downloads.networkChanged(to: downloadNetwork)
             // The account's server: reachable until a request or a check
             // says not, on whatever network the device has.

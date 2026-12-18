@@ -127,6 +127,9 @@ class AudioPlayer(
 ) : PlayerControls {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** Asks for a sync now, which rechecks the app protocol when recheckProtocol says so. */
+    var onNeedsSync: ((recheckProtocol: Boolean) -> Unit)? = null
+
     /**
      * ExoPlayer, while this account's player has it: one that another
      * account's took over leaves it alone as it stops.
@@ -400,6 +403,11 @@ class AudioPlayer(
                 if (!playingDownload) {
                     if (isPlaying) failedPlayingAt = streamAddress
                     streamAddress?.let(client::streamFailed)
+                    // Or it turned the stream away for what the app knows
+                    // of it: the protocol, which it may accept no more, or a
+                    // Track whose id a Scan changed (ADR 0037). A sync puts
+                    // both right, so playing again builds the stream anew.
+                    onNeedsSync?.invoke(true)
                 }
                 couldNotPlay(described)
             }

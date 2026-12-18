@@ -108,6 +108,7 @@ class AccountSession(
         // it opens offline.
         downloads.onQueuedOrArrived = { scope.launch { pageLists.fetchMissing() } }
         downloads.onNeedsSync = onNeedsSync
+        player.onNeedsSync = onNeedsSync
     }
 
     /** Starts the player and the transfers, once the account shows. */

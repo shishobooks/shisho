@@ -473,6 +473,27 @@ final class TrackDownloadTests: XCTestCase {
         XCTAssertNil(try copies.publish(fileID: 10, from: transferred("abc"), mimeType: "audio/mpeg"))
     }
 
+    /// A finished Download of several Tracks that lost one, or holds one
+    /// cut short, would play the rest closed up, every time after it wrong:
+    /// it downloads again, only what's gone.
+    func testADownloadMissingATrackIsIncomplete() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try publish(2, "bb")
+        XCTAssertEqual(try publish(3, "ccc"), .placed)
+        XCTAssertEqual(try copies.incomplete(), [])
+
+        let stored = TrackList.stored(in: copies.location(fileID: 10, fileType: "mp3")).map(\.url)
+        try Data("c".utf8).write(to: stored[2])
+        XCTAssertEqual(try copies.incomplete(), [10], "a Track cut short")
+        try FileManager.default.removeItem(at: stored[1])
+        XCTAssertEqual(try copies.incomplete(), [10], "a Track gone")
+
+        try session.store.requeueDownloads([10])
+        XCTAssertEqual(try missing(), [102, 103], "the Tracks still whole are kept")
+        XCTAssertEqual(try String(contentsOf: stored[0], encoding: .utf8), "a")
+    }
+
     func testRemovingADownloadDeletesItsTracks() throws {
         try session.store.queueDownloads([10])
         try publish(1, "a")

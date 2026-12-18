@@ -387,8 +387,14 @@ final class DownloadManager {
         // Downloads out, downloads again. A read that fails leaves
         // everything as it is: an empty list would sweep every file away.
         guard let rows = try? store.pool.read({ try CatalogStore.downloads($0) }) else { return }
+        // So does a File of several Tracks missing one, which streams meanwhile.
+        let incomplete = Set((try? copies.incomplete()) ?? [])
+        if !incomplete.isEmpty {
+            log("files \(incomplete.sorted().map(String.init).joined(separator: ", ")): a Track is gone, so they download again")
+        }
         let missing = rows.filter {
-            $0.state == .done && !FileManager.default.fileExists(atPath: location(fileID: $0.fileID, fileType: $0.fileType).path)
+            $0.state == .done && (incomplete.contains($0.fileID)
+                || !FileManager.default.fileExists(atPath: location(fileID: $0.fileID, fileType: $0.fileType).path))
         }
         try? store.requeueDownloads(missing.map(\.fileID))
         sweep(keeping: rows)
@@ -1491,6 +1497,25 @@ struct DownloadCopies: Sendable {
         case nothing
     }
 
+    /// The finished Downloads of several Tracks whose folder doesn't hold
+    /// every Track, whole: one played closed up would put every time after
+    /// the gap in the wrong place, and sync it. Queued again, only what's
+    /// gone downloads, and the File streams meanwhile.
+    func incomplete() throws -> [Int] {
+        let rows = try store.pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT file_id, file_type, catalog_tracks FROM downloads WHERE state = 'done' AND catalog_tracks != ''")
+                .map { (fileID: $0["file_id"] as Int, fileType: $0["file_type"] as String, key: $0["catalog_tracks"] as String) }
+        }
+        return rows.filter { row in
+            let stored = TrackList.stored(in: location(fileID: row.fileID, fileType: row.fileType))
+            return TrackList.key(stored.map(\.track)) != row.key || stored.contains { DownloadCopies.size(of: $0.url) != $0.track.sizeBytes }
+        }.map(\.fileID)
+    }
+
+    private static func size(of url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? -1
+    }
+
     /// For a queued Download of a File of several Tracks, deletes Tracks
     /// gathered that the File doesn't have anymore, and returns the ones
     /// still to download, or puts the Download in place once every Track is
@@ -1553,9 +1578,10 @@ struct DownloadCopies: Sendable {
         // copy, linked rather than copied, so only the changed ones download.
         let old = location(fileID: fileID, fileType: row.fileType)
         if DownloadCopies.isFolder(old) {
-            for name in names where !gathered.contains(name) {
+            for (track, name) in zip(tracks, names) where !gathered.contains(name) {
                 let source = old.appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                // One cut short downloads again.
+                guard DownloadCopies.size(of: source) == track.sizeBytes else { continue }
                 try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
                 if (try? FileManager.default.linkItem(at: source, to: staging.appendingPathComponent(name))) != nil {
                     gathered.insert(name)

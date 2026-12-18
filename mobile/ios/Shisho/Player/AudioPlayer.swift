@@ -70,6 +70,9 @@ final class AudioPlayer {
 
     @ObservationIgnored private let session: AccountSession
     @ObservationIgnored private let requestSync: @MainActor () -> Void
+    /// Asks for a sync now, which rechecks the app protocol when its
+    /// argument says so.
+    @ObservationIgnored var onNeedsSync: ((_ recheckProtocol: Bool) -> Void)?
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var ready = false
@@ -433,6 +436,13 @@ final class AudioPlayer {
         }
         failedPlayingAt = isPlaying && !playingDownload ? streamURL : nil
         streamFailed()
+        // Or the server turned the stream away for what the app knows of
+        // it: the protocol, which it may accept no more, or a Track whose id
+        // a Scan changed (ADR 0037). The player doesn't say which, and a
+        // sync puts both right, so playing again builds the stream anew.
+        if !playingDownload, session.client.reachability.allowsRequests {
+            onNeedsSync?(true)
+        }
         isPlaying = false
         isBuffering = false
         error = String(localized: "This audiobook couldn't be played. Check your connection to the server and try again.")

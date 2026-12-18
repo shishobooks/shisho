@@ -244,7 +244,19 @@ class DownloadManager(
             }
             // A book finished while the reader held it goes now.
             store.read(::removePending).takeIf { it.isNotEmpty() }?.let(::remove)
-            val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
+            // So does a File of several Tracks missing one, which streams meanwhile.
+            val incomplete = try {
+                copies.incomplete().toSet()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("couldn't check the Downloads of several Tracks: ${describe(error)}")
+                emptySet()
+            }
+            val missing = rows.filter {
+                it.state == DownloadState.Done && (it.fileId in incomplete || !location(it.fileId, it.fileType).exists())
+            }
+            if (incomplete.isNotEmpty()) log("files ${incomplete.joinToString()}: a Track is gone, so they download again")
             store.requeueDownloads(missing.map { it.fileId })
             sweep()
             if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
