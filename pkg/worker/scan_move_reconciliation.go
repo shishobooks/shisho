@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 )
 
 // orphanEntry holds a candidate-orphan file ID with its stored sha256 hash.
@@ -279,6 +281,12 @@ func (w *Worker) syncBookFilepathAfterMove(ctx context.Context, file *models.Fil
 	newFilePathClean := filepath.Clean(newFilePath)
 	bookFilepathClean := filepath.Clean(book.Filepath)
 
+	// A Book without a folder of its own keeps its sidecar beside the file
+	// it is keyed by, or else its first main file, named after that file.
+	if bookSidecarAnchoredAt(book, file.ID, oldFilePathClean) {
+		moveRootBookSidecar(ctx, oldFilePathClean, newFilePathClean)
+	}
+
 	// Root-level single-file book: Book.Filepath points at the file itself.
 	// Bring it along to the new file path.
 	if bookFilepathClean == oldFilePathClean {
@@ -381,4 +389,45 @@ func (w *Worker) resolveLibraryRootPaths(ctx context.Context, libraryID int, cac
 		cache.SetLibraryRootPaths(roots)
 	}
 	return roots, nil
+}
+
+// bookSidecarAnchoredAt reports whether book's sidecar is named after the
+// file with fileID, found moved from oldPath, as sidecar.BookSidecarPathForBook
+// resolves it: a Book with no folder on disk anchors it at the file it is
+// keyed by, or else at its first main file.
+func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
+	if info, err := os.Stat(book.Filepath); err == nil && info.IsDir() {
+		return false
+	}
+	if filepath.Clean(book.Filepath) == oldPath {
+		return true
+	}
+	for _, f := range book.Files {
+		if f.FileRole == models.FileRoleMain {
+			return f.ID == fileID
+		}
+	}
+	return false
+}
+
+// moveRootBookSidecar moves the sidecar of a Book without a folder of its
+// own, named after its file without the extension, to the name of the
+// file's new path. Left under the old name, it would hand the Book's metadata
+// to the next file given that name. It stays when another file of the old
+// name shares it, and when something is at the new name already. Failures
+// are logged.
+func moveRootBookSidecar(ctx context.Context, oldPath, newPath string) {
+	oldSidecar, newSidecar := sidecar.BookSidecarPath(oldPath), sidecar.BookSidecarPath(newPath)
+	if oldSidecar == "" || newSidecar == "" || oldSidecar == newSidecar || otherFileSharesStem(oldPath) {
+		return
+	}
+	if _, err := os.Lstat(oldSidecar); err != nil {
+		return
+	}
+	if _, err := os.Lstat(newSidecar); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err := fileutils.MoveFile(oldSidecar, newSidecar); err != nil {
+		logger.FromContext(ctx).Warn("failed to move book sidecar with its moved file", logger.Data{"from": oldSidecar, "to": newSidecar, "error": err.Error()})
+	}
 }

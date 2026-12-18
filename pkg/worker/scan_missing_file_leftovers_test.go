@@ -310,3 +310,49 @@ func TestScan_RecognizedMoveTakesItsCoverAndSidecar(t *testing.T) {
 		})
 	}
 }
+
+// A Book at a library path's top level keeps its sidecar beside its file,
+// named after it without the extension. A rename a scan recognizes takes the
+// sidecar to the new name, unless another file of the old name shares it.
+func TestScan_RecognizedRootRenameTakesTheBookSidecar(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		name := "alone"
+		if shared {
+			name = "shared with another Book"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMetadataFileFixture(t, false)
+			root := f.libraryPath
+			testgen.GenerateEPUB(t, root, "Old.epub", testgen.EPUBOptions{Title: "Solo", Authors: []string{"Sam"}, HasCover: true})
+			if shared {
+				testgen.GeneratePDF(t, root, "Old.pdf", testgen.PDFOptions{})
+			}
+			require.NoError(t, f.tc.runScan())
+			var moved *models.File
+			for _, file := range f.tc.listFiles() {
+				if filepath.Base(file.Filepath) == "Old.epub" {
+					moved = file
+				}
+			}
+			require.NotNil(t, moved)
+			oldSidecar := filepath.Join(root, "Old.metadata.json")
+			require.FileExists(t, oldSidecar)
+			hash, err := computeSHA256ForTest(moved.Filepath)
+			require.NoError(t, err)
+			require.NoError(t, f.tc.fingerprintService.Insert(f.tc.ctx, moved.ID, models.FingerprintAlgorithmSHA256, hash))
+
+			require.NoError(t, os.Rename(moved.Filepath, filepath.Join(root, "New.epub")))
+			require.NoError(t, f.tc.runScan())
+
+			require.Equal(t, filepath.Join(root, "New.epub"), f.file(t, moved.ID).Filepath)
+			if shared {
+				assert.FileExists(t, oldSidecar)
+				return
+			}
+			assert.NoFileExists(t, oldSidecar)
+			assert.FileExists(t, filepath.Join(root, "New.metadata.json"))
+		})
+	}
+}
