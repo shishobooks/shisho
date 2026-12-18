@@ -40,8 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -416,6 +418,7 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     val fieldLabel = text(R.string.address)
     Sheet(close) { hide ->
         val submit = submit@{
@@ -438,38 +441,47 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
             }
             Unit
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            TextButton(hide, Modifier.testTag("address.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) }
+        // Laid out as sign-in is, and as iOS's is: the labeled field, any
+        // problem under it, and Add below them.
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), Alignment.Center) {
+            TextButton(hide, Modifier.testTag("address.cancel").align(Alignment.CenterStart)) {
+                Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium)
+            }
             Text(
-                text(R.string.add_address), Modifier.weight(1f).semantics { heading() }, style = Type.headline.semibold, textAlign = TextAlign.Center,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                text(R.string.add_address), Modifier.padding(horizontal = 96.dp).semantics { heading() }, style = Type.headline.semibold,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            SmallPrimaryButton(text(R.string.add), { submit() }, Modifier.testTag("address.save"), enabled = entered.isNotBlank(), busy = adding)
         }
         Column(
             Modifier.verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            Arrangement.spacedBy(12.dp),
+            Arrangement.spacedBy(18.dp),
         ) {
-            BasicTextField(
-                entered,
-                {
-                    entered = it
-                    message = null
-                },
-                Modifier.testTag("address.field").fillMaxWidth().focusRequester(focus).semantics { contentDescription = fieldLabel },
-                enabled = !adding, singleLine = true, textStyle = Type.body.copy(color = Theme.foreground), cursorBrush = SolidColor(Theme.primary),
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, KeyboardType.Uri, ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-            ) { field ->
-                Box(
-                    Modifier.heightIn(min = 48.dp).background(Theme.card, Theme.controlShape).border(1.dp, Theme.border, Theme.controlShape).padding(horizontal = 14.dp),
-                    Alignment.CenterStart,
-                ) {
-                    if (entered.isEmpty()) OneLine(text(R.string.server_example), color = Theme.mutedForeground, style = Type.body)
-                    field()
+            LabeledInput(fieldLabel, Lucide.Server, focused) {
+                BasicTextField(
+                    entered,
+                    {
+                        entered = it
+                        message = null
+                    },
+                    Modifier.testTag("address.field").fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = fieldLabel },
+                    singleLine = true, textStyle = Type.body.copy(color = Theme.foreground), cursorBrush = SolidColor(Theme.primary),
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, KeyboardType.Uri, ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                ) { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (entered.isEmpty()) OneLine(text(R.string.server_example), color = Theme.mutedForeground, style = Type.body)
+                        field()
+                    }
                 }
             }
-            message?.let { Text(it, Modifier.testTag("address.message"), Theme.destructive, style = Type.footnote) }
+            message?.let { NoticeCard(it, Lucide.TriangleAlert, Modifier.testTag("address.message"), Theme.destructive) }
+            PrimaryButton({ submit() }, Modifier.testTag("address.save"), enabled = !adding && entered.isNotBlank()) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(text(R.string.add), Modifier.alpha(if (adding) 0f else 1f))
+                    if (adding) CircularProgressIndicator(Modifier.size(22.dp), color = Theme.primaryForeground, strokeWidth = 2.5.dp)
+                }
+            }
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }

@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -210,6 +211,31 @@ fun PrimaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
     ) {
         Box(Modifier.heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
             CompositionLocalProvider(LocalTextStyle provides Type.headline.semibold, content = content)
+        }
+    }
+}
+
+/**
+ * A labeled text field in the web app's input style, with an icon, around a
+ * Compose field. Sign-in's fields are its own, on native views for autofill.
+ */
+@Composable
+fun LabeledInput(label: String, icon: Lucide, focused: Boolean, field: @Composable () -> Unit) {
+    val outline by animateColorAsState(if (focused) Theme.primary else Theme.input, label = "outline")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // The field says its own name.
+        Text(label, Modifier.clearAndSetSemantics {}, style = Type.subheadline.medium)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .background(Theme.card, Theme.controlShape)
+                .border(if (focused) 1.5.dp else 1.dp, outline, Theme.controlShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Icon(icon, 18.dp, tint = if (focused) Theme.primary else Theme.mutedForeground)
+            Box(Modifier.weight(1f)) { field() }
         }
     }
 }

@@ -555,34 +555,44 @@ private struct AddAddressSheet: View {
     let added: (AppModel.AddedAddress) -> Void
 
     var body: some View {
-        // Laid out as the other one-field sheets are (ListFormSheet), and as
-        // Android's is: Cancel and Add in the bar, the field below.
+        // Laid out as sign-in is, and as Android's is: the labeled field, any
+        // problem under it, and Add below them.
         NavigationStack {
-            Form {
-                Section {
+            VStack(spacing: 18) {
+                LabeledInput(label: "Address", icon: .server, focused: focused) {
                     TextField(text: $text, prompt: Text(verbatim: "https://shisho.example.com")) {
                         Text("Address")
                     }
-                    .font(.geist(.body))
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .focused($focused)
-                    .disabled(busy)
                     .onSubmit(add)
                     .onChange(of: text) { message = nil }
                     .accessibilityIdentifier("address.field")
-                } footer: {
-                    if let message {
-                        Text(message)
-                            .font(.geist(.footnote))
-                            .foregroundStyle(Theme.destructive)
-                            .accessibilityIdentifier("address.message")
+                }
+                if let message {
+                    NoticeCard(text: message, icon: .triangleAlert, tint: Theme.destructive) { EmptyView() }
+                        .accessibilityIdentifier("address.message")
+                }
+                Button(action: add) {
+                    ZStack {
+                        Text("Add").opacity(busy ? 0 : 1)
+                        if busy {
+                            ProgressView()
+                                .tint(Theme.primaryForeground)
+                        }
                     }
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("address.save")
+                Spacer()
             }
+            .padding(20)
+            .background(Theme.background)
             .navigationTitle("Add Address")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -590,23 +600,13 @@ private struct AddAddressSheet: View {
                     Button("Cancel") { dismiss() }
                         .accessibilityIdentifier("address.cancel")
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy {
-                        ProgressView()
-                    } else {
-                        Button("Add", action: add)
-                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                            .accessibilityIdentifier("address.save")
-                    }
-                }
             }
             .onAppear { focused = true }
             // Closing it cancels an address still being asked.
             .onDisappear { adding?.cancel() }
         }
         .tint(Theme.primary)
-        // Full height from the start: a medium sheet grows when the
-        // keyboard comes up, moving Add from under a tap.
+        // Full height, so the keyboard leaves the Add button in view.
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
