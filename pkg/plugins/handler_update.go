@@ -96,7 +96,7 @@ func (h *handler) update(c echo.Context) error {
 	// output can replace the source (ADR 0038). Turning it off is always
 	// allowed.
 	if payload.DeleteOriginals != nil && *payload.DeleteOriginals && !replacesSource(manifest) {
-		return errcodes.ValidationError("Only an input converter whose output can replace the original can delete originals.")
+		return errcodes.InvalidState("Plugin is not an input converter whose copies can replace the originals.")
 	}
 
 	if payload.AutoUpdate != nil {

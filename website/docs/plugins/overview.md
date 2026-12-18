@@ -52,13 +52,15 @@ Select **Save** after changing configuration or global metadata field controls. 
 
 A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**.
 
-When it is on, Shisho deletes an original once its copy has been imported as a book's file, during the scan or as soon as the file watcher imports the copy, and the original no longer appears in that book's supplements. Turning it on also covers files converted earlier: Shisho shows how many originals the next scan will delete and asks you to confirm.
-
-Shisho keeps an original when a file with the copy's name was already in the folder, when the original has changed since it was converted, when the copy is gone or wasn't imported, or while the plugin is disabled or set to **Never** for that library. The scan's job log names each original it deletes. One Shisho can't delete, for example in a read-only folder, is a warning in the job log; both files stay, and the next scan tries again.
-
 :::danger[Deleting originals is permanent]
 Shisho deletes originals from disk. They don't go to a trash folder and can't be recovered, so back up any you may want again before turning this on.
 :::
+
+When it is on, Shisho deletes an original once its copy has been imported as a book's file, during the scan or as soon as the file watcher imports the copy, and the original no longer appears in that book's supplements. Turning it on also covers files converted earlier: Shisho shows how many originals the next scan will delete and asks you to confirm.
+
+Shisho deletes an original only if it is unchanged since it was converted, Shisho itself put the copy in the folder, the copy was imported, and the plugin is enabled for that library. So it keeps an original when a file with the copy's name was already there, when the copy is gone or failed to import, while the plugin is disabled or set to **Never** for that library, and when the original is itself a book's main file or audiobook track.
+
+The scan's job log names each original it deletes; the file watcher's deletions go to the server log. One Shisho can't delete, for example in a read-only folder, is a warning in the log; both files stay, and the next scan tries again.
 
 ## Set Global Order and Modes
 

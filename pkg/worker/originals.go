@@ -4,28 +4,27 @@ import (
 	"context"
 	"os"
 
-	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/books"
-	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/search"
 )
 
 // deleteConvertedOriginals deletes the sources that
 // plugins.Manager.DeletableOriginals says may go, once their outputs are
-// imported (ADR 0038): every such source in the Library when sources is nil,
-// as a Scan does, or only those among sources, as the monitor does for a
-// batch. Each deleted source's supplement entry goes with it. The conversion
-// record stays, so the output is never offered back to its converter.
+// imported (ADR 0038): every such source in the Library when batch is nil, as
+// a Scan does, or only those among batch, as the monitor does. Each deleted
+// source's supplement entries go with it. The conversion record stays, so
+// the output is never offered back to its converter.
 //
 // A source that can't be deleted is a warning and stays, with its copy, so
 // the next Scan tries again.
 //
 // ignore, when set, is called with each source before it's deleted, so the
 // monitor doesn't take the deletion for a change.
-func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, sources []string, log conversionLog, ignore func(path string)) {
-	if w.pluginManager == nil || w.pluginService == nil || (sources != nil && len(sources) == 0) {
+func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, batch []string, log conversionLog, ignore func(path string)) {
+	if w.pluginManager == nil || w.pluginService == nil {
 		return
 	}
 	roots := make([]string, 0, len(library.LibraryPaths))
@@ -40,7 +39,8 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 	records, err := w.pluginManager.DeletableOriginals(ctx, plugins.DeletableOriginalsQuery{
 		LibraryID: library.ID,
 		Roots:     roots,
-		Sources:   sources,
+		Batch:     batch != nil,
+		Sources:   batch,
 	})
 	if err != nil {
 		log.warn("failed to find converted originals to delete", logger.Data{"error": err.Error()})
@@ -49,6 +49,10 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 	for _, record := range records {
 		if ctx.Err() != nil {
 			return
+		}
+		// The files may have changed while earlier ones were deleted.
+		if !plugins.OriginalStillDeletable(record, roots) {
+			continue
 		}
 		data := plugins.LogData(record.Scope, record.PluginID, logger.Data{
 			"path":   record.SourcePath,
@@ -63,20 +67,31 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			continue
 		}
 		log.info("deleted converted original", data)
+		w.removeSupplementEntries(ctx, record.SourcePath, log)
+	}
+}
 
-		file, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: &record.SourcePath, LibraryID: &library.ID})
-		if errors.Is(err, errcodes.NotFound("File")) {
+// removeSupplementEntries deletes the supplement Files at path, in every
+// Library that has one, and reindexes their Books, whose search rows list
+// the path, unless the Scan rebuilds every index when it ends.
+func (w *Worker) removeSupplementEntries(ctx context.Context, path string, log conversionLog) {
+	files, err := w.bookService.ListFiles(ctx, books.ListFilesOptions{FilepathPrefix: &path})
+	if err != nil {
+		log.warn("failed to look up the deleted original's supplement entry", logger.Data{"path": path, "error": err.Error()})
+		return
+	}
+	for _, file := range files {
+		if file.Filepath != path || file.FileRole != models.FileRoleSupplement {
 			continue
 		}
-		if err != nil {
-			log.warn("failed to look up the deleted original's supplement entry", logger.Data{"path": record.SourcePath, "error": err.Error()})
-			continue
-		}
-		if file.FileRole != models.FileRoleSupplement {
-			continue
+		var affected *search.Affected
+		if !searchRebuildPending(ctx) {
+			affected = w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{file.BookID}})
 		}
 		if err := w.bookService.DeleteFile(ctx, file.ID); err != nil {
-			log.warn("failed to remove the deleted original's supplement entry", logger.Data{"path": record.SourcePath, "error": err.Error()})
+			log.warn("failed to remove the deleted original's supplement entry", logger.Data{"path": path, "error": err.Error()})
+			continue
 		}
+		w.searchService.ReindexAffected(ctx, affected)
 	}
 }

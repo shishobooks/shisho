@@ -38,3 +38,22 @@ func TestDeleteOriginals_AFailedDeletionIsAWarningAndTriedAgain(t *testing.T) {
 	assertNotExists(t, source)
 	e.assertConvertedComic(output)
 }
+
+// A folder replaced by a link to somewhere outside the library never sends a
+// deletion there.
+func TestDeleteOriginals_NeverDeletesThroughALinkOutOfTheLibrary(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, _ := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+
+	outside := filepath.Join(t.TempDir(), "Saga")
+	require.NoError(t, os.Rename(filepath.Dir(source), outside))
+	require.NoError(t, os.Symlink(outside, filepath.Dir(source)))
+	e.turnOnDeleteOriginals("qa-comic")
+
+	require.NoError(t, e.runScan())
+
+	assertExists(t, filepath.Join(outside, "Comic.cbr"))
+}

@@ -23,12 +23,21 @@ interface PluginDeleteOriginalsSectionProps {
  * manifest says its output can replace the source (ADR 0038). Turning it on
  * first asks the server how many originals converted earlier the next Scan
  * would delete, and asks the admin to confirm that number.
+ *
+ * A setting left on by a version that declared the field stays visible after
+ * an update drops it, so the admin can turn it off before a later version
+ * declares it again.
  */
 export const PluginDeleteOriginalsSection = ({
   canWrite,
   installed,
 }: PluginDeleteOriginalsSectionProps) => {
-  if (!installed.capabilities?.inputConverter?.replacesSource) return null;
+  if (
+    !installed.capabilities?.inputConverter?.replacesSource &&
+    !installed.delete_originals
+  ) {
+    return null;
+  }
   return <DeleteOriginalsSetting canWrite={canWrite} installed={installed} />;
 };
 
@@ -43,6 +52,9 @@ const DeleteOriginalsSetting = ({
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const { scope, id } = installed;
   const on = installed.delete_originals;
+  const declared = Boolean(
+    installed.capabilities?.inputConverter?.replacesSource,
+  );
 
   const save = async (deleteOriginals: boolean) => {
     try {
@@ -111,12 +123,19 @@ const DeleteOriginalsSetting = ({
             original it was made from. Turning this on also deletes originals
             converted earlier. Deleted originals can't be recovered.
           </p>
+          {!declared && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              This version of the plugin doesn't say its copies can replace the
+              originals, so nothing is deleted while it's installed.
+            </p>
+          )}
         </div>
         <Switch
           aria-describedby="plugin-delete-originals-description"
           aria-labelledby="plugin-delete-originals-label"
           checked={on}
-          disabled={!canWrite || busy}
+          // Only off is allowed while the plugin doesn't declare it.
+          disabled={!canWrite || busy || (!declared && !on)}
           onCheckedChange={handleCheckedChange}
         />
       </div>

@@ -78,6 +78,27 @@ describe("PluginDeleteOriginalsSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("can still be turned off after an update stops declaring it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const spy = mockServer(5);
+    renderSection(converter({ delete_originals: true }, false));
+    expect(toggle()).toBeChecked();
+    expect(
+      screen.getByText(/nothing is deleted while it's installed/),
+    ).toBeVisible();
+
+    await user.click(toggle());
+
+    await vi.waitFor(() =>
+      expect(patches(spy)).toEqual([{ delete_originals: false }]),
+    );
+  });
+
+  it("can't be turned back on once off while undeclared", () => {
+    renderSection(converter({ delete_originals: false }, false));
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
   it("starts off", () => {
     renderSection(converter());
     expect(toggle()).not.toBeChecked();

@@ -3,6 +3,7 @@ package worker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,4 +330,88 @@ func TestDeleteOriginals_MainFileOriginalIsKept(t *testing.T) {
 	assertExists(t, filepath.Join(e.library, "Saga", "Comic (copy).cbz"))
 	assertExists(t, source)
 	assert.Equal(t, models.FileRoleMain, e.fileAt(source).FileRole)
+}
+
+func TestDeleteOriginals_KeepsAnOriginalWhoseCopyCanNoLongerBeRead(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	require.NoError(t, os.WriteFile(output, []byte("not a zip"), 0o644))
+	e.turnOnDeleteOriginals("qa-comic")
+
+	require.NoError(t, e.runScan())
+
+	assertExists(t, source)
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+}
+
+// A source converted again after it changed finds its earlier copy under
+// the output's name. That copy is still the converter's own, so it isn't
+// offered back, but it isn't a copy of this version, so the source stays.
+func TestDeleteOriginals_AChangedOriginalsEarlierCopyIsStillTheConvertersOwn(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	e.turnOnDeleteOriginals("qa-comic")
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+
+	assertExists(t, source)
+	assert.Equal(t, 2, e.callCount("qa-comic", source))
+	assert.Zero(t, e.callCount("qa-comic", output), "its own copy isn't offered back")
+	assert.Nil(t, e.conversionFor("qa-comic", source).OutputPlaced)
+}
+
+func TestDeleteOriginals_KeepsOriginalsWhileThePluginIsDisabled(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, _ := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	e.turnOnDeleteOriginals("qa-comic")
+	e.worker.pluginManager.UnloadPlugin(convertTestScope, "qa-comic")
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+}
+
+// A watcher batch deletes the files a chain made along the way too.
+func TestMonitor_DeletesAnOriginalMadeEarlierInTheChain(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("unpack", `{
+  "manifestVersion": 1,
+  "id": "unpack",
+  "name": "unpack",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qx0"], "targetType": "qaw", "replacesSource": true}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + ".qaw"`))
+	wrapManifest, err := os.ReadFile(filepath.Join("testdata", "plugins", "qa-wrap", "manifest.json"))
+	require.NoError(t, err)
+	wrapJS, err := os.ReadFile(filepath.Join("testdata", "plugins", "qa-wrap", "main.js"))
+	require.NoError(t, err)
+	e.installPlugin("qa-wrap", strings.Replace(string(wrapManifest), `"targetTypes"`, `"replacesSource": true, "targetTypes"`, 1), string(wrapJS))
+	e.turnOnDeleteOriginals("unpack")
+	e.turnOnDeleteOriginals("qa-wrap")
+	libraryID := e.listLibraryIDs()[0]
+
+	m := newMonitor(e.worker)
+	m.pathToLibrary[e.library] = libraryID
+	source := e.writeFile("Saga/book.qx0", "some text")
+	middle := filepath.Join(e.library, "Saga", "book.qaw")
+
+	m.pending[source] = pendingEvent{Op: fsnotify.Create, LibraryID: libraryID}
+	m.processPendingEvents()
+
+	assert.Equal(t, []string{filepath.Join(e.library, "Saga", "book.epub")}, e.importedPaths())
+	assertNotExists(t, middle)
+	assertExists(t, source)
 }
