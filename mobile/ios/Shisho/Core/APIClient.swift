@@ -388,23 +388,31 @@ final class APIClient: Sendable {
     /// all. A check running was made on the network before, so it decides
     /// nothing.
     ///
-    /// Returns the plain HTTP local address dropped, or nil: transfers going
-    /// there, which the client doesn't make, stop too, since what answers
-    /// there may not be the server any more.
+    /// Returns, on a network, the account's plain HTTP local addresses:
+    /// transfers going to any of them, which the client doesn't make, stop
+    /// too, since what answers there may not be the server any more, even
+    /// at one no longer in use that a transfer kept going at. With none,
+    /// nothing can reach them, so a stream plays on what it has until the
+    /// next network says.
     @discardableResult
-    func networkChanged(available: Bool = true) -> URL? {
-        let (dropped, untrusted) = addresses.withLock { state -> (Bool, URL?) in
+    func networkChanged(available: Bool = true) -> [URL] {
+        let (dropped, untrusted) = addresses.withLock { state -> (Bool, [URL]) in
             state.generation += 1
-            guard let inUse = state.inUse else { return (false, nil) }
-            let trusted = inUse.scheme != "http" || !ServerAddresses.isLocal(inUse)
-            guard !available || !trusted else { return (false, nil) }
+            let untrusted = available ? state.list.filter { !APIClient.trusted($0) } : []
+            guard let inUse = state.inUse, !available || !APIClient.trusted(inUse) else { return (false, untrusted) }
             state.inUse = nil
-            return (true, trusted ? nil : inUse)
+            return (true, untrusted)
         }
         if dropped {
             notifyAddress(nil)
         }
         return untrusted
+    }
+
+    /// Whether address says whose server answers there on any network: one
+    /// on the internet, or one with a certificate.
+    static func trusted(_ address: URL) -> Bool {
+        address.scheme != "http" || !ServerAddresses.isLocal(address)
     }
 
     /// A transfer made outside the client, as a background download or a

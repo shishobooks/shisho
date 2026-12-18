@@ -727,9 +727,12 @@ final class DownloadManager {
     }
 
     /// Another of the account's addresses is in use, or one is again: what
-    /// waited for one starts there. Transfers running stay where they are
-    /// while that keeps working.
+    /// waited for one starts there, at once, as a failure at the address
+    /// before says nothing of this one. Transfers running stay where they
+    /// are while that keeps working.
     func addressChanged() {
+        failures = [:]
+        notBefore = [:]
         pump()
     }
 
@@ -737,6 +740,11 @@ final class DownloadManager {
     /// someone else's server on this one: transfers going there stop before
     /// they ask it for more, keeping what to carry on from, and go on at the
     /// address in use once one answers, starting over at another.
+    ///
+    /// Only while the app runs: iOS carries on a transfer itself while the
+    /// app is suspended, on whatever network the device joins meanwhile,
+    /// until the app next hears of the change. One found at launch is
+    /// stopped the same way when its address isn't confirmed (attach).
     func addressDropped(_ address: URL) {
         for fileID in transfers.runningFiles {
             guard let id = transfers.id(fileID: fileID), let url = tasks[id]?.originalRequest?.url,
@@ -818,6 +826,15 @@ final class DownloadManager {
         replaying = false
         // One in the session the setting doesn't ask for moves.
         moveToPolicySession()
+        // One going to a plain HTTP home address waits until that address
+        // answers as the server on this network, which it may not be.
+        let confirmed = client.addressInUse
+        for fileID in Array(running) {
+            guard let id = transfers.id(fileID: fileID), let url = tasks[id]?.originalRequest?.url,
+                  !APIClient.trusted(url), !(confirmed.map { APIClient.url(url, isAt: $0) } ?? false) else { continue }
+            log("file \(fileID): found going to an address not yet confirmed on this network, so it stops until an address answers")
+            pause(fileID: fileID)
+        }
     }
 
     /// Starts every queued Download that isn't running, when the network

@@ -439,6 +439,9 @@ class FileTransferTest {
     private var shortPartOnce = false
     private var slowOnce = false
 
+    /** Every answer comes slowly, a part as well as the whole File. */
+    private var slow = false
+
     @BeforeTest
     fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -466,9 +469,10 @@ class FileTransferTest {
                     val start = rangeStartsAt ?: from
                     return MockResponse.Builder().code(206).addHeader("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
                         .addHeader("ETag", "\"v1\"")
+                        .apply { if (slow) throttleBody(50, 100, TimeUnit.MILLISECONDS) }
                         .body(okio.Buffer().write(bytes.copyOfRange(start, bytes.size))).build()
                 }
-                if (slowOnce) {
+                if (slowOnce || slow) {
                     slowOnce = false
                     return MockResponse.Builder().code(200).addHeader("ETag", "\"v1\"")
                         .throttleBody(100, 100, TimeUnit.MILLISECONDS).body(okio.Buffer().write(bytes)).build()
@@ -485,6 +489,15 @@ class FileTransferTest {
     fun stop() = server.close()
 
     private val client get() = ApiClient(server.url("/").toString().trimEnd('/'), "c", testInstallation)
+
+    /** Waits, a few seconds at most, until what's waited for is so. */
+    private fun waitUntil(what: String, until: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (!until()) {
+            check(System.nanoTime() < deadline) { "timed out waiting until $what" }
+            Thread.sleep(10)
+        }
+    }
 
     /** Where a transfer writes, in a folder of its own, as it keeps a file beside it. */
     private fun into() = TempFiles.folder("dl").resolve("5.partial")
@@ -517,12 +530,53 @@ class FileTransferTest {
         val into = into()
         val client = client
         val transfer = async(Dispatchers.IO) { client.download(5, into) }
-        Thread.sleep(350)
-        assertEquals(server.url("/").toString().trimEnd('/'), client.networkChanged())
+        waitUntil("part of the File arrived") { into.length() > 0 }
+        assertEquals(listOf(server.url("/").toString().trimEnd('/')), client.networkChanged())
         assertEquals(1000L, transfer.await().bytes)
         assertTrue(bytes.contentEquals(into.readBytes()))
         val resumedFrom = synchronized(ranges) { ranges.last() }?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()
         assertTrue(resumedFrom != null && resumedFrom > 0, "resumed from $resumedFrom")
+    }
+
+    /**
+     * A transfer goes on at the address it started at after another takes
+     * over, and a network change stops it there too, as that address may be
+     * someone else's server on the new network.
+     */
+    @Test
+    fun aNetworkChangeCutsOffATransferAtAHomeAddressNoLongerInUse() = runTest {
+        slowOnce = true
+        val first = "http://localhost:${server.port}"
+        val second = "http://127.0.0.1:${server.port}"
+        val client = ApiClient(listOf(first, second), "c", testInstallation, "one")
+        val into = into()
+        val transfer = async(Dispatchers.IO) { client.download(5, into) }
+        waitUntil("part of the File arrived") { into.length() > 0 }
+        client.setAddresses(listOf(second, first))
+        client.checkServer()
+        assertEquals(second, client.addressInUse)
+        assertTrue(first in client.networkChanged())
+        assertEquals(1000L, transfer.await().bytes)
+        assertTrue(bytes.contentEquals(into.readBytes()))
+        val resumedFrom = synchronized(ranges) { ranges.last() }?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()
+        assertTrue(resumedFrom != null && resumedFrom > 0, "resumed from $resumedFrom")
+    }
+
+    /** However many network changes cut a transfer off, it carries on from what's there each time, rather than failing. */
+    @Test
+    fun aTransferCarriesOnThroughSeveralNetworkChanges() = runTest {
+        slow = true
+        val into = into()
+        val client = client
+        val transfer = async(Dispatchers.IO) { client.download(5, into) }
+        repeat(3) { cut ->
+            waitUntil("request ${cut + 1} brought part of the File") {
+                synchronized(ranges) { ranges.size } == cut + 1 && into.length() > (cut * 50).toLong()
+            }
+            client.networkChanged()
+        }
+        assertEquals(1000L, transfer.await().bytes)
+        assertTrue(bytes.contentEquals(into.readBytes()))
     }
 
     @Test

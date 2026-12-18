@@ -227,6 +227,9 @@ class AudioPlayer(
 
     /** The address a stream failed at while playing, which plays on once another takes over ([addressChanged]). */
     private var failedPlayingAt: String? = null
+
+    /** Counts pauses, so a play waiting on a check doesn't undo one made meanwhile. */
+    private var halts = 0
     private var sitting: ListeningSitting? = null
     private var lastSave = 0.0
 
@@ -593,12 +596,6 @@ class AudioPlayer(
     }
 
     /**
-     * The network changed, and address, the plain HTTP home address the
-     * stream may come from, may be someone else's server on this one: a
-     * stream from there stops before asking it for more, and loads again from
-     * where it was at the address in use once one answers.
-     */
-    /**
      * Another address is in use: a stream still waiting at the one before
      * loads again from there, and one that failed while playing from it
      * plays on, from where it was, as iOS's does.
@@ -616,6 +613,12 @@ class AudioPlayer(
         }
     }
 
+    /**
+     * The network changed, and address, the plain HTTP home address the
+     * stream may come from, may be someone else's server on this one: a
+     * stream from there stops before asking it for more, and loads again from
+     * where it was at the address in use once one answers.
+     */
     fun addressDropped(address: String) {
         if (!loaded || !owns || playingDownload || streamAddress != address) return
         log("file ${file?.fileId ?: 0}: the network changed under the stream's address, loading it again")
@@ -696,9 +699,11 @@ class AudioPlayer(
         if (!loaded && downloads.localFile(file.fileId) == null && client.fileUrl(file.fileId, "stream") == null) {
             isBuffering = true
             updateNowPlaying()
+            // Not if it's paused meanwhile, or another File opened.
+            val halts = halts
             scope.launch {
                 val found = client.checkServer()
-                if (this@AudioPlayer.file?.fileId != file.fileId || !owns) return@launch
+                if (this@AudioPlayer.file?.fileId != file.fileId || !owns || this@AudioPlayer.halts != halts) return@launch
                 isBuffering = false
                 if (found && client.fileUrl(file.fileId, "stream") != null) play() else showNeedsConnection(client.reachability.connection)
             }
@@ -751,6 +756,8 @@ class AudioPlayer(
     /** Pauses, keeping an interruption underway, whose end plays again. */
     private fun halt() {
         if (file == null) return
+        halts++
+        failedPlayingAt = null
         if (owns) exo.pause()
         val wasPlaying = isPlaying
         isPlaying = false
@@ -1076,7 +1083,13 @@ class AudioPlayer(
             waitingSince = since
             if (!checkedWhileWaiting && !playingDownload && now - since >= 5) {
                 checkedWhileWaiting = true
-                scope.launch { client.checkServer() }
+                // Another address may have taken over while the stream played
+                // what it had, which says nothing new to the app: the stream
+                // loads again there all the same.
+                scope.launch {
+                    client.checkServer()
+                    client.addressInUse?.let(::addressChanged)
+                }
             }
             if (!waitingLogged && now - since >= 3) {
                 waitingLogged = true

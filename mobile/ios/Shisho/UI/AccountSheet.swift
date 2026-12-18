@@ -573,7 +573,14 @@ private struct AddAddressSheet: View {
                         .submitLabel(.done)
                         .focused($focused)
                         .onSubmit(add)
-                        .onChange(of: text) { message = nil }
+                        .onChange(of: text) {
+                            message = nil
+                            // What was being checked isn't what's there now.
+                            if busy {
+                                adding?.cancel()
+                                busy = false
+                            }
+                        }
                         .accessibilityIdentifier("address.field")
                     }
                     if let message {
@@ -621,6 +628,7 @@ private struct AddAddressSheet: View {
         message = nil
         adding = Task {
             let result = await model.addAddress(text)
+            guard !Task.isCancelled else { return }
             busy = false
             switch result {
             case nil:

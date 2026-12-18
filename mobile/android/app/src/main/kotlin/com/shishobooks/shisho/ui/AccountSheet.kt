@@ -68,6 +68,8 @@ import com.shishobooks.shisho.core.Account
 import com.shishobooks.shisho.core.PrimaryAction
 import com.shishobooks.shisho.core.syncState as readSyncState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -416,18 +418,18 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
     val resources = resources()
     var entered by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf<Job?>(null) }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val fieldLabel = text(R.string.address)
     Sheet(close) { hide ->
         val submit = submit@{
-            if (adding || entered.isBlank()) return@submit
-            adding = true
+            if (adding != null || entered.isBlank()) return@submit
             message = null
-            scope.launch {
+            adding = scope.launch {
                 val added = model.addAddress(entered)
-                adding = false
+                if (!isActive) return@launch
+                adding = null
                 when (added) {
                     null, AddressAdded.Saved -> hide()
                     AddressAdded.SavedUnreachable -> {
@@ -453,6 +455,11 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
                 BasicTextField(
                     entered,
                     {
+                        // What was being checked isn't what's there now.
+                        if (it != entered) {
+                            adding?.cancel()
+                            adding = null
+                        }
                         entered = it
                         message = null
                     },
@@ -469,10 +476,10 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
                 }
             }
             message?.let { NoticeCard(it, Lucide.TriangleAlert, Modifier.testTag("address.message"), Theme.destructive) }
-            PrimaryButton({ submit() }, Modifier.testTag("address.save"), enabled = !adding && entered.isNotBlank()) {
+            PrimaryButton({ submit() }, Modifier.testTag("address.save"), enabled = adding == null && entered.isNotBlank()) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(text(R.string.add), Modifier.alpha(if (adding) 0f else 1f))
-                    if (adding) CircularProgressIndicator(Modifier.size(22.dp), color = Theme.primaryForeground, strokeWidth = 2.5.dp)
+                    Text(text(R.string.add), Modifier.alpha(if (adding != null) 0f else 1f))
+                    if (adding != null) CircularProgressIndicator(Modifier.size(22.dp), color = Theme.primaryForeground, strokeWidth = 2.5.dp)
                 }
             }
         }

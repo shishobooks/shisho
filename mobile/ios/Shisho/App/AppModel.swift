@@ -193,6 +193,8 @@ final class AppModel {
     /// without Wi-Fi, so a sync says so at once instead of waiting on a
     /// request that can't go anywhere.
     private var networkAvailable = true
+    /// The network the device was last on, nil before the first update.
+    @ObservationIgnored private var network: DeviceNetwork?
     /// Set when the server ended this installation's sign-in, for the
     /// sign-in screen to explain.
     private(set) var signedOutAccount: Account?
@@ -218,7 +220,8 @@ final class AppModel {
             for await path in NWPathMonitor() {
                 self?.networkChanged(available: path.status != .unsatisfied,
                                      wifi: (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
-                                         && !path.isExpensive && !path.isConstrained)
+                                         && !path.isExpensive && !path.isConstrained,
+                                     network: DeviceNetwork(path))
             }
         }
         // Observers don't run for what init sets.
@@ -1566,14 +1569,21 @@ final class AppModel {
 
     /// Coming back online syncs; going offline says so without waiting for
     /// a request to fail.
-    private func networkChanged(available: Bool, wifi: Bool = false) {
-        let change = addressShown.networkChanged(available: available)
+    private func networkChanged(available: Bool, wifi: Bool = false, network: DeviceNetwork) {
+        // iOS tells of many updates that leave the device on the same
+        // network, as cellular coming and going beside Wi-Fi, which say
+        // nothing of whose server answers at a home address.
+        let newNetwork = network != self.network
+        self.network = network
+        let change = newNetwork ? addressShown.networkChanged(available: available) : nil
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        if let session, let dropped = session.client.networkChanged(available: available) {
-            session.downloads.addressDropped(dropped)
-            player?.addressDropped(dropped)
+        if newNetwork, let session {
+            for dropped in session.client.networkChanged(available: available) {
+                session.downloads.addressDropped(dropped)
+                player?.addressDropped(dropped)
+            }
         }
         downloadNetwork = !available ? .offline : wifi ? .wifi : .cellular
         session?.downloads.networkChanged(to: downloadNetwork)
@@ -1587,7 +1597,7 @@ final class AppModel {
         guard available != networkAvailable else {
             // Another network, as from Wi-Fi to cellular, may reach the
             // server where the last one didn't, or not.
-            if available { settleAddress(after: change) }
+            if available, let change { settleAddress(after: change) }
             return
         }
         networkAvailable = available
@@ -1597,7 +1607,7 @@ final class AppModel {
         }
         // A quick check says at once whether this network reaches the
         // server, rather than the first request finding out the slow way.
-        if available { settleAddress(after: change) }
+        if available, let change { settleAddress(after: change) }
     }
 
     /// Checks which address answers after a network change, and then shows
@@ -1861,5 +1871,21 @@ enum OpenReader {
         case .reflowable(let model): model.connectionChanged(connection)
         case .pages(let model): model.connectionChanged(connection)
         }
+    }
+}
+
+/// Which network the device is on, as far as a path says: whether there is
+/// one, the interface it goes out on, and the gateways it goes through.
+/// Another network changes at least one of these, as joining Wi-Fi, leaving
+/// it, or a VPN coming up does.
+struct DeviceNetwork: Equatable {
+    let status: NWPath.Status
+    let interface: String?
+    let gateways: Set<NWEndpoint>
+
+    init(_ path: NWPath) {
+        status = path.status
+        interface = path.availableInterfaces.first?.name
+        gateways = Set(path.gateways)
     }
 }

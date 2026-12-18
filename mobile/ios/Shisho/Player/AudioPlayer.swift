@@ -111,6 +111,12 @@ final class AudioPlayer {
     @ObservationIgnored private var retriedStop = false
     /// When the player played again after a failure, until it plays.
     @ObservationIgnored private var retriedAt: Date?
+    /// The stream that failed while playing, which plays on once another
+    /// address takes over (addressChanged).
+    @ObservationIgnored private var failedPlayingAt: URL?
+    /// Counts pauses, so a play waiting on a check doesn't undo one made
+    /// meanwhile.
+    @ObservationIgnored private var halts = 0
     /// When the listener paused, for smart rewind; nil once they chose a
     /// place since.
     @ObservationIgnored private var pausedAt: Date?
@@ -308,15 +314,19 @@ final class AudioPlayer {
 
     /// Another address is in use. A stream from one before that's waiting
     /// for more, as it does once that address stops answering, loads again
-    /// from where it was at the one in use now. One still playing goes on
-    /// where it is.
+    /// from where it was at the one in use now, and one that failed there
+    /// while playing plays on. One still playing goes on where it is.
     func addressChanged(to address: URL?) {
-        guard let address, isPlaying, isBuffering || waitingSince != nil, player != nil, !playingDownload, let streamURL,
-              !APIClient.url(streamURL, isAt: address) else { return }
-        log("file \(file?.fileID ?? 0): the stream waits at an address no longer in use, loading it again")
-        pendingSeek = currentPosition()
-        teardownItem()
-        play()
+        guard let address, !playingDownload else { return }
+        if isPlaying, isBuffering || waitingSince != nil, player != nil, let streamURL, !APIClient.url(streamURL, isAt: address) {
+            log("file \(file?.fileID ?? 0): the stream waits at an address no longer in use, loading it again")
+            pendingSeek = currentPosition()
+            teardownItem()
+            play()
+        } else if error != nil, !waitingForConnection, ServerAddresses.playAgain(failedPlayingAt: failedPlayingAt, inUse: address) {
+            log("file \(file?.fileID ?? 0): the stream failed at an address no longer in use, playing on at the one in use")
+            play()
+        }
     }
 
     /// The network changed, and address, a plain HTTP home address the
@@ -345,6 +355,7 @@ final class AudioPlayer {
     /// Shows that the stream failed. Playing again builds a new one from
     /// where it was.
     private func couldNotPlay(_ failure: String) {
+        failedPlayingAt = isPlaying && !playingDownload ? streamURL : nil
         streamFailed()
         isPlaying = false
         isBuffering = false
@@ -387,11 +398,15 @@ final class AudioPlayer {
         // answers.
         if player == nil, session.downloads.localFile(fileID: file.fileID) == nil, session.client.addressInUse == nil {
             let client = session.client
+            // Not if it's paused meanwhile, or another File opened.
+            let halts = halts
             Task { [weak self] in
-                if await client.checkServer(), client.addressInUse != nil {
-                    self?.play()
+                let found = await client.checkServer()
+                guard let self, self.halts == halts, self.file?.fileID == file.fileID else { return }
+                if found, client.addressInUse != nil {
+                    self.play()
                 } else {
-                    self?.showNeedsConnection(client.reachability.connection == .offline ? .offline : .unreachable)
+                    self.showNeedsConnection(client.reachability.connection == .offline ? .offline : .unreachable)
                 }
             }
             return
@@ -441,6 +456,8 @@ final class AudioPlayer {
     /// Pauses, keeping an interruption underway, whose end plays again.
     private func halt() {
         guard file != nil else { return }
+        halts += 1
+        failedPlayingAt = nil
         player?.pause()
         retriedAt = nil
         let wasPlaying = isPlaying
@@ -1139,6 +1156,7 @@ final class AudioPlayer {
 
     private func teardownItem() {
         itemGeneration += 1
+        failedPlayingAt = nil
         seekingTo = nil
         for observer in [endObserver, errorLogObserver, failureObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)

@@ -132,8 +132,15 @@ enum ServerAddresses {
     /// goes again at once: another address took over while it failed, which
     /// the check after an unreachable failure can finish before the failure
     /// is recorded.
-    static func syncAgain(failedAt startedAt: URL?, inUse: URL?) -> Bool {
-        inUse != nil && inUse != startedAt
+    static func syncAgain(failedAt: URL?, inUse: URL?) -> Bool {
+        inUse != nil && inUse != failedAt
+    }
+
+    /// Whether a stream that failed while playing from failedPlayingAt, its
+    /// URL, plays on, from where it was: another address took over since.
+    static func playAgain(failedPlayingAt stream: URL?, inUse: URL?) -> Bool {
+        guard let stream, let inUse else { return false }
+        return !APIClient.url(stream, isAt: inUse)
     }
 
     /// Whether another server answering at address means the account's

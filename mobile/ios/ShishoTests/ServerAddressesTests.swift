@@ -98,6 +98,17 @@ final class ServerAddressesTests: XCTestCase {
 
     /// In text that wraps, a long name breaks after a dot or before its
     /// port, not partway through a word.
+    /// A stream that failed while playing plays on once another address
+    /// takes over. One that wasn't playing, or with the same address or
+    /// none in use, stays.
+    func testAStreamThatFailedWhilePlayingPlaysOnAtAnotherAddress() {
+        let stream = home.appending(path: "mobile/files/4/stream")
+        XCTAssertTrue(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: away))
+        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: home))
+        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: nil))
+        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: nil, inUse: away))
+    }
+
     func testANameInTextBreaksAtItsDotsAndPort() {
         XCTAssertEqual(ServerAddresses.wrapping("192-168-2-140.nip.io:8443"), "192-168-2-140.\u{200B}nip.\u{200B}io\u{200B}:8443")
         XCTAssertEqual(ServerAddresses.wrapping("nas"), "nas")

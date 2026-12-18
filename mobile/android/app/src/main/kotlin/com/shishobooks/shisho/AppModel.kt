@@ -77,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -517,11 +518,11 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     var addressShown: String? by mutableStateOf(null)
         private set
 
-    private var shownAddress = ShownAddress()
+    private var shownAddressRule = ShownAddress()
 
     private fun showAddress(update: ShownAddress.() -> Unit) {
-        shownAddress.update()
-        addressShown = shownAddress.address
+        shownAddressRule.update()
+        addressShown = shownAddressRule.address
     }
 
     /**
@@ -589,7 +590,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             connection = if (network.available) Connection.Online else Connection.Offline
             addresses = emptyList()
             addressInUse = null
-            shownAddress = ShownAddress()
+            shownAddressRule = ShownAddress()
             addressShown = null
             return
         }
@@ -607,7 +608,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         connection = session.client.reachability.connection
         addresses = accounts[session.account.id]?.addresses ?: session.account.addresses
         addressInUse = session.client.addressInUse
-        shownAddress = ShownAddress()
+        shownAddressRule = ShownAddress()
         showAddress { inUse(addressInUse) }
         session.client.observeAddress {
             scope.launch { if (this@AppModel.session === session) addressChanged(session.client.addressInUse) }
@@ -711,12 +712,12 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private fun networkChanged(now: DeviceNetwork) {
         val before = network
         network = now
-        val change = if (now != before) shownAddress.networkChanged(now.available) else null
-        addressShown = shownAddress.address
+        val change = if (now != before) shownAddressRule.networkChanged(now.available) else null
+        addressShown = shownAddressRule.address
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        if (now != before) session?.client?.networkChanged(now.available)?.let { session?.player?.addressDropped(it) }
+        if (now != before) session?.client?.networkChanged(now.available)?.forEach { session?.player?.addressDropped(it) }
         session?.downloads?.networkChanged(downloadNetwork(now))
         if (!now.unmetered) {
             stopPrefetching()
@@ -792,7 +793,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         if (moved && now != null) {
             // What waited for an address goes on at this one now, rather than
             // after the download worker's retry wait.
-            session?.downloads?.resume()
+            session?.downloads?.addressChanged()
             session?.player?.addressChanged(now)
         }
         // With none, the checks while the server can't be reached take over.
@@ -835,6 +836,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         val answered = session.client.probe(address) as? ApiClient.Probe.Answered
         val verdict = ServerAddresses.adding(ServerAddresses.answer(answered?.instanceId, account.instanceId))
         if (verdict == ServerAddresses.Adding.Refused) return AddressAdded.Refused
+        // Not once the asker has moved on, as by editing what it asked about.
+        currentCoroutineContext().ensureActive()
         if (this.session !== session) return null
         if (address in addresses) return AddressAdded.Duplicate
         if (!changeAddresses(session.account.id) { it + address }) return null

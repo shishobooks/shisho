@@ -259,30 +259,35 @@ class ApiClient private constructor(
      * certificate saying whose it is, unless there's no network at all. A
      * check running was made on the network before, so it decides nothing.
      *
-     * Transfers to a plain HTTP local address stop too, since what answers
-     * there may not be the server any more: Downloads carry on at the
-     * address in use once one answers, and the caller stops a stream from
-     * there. Returns that address, or null.
+     * On a network, transfers to any of the account's plain HTTP local
+     * addresses stop too, since what answers there may not be the server any
+     * more, even at one no longer in use that a transfer kept going at:
+     * Downloads carry on at the address in use once one answers, and the
+     * caller stops a stream from them. Returns those addresses. With none,
+     * nothing can reach them, so a stream plays on what it has until the
+     * next network says.
      */
-    fun networkChanged(available: Boolean = true): String? {
-        val (dropped, observer) = synchronized(lock) {
+    fun networkChanged(available: Boolean = true): List<String> {
+        val (untrusted, observer) = synchronized(lock) {
             generation++
-            val current = inUse ?: return null
-            val trusted = !ServerAddresses.isLocal(current) || current.toHttpUrlOrNull()?.isHttps == true
-            if (available && trusted) return null
-            inUse = null
-            val untrusted = current.takeUnless { trusted }
+            val untrusted = if (available) addressList.filter { !trusted(it) } else emptyList()
             for ((call, address) in transfers) {
-                if (address == untrusted) {
+                if (address in untrusted) {
                     cutOff += call
                     call.cancel()
                 }
             }
-            untrusted to addressObserver
+            val current = inUse
+            val drop = current != null && (!available || !trusted(current))
+            if (drop) inUse = null
+            untrusted to addressObserver.takeIf { drop }
         }
         observer?.invoke(null)
-        return dropped
+        return untrusted
     }
+
+    /** Whether address says whose server answers there on any network: one on the internet, or one with a certificate. */
+    private fun trusted(address: String): Boolean = !ServerAddresses.isLocal(address) || address.toHttpUrlOrNull()?.isHttps == true
 
     /** Whether call was cut off by a network change, rather than failing. */
     private fun wasCutOff(call: Call): Boolean = synchronized(lock) { cutOff.remove(call) }
@@ -559,9 +564,11 @@ class ApiClient private constructor(
             // The server builds a shared File before answering, which can
             // outlast the usual wait for a read.
             val http = if (timeoutSeconds != null) http.newBuilder().readTimeout(timeoutSeconds, TimeUnit.SECONDS).build() else http
-            // Once more after what's there turns out not to fit, and once more
-            // after a network change cuts it off.
-            repeat(3) {
+            // Once more after what's there turns out not to fit. A network
+            // change that cuts it off isn't counted: each one carries on from
+            // what's there, however many there are.
+            var startedOver = 0
+            while (startedOver < 2) {
                 // Wherever the account's server is now, so a transfer started
                 // again after being cut off carries on from what's there at
                 // the address in use.
@@ -574,7 +581,11 @@ class ApiClient private constructor(
                     if (copy != null) header("If-Range", copy)
                 }.build()
                 val call = http.newCall(request)
-                synchronized(lock) { transfers[call] = address }
+                // Only while it's still in use, as a network change since it
+                // was read may have stopped it being, so the transfer looks
+                // again.
+                val registered = synchronized(lock) { (inUse == address).also { if (it) transfers[call] = address } }
+                if (!registered) continue
                 val fetched = coroutineScope<Fetched?> {
                     // A transfer that's stopped stops reading at once, so
                     // nothing else writes to its file meanwhile.
@@ -608,6 +619,7 @@ class ApiClient private constructor(
                                 (response.code == 416 && from > 0) || !followsOn -> {
                                     into.delete()
                                     from = 0
+                                    startedOver++
                                     return@coroutineScope null
                                 }
                                 !response.isSuccessful -> throw errorAt(address, errorFor(response.code, HEADERS.associateWith { response.header(it) }, response.body.bytes()))
