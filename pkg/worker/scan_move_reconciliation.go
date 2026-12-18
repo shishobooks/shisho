@@ -422,22 +422,27 @@ func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
 // or be handed to the next file or folder given that name. It is looked for
 // in turn:
 //   - When anchored, the Book had no folder of its own and kept it beside the
-//     moved file, named after it without the extension, if the file is gone
-//     from there.
+//     moved file, named after it without the extension.
 //   - A Book with a folder names it after the folder: in the old folder when
 //     it is still there, or else under the old folder's name in the Book's
 //     new folder, as after a folder rename.
 //
-// One another Book names too stays for that Book, and nothing replaces
-// what is at the new name already. Failures are logged.
+// Nothing moves while a file is still at the old path, one another Book
+// names too stays for that Book, and nothing replaces what is at the new
+// name already. Failures are logged.
 func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book, oldBookPath, oldFilePath string, anchored bool) {
 	dst := sidecar.BookSidecarPathForBook(book)
 	if dst == "" {
 		return
 	}
+	// A file still at the old path means the Book was found at a copy, so
+	// the original keeps what is beside it.
+	if _, err := os.Lstat(oldFilePath); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	log := logger.FromContext(ctx)
 	var srcs []string
-	if _, err := os.Lstat(oldFilePath); anchored && errors.Is(err, fs.ErrNotExist) {
+	if anchored {
 		srcs = append(srcs, sidecar.BookSidecarPath(oldFilePath))
 	}
 	if oldBookPath != "" && oldBookPath != "." {

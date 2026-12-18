@@ -3200,12 +3200,12 @@ func (w *Worker) discoverAndCreateSupplements(
 	}
 }
 
-// nameWithoutExtension is path's base name without its file extension, a
-// KePub's ".kepub.epub" whole, so "Story.kepub.epub" is named "Story" as
-// "Story.epub" is.
+// nameWithoutExtension is path's base name without its last extension, the
+// name a Book sidecar beside it takes, so "Story.kepub.epub" is named
+// "Story.kepub".
 func nameWithoutExtension(path string) string {
 	base := filepath.Base(path)
-	return strings.TrimSuffix(base, models.FileExtensionForPath(base))
+	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
 // stemLockKey is the ScanCache lock key for the name path shares with other

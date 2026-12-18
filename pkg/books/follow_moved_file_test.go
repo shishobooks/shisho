@@ -51,12 +51,12 @@ func TestFollowMovedFile(t *testing.T) {
 
 		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
-		assert.Equal(t, cover, *got)
+		assert.Nil(t, got, "the old name in the new folder is another file's cover")
 		assert.FileExists(t, other)
 		assert.NoFileExists(t, filepath.Join(root, "B", "New.epub.cover.png"))
 	})
 
-	t.Run("a cover name another file holds is left alone", func(t *testing.T) {
+	t.Run("a cover already at the new name is kept, and the old one left", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		newPath := filepath.Join(dir, "New.epub")
@@ -65,7 +65,8 @@ func TestFollowMovedFile(t *testing.T) {
 
 		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
-		assert.Equal(t, cover, *got)
+		require.NotNil(t, got)
+		assert.Equal(t, "New.epub.cover.png", *got)
 		assert.FileExists(t, filepath.Join(dir, cover))
 	})
 
@@ -109,8 +110,9 @@ func TestFollowMovedFile(t *testing.T) {
 		writeFiles(t, filepath.Join(b, "Old.epub"), newPath, filepath.Join(b, cover), filepath.Join(b, "Old.epub.metadata.json"))
 		file := &models.File{Filepath: filepath.Join(root, "A", "Old.epub"), CoverImageFilename: &cover}
 
-		followMovedFile(context.Background(), file, newPath, nobodyElse)
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
+		assert.Nil(t, got, "the old name in the new folder is another file's cover")
 		assert.FileExists(t, filepath.Join(b, cover))
 		assert.FileExists(t, filepath.Join(b, "Old.epub.metadata.json"))
 		assert.NoFileExists(t, newPath+".metadata.json")
@@ -149,5 +151,21 @@ func TestFollowMovedFile(t *testing.T) {
 		undo()
 		assert.FileExists(t, oldCover)
 		assert.NoFileExists(t, filepath.Join(dir, "New.epub.cover.png"))
+	})
+	t.Run("undo leaves a cover written over the copy", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		newPath := filepath.Join(dir, "New.epub")
+		writeFiles(t, newPath, filepath.Join(dir, cover))
+		file := &models.File{Filepath: filepath.Join(dir, "Old.epub"), CoverImageFilename: &cover}
+		named := func(string) bool { return true }
+
+		_, undo := followMovedFile(context.Background(), file, newPath, named)
+		copied := filepath.Join(dir, "New.epub.cover.png")
+		require.NoError(t, os.Remove(copied))
+		require.NoError(t, os.WriteFile(copied, []byte("someone else's"), 0o644))
+		undo()
+
+		assert.FileExists(t, copied)
 	})
 }

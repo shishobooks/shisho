@@ -40,7 +40,13 @@ func TestSameNameLookupsUseTheFilepathIndex(t *testing.T) {
 
 	var checked int
 	for _, query := range rec.queries {
-		if !strings.Contains(query, `FROM "files"`) {
+		var want string
+		switch {
+		case strings.Contains(query, `FROM "files"`):
+			want = "INDEX ux_files_filepath_library_id (filepath>? AND filepath<?)"
+		case strings.Contains(query, `FROM "books"`) && strings.Contains(query, "filepath >="):
+			want = "INDEX ux_books_filepath_library_id (filepath>? AND filepath<?)"
+		default:
 			continue
 		}
 		checked++
@@ -55,7 +61,7 @@ func TestSameNameLookupsUseTheFilepathIndex(t *testing.T) {
 		}
 		require.NoError(t, rows.Err())
 		require.NoError(t, rows.Close())
-		assert.Contains(t, strings.Join(plan, "\n"), "USING INDEX ux_files_filepath_library_id (filepath>? AND filepath<?)", query)
+		assert.Contains(t, strings.Join(plan, "\n"), want, query)
 	}
-	assert.Equal(t, 3, checked)
+	assert.Equal(t, 4, checked)
 }

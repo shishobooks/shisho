@@ -457,7 +457,9 @@ func TestScan_TopLevelFilesSharingANameAreOneBook(t *testing.T) {
 		assert.Equal(t, storyBooks[0], storyBooks[1])
 	})
 
-	t.Run("a KePub of the name joins, a longer name doesn't", func(t *testing.T) {
+	// A KePub's Book sidecar is named "Story.kepub", so it is a name of its
+	// own here, as it is for the sidecar.
+	t.Run("a KePub or a longer name is a name of its own", func(t *testing.T) {
 		t.Parallel()
 		f := newMetadataFileFixture(t, false)
 		testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
@@ -470,7 +472,7 @@ func TestScan_TopLevelFilesSharingANameAreOneBook(t *testing.T) {
 			bookOf[filepath.Base(file.Filepath)] = file.BookID
 		}
 		require.Len(t, bookOf, 3)
-		assert.Equal(t, bookOf["Story.epub"], bookOf["Story.kepub.epub"])
+		assert.NotEqual(t, bookOf["Story.epub"], bookOf["Story.kepub.epub"])
 		assert.NotEqual(t, bookOf["Story.epub"], bookOf["Story.v2.epub"])
 	})
 
@@ -579,4 +581,26 @@ func TestScan_TopLevelFileDoesNotJoinTheBookOfARemovedFileOfItsName(t *testing.T
 	files := f.tc.listFiles()
 	require.Len(t, files, 1)
 	assert.NotEqual(t, old.ID, files[0].BookID)
+}
+
+// A Book found at a copy of its file, the original still on disk, leaves the
+// sidecar of the original's folder where it is.
+func TestMoveBookSidecarAfterMove_LeavesTheSidecarOfAFileStillOnDisk(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	root := t.TempDir()
+	oldDir, newDir := filepath.Join(root, "A"), filepath.Join(root, "B")
+	require.NoError(t, os.MkdirAll(oldDir, 0o755))
+	require.NoError(t, os.MkdirAll(newDir, 0o755))
+	oldFile := filepath.Join(oldDir, "A.epub")
+	require.NoError(t, os.WriteFile(oldFile, []byte("book"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(newDir, "A.epub"), []byte("book"), 0o644))
+	oldSidecar := filepath.Join(oldDir, "A.metadata.json")
+	require.NoError(t, os.WriteFile(oldSidecar, []byte(`{"version":1}`), 0o644))
+	book := &models.Book{ID: 1, Filepath: newDir}
+
+	tc.worker.moveBookSidecarAfterMove(tc.ctx, book, oldDir, oldFile, false)
+
+	assert.FileExists(t, oldSidecar)
+	assert.NoFileExists(t, filepath.Join(newDir, "B.metadata.json"))
 }

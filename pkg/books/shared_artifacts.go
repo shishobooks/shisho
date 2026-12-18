@@ -38,9 +38,9 @@ func (svc *Service) CoverNamedInFolder(ctx context.Context, dir, name string, fi
 // OtherBookNamesSidecar reports whether a Book other than bookID resolves
 // its sidecar to sidecarPath, "dir/name.metadata.json": a Book with the
 // folder dir named name, or a Book with a main File in dir named name apart
-// from its extension, as two Books at a library path's top level, or a File
-// split out of a Book folder named after it, share one. A failed lookup
-// counts as named.
+// from its extension or keyed by a file so named, as two Books at a library
+// path's top level, or a File split out of a Book folder named after it,
+// share one. A failed lookup counts as named.
 func (svc *Service) OtherBookNamesSidecar(ctx context.Context, sidecarPath string, bookID int) (bool, error) {
 	dir := filepath.Dir(sidecarPath)
 	name := strings.TrimSuffix(filepath.Base(sidecarPath), sidecar.SidecarSuffix)
@@ -53,10 +53,28 @@ func (svc *Service) OtherBookNamesSidecar(ctx context.Context, sidecarPath strin
 			return true, errors.Wrap(err, "failed to look for another book with a sidecar's folder")
 		}
 	}
-	var paths []string
 	// Paths from "dir/name." up to "dir/name/", "/" being the byte after ".".
 	stemPath := filepath.Join(dir, name)
-	err := svc.db.NewSelect().Model((*models.File)(nil)).Column("filepath").
+	namedAfter := func(path string) bool {
+		base := filepath.Base(path)
+		return filepath.Dir(path) == dir && strings.TrimSuffix(base, filepath.Ext(base)) == name
+	}
+	// A Book keyed by a file keeps its sidecar beside it, whatever the
+	// file's role.
+	var bookPaths []string
+	err := svc.db.NewSelect().Model((*models.Book)(nil)).Column("filepath").
+		Where("filepath >= ?", stemPath+".").
+		Where("filepath < ?", stemPath+"/").
+		Where("id != ?", bookID).
+		Scan(ctx, &bookPaths)
+	if err != nil {
+		return true, errors.Wrap(err, "failed to look for another book keyed by a file named after a sidecar")
+	}
+	if slices.ContainsFunc(bookPaths, namedAfter) {
+		return true, nil
+	}
+	var paths []string
+	err = svc.db.NewSelect().Model((*models.File)(nil)).Column("filepath").
 		Where("filepath >= ?", stemPath+".").
 		Where("filepath < ?", stemPath+"/").
 		Where("book_id != ?", bookID).
@@ -65,8 +83,5 @@ func (svc *Service) OtherBookNamesSidecar(ctx context.Context, sidecarPath strin
 	if err != nil {
 		return true, errors.Wrap(err, "failed to look for another book's file named after a sidecar")
 	}
-	return slices.ContainsFunc(paths, func(path string) bool {
-		base := filepath.Base(path)
-		return filepath.Dir(path) == dir && strings.TrimSuffix(base, filepath.Ext(base)) == name
-	}), nil
+	return slices.ContainsFunc(paths, namedAfter), nil
 }

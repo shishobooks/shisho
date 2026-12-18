@@ -81,7 +81,7 @@ When you install a metadata enricher from **Administration > Plugins** while any
 
 A scan walks every configured library path and updates Shisho to reflect supported files that were added, changed, moved, or removed. It extracts available metadata and covers, applies the configured metadata priority, discovers supplements, and may organize files when organization is enabled.
 
-When a scan finds that a file was removed, it also deletes that file's cover and [sidecar](./sidecar-files.md), and the book's sidecar when the book is removed too, so a file added later with the same name doesn't pick up the old file's edits.
+When a scan finds that a file was removed, it also deletes that file's cover and [sidecar](./sidecar-files.md), and the book's sidecar when the book is removed too, so a file given the same name after that scan doesn't pick up the old file's edits.
 
 A normal scan preserves higher-priority values, including manual edits. Use the refresh and reset choices only when you intentionally want to replace metadata. See [Metadata](./metadata.md#normal-scans-refresh-and-reset).
 

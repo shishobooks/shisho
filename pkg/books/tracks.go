@@ -639,10 +639,11 @@ func (svc *Service) RecordFileMove(ctx context.Context, file *models.File, newPa
 // was found at a copy. Each is looked for beside the old path, or, when the
 // old folder is gone, as after a folder was renamed, under the old name
 // beside newPath, unless a file of the old name there keeps it. Neither
-// replaces something already at its new name, and the cover, when
-// coverNamedElsewhere says another File in its folder names it, is copied
-// rather than moved. A cover found only at the new name is taken as the
-// File's.
+// replaces something already at its new name, which is taken as the File's
+// instead, and the cover, when coverNamedElsewhere says another File in its
+// folder names it, is copied rather than moved. A File moved to another
+// folder whose cover didn't follow it records none: the old name there is
+// not its cover.
 //
 // It returns the cover filename to record and an undo that reverses what it
 // did (best effort; failures are logged).
@@ -669,25 +670,28 @@ func followMovedFile(ctx context.Context, file *models.File, newPath string, cov
 	}
 
 	// follow puts what is under oldName at dst, copying it when shared says
-	// its folder's other Files need it, and reports whether it is at dst now.
+	// its folder's other Files need it, and reports whether something is at
+	// dst now.
 	follow := func(oldName, dst string, shared func(dir string) bool) bool {
+		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+			return err == nil
+		}
 		for _, dir := range dirs {
 			src := filepath.Join(dir, oldName)
-			if src == dst {
-				return true
-			}
 			if _, err := os.Lstat(src); err != nil {
 				continue
-			}
-			if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
-				return false
 			}
 			if shared != nil && shared(dir) {
 				if err := fileutils.CopyNoReplace(src, dst); err != nil {
 					log.Warn("failed to copy a moved file's cover for it", logger.Data{"from": src, "to": dst, "error": err.Error()})
 					return false
 				}
+				copied, _ := os.Lstat(dst)
 				undos = append(undos, func() {
+					// Only the copy goes, not a file written over it since.
+					if now, err := os.Lstat(dst); err != nil || copied == nil || !os.SameFile(copied, now) {
+						return
+					}
 					if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
 						log.Warn("failed to remove a cover copied for a file move that failed to record", logger.Data{"path": dst, "error": err.Error()})
 					}
@@ -705,8 +709,7 @@ func followMovedFile(ctx context.Context, file *models.File, newPath string, cov
 			})
 			return true
 		}
-		_, err := os.Lstat(dst)
-		return err == nil
+		return false
 	}
 
 	// A cover name holding a folder isn't one Shisho gave a File's cover.
@@ -714,6 +717,8 @@ func followMovedFile(ctx context.Context, file *models.File, newPath string, cov
 		newName := fileutils.ComputeNewCoverFilename(*name, newPath)
 		if follow(*name, filepath.Join(newDir, newName), coverNamedElsewhere) {
 			cover = &newName
+		} else if newDir != oldDir {
+			cover = nil
 		}
 	}
 	follow(filepath.Base(oldPath)+sidecar.SidecarSuffix, newPath+sidecar.SidecarSuffix, nil)
