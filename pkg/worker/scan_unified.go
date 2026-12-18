@@ -821,7 +821,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 		if err := deleteRecord(); err != nil {
 			return nil, err
 		}
-		removeFileLeftovers(file, logWarn)
+		w.removeFileLeftovers(ctx, file, logWarn)
 		// Other main files exist, just clean up empty dirs. Only climb from
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
@@ -869,7 +869,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			if err := deleteRecord(); err != nil {
 				return nil, err
 			}
-			removeFileLeftovers(file, logWarn)
+			w.removeFileLeftovers(ctx, file, logWarn)
 		} else {
 			// No promotable supplements - delete the book, which deletes its
 			// files' records, the supplements' included
@@ -881,8 +881,14 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 				return nil, errors.Wrap(err, "failed to delete orphaned book")
 			}
 			logInfo("deleted orphaned book", logger.Data{"book_id": book.ID})
-			removeFileLeftovers(file, logWarn)
-			removeDeletedBookSidecar(book, []*models.File{file}, logWarn)
+			// The Book's supplements went with it; those gone from disk
+			// take their leftovers too.
+			for _, f := range book.Files {
+				if f.ID == file.ID || f.FileRole == models.FileRoleSupplement {
+					w.removeFileLeftovers(ctx, f, logWarn)
+				}
+			}
+			w.removeDeletedBookSidecar(ctx, book, []*models.File{file}, logWarn)
 
 			// Clean up empty directories up to library path
 			library, libErr := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
@@ -948,7 +954,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 
 	_, err = os.Stat(file.Filepath)
 	if os.IsNotExist(err) {
-		removeFileLeftovers(file, logWarn)
+		w.removeFileLeftovers(ctx, file, logWarn)
 		return &ScanResult{FileDeleted: true}, nil
 	}
 	if err != nil {
@@ -3312,12 +3318,29 @@ func removeFileSidecar(filePath string, logWarn func(msg string, data logger.Dat
 	}
 }
 
+// goneFromDisk reports whether nothing is left at file's path or its
+// Tracks'. A File a library scan didn't find can still be on disk, as when
+// its library path was removed or no parser reads it any more.
+func goneFromDisk(file *models.File) bool {
+	for _, path := range append([]string{file.Filepath}, models.TrackPaths(file.Tracks)...) {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // removeFileLeftovers deletes the cover and sidecar Shisho kept beside a File
 // whose record a scan deleted, as deleting the File in the app does. Left
 // behind, the sidecar would hand the File's metadata to the next file with
-// its name. ENOENT is silent; other errors are logged via logWarn.
-func removeFileLeftovers(file *models.File, logWarn func(msg string, data logger.Data)) {
-	if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
+// its name. Nothing goes while the File is still on disk, and the cover stays
+// while another File in its folder names it. ENOENT is silent; other errors
+// are logged via logWarn.
+func (w *Worker) removeFileLeftovers(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) {
+	if !goneFromDisk(file) {
+		return
+	}
+	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name && !w.coverNamedByOtherFile(ctx, file, logWarn) {
 		coverPath := covers.FileCoverPath(file)
 		if err := os.Remove(coverPath); err != nil && !os.IsNotExist(err) {
 			logWarn("failed to remove cover of deleted file", logger.Data{"path": coverPath, "error": err.Error()})
@@ -3326,14 +3349,82 @@ func removeFileLeftovers(file *models.File, logWarn func(msg string, data logger
 	removeFileSidecar(file.Filepath, logWarn)
 }
 
+// coverNamedByOtherFile reports whether another File in file's folder names
+// file's cover, as one can after a rename Shisho recognized kept the File's
+// old cover name. A failed lookup counts as named, so the cover stays.
+func (w *Worker) coverNamedByOtherFile(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) bool {
+	var paths []string
+	err := w.db.NewSelect().Model((*models.File)(nil)).Column("filepath").
+		Where("library_id = ?", file.LibraryID).
+		Where("id != ?", file.ID).
+		Where("cover_image_filename = ?", *file.CoverImageFilename).
+		Scan(ctx, &paths)
+	if err != nil {
+		logWarn("failed to check whether another file names a deleted file's cover", logger.Data{"file_id": file.ID, "error": err.Error()})
+		return true
+	}
+	dir := filepath.Dir(file.Filepath)
+	return slices.ContainsFunc(paths, func(path string) bool { return filepath.Dir(path) == dir })
+}
+
 // removeDeletedBookSidecar deletes the sidecar of a Book a scan deleted
-// because its main Files, mains, are gone. Only those anchor a Book without
-// a folder of its own: a supplement's name could anchor another Book's
-// sidecar.
-func removeDeletedBookSidecar(book *models.Book, mains []*models.File, logWarn func(msg string, data logger.Data)) {
-	anchors := *book
-	anchors.Files = mains
-	removeBookSidecar(&anchors, logWarn)
+// because its main Files, mains, are gone. It stays while any of them is
+// still on disk, and while another Book shares it: a Book with a folder
+// shares it with another Book of that folder, and a Book at a library path's
+// top level, whose sidecar is named after its file without the extension,
+// shares it with any other file of that name.
+func (w *Worker) removeDeletedBookSidecar(ctx context.Context, book *models.Book, mains []*models.File, logWarn func(msg string, data logger.Data)) {
+	for _, f := range mains {
+		if !goneFromDisk(f) {
+			return
+		}
+	}
+	remove := func(path string) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			logWarn("failed to remove sidecar of deleted book", logger.Data{"path": path, "error": err.Error()})
+		}
+	}
+	info, err := os.Stat(book.Filepath)
+	if err == nil && info.IsDir() {
+		shared, err := w.db.NewSelect().Model((*models.Book)(nil)).
+			Where("filepath = ?", book.Filepath).
+			Where("id != ?", book.ID).
+			Exists(ctx)
+		if err != nil {
+			logWarn("failed to check whether another book shares a deleted book's folder", logger.Data{"book_id": book.ID, "error": err.Error()})
+			return
+		}
+		if !shared {
+			remove(sidecar.BookSidecarPath(book.Filepath))
+		}
+		return
+	}
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	for _, f := range mains {
+		path := sidecar.BookSidecarPath(f.Filepath)
+		if path == "" || otherFileSharesStem(f.Filepath) {
+			continue
+		}
+		remove(path)
+	}
+}
+
+// otherFileSharesStem reports whether another file beside path has its name
+// without the extension, so a Book sidecar named after path is that file's
+// too. A folder that can't be read counts as shared.
+func otherFileSharesStem(path string) bool {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return true
+	}
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		name := e.Name()
+		return name != base && strings.TrimSuffix(name, filepath.Ext(name)) == stem
+	})
 }
 
 // removeBookSidecar deletes the book sidecar for a book. Mirrors the

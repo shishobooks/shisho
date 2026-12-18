@@ -74,7 +74,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		} else {
 			for _, f := range missing {
 				rediscoverBookIDs[f.BookID] = struct{}{}
-				removeFileLeftovers(f, warn)
+				w.removeFileLeftovers(ctx, f, warn)
 			}
 		}
 	}
@@ -196,6 +196,10 @@ func (w *Worker) cleanupOrphanedFiles(
 				}
 				if delErr := w.bookService.DeleteOrphanedBookChildren(ctx, bookID); delErr != nil {
 					warn("failed to delete orphaned book children", logger.Data{"book_id": bookID, "error": delErr.Error()})
+				} else {
+					for _, f := range orphans {
+						w.removeFileLeftovers(ctx, f, warn)
+					}
 				}
 				continue
 			}
@@ -286,9 +290,9 @@ func (w *Worker) cleanupOrphanedFiles(
 		} else {
 			for i, book := range booksToDelete {
 				for _, f := range bookOrphans[i] {
-					removeFileLeftovers(f, warn)
+					w.removeFileLeftovers(ctx, f, warn)
 				}
-				removeDeletedBookSidecar(book, bookOrphans[i], warn)
+				w.removeDeletedBookSidecar(ctx, book, bookOrphans[i], warn)
 			}
 		}
 	}
@@ -342,7 +346,7 @@ func (w *Worker) deleteOrphanFiles(ctx context.Context, files []*models.File, fa
 		return
 	}
 	for _, f := range files {
-		removeFileLeftovers(f, warn)
+		w.removeFileLeftovers(ctx, f, warn)
 	}
 }
 

@@ -7,8 +7,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/libraries"
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +28,32 @@ func dirNames(t *testing.T, dir string) []string {
 	return names
 }
 
+// fileNamed returns the File of book whose path ends in name.
+func fileNamed(t *testing.T, book *models.Book, name string) *models.File {
+	t.Helper()
+	for _, file := range book.Files {
+		if filepath.Base(file.Filepath) == name {
+			return file
+		}
+	}
+	require.Failf(t, "no such file", "book %d has no file %s", book.ID, name)
+	return nil
+}
+
+// orphanCleanup runs a library scan's orphan cleanup with existing as the
+// library's main Files and scanned as the paths the scan found.
+func orphanCleanup(t *testing.T, tc *testContext, existing []*models.File, scanned ...string) {
+	t.Helper()
+	library, err := tc.libraryService.RetrieveLibrary(tc.ctx, libraries.RetrieveLibraryOptions{ID: &existing[0].LibraryID})
+	require.NoError(t, err)
+	paths := map[string]struct{}{}
+	for _, path := range scanned {
+		paths[path] = struct{}{}
+	}
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, 0, logger.FromContext(tc.ctx))
+	tc.worker.cleanupOrphanedFiles(tc.ctx, existing, paths, library, jobLog)
+}
+
 // A File a scan finds gone from disk takes the cover and sidecar Shisho kept
 // beside it, as deleting it in the app does, whether the File's Book keeps
 // another main File, promotes a supplement, or goes too. Left behind, the
@@ -38,6 +67,7 @@ func TestScan_MissingFileTakesItsCoverAndSidecar(t *testing.T) {
 		// bookGoes is set when the scan deletes the Book, so its own
 		// sidecar goes too and only the user's file stays.
 		bookGoes bool
+		promoted bool
 	}{
 		{
 			name: "another main File stays",
@@ -50,13 +80,9 @@ func TestScan_MissingFileTakesItsCoverAndSidecar(t *testing.T) {
 			arrange: func(t *testing.T, f *metadataFileFixture, dir string) {
 				testgen.GenerateEPUB(t, dir, "Kept.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
 				require.NoError(t, f.tc.runScan())
-				book := f.bookTitled(t, "Pair")
-				for _, file := range book.Files {
-					if filepath.Base(file.Filepath) == "Kept.epub" {
-						f.setRole(t, file.ID, "supplement")
-					}
-				}
+				f.setRole(t, fileNamed(t, f.bookTitled(t, "Pair"), "Kept.epub").ID, models.FileRoleSupplement)
 			},
+			promoted: true,
 		},
 		{
 			name: "the Book goes",
@@ -66,13 +92,11 @@ func TestScan_MissingFileTakesItsCoverAndSidecar(t *testing.T) {
 			bookGoes: true,
 		},
 	}
+	// A refresh removes the Book's sidecar before it scans, so only the
+	// rescan and the library scan show the Book's sidecar going with it.
 	for _, setup := range setups {
-		for _, refresh := range []bool{true, false} {
-			name := setup.name + "/library scan"
-			if refresh {
-				name = setup.name + "/refresh"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, mode := range []string{"refresh", "rescan", "library scan"} {
+			t.Run(setup.name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
 				f := newMetadataFileFixture(t, false)
 				dir := testgen.CreateSubDir(t, f.libraryPath, "Pair")
@@ -86,9 +110,13 @@ func TestScan_MissingFileTakesItsCoverAndSidecar(t *testing.T) {
 				require.FileExists(t, filepath.Join(dir, "Pair.metadata.json"))
 
 				require.NoError(t, os.Remove(filepath.Join(dir, "Gone.epub")))
-				if refresh {
+				switch mode {
+				case "refresh":
 					f.request(t, http.MethodPost, "/books/"+strconv.Itoa(book.ID)+"/resync", books.ResyncPayload{Mode: books.ResyncModeRefresh})
-				} else {
+				case "rescan":
+					_, err := f.tc.worker.scanInternal(f.tc.ctx, ScanOptions{FileID: fileNamed(t, book, "Gone.epub").ID}, nil)
+					require.NoError(t, err)
+				default:
 					require.NoError(t, f.tc.runScan())
 				}
 
@@ -98,11 +126,143 @@ func TestScan_MissingFileTakesItsCoverAndSidecar(t *testing.T) {
 				if setup.bookGoes {
 					assert.Empty(t, f.tc.listBooks())
 					assert.Equal(t, []string{"notes.txt"}, names)
-				} else {
-					assert.Contains(t, names, "Kept.epub.metadata.json")
-					assert.Contains(t, names, "Pair.metadata.json")
+					return
+				}
+				assert.Contains(t, names, "Kept.epub.metadata.json")
+				assert.Contains(t, names, "Pair.metadata.json")
+				if setup.promoted {
+					assert.Equal(t, models.FileRoleMain, fileNamed(t, f.book(t, book.ID), "Kept.epub").FileRole)
 				}
 			})
 		}
 	}
+}
+
+// A main File a library scan didn't find but that is still on disk, as when
+// its library path was removed or no parser reads it any more, loses its
+// record but keeps its cover and sidecar, and so does its Book.
+func TestCleanupOrphanedFiles_FileStillOnDiskKeepsItsCoverAndSidecar(t *testing.T) {
+	t.Parallel()
+	for _, whole := range []bool{false, true} {
+		name := "one of two Files"
+		if whole {
+			name = "the whole Book"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMetadataFileFixture(t, false)
+			dir := testgen.CreateSubDir(t, f.libraryPath, "Pair")
+			testgen.GenerateEPUB(t, dir, "A.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+			testgen.GenerateEPUB(t, dir, "B.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+			require.NoError(t, f.tc.runScan())
+			before := dirNames(t, dir)
+			require.Contains(t, before, "B.epub.cover.png")
+			require.Contains(t, before, "Pair.metadata.json")
+
+			var scanned []string
+			if !whole {
+				scanned = append(scanned, filepath.Join(dir, "A.epub"))
+			}
+			orphanCleanup(t, f.tc, f.tc.listFiles(), scanned...)
+
+			if whole {
+				assert.Empty(t, f.tc.listBooks())
+			} else {
+				assert.Len(t, f.tc.listFiles(), 1)
+			}
+			assert.ElementsMatch(t, before, dirNames(t, dir))
+		})
+	}
+}
+
+// Two Books at a library path's top level whose files share a name share a
+// sidecar, so removing one Book's file leaves the sidecar to the other.
+func TestScan_MissingRootFileKeepsASidecarAnotherBookShares(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+	testgen.GeneratePDF(t, f.libraryPath, "Story.pdf", testgen.PDFOptions{})
+	require.NoError(t, f.tc.runScan())
+	require.Len(t, f.tc.listBooks(), 2)
+	shared := filepath.Join(f.libraryPath, "Story.metadata.json")
+	require.FileExists(t, shared)
+
+	require.NoError(t, os.Remove(filepath.Join(f.libraryPath, "Story.epub")))
+	require.NoError(t, f.tc.runScan())
+
+	require.Len(t, f.tc.listBooks(), 1)
+	assert.FileExists(t, shared)
+	assert.NoFileExists(t, filepath.Join(f.libraryPath, "Story.epub.metadata.json"))
+}
+
+// A cover another File still names stays when a File naming the same one
+// goes, as after a rename Shisho recognized kept the File's old cover name
+// and a new file took the old name.
+func TestScan_MissingFileKeepsACoverAnotherFileNames(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	dir := testgen.CreateSubDir(t, f.libraryPath, "Pair")
+	testgen.GenerateEPUB(t, dir, "A.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+	testgen.GenerateEPUB(t, dir, "B.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+	require.NoError(t, f.tc.runScan())
+	gone := fileNamed(t, f.bookTitled(t, "Pair"), "B.epub")
+	_, err := f.tc.db.NewUpdate().Model((*models.File)(nil)).Set("cover_image_filename = ?", "A.epub.cover.png").
+		Where("id = ?", gone.ID).Exec(f.tc.ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "B.epub")))
+	require.NoError(t, f.tc.runScan())
+
+	assert.FileExists(t, filepath.Join(dir, "A.epub.cover.png"))
+	assert.NoFileExists(t, filepath.Join(dir, "B.epub.metadata.json"))
+}
+
+// A File whose Book row is already gone, and whose file is gone from disk,
+// takes its cover and sidecar when a library scan deletes its record.
+func TestCleanupOrphanedFiles_MissingBookRowFileTakesItsCoverAndSidecar(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	dir := testgen.CreateSubDir(t, f.libraryPath, "Ghost")
+	testgen.GenerateEPUB(t, dir, "ghost.epub", testgen.EPUBOptions{Title: "Ghost", Authors: []string{"Gus"}, HasCover: true})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o644))
+	require.NoError(t, f.tc.runScan())
+	book := f.bookTitled(t, "Ghost")
+	existing := []*models.File{fileNamed(t, book, "ghost.epub")}
+	_, err := f.tc.db.Exec("PRAGMA foreign_keys = OFF")
+	require.NoError(t, err)
+	_, err = f.tc.db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", book.ID).Exec(f.tc.ctx)
+	require.NoError(t, err)
+	_, err = f.tc.db.Exec("PRAGMA foreign_keys = ON")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(dir, "ghost.epub")))
+
+	orphanCleanup(t, f.tc, existing)
+
+	names := dirNames(t, dir)
+	assert.NotContains(t, names, "ghost.epub.cover.png")
+	assert.NotContains(t, names, "ghost.epub.metadata.json")
+}
+
+// A rescan that deletes a Book whose last main File and a supplement are
+// both gone from disk takes the supplement's sidecar too.
+func TestScan_RescanTakesAMissingSupplementsSidecar(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	dir := testgen.CreateSubDir(t, f.libraryPath, "Pair")
+	testgen.GenerateEPUB(t, dir, "Gone.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("mine"), 0o644))
+	require.NoError(t, f.tc.runScan())
+	book := f.bookTitled(t, "Pair")
+	require.Equal(t, models.FileRoleSupplement, fileNamed(t, book, "notes.txt").FileRole)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt.metadata.json"), []byte(`{"version":1,"name":"notes"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "keep.txt.metadata.json"), []byte(`{"version":1,"name":"keep"}`), 0o644))
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "Gone.epub")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "notes.txt")))
+	_, err := f.tc.worker.scanInternal(f.tc.ctx, ScanOptions{FileID: fileNamed(t, book, "Gone.epub").ID}, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, f.tc.listBooks())
+	assert.ElementsMatch(t, []string{"keep.txt", "keep.txt.metadata.json"}, dirNames(t, dir))
 }
