@@ -335,6 +335,15 @@ func TestBuildCBZMetadata(t *testing.T) {
 		assert.Equal(t, "Custom Name", metadata.Title)
 	})
 
+	t.Run("a cleared language is undetermined, not the default English", func(t *testing.T) {
+		manual := models.DataSourceManual
+		metadata := buildCBZMetadata(&models.Book{Title: "T"}, &models.File{LanguageSource: &manual})
+
+		require.NotNil(t, metadata)
+		require.NotNil(t, metadata.Language)
+		assert.Equal(t, "und", *metadata.Language)
+	})
+
 	t.Run("uses the book's title when file is nil", func(t *testing.T) {
 		book := &models.Book{
 			Title: "Book Title",

@@ -65,7 +65,19 @@ import (
 //     publishing Shisho holds, and no chapters a user cleared
 //     (pkg/filegen/mp3.go); CBZ downloads keep their entries' dates
 //     (pkg/filegen/cbz.go).
-const GeneratorVersion = 13
+//   - 14: EPUB downloads pick the main title and subtitle as a scan does,
+//     write Shisho's subtitle over the source's own rather than over the
+//     second title, drop the imprint and its refinements with a replaced
+//     publisher, and keep their NCX naming the unique identifier when
+//     Shisho's ISBN replaces it (pkg/filegen/epub.go, epub_toc.go); CBZ
+//     downloads drop the imprint with a replaced publisher and keep the
+//     ComicInfo elements, page attributes, and namespace declarations the
+//     generator has no field for, such as Notes and Bookmark
+//     (pkg/filegen/cbz.go); PDF downloads whose outline is gone stop opening
+//     on it (pkg/filegen/pdf.go); AZW3 conversions keep a cleared language
+//     neutral, and MOBI and AZW3 downloads drop the second ASIN record's
+//     copy of an ASIN they drop (pkg/mobi/write.go).
+const GeneratorVersion = 14
 
 // Fingerprint represents the metadata that affects file generation.
 // Changes to any of these fields should invalidate the cached file.
@@ -86,12 +98,13 @@ type Fingerprint struct {
 	Cover            *FingerprintCover       `json:"cover,omitempty"`
 	CoverPage        *int                    `json:"cover_page,omitempty"` // For page-based files (CBZ, PDF): page index of cover
 	Chapters         []FingerprintChapter    `json:"chapters,omitempty"`
-	// ChaptersCleared sets a File whose chapters the user deleted apart from
-	// one that never had any, whose download keeps its source's own.
-	ChaptersCleared bool `json:"chapters_cleared,omitempty"`
-	// PublisherCleared and IdentifiersReplaced do the same for a publisher
-	// and identifiers an M4B holds and Shisho doesn't.
-	PublisherCleared    bool      `json:"publisher_cleared,omitempty"`
+	// Cleared names the fields the user cleared (models.ClearedFieldsOf),
+	// setting them apart from fields that were never found, whose download
+	// keeps the source's own value. It is left out when nothing is cleared,
+	// so those Files keep the fingerprint they had before clears counted.
+	Cleared []string `json:"cleared,omitempty"`
+	// IdentifiersReplaced does the same for identifiers an M4B holds and
+	// Shisho doesn't, once a user, sidecar, or plugin set the File's.
 	IdentifiersReplaced bool      `json:"identifiers_replaced,omitempty"`
 	Format              string    `json:"format,omitempty"` // Delivered File Type
 	SourceFileType      string    `json:"source_file_type"` // The File's own File Type
@@ -424,8 +437,7 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 	} else {
 		fp.Chapters = []FingerprintChapter{}
 	}
-	fp.ChaptersCleared = file.ChaptersCleared()
-	fp.PublisherCleared = file.PublisherCleared()
+	fp.Cleared = models.ClearedFieldsOf(book, file).Names()
 	fp.IdentifiersReplaced = file.IdentifiersReplaced()
 
 	return fp, nil

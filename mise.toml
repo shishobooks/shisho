@@ -183,6 +183,33 @@ description = "Run the KOReader round-trip scenarios against a test server (need
 env = { TZ = "America/Chicago", CI = "true" }
 run = "go test -tags koreaderharness -count=1 -v -timeout 12m ./tools/koreaderharness"
 
+# The pkg/filegen tests that validate generated EPUBs and KePubs skip when
+# epubcheck isn't on PATH, as in the Go Test shards, so this fetches the
+# pinned release into tmp/ and runs that package with it first on PATH.
+[tasks."test:epubcheck"]
+description = "Run the EPUB generator tests with epubcheck validating what they write (downloads the pinned epubcheck release into tmp/epubcheck)"
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { TZ = "America/Chicago", CI = "true" }
+run = '''
+version=5.4.0
+sha256=33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c
+dir="$PWD/tmp/epubcheck/epubcheck-$version"
+if [ ! -f "$dir/epubcheck.jar" ]; then
+  mkdir -p tmp/epubcheck
+  zip="tmp/epubcheck/epubcheck-$version.zip"
+  curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$zip" "https://github.com/w3c/epubcheck/releases/download/v$version/epubcheck-$version.zip"
+  echo "$sha256  $zip" | shasum -a 256 -c -
+  unzip -q -o "$zip" -d tmp/epubcheck
+  rm "$zip"
+fi
+mkdir -p "$dir/bin"
+printf '#!/bin/sh\nexec java -jar "%s/epubcheck.jar" "$@"\n' "$dir" > "$dir/bin/epubcheck"
+chmod +x "$dir/bin/epubcheck"
+export PATH="$dir/bin:$PATH"
+epubcheck --version
+go test -count=1 ./pkg/filegen
+'''
+
 [tasks."e2e:docs"]
 description = "Run documentation theme E2E tests"
 run = "pnpm e2e:docs"

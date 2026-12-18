@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -263,7 +264,7 @@ func planEPUB(ctx context.Context, src Source, book *models.Book, file *models.F
 	title := file.ResolveTitle(book.Title)
 	addedNavPath, addedNav := addNavDocument(pkg, opfPath, navPath, srcNames, title, file.Chapters)
 
-	idsBefore, _ := opfPackageIdentifiers(pkg)
+	idsBefore, uniqueBefore := opfPackageIdentifiers(pkg)
 	opfContent, err := modifyOPF(pkg, book, file, coverInfo, newCoverMimeType)
 	if err != nil {
 		return nil, NewGenerationError(models.FileTypeEPUB, err, "failed to modify OPF metadata")
@@ -292,6 +293,24 @@ func planEPUB(ctx context.Context, src Source, book *models.Book, file *models.F
 		}
 	}
 	tocFiles := rewriteTOCs(ctx, navPath, navData, ncxPath, ncxData, file.Chapters)
+	// The NCX repeats the unique identifier, so it follows a new one. Its
+	// entry is found by the manifest href, decoded, which tocPaths doesn't
+	// do.
+	if ncxEntry := ncxEntryPath(pkg, opfPath); uniqueAfter != uniqueBefore && uniqueAfter != "" && ncxEntry != "" {
+		ncx, ok := tocFiles[ncxEntry]
+		if !ok {
+			ncx, err = readZipEntry(srcZip, ncxEntry)
+			if err != nil {
+				return nil, NewGenerationError(models.FileTypeEPUB, err, "failed to read table of contents from source EPUB")
+			}
+		}
+		if synced := syncNCXUID(ncx, uniqueAfter); synced != nil {
+			if tocFiles == nil {
+				tocFiles = map[string][]byte{}
+			}
+			tocFiles[ncxEntry] = synced
+		}
+	}
 
 	plan := &epubPlan{entries: []epubEntry{{name: "mimetype", content: []byte(epubMimetype), method: zip.Store}}}
 	for _, f := range srcZip.File {
@@ -474,66 +493,135 @@ func addCoverImage(pkg *opfPackage, opfPath string, srcNames map[string]bool, co
 // the marshaled document.
 func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo *coverImageInfo, newCoverMimeType string) ([]byte, error) {
 	title := file.ResolveTitle(book.Title)
+	cleared := models.ClearedFieldsOf(book, file)
+
+	// Elements Shisho removed take their refinements with them, or the
+	// package is left with metas refining ids that no longer exist.
+	removedIDs := map[string]bool{}
+
+	// The titles are found as the parser (pkg/epub) finds them: the main
+	// title is the last one a title-type refinement or the id "title-main"
+	// marks, or else the first; the subtitle is the last one marked as one
+	// or with the id "subtitle". A refinement stays with its title and goes
+	// only if the title does.
+	titleType := map[string]string{}
+	for _, meta := range pkg.Metadata.Meta {
+		if meta.Refines != "" && meta.Property == "title-type" {
+			titleType[refinedID(meta)] = strings.TrimSpace(meta.Text)
+		}
+	}
+	isSubtitle := func(t opfTitle) bool {
+		return t.ID == "subtitle" || (t.ID != "" && titleType[t.ID] == "subtitle")
+	}
+	main := 0
+	if len(pkg.Metadata.Titles) > 1 {
+		for i, t := range pkg.Metadata.Titles {
+			if t.ID == "title-main" || (t.ID != "" && titleType[t.ID] == "main") {
+				main = i
+			}
+		}
+	}
 
 	// Update title. A retitled element drops its unmodeled attributes
 	// (xml:lang, dir, opf:file-as): they described the old text.
-	if len(pkg.Metadata.Titles) > 0 {
-		if pkg.Metadata.Titles[0].Text != title {
-			pkg.Metadata.Titles[0].Text = title
-			pkg.Metadata.Titles[0].Attrs = nil
-		}
-	} else {
+	if len(pkg.Metadata.Titles) == 0 {
 		pkg.Metadata.Titles = []opfTitle{{Text: title}}
+	} else if pkg.Metadata.Titles[main].Text != title {
+		pkg.Metadata.Titles[main].Text = title
+		pkg.Metadata.Titles[main].Attrs = nil
 	}
 
-	// Update subtitle if present (using a refinement meta tag)
-	// First, remove existing subtitle refinements
-	var newMetas []opfMeta
-	for _, meta := range pkg.Metadata.Meta {
-		// Keep meta tags that aren't subtitle refinements
-		if meta.Property != "title-type" || meta.Text != "subtitle" {
-			newMetas = append(newMetas, meta)
+	// A cleared subtitle goes with every title the source marked as one.
+	if cleared.Subtitle {
+		titles := pkg.Metadata.Titles[:0]
+		for i, t := range pkg.Metadata.Titles {
+			if i != main && isSubtitle(t) {
+				removedIDs[t.ID] = true
+				continue
+			}
+			if i == main {
+				main = len(titles)
+			}
+			titles = append(titles, t)
+		}
+		pkg.Metadata.Titles = titles
+		// The first title, read as the main title for want of one marked
+		// as it, is also read as the subtitle while it is marked as one.
+		if len(titles) > 1 && isSubtitle(titles[main]) {
+			unmarkSubtitle(pkg, main)
 		}
 	}
-	pkg.Metadata.Meta = newMetas
 
-	// Add subtitle as a second title if book has a subtitle
+	// Shisho's subtitle replaces the one the parser reads, or is added after
+	// the main title when the source has none, leaving the other titles.
 	if book.Subtitle != nil && *book.Subtitle != "" {
-		// Check if we already have multiple titles
-		if len(pkg.Metadata.Titles) < 2 {
-			pkg.Metadata.Titles = append(pkg.Metadata.Titles, opfTitle{
-				Text: *book.Subtitle,
-				ID:   "subtitle",
-			})
-		} else if pkg.Metadata.Titles[1].Text != *book.Subtitle {
-			pkg.Metadata.Titles[1].Text = *book.Subtitle
-			pkg.Metadata.Titles[1].Attrs = nil
+		subtitle := -1
+		for i, t := range pkg.Metadata.Titles {
+			if i != main && isSubtitle(t) {
+				subtitle = i
+			}
+		}
+		if subtitle < 0 {
+			sub := opfTitle{Text: *book.Subtitle, ID: uniqueID(usedIDs(pkg), "subtitle")}
+			pkg.Metadata.Titles = slices.Insert(pkg.Metadata.Titles, main+1, sub)
+			// Only the id "subtitle" marks one without a refinement, which
+			// EPUB 2 doesn't have.
+			if sub.ID != "subtitle" && isEPUB3(pkg.Version) {
+				pkg.Metadata.Meta = append(pkg.Metadata.Meta, opfMeta{Refines: "#" + sub.ID, Property: "title-type", Text: "subtitle"})
+			}
+		} else if pkg.Metadata.Titles[subtitle].Text != *book.Subtitle {
+			pkg.Metadata.Titles[subtitle].Text = *book.Subtitle
+			pkg.Metadata.Titles[subtitle].Attrs = nil
 		}
 	}
 
 	// Update description if book has one
 	if book.Description != nil && *book.Description != "" {
 		pkg.Metadata.Description = *book.Description
+	} else if cleared.Description {
+		pkg.Metadata.Description = ""
 	}
 
-	// Update publisher from file if available
-	if file != nil && file.Publisher != nil {
-		pkg.Metadata.Publisher = file.Publisher.Name
+	// Update publisher from file if available. The parser reads an imprint
+	// meta over dc:publisher, so the imprint goes whenever the publisher is
+	// replaced or cleared.
+	setPublisher := file != nil && file.Publisher != nil
+	if setPublisher || cleared.Publisher {
+		pkg.Metadata.Publisher = ""
+		if setPublisher {
+			pkg.Metadata.Publisher = file.Publisher.Name
+		}
+		pkg.Metadata.Meta = slices.DeleteFunc(pkg.Metadata.Meta, func(m opfMeta) bool {
+			imprint := m.Property == "ibooks:imprint" || m.Name == "imprint"
+			if imprint && m.ID != "" {
+				removedIDs[m.ID] = true
+			}
+			return imprint
+		})
 	}
 
 	// Update release date from file if available
 	if file != nil && file.ReleaseDate != nil {
 		pkg.Metadata.Date = file.ReleaseDate.Format("2006-01-02")
+	} else if cleared.ReleaseDate {
+		pkg.Metadata.Date = ""
 	}
 
-	// Update language from file if available
+	// Update language from file if available. An EPUB must state a
+	// language, so a cleared one is undetermined, which scans read as none.
+	language := ""
 	if file != nil && file.Language != nil && *file.Language != "" {
-		pkg.Metadata.Language = *file.Language
+		language = *file.Language
+	} else if cleared.Language {
+		language = "und"
+	}
+	if language != "" {
+		pkg.Metadata.Language = language
 		// The package's xml:lang is the default language of its text, so
 		// it follows the file's language when the source declared one.
 		for i, attr := range pkg.Attrs {
 			if attr.Name.Space == xmlNamespace && attr.Name.Local == "lang" {
-				pkg.Attrs[i].Value = *file.Language
+				pkg.Attrs[i].Value = language
 			}
 		}
 	}
@@ -594,9 +682,6 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	}
 	pkg.Metadata.Creators = newCreators
 
-	// Elements Shisho removed take their refinements with them, or the
-	// package is left with metas refining ids that no longer exist.
-	removedIDs := map[string]bool{}
 	for i, src := range sourceAuthors {
 		if !reused[i] && src.ID != "" {
 			removedIDs[src.ID] = true
@@ -672,6 +757,8 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 			}
 		}
 		pkg.Metadata.Subjects = newSubjects
+	} else if cleared.Genres {
+		pkg.Metadata.Subjects = nil
 	}
 	// If no book genres, preserve existing Subjects (already in pkg.Metadata)
 
@@ -701,7 +788,7 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 				Content: strings.Join(tagNames, ", "),
 			})
 		}
-	} else if existingCalibreTags != "" {
+	} else if existingCalibreTags != "" && !cleared.Tags {
 		// Preserve existing tags if book has no tags
 		finalMetas = append(finalMetas, opfMeta{
 			Name:    "calibre:tags",
@@ -726,8 +813,9 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 
 	pkg.Metadata.Meta = finalMetas
 
-	// Update identifiers from file
-	if file != nil && len(file.Identifiers) > 0 {
+	// Update identifiers from file. Cleared ones leave only the package's
+	// unique identifier, which an EPUB must have.
+	if file != nil && (len(file.Identifiers) > 0 || cleared.Identifiers) {
 		replaced := replaceIdentifiers(pkg.Metadata.Identifiers, pkg.UniqueIdentifier, file.Identifiers)
 		kept := map[string]bool{}
 		for _, id := range replaced {
@@ -742,9 +830,19 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	}
 
 	if len(removedIDs) > 0 {
+		// A refinement can itself be refined, in any order.
+		for grew := true; grew; {
+			grew = false
+			for _, meta := range pkg.Metadata.Meta {
+				if meta.ID != "" && !removedIDs[meta.ID] && removedIDs[refinedID(meta)] {
+					removedIDs[meta.ID] = true
+					grew = true
+				}
+			}
+		}
 		var metas []opfMeta
 		for _, meta := range pkg.Metadata.Meta {
-			if !removedIDs[strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#")] {
+			if !removedIDs[refinedID(meta)] {
 				metas = append(metas, meta)
 			}
 		}
@@ -1165,13 +1263,41 @@ type opfGuideReference struct {
 	Title string `xml:"title,attr,omitempty"`
 }
 
+// refinedID is the id a meta's refines attribute points at, or "" for a
+// meta that refines nothing.
+func refinedID(meta opfMeta) string {
+	return strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#")
+}
+
+// unmarkSubtitle stops the parser reading the title at i as a subtitle: a
+// title-type refinement of it says "main" instead, and the id "subtitle"
+// becomes "title-main", which marks a main title the same way.
+func unmarkSubtitle(pkg *opfPackage, i int) {
+	t := &pkg.Metadata.Titles[i]
+	for j, meta := range pkg.Metadata.Meta {
+		if meta.Property == "title-type" && refinedID(meta) == t.ID && strings.TrimSpace(meta.Text) == "subtitle" {
+			pkg.Metadata.Meta[j].Text = "main"
+		}
+	}
+	if t.ID != "subtitle" {
+		return
+	}
+	id := uniqueID(usedIDs(pkg), "title-main")
+	for j, meta := range pkg.Metadata.Meta {
+		if refinedID(meta) == "subtitle" {
+			pkg.Metadata.Meta[j].Refines = "#" + id
+		}
+	}
+	t.ID = id
+}
+
 // xmlNamespace is the namespace encoding/xml gives the xml: prefix.
 const xmlNamespace = "http://www.w3.org/XML/1998/namespace"
 
-// opfAttrs carries the attributes an OPF struct does not model by name, so
-// the generator round-trips them instead of dropping them. Without it,
-// manifest properties="nav" and "cover-image", itemref linear and
-// properties, and package prefix/xml:lang were lost on every generated EPUB.
+// opfAttrs carries the attributes an XML struct does not model by name, so
+// the generator round-trips them instead of dropping them: OPF manifest
+// properties="nav" and "cover-image", itemref linear and properties, package
+// prefix and xml:lang, and ComicInfo page attributes such as Bookmark.
 type opfAttrs []xml.Attr
 
 // UnmarshalXMLAttr records every leftover attribute except namespace

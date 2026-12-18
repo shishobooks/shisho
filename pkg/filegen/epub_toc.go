@@ -1,6 +1,7 @@
 package filegen
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -54,6 +55,31 @@ func tocPaths(pkg *opfPackage, opfPath string) (navPath, ncxPath string) {
 		}
 	}
 	return navPath, ncxPath
+}
+
+// ncxEntryPath returns the zip entry name of the NCX the spine names, with
+// its href decoded, or "" when the package has none.
+func ncxEntryPath(pkg *opfPackage, opfPath string) string {
+	if pkg.Spine.Toc == "" {
+		return ""
+	}
+	for _, item := range pkg.Manifest.Items {
+		if item.ID == pkg.Spine.Toc {
+			return opfEntryPath(opfPath, item.Href)
+		}
+	}
+	return ""
+}
+
+// readZipEntry returns the bytes of the entry named name, or nil when the
+// archive has none.
+func readZipEntry(r *zip.Reader, name string) ([]byte, error) {
+	for _, f := range r.File {
+		if f.Name == name {
+			return readZipFile(f)
+		}
+	}
+	return nil, nil
 }
 
 // editedChapter is a stored chapter reduced to what the table of contents
@@ -717,4 +743,47 @@ func rewriteTOCs(ctx context.Context, navPath string, navData []byte, ncxPath st
 		write(secondary, carryChanges(primary.entries, changes, secondary))
 	}
 	return out
+}
+
+// contentAttr matches a start tag's unprefixed content attribute, with its
+// value in group 1 when double-quoted and group 2 when single-quoted.
+var contentAttr = regexp.MustCompile(`\scontent\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+
+// syncNCXUID returns the NCX with its dtb:uid meta naming uid, or nil when
+// it has no such meta or the meta already names uid.
+func syncNCXUID(data []byte, uid string) []byte {
+	root, err := parseXMLNodes(data)
+	if err != nil || root.name != "ncx" {
+		return nil
+	}
+	head := root.child("head")
+	if head == nil {
+		return nil
+	}
+	for _, meta := range head.children {
+		if meta.name != "meta" || meta.attr("name") != "dtb:uid" {
+			continue
+		}
+		if strings.TrimSpace(meta.attr("content")) == uid {
+			return nil
+		}
+		loc := contentAttr.FindSubmatchIndex(data[meta.start:meta.innerStart])
+		if loc == nil {
+			return nil
+		}
+		value := loc[2:4]
+		if value[0] < 0 {
+			value = loc[4:6]
+		}
+		var escaped bytes.Buffer
+		if err := xml.EscapeText(&escaped, []byte(uid)); err != nil {
+			return nil
+		}
+		start, end := meta.start+int64(value[0]), meta.start+int64(value[1])
+		out := make([]byte, 0, len(data)+escaped.Len())
+		out = append(out, data[:start]...)
+		out = append(out, escaped.Bytes()...)
+		return append(out, data[end:]...)
+	}
+	return nil
 }

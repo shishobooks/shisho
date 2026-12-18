@@ -17,6 +17,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/mediafile"
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -331,6 +332,85 @@ func TestRewrite_EmptyFieldsKeepFileValues(t *testing.T) {
 	after := parseBytes(t, out)
 	before := parseBytes(t, testgen.BuildMOBI(t, calibreOptions(testgen.MOBIKindKF8)))
 	assert.Equal(t, before, after)
+}
+
+func TestRewrite_ClearedFieldsRemoveFileValues(t *testing.T) {
+	t.Parallel()
+
+	opts := calibreOptions(testgen.MOBIKindCombo)
+	opts.Imprint = "Old Imprint"
+	before := parseBytes(t, testgen.BuildMOBI(t, opts))
+	require.NotEmpty(t, before.Authors)
+	require.NotEmpty(t, before.Description)
+	require.NotEmpty(t, before.Publisher)
+	require.NotNil(t, before.ReleaseDate)
+	require.NotNil(t, before.Language)
+	require.NotEmpty(t, before.Genres)
+
+	require.NotEmpty(t, before.Identifiers)
+
+	_, out := rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{
+		Authors: true, Description: true, Publisher: true, ReleaseDate: true, Language: true, Genres: true,
+		Identifiers: true,
+	}})
+	after := parseBytes(t, out)
+	assert.Empty(t, after.Identifiers)
+	// A reader falls back to each header's locale for the language.
+	db := openPDB(t, out)
+	for _, i := range headerRecords(t, db) {
+		rec, err := db.record(i, maxHeaderRecord)
+		require.NoError(t, err)
+		assert.Zero(t, binary.BigEndian.Uint32(rec[offLocale:]), "header record %d", i)
+	}
+	assert.Empty(t, after.Authors)
+	assert.Empty(t, after.Description)
+	assert.Empty(t, after.Publisher)
+	assert.Nil(t, after.ReleaseDate)
+	assert.Nil(t, after.Language)
+	assert.Empty(t, after.Genres)
+	assert.Equal(t, before.Title, after.Title)
+}
+
+// headerRecords returns the indexes of a file's header records: 0, and a
+// combo file's KF8 header after its boundary.
+func headerRecords(t *testing.T, db *pdb) []int {
+	t.Helper()
+	records := []int{0}
+	if boundary, ok := headerAt(t, db, 0).number(exthKF8Boundary); ok {
+		records = append(records, int(boundary))
+	}
+	return records
+}
+
+// The second ASIN record goes only with identifiers the user cleared: a
+// scan doesn't read it, so Shisho having no ASIN says nothing about it.
+func TestRewrite_SecondASINRecord(t *testing.T) {
+	t.Parallel()
+
+	opts := calibreOptions(testgen.MOBIKindKF8)
+	opts.ASINAlt = "B00ALTASIN"
+	_, out := rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ISBNs: []string{"9780306406157"}}})
+	assert.Equal(t, []string{"B00ALTASIN"}, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
+
+	_, out = rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{Identifiers: true}})
+	assert.Empty(t, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
+
+	// A copy of the ASIN Shisho no longer has goes with it.
+	opts.ASIN = "B00SAMEASN"
+	opts.ASINAlt = "B00SAMEASN"
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ISBNs: []string{"9780306406157"}}})
+	h := headerAt(t, openPDB(t, out), 0)
+	assert.Empty(t, h.texts(exthASIN))
+	assert.Empty(t, h.texts(exthASINAlt))
+
+	// So does a copy of the ASIN Shisho's replaces.
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ASIN: "B00ABCDEFG"}})
+	h = headerAt(t, openPDB(t, out), 0)
+	assert.Equal(t, []string{"B00ABCDEFG"}, h.texts(exthASIN))
+	assert.Empty(t, h.texts(exthASINAlt))
+	// A copy of the ASIN Shisho writes stays.
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ASIN: "b00sameasn"}})
+	assert.Equal(t, []string{"B00SAMEASN"}, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
 }
 
 func TestRewrite_PublisherReplacesImprint(t *testing.T) {

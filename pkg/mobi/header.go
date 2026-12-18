@@ -21,6 +21,7 @@ const (
 	offFirstNonBook   = 80
 	offFullNameOffset = 84
 	offFullNameLength = 88
+	offLocale         = 92
 	offFirstImage     = 108
 	offHuffRecord     = 112
 	offHuffCount      = 116

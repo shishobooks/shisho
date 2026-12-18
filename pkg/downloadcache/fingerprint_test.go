@@ -1,6 +1,7 @@
 package downloadcache
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -1284,4 +1285,58 @@ func TestComputeFingerprint_ClearedDiffersFromUnread(t *testing.T) {
 	unread := hash(&models.File{})
 	assert.NotEqual(t, unread, hash(&models.File{PublisherSource: &manual}))
 	assert.NotEqual(t, unread, hash(&models.File{IdentifierSource: &manual}))
+}
+
+// A field the user cleared is left out of a download, where one Shisho never
+// read keeps the file's own value, so each cleared field makes its own
+// fingerprint. One with nothing cleared keeps the fingerprint it had before
+// clears were fingerprinted, so its cached download stays.
+func TestComputeFingerprint_ClearedFields(t *testing.T) {
+	t.Parallel()
+	manual := models.DataSourceManual
+	hash := func(book *models.Book, file *models.File) string {
+		book.Title = "T"
+		file.FileType = models.FileTypeEPUB
+		fp, err := ComputeFingerprint(book, file)
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+	unread := hash(&models.Book{}, &models.File{})
+
+	fp, err := ComputeFingerprint(&models.Book{Title: "T"}, &models.File{FileType: models.FileTypeEPUB})
+	require.NoError(t, err)
+	data, err := json.Marshal(fp)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "cleared")
+
+	cases := map[string]func(*models.Book, *models.File){
+		"subtitle":          func(b *models.Book, _ *models.File) { b.SubtitleSource = &manual },
+		"description":       func(b *models.Book, _ *models.File) { b.DescriptionSource = &manual },
+		"authors":           func(b *models.Book, _ *models.File) { b.AuthorSource = manual },
+		"series":            func(b *models.Book, _ *models.File) { b.SeriesSource = &manual },
+		"genres":            func(b *models.Book, _ *models.File) { b.GenreSource = &manual },
+		"tags":              func(b *models.Book, _ *models.File) { b.TagSource = &manual },
+		"narrators":         func(_ *models.Book, f *models.File) { f.NarratorSource = &manual },
+		"identifiers":       func(_ *models.Book, f *models.File) { f.IdentifierSource = &manual },
+		"url":               func(_ *models.Book, f *models.File) { f.URLSource = &manual },
+		"release date":      func(_ *models.Book, f *models.File) { f.ReleaseDateSource = &manual },
+		"publisher":         func(_ *models.Book, f *models.File) { f.PublisherSource = &manual },
+		"language":          func(_ *models.Book, f *models.File) { f.LanguageSource = &manual },
+		"abridged":          func(_ *models.Book, f *models.File) { f.AbridgedSource = &manual },
+		"reading direction": func(_ *models.Book, f *models.File) { f.ReadingDirectionSource = &manual },
+		"chapters":          func(_ *models.Book, f *models.File) { f.ChapterSource = &manual },
+	}
+	seen := map[string]string{}
+	for name, clear := range cases {
+		book, file := &models.Book{}, &models.File{}
+		clear(book, file)
+		h := hash(book, file)
+		assert.NotEqual(t, unread, h, "clearing the %s changes the fingerprint", name)
+		if other, ok := seen[h]; ok {
+			t.Errorf("clearing the %s fingerprints as clearing the %s", name, other)
+		}
+		seen[h] = name
+	}
 }

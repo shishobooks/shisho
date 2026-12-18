@@ -17,6 +17,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/identifiers"
+	"github.com/shishobooks/shisho/pkg/models"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // see image/png
 	"golang.org/x/text/encoding/charmap"
@@ -37,6 +38,11 @@ type Metadata struct {
 	// keeps them.
 	Identifiers *Identifiers
 	Genres      []string
+	// Cleared takes out the file's own records for each field the user
+	// cleared, where an empty field above otherwise keeps them. Only the
+	// fields Metadata holds count; a cleared language also sets the header's
+	// locale to neutral, since a reader falls back to it.
+	Cleared models.ClearedFields
 	// Cover is the new cover image. A JPEG or GIF is written as is; any
 	// other image is re-encoded as JPEG, since a MOBI6 reader shows no PNG
 	// and a combo file's images belong to its MOBI6 book.
@@ -422,6 +428,14 @@ func normalizeCover(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// nonEmpty returns value as a record's values, or none when it is empty.
+func nonEmpty(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return []string{value}
+}
+
 // headerEdits are the changes to one header record beyond the metadata.
 type headerEdits struct {
 	// cover, when set, is a cover Rewrite added, whose offset the cover
@@ -480,25 +494,28 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	if meta.Title != "" {
 		addText(exthUpdatedTitle, meta.Title)
 	}
-	if len(meta.Authors) > 0 {
+	cleared := meta.Cleared
+	if len(meta.Authors) > 0 || cleared.Authors {
 		addText(exthAuthor, meta.Authors...)
 	}
-	if meta.Description != "" {
-		addText(exthDescription, meta.Description)
+	if meta.Description != "" || cleared.Description {
+		addText(exthDescription, nonEmpty(meta.Description)...)
 	}
-	if meta.Publisher != "" {
+	if meta.Publisher != "" || cleared.Publisher {
 		// The parser prefers the imprint, so an old one would hide the
 		// publisher Shisho wrote.
 		replaced[exthImprint] = true
-		addText(exthPublisher, meta.Publisher)
+		addText(exthPublisher, nonEmpty(meta.Publisher)...)
 	}
 	if meta.ReleaseDate != nil {
 		addText(exthPublishingDate, meta.ReleaseDate.UTC().Format("2006-01-02T15:04:05-07:00"))
+	} else if cleared.ReleaseDate {
+		addText(exthPublishingDate)
 	}
-	if meta.Language != "" {
-		addText(exthLanguage, meta.Language)
+	if meta.Language != "" || cleared.Language {
+		addText(exthLanguage, nonEmpty(meta.Language)...)
 	}
-	if len(meta.Genres) > 0 {
+	if len(meta.Genres) > 0 || cleared.Genres {
 		addText(exthSubject, meta.Genres...)
 	}
 
@@ -506,7 +523,11 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	// "calibre:<uuid>" into the source record. Those stay unless an ASIN
 	// replaces them; an ASIN or ISBN Shisho no longer has goes.
 	var dropASIN, dropSourceISBN bool
-	if ids := meta.Identifiers; ids != nil {
+	ids := meta.Identifiers
+	if ids == nil && cleared.Identifiers {
+		ids = &Identifiers{}
+	}
+	if ids != nil {
 		addText(exthISBN, ids.ISBNs...)
 		dropSourceISBN = true
 		if ids.ASIN != "" {
@@ -532,12 +553,29 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 		addNumber(exthKF8Boundary, uint32(edits.kf8Index)) //nolint:gosec // a record index
 	}
 
+	// ASINs leaving the ASIN record, dropped or replaced, so a copy of one
+	// in the second ASIN record goes too.
+	normalASIN := func(v string) string { return strings.ToUpper(strings.TrimSpace(v)) }
+	droppedASINs := map[string]bool{}
+	if ids != nil {
+		for _, r := range kept {
+			if v := h.decode(r.data); r.typ == exthASIN && identifiers.DetectType(v, "") == identifiers.TypeASIN && normalASIN(v) != normalASIN(ids.ASIN) {
+				droppedASINs[normalASIN(v)] = true
+			}
+		}
+	}
+
 	exth := make([]exthRecord, 0, len(kept)+len(added))
 	for _, r := range kept {
 		switch {
 		case replaced[r.typ]:
 			continue
 		case dropASIN && r.typ == exthASIN && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
+			continue
+		// A scan doesn't read the second ASIN record, so only a clear or a
+		// dropped copy of the first says anything about it.
+		case r.typ == exthASINAlt && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN &&
+			(cleared.Identifiers || droppedASINs[normalASIN(h.decode(r.data))]):
 			continue
 		case dropSourceISBN && r.typ == exthSource && strings.HasPrefix(strings.ToLower(h.decode(r.data)), "urn:isbn:"):
 			continue
@@ -569,6 +607,9 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	out.Write(make([]byte, padding))
 
 	result := out.Bytes()
+	if meta.Language == "" && cleared.Language && prefixEnd >= offLocale+4 {
+		be.PutUint32(result[offLocale:], 0)
+	}
 	be.PutUint32(result[offEXTHFlags:], be.Uint32(result[offEXTHFlags:])|exthFlagPresent)
 	be.PutUint32(result[offFullNameOffset:], uint32(newNameOffset)) //nolint:gosec // a header record is small
 	be.PutUint32(result[offFullNameLength:], uint32(len(name)))     //nolint:gosec // as above

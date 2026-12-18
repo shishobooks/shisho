@@ -64,6 +64,19 @@ func ChapterPagePaths(pageNames []string, chapters []mediafile.ParsedChapter) []
 	return layoutPages(pageNames, chapters, folders, "0-")
 }
 
+// FlatPagePaths returns the paths that put every page at the archive's root,
+// named after its page number, so neither a scan nor KOReader finds chapters
+// in them: for a file whose chapters a user deleted. KOReader lists even one
+// folder as a chapter. It returns nil when the pages are already at the root
+// and a scan finds no chapters in their names, so the archive keeps them.
+func FlatPagePaths(pageNames []string) []string {
+	inFolder := slices.ContainsFunc(pageNames, func(name string) bool { return strings.Contains(name, "/") })
+	if !inFolder && len(DetectChapters(pageNames)) == 0 {
+		return nil
+	}
+	return layoutPages(pageNames, nil, nil, "")
+}
+
 // numberedFolder is the name of the nth folder when folders are numbered.
 func numberedFolder(n int, name string) string {
 	if name == "" {

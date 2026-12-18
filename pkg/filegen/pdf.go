@@ -94,15 +94,32 @@ func (g *PDFGenerator) buildUpdate(ctx context.Context, doc *incremental.Documen
 			info = d.Clone()
 		}
 	}
+	cleared := models.ClearedFieldsOf(book, file)
 	props := g.buildProperties(book, file)
 	for k, v := range props {
 		info[incremental.Name(k)] = incremental.TextString(v)
+	}
+	// A field the user cleared goes from the source's Info, and so from
+	// the XMP made from it. A scan reads the release date from
+	// CreationDate, so a cleared one takes it, though Shisho never writes it.
+	for key, isCleared := range map[incremental.Name]bool{
+		"Author":       cleared.Authors,
+		"Subject":      cleared.Description,
+		"Keywords":     cleared.Tags,
+		"Language":     cleared.Language,
+		"CreationDate": cleared.ReleaseDate,
+	} {
+		if isCleared {
+			delete(info, key)
+		}
 	}
 	info["ModDate"] = incremental.String(pdfDate(now))
 	u.SetTrailer("Info", u.Add(info))
 
 	if lang := props["Language"]; lang != "" {
 		newCatalog["Lang"] = incremental.TextString(lang)
+	} else if cleared.Language {
+		delete(newCatalog, "Lang")
 	}
 	lang := ""
 	if l, ok := newCatalog["Lang"].(incremental.String); ok {
@@ -115,9 +132,15 @@ func (g *PDFGenerator) buildUpdate(ctx context.Context, doc *incremental.Documen
 
 	if outlines, ok := g.buildOutlines(ctx, doc, u, file); ok {
 		newCatalog["Outlines"] = outlines
+	} else if cleared.Chapters {
+		delete(newCatalog, "Outlines")
+		// Opening on the outline panel would show it empty.
+		if mode, err := doc.Resolve(newCatalog["PageMode"]); err == nil && mode == incremental.Name("UseOutlines") {
+			delete(newCatalog, "PageMode")
+		}
 	}
 
-	if prefs, ok := viewerPreferences(doc, newCatalog, file); ok {
+	if prefs, ok := viewerPreferences(doc, newCatalog, file, cleared.ReadingDirection); ok {
 		newCatalog["ViewerPreferences"] = prefs
 	}
 
@@ -130,9 +153,10 @@ func (g *PDFGenerator) buildUpdate(ctx context.Context, doc *incremental.Documen
 // Left to right only replaces a /Direction that says right to left, since
 // it's what a PDF with none already means. It returns false to leave the
 // catalog alone, as it does for preferences it can't read rather than
-// replace them.
-func viewerPreferences(doc *incremental.Document, catalog incremental.Dict, file *models.File) (incremental.Dict, bool) {
-	if file == nil || file.ReadingDirection == nil {
+// replace them. A Reading Direction the user cleared takes the /Direction
+// out.
+func viewerPreferences(doc *incremental.Document, catalog incremental.Dict, file *models.File, cleared bool) (incremental.Dict, bool) {
+	if file == nil || (file.ReadingDirection == nil && !cleared) {
 		return nil, false
 	}
 	prefs := incremental.Dict{}
@@ -143,6 +167,13 @@ func viewerPreferences(doc *incremental.Document, catalog incremental.Dict, file
 			return nil, false
 		}
 		prefs = d.Clone()
+	}
+	if file.ReadingDirection == nil {
+		if _, ok := prefs["Direction"]; !ok {
+			return nil, false
+		}
+		delete(prefs, "Direction")
+		return prefs, true
 	}
 	switch *file.ReadingDirection {
 	case models.ReadingDirectionRTL:

@@ -437,3 +437,35 @@ func TestMupdfCompare(t *testing.T) {
 		assert.Positive(t, mupdfCompare("0001.jpg", "第1話/0002.jpg", true))
 	})
 }
+
+func TestFlatPagePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pages in chapter folders move to the root", func(t *testing.T) {
+		t.Parallel()
+		names := []string{"Prologue/a.jpg", "Prologue/b.png", "Act One/c.jpg"}
+		paths := FlatPagePaths(names)
+		assert.Equal(t, []string{"0001.jpg", "0002.png", "0003.jpg"}, paths)
+		assert.Empty(t, DetectChapters(paths))
+	})
+
+	t.Run("pages named for chapters are renamed", func(t *testing.T) {
+		t.Parallel()
+		names := []string{"ch01_p1.jpg", "ch01_p2.jpg", "ch02_p1.jpg"}
+		require.NotEmpty(t, DetectChapters(names))
+		paths := FlatPagePaths(names)
+		assert.Equal(t, []string{"0001.jpg", "0002.jpg", "0003.jpg"}, paths)
+		assert.Empty(t, DetectChapters(paths))
+	})
+
+	t.Run("pages in one folder move to the root", func(t *testing.T) {
+		t.Parallel()
+		// A scan finds no chapter in one folder, but KOReader lists it.
+		assert.Equal(t, []string{"0001.jpg", "0002.jpg"}, FlatPagePaths([]string{"Volume 1/a.jpg", "Volume 1/b.jpg"}))
+	})
+
+	t.Run("pages at the root with no chapters keep their names", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, FlatPagePaths(flatPages(3)))
+	})
+}

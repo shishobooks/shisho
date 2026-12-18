@@ -4,4 +4,5 @@ package filegen
 // needs because filegentest imports filegen.
 var (
 	WriteTestPDFWithContent = writeTestPDFWithContent
+	RunEPUBCheck            = runEPUBCheck
 )

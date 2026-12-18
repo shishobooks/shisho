@@ -944,7 +944,10 @@ type testCBZOptions struct {
 	manga         string
 	pageCount     int
 	skipComicInfo bool
-	pages         []testPage // If specified, creates real images instead of dummy headers
+	// rawComicInfo, when set, is written as ComicInfo.xml in place of one
+	// made from the fields above.
+	rawComicInfo string
+	pages        []testPage // If specified, creates real images instead of dummy headers
 }
 
 func createTestCBZ(t *testing.T, path string, opts testCBZOptions) {
@@ -963,7 +966,12 @@ func createTestCBZ(t *testing.T, path string, opts testCBZOptions) {
 	}
 
 	// Add ComicInfo.xml unless skipped
-	if !opts.skipComicInfo {
+	if opts.rawComicInfo != "" {
+		comicInfoWriter, err := w.Create("ComicInfo.xml")
+		require.NoError(t, err)
+		_, err = comicInfoWriter.Write([]byte(opts.rawComicInfo))
+		require.NoError(t, err)
+	} else if !opts.skipComicInfo {
 		comicInfoWriter, err := w.Create("ComicInfo.xml")
 		require.NoError(t, err)
 
@@ -1116,4 +1124,161 @@ func readFileFromCBZ(t *testing.T, cbzPath, fileName string) []byte {
 
 	t.Fatalf("file %s not found in CBZ", fileName)
 	return nil
+}
+
+// Elements and page attributes the generator has no field for stay in the
+// download as the source has them.
+func TestCBZGenerator_KeepsUndeclaredComicInfo(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Title>Source</Title>
+  <Count>12</Count>
+  <AlternateSeries>Crossover &amp; Friends</AlternateSeries>
+  <Notes>Scanned from the 1990 printing.</Notes>
+  <SeriesGroup>Saga</SeriesGroup>
+  <Custom kind="x"><Nested>value</Nested></Custom>
+  <Pages>
+    <Page Image="0" Type="FrontCover" Bookmark="Start" Key="k0"/>
+  </Pages>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	for _, want := range []string{
+		"<Title>New Title</Title>",
+		"<Count>12</Count>",
+		"<AlternateSeries>Crossover &amp; Friends</AlternateSeries>",
+		"<Notes>Scanned from the 1990 printing.</Notes>",
+		"<SeriesGroup>Saga</SeriesGroup>",
+		`<Custom kind="x"><Nested>value</Nested></Custom>`,
+		`Bookmark="Start"`,
+		`Key="k0"`,
+	} {
+		assert.Contains(t, out, want)
+	}
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+// The root's namespace declarations stay, so a kept element written with a
+// prefix still names a declared namespace.
+// A kept element that declares its own namespace keeps the declaration.
+func TestCBZGenerator_KeepsComicInfoElementNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo>
+  <Title>Source</Title>
+  <x:Custom xmlns:x="urn:test" x:kind="a"><x:Inner>v</x:Inner></x:Custom>
+  <Notes>Kept &amp; escaped</Notes>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	raw := readFileFromCBZ(t, destPath, "ComicInfo.xml")
+	assertValidXML(t, raw)
+	out := string(raw)
+	assert.Contains(t, out, `<x:Custom xmlns:x="urn:test" x:kind="a"><x:Inner>v</x:Inner></x:Custom>`)
+	assert.Contains(t, out, `<Notes>Kept &amp; escaped</Notes>`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+// An extension element named like a ComicInfo field is the extension's, not
+// the field's: it is kept as written, and doesn't take the field's value.
+func TestCBZGenerator_KeepsExtensionsNamedLikeFields(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo>
+  <Title>Source</Title>
+  <Summary>Real</Summary>
+  <x:Summary xmlns:x="urn:test">Extension</x:Summary>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	manual := models.DataSourceManual
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title", DescriptionSource: &manual}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	assert.NotContains(t, out, "Real")
+	assert.Contains(t, out, `<x:Summary xmlns:x="urn:test">Extension</x:Summary>`)
+}
+
+// A root written with a prefix comes back as a plain ComicInfo element that
+// keeps the prefix's declaration.
+func TestCBZGenerator_PrefixedComicInfoRoot(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfoExt:ComicInfo xmlns:ComicInfoExt="urn:test">
+  <Title>Source</Title>
+</ComicInfoExt:ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	raw := readFileFromCBZ(t, destPath, "ComicInfo.xml")
+	assertValidXML(t, raw)
+	assert.Contains(t, string(raw), `<ComicInfo xmlns:ComicInfoExt="urn:test">`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+func TestCBZGenerator_KeepsComicInfoRootNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:test">
+  <Title>Source</Title>
+  <Custom><x:Value>1</x:Value></Custom>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	assert.Contains(t, out, `<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:test">`)
+	assert.Contains(t, out, `<Custom><x:Value>1</x:Value></Custom>`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+func TestMarshalComicInfo_KeptElements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no other elements", func(t *testing.T) {
+		t.Parallel()
+		out, err := marshalComicInfo(&cbzComicInfo{extra: []string{"<Notes>n</Notes>"}})
+		require.NoError(t, err)
+		assert.Equal(t, xml.Header+"<ComicInfo>\n  <Notes>n</Notes>\n</ComicInfo>", string(out))
+	})
+
+	t.Run("before pages", func(t *testing.T) {
+		t.Parallel()
+		out, err := marshalComicInfo(&cbzComicInfo{
+			Title: "T",
+			Pages: &cbzPages{Page: []cbzPageInfo{{Image: "0"}}},
+			extra: []string{"<Notes>n</Notes>"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, xml.Header+`<ComicInfo>
+  <Title>T</Title>
+  <Notes>n</Notes>
+  <Pages>
+    <Page Image="0"></Page>
+  </Pages>
+</ComicInfo>`, string(out))
+	})
 }

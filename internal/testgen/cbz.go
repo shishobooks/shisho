@@ -156,6 +156,12 @@ func generateComicInfo(opts CBZOptions, pageCount int) string {
 	if opts.Manga != "" {
 		buf.WriteString(fmt.Sprintf("  <Manga>%s</Manga>\n", escapeXML(opts.Manga)))
 	}
+	if opts.Publisher != "" {
+		buf.WriteString(fmt.Sprintf("  <Publisher>%s</Publisher>\n", escapeXML(opts.Publisher)))
+	}
+	if opts.Imprint != "" {
+		buf.WriteString(fmt.Sprintf("  <Imprint>%s</Imprint>\n", escapeXML(opts.Imprint)))
+	}
 
 	buf.WriteString(fmt.Sprintf("  <PageCount>%d</PageCount>\n", pageCount))
 

@@ -207,9 +207,10 @@ func findByText(elements []opfElement, local, text string) (opfElement, bool) {
 	return opfElement{}, false
 }
 
-// assertValidXML checks the generated OPF with xmllint, which reports
+// assertValidXML checks generated XML with xmllint, which reports
 // namespace errors (unbound prefixes, attributes repeated under one
-// namespace) that encoding/xml tolerates.
+// namespace) that encoding/xml tolerates. xmllint exits 0 on namespace
+// errors, so any output fails.
 func assertValidXML(t *testing.T, raw []byte) {
 	t.Helper()
 
@@ -220,7 +221,8 @@ func assertValidXML(t *testing.T, raw []byte) {
 	cmd := exec.CommandContext(t.Context(), "xmllint", "--noout", "-")
 	cmd.Stdin = bytes.NewReader(raw)
 	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "xmllint rejected the generated OPF:\n%s\n%s", out, raw)
+	require.NoError(t, err, "xmllint rejected the generated XML:\n%s\n%s", out, raw)
+	require.Empty(t, string(out), "xmllint reported problems in the generated XML:\n%s", raw)
 }
 
 // assertNoDuplicateAttrs checks each start tag's raw attribute names, since
@@ -254,11 +256,11 @@ func assertNoDuplicateAttrs(t *testing.T, raw []byte) {
 func assertEPUBCheckClean(t *testing.T, path string) {
 	t.Helper()
 
-	if _, err := exec.LookPath("epubcheck"); err != nil {
+	out, ok := runEPUBCheck(t, path)
+	if !ok {
 		return
 	}
-	out, _ := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "ERROR") || strings.HasPrefix(line, "FATAL") {
 			t.Errorf("epubcheck output:\n%s", out)
 			return
@@ -267,23 +269,72 @@ func assertEPUBCheckClean(t *testing.T, path string) {
 }
 
 // assertEPUBCheck runs epubcheck on the generated file when it is installed.
+// path is generateVersioned's output, whose source sits beside it.
 func assertEPUBCheck(t *testing.T, path string) {
+	t.Helper()
+	assertNoNewEPUBCheckErrors(t, filepath.Join(filepath.Dir(path), "source.epub"), path)
+}
+
+// assertNoNewEPUBCheckErrors runs epubcheck on the EPUB generated from
+// source, when it is installed, and fails on any error it doesn't also
+// report for source. Test fixtures are minimal packages, some with problems
+// of their own, such as opf:file-as on an EPUB 2 title; the generator
+// carries those over but must not add any. mise test:epubcheck runs these.
+func assertNoNewEPUBCheckErrors(t *testing.T, source, generated string) {
+	t.Helper()
+
+	out, ok := runEPUBCheck(t, generated)
+	if !ok {
+		return
+	}
+	sourceOut, _ := runEPUBCheck(t, source)
+	inSource := map[string]int{}
+	for _, line := range strings.Split(sourceOut, "\n") {
+		inSource[epubcheckMessage(line)]++
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "ERROR") && !strings.HasPrefix(line, "FATAL") {
+			continue
+		}
+		if msg := epubcheckMessage(line); inSource[msg] > 0 {
+			inSource[msg]--
+			continue
+		}
+		t.Errorf("epubcheck reports an error the source doesn't have: %s\n\nepubcheck output:\n%s\nfor the source:\n%s", line, out, sourceOut)
+	}
+}
+
+// runEPUBCheck runs epubcheck on path and returns its output, with ok false
+// when epubcheck isn't installed or failed before checking.
+func runEPUBCheck(t *testing.T, path string) (string, bool) {
 	t.Helper()
 
 	if _, err := exec.LookPath("epubcheck"); err != nil {
-		return
+		return "", false
 	}
-	out, err := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	// The fixtures are minimal packages, so only check that epubcheck does
-	// not flag the attributes this generator writes.
-	if err != nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			for _, needle := range []string{"opf:role", "opf:file-as", "opf:scheme", "\"role\"", "\"file-as\"", "\"scheme\"", "cover-image"} {
-				assert.NotContains(t, line, needle, "epubcheck output:\n%s", out)
-			}
-		}
+	// The output is read for its English wording.
+	out, err := exec.CommandContext(t.Context(), "epubcheck", "--locale", "en", path).CombinedOutput()
+	// epubcheck ends every check with its message counts; without them it
+	// failed before checking, as when Java can't start.
+	if !strings.Contains(string(out), "Messages:") {
+		t.Errorf("epubcheck failed without checking %s: %v\n%s", path, err, out)
+		return "", false
 	}
+	return string(out), true
 }
+
+// epubcheckMessage is an epubcheck output line without the file and
+// position it names, so the same problem in two files compares equal.
+func epubcheckMessage(line string) string {
+	if m := epubcheckLine.FindStringSubmatch(line); m != nil {
+		return m[1] + ": " + m[2]
+	}
+	return line
+}
+
+// epubcheckLine matches an epubcheck message, "ERROR(ID): file(line,col):
+// message", with its severity and ID in group 1 and message in group 2.
+var epubcheckLine = regexp.MustCompile(`^(\w+\([^)]*\)): .*?\(-?\d+,-?\d+\): (.*)$`)
 
 func coverBook() *models.Book {
 	return &models.Book{
