@@ -260,6 +260,18 @@ final class DownloadWordsTests: XCTestCase {
         XCTAssertEqual(DownloadWords.facts(item(status: "read", progress: nil)), "M4B · Finished", "marked read")
     }
 
+    /// A Download underway says how big the File is after how far it's got,
+    /// and its size alone before the server says how far.
+    func testADownloadUnderwaySaysItsSize() {
+        let percent = 0.42.formatted(.percent.precision(.fractionLength(0)))
+        let size = FileFacts.size(180_000_000)
+        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 180_000_000), "Downloading · \(percent) of \(size)")
+        XCTAssertEqual(DownloadWords.status(.running(nil), sizeBytes: 180_000_000), "Downloading · \(size)")
+        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 0), "Downloading · \(percent)", "a size the catalog doesn't know")
+        XCTAssertEqual(DownloadWords.status(.running(0.42)), "Downloading · \(percent)")
+        XCTAssertEqual(DownloadWords.status(.waiting(.wifi), sizeBytes: 180_000_000), "Waiting for Wi-Fi")
+    }
+
     /// The stop button says how far a Download has got, or why it waits.
     func testTheStopButtonsValue() {
         XCTAssertEqual(DownloadWords.progress(.running(0.42)), 0.42.formatted(.percent.precision(.fractionLength(0))))

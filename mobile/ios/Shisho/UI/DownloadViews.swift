@@ -12,16 +12,24 @@ enum DownloadWords {
         }
     }
 
-    static func status(_ status: DownloadStatus) -> String? {
+    /// What a Download is doing. One underway gives the File's size after
+    /// how far it's got, when sizeBytes knows it.
+    static func status(_ status: DownloadStatus, sizeBytes: Int? = nil) -> String? {
+        let size = sizeBytes.flatMap { $0 > 0 ? FileFacts.size($0) : nil }
         switch status {
-        case .notDownloaded: nil
-        case .waiting(.wifi): String(localized: "Waiting for Wi-Fi")
-        case .waiting(.connection): String(localized: "Waiting for a connection")
-        case .waiting(.turn): String(localized: "Waiting to download")
-        case .running(let fraction?): String(localized: "Downloading · \(fraction.formatted(.percent.precision(.fractionLength(0))))")
-        case .running(nil): String(localized: "Downloading")
-        case .downloaded: String(localized: "Downloaded")
-        case .failed(let message): String(localized: "Download failed: \(message)")
+        case .notDownloaded: return nil
+        case .waiting(.wifi): return String(localized: "Waiting for Wi-Fi")
+        case .waiting(.connection): return String(localized: "Waiting for a connection")
+        case .waiting(.turn): return String(localized: "Waiting to download")
+        case .running(let fraction?):
+            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            guard let size else { return String(localized: "Downloading · \(percent)") }
+            return String(localized: "Downloading · \(percent) of \(size)")
+        case .running(nil):
+            guard let size else { return String(localized: "Downloading") }
+            return String(localized: "Downloading · \(size)")
+        case .downloaded: return String(localized: "Downloaded")
+        case .failed(let message): return String(localized: "Download failed: \(message)")
         }
     }
 }
@@ -133,7 +141,8 @@ struct DownloadStatusLine: View {
 
     var body: some View {
         let status = model.session?.downloads.status(row) ?? .notDownloaded
-        if let words = DownloadWords.status(status) {
+        // The row's size is the catalog's while it's queued.
+        if let words = DownloadWords.status(status, sizeBytes: row?.sizeBytes) {
             Label(verbatim: words, icon: icon(status), size: 13, relativeTo: .footnote)
                 .font(.geist(.footnote, weight: .medium))
                 .foregroundStyle(isFailure(status) ? Theme.destructive : Theme.mutedForeground)
@@ -624,7 +633,7 @@ private struct DownloadRowView: View {
                             .foregroundStyle(Theme.mutedForeground)
                             // Room to wrap at large text, so the format isn't cut off.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 1)
-                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status) ?? "")
+                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status, sizeBytes: item.sizeBytes) ?? "")
                             .font(.geist(.footnote))
                             .foregroundStyle(item.state == .failed ? Theme.destructive : Theme.mutedForeground)
                             .monospacedDigit()
