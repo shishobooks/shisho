@@ -53,6 +53,11 @@ func TestTranscodeTarget(t *testing.T) {
 		"surround to stereo":    {[]*models.FileTrack{track(48000, 6, 64000)}, 48000, 2, 64000},
 		"nothing known":         {[]*models.FileTrack{{}}, 44100, 1, 64000},
 		"estimated from size":   {[]*models.FileTrack{{FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 44100, 1, 128000},
+		// AAC takes only some sample rates, and ffmpeg would pick one
+		// itself, out of step with the parts cut at this one.
+		"a rate AAC lacks, raised": {[]*models.FileTrack{track(37800, 2, 64000)}, 44100, 2, 64000},
+		"just under a rate":        {[]*models.FileTrack{track(43500, 2, 64000)}, 44100, 2, 64000},
+		"above every rate":         {[]*models.FileTrack{track(192000, 2, 64000)}, 96000, 2, 64000},
 	} {
 		sampleRate, channels, bitrate := transcodeTarget(tt.tracks)
 		assert.Equal(t, []int{tt.sampleRate, tt.channels, tt.bitrate}, []int{sampleRate, channels, bitrate}, name)

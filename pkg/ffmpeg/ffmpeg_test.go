@@ -153,7 +153,7 @@ func TestTranscode_YieldsItsSlotWhileTheOutputWaits(t *testing.T) {
 	if !Available() {
 		t.Skip("ffmpeg not available")
 	}
-	// The other slot is busy, so the stalled transcode holds the last.
+	// Every other slot is busy, so the stalled transcode holds the last.
 	takeTranscodes(t, cap(transcodes)-1)
 	stalled, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -226,7 +226,7 @@ func TestTranscode_KeptWriterWritesStraightThroughOnceItEnds(t *testing.T) {
 		t.Fatal("the write waited on a slot the transcode had given up")
 	}
 
-	// Both slots are free: the write gave up none it didn't hold.
+	// Every slot is free: the write gave up none it didn't hold.
 	takeTranscodes(t, cap(transcodes))
 	assert.Zero(t, TranscodesWaiting())
 }
@@ -254,7 +254,7 @@ func TestTranscode_PanickingOutputGivesUpItsSlotOnce(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the transcode's end waited to give up a slot it had given up")
 	}
-	// Both slots are free, and no other was taken in its place.
+	// Every slot is free, and no other was taken in its place.
 	takeTranscodes(t, cap(transcodes))
 }
 

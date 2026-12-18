@@ -19,8 +19,9 @@ import (
 
 // The audio Conversions run ffmpeg (ADR 0036). Each reads every Track of
 // its File, in play order, not only the Original File it is handed, which
-// is the first Track. Both transcode, so each waits for one of the server's
-// transcode slots before it runs and sends nothing until then.
+// is the first Track. Both transcode, and send nothing until they have a
+// transcode slot: M4B to MP3 holds one while it runs, and MP3 to M4B is
+// encoded in parts that each hold one (encodeInParts).
 
 // sortedTracks returns file's Tracks in play order, failing as a
 // GenerationError for fileType when it has none.

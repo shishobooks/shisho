@@ -259,6 +259,17 @@ const (
 	defaultTranscodeBitrate = 64000
 )
 
+// concatTranscode joins Tracks whose formats differ by decoding each and
+// encoding the whole to AAC, at the highest sample rate and channel count
+// among them (stereo at most) and their average bitrate within the bounds,
+// in parts of about partSeconds at once (encodeInParts).
+func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Writer) (*mp4.FragmentedAudio, error) {
+	sampleRate, _, _ := transcodeTarget(tracks)
+	// A part carries the audio at its edges, so it is no shorter than
+	// they are.
+	return encodeInParts(ctx, tracks, out, max(partSeconds*sampleRate/aacFrameSamples, partEdgeFrames))
+}
+
 // decodeTracksArgs are the ffmpeg arguments that decode tracks, in order, into
 // one stream of audio at sampleRate with channels (one or two), for an
 // encoder to follow.
@@ -297,6 +308,7 @@ func transcodeTarget(tracks []*models.FileTrack) (sampleRate, channels, bitrate 
 	if sampleRate == 0 {
 		sampleRate = 44100
 	}
+	sampleRate = aacSampleRate(sampleRate)
 	channels = min(max(channels, 1), 2)
 	bitrate = defaultTranscodeBitrate
 	if average := averageBitrate(tracks); average > 0 {
@@ -305,6 +317,21 @@ func transcodeTarget(tracks []*models.FileTrack) (sampleRate, channels, bitrate 
 	return sampleRate, channels, bitrate
 }
 
-// joinTimeout bounds how long a join may run, waiting for the transcode
-// slot included, so a wedged ffmpeg can't hold the slot forever.
+// aacSampleRates are the sample rates AAC takes, in order.
+var aacSampleRates = []int{7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000}
+
+// aacSampleRate is the lowest sample rate AAC takes at or above rate, or
+// the highest it takes. ffmpeg would otherwise pick one itself, out of step
+// with the parts encodeInParts cuts at rate.
+func aacSampleRate(rate int) int {
+	for _, r := range aacSampleRates {
+		if r >= rate {
+			return r
+		}
+	}
+	return aacSampleRates[len(aacSampleRates)-1]
+}
+
+// joinTimeout bounds how long a join may run, waiting for its turn and the
+// transcode slots included, so a wedged ffmpeg can't hold a slot forever.
 const joinTimeout = 6 * time.Hour

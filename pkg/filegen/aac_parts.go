@@ -39,12 +39,22 @@ const (
 	partEdgeFrames = 4
 )
 
-// concatTranscode joins Tracks whose formats differ by decoding each and
-// encoding the whole to AAC, at the highest sample rate and channel count
-// among them (stereo at most) and their average bitrate within the bounds.
-func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Writer) (*mp4.FragmentedAudio, error) {
-	sampleRate, _, _ := transcodeTarget(tracks)
-	return encodeInParts(ctx, tracks, out, max(partSeconds*sampleRate/aacFrameSamples, partEdgeFrames))
+// pipelines holds a turn for each transcode in parts that may be under
+// way at once across the server, as many as there are transcode slots. One
+// waiting for its turn holds no audio in memory and runs no ffmpeg, so a
+// queue of downloads can't take the server's memory, and those under way
+// share the slots part by part.
+var pipelines = make(chan struct{}, ffmpeg.TranscodeSlots())
+
+// acquirePipeline waits for a turn to transcode in parts, or for ctx to
+// end, and returns what gives it back.
+func acquirePipeline(ctx context.Context) (release func(), err error) {
+	select {
+	case pipelines <- struct{}{}:
+		return func() { <-pipelines }, nil
+	case <-ctx.Done():
+		return nil, errors.WithStack(ctx.Err())
+	}
 }
 
 // errJoinStopped is what sending a part's frames fails with once the
@@ -71,6 +81,11 @@ type audioPart struct {
 // at once, copying the fragmented MP4 they make to out as it comes, and
 // returns the audio copied, which skips its priming.
 func encodeInParts(parent context.Context, tracks []*models.FileTrack, out io.Writer, partFrames int) (*mp4.FragmentedAudio, error) {
+	release, err := acquirePipeline(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	sampleRate, channels, bitrate := transcodeTarget(tracks)
 	encodeArgs := []string{
 		"-f", "s16le", "-ar", strconv.Itoa(sampleRate), "-ac", strconv.Itoa(channels), "-i", "pipe:0",
@@ -117,6 +132,7 @@ func encodeInParts(parent context.Context, tracks []*models.FileTrack, out io.Wr
 
 	g.Go(func() (err error) {
 		defer func() { framesW.CloseWithError(err) }()
+		stopped := false
 		for part := range parts {
 			select {
 			case <-part.done:
@@ -126,33 +142,39 @@ func encodeInParts(parent context.Context, tracks []*models.FileTrack, out io.Wr
 			if part.err != nil {
 				return part.err
 			}
+			if stopped {
+				continue
+			}
 			if _, err := framesW.Write(part.frames); err != nil {
-				return errors.WithStack(err)
+				if !errors.Is(err, errJoinStopped) {
+					return errors.WithStack(err)
+				}
+				// The join stopped, and says why itself: failing here
+				// first would cancel it before it could. The parts still
+				// coming are dropped until then.
+				stopped = true
 			}
 		}
 		return nil
 	})
 
 	var audio *mp4.FragmentedAudio
-	var joinErr error
 	g.Go(func() error {
+		// A join that never started leaves no one to read frames.
+		defer frames.CloseWithError(errJoinStopped)
 		args := append([]string{"-f", "aac", "-i", "pipe:0", "-c:a", "copy", "-bsf:a", "aac_adtstoasc"}, fragmentArgs...)
-		joinErr = ffmpeg.Pipe(ctx, frames, func(r io.Reader) (err error) {
+		return ffmpeg.Pipe(ctx, frames, func(r io.Reader) (err error) {
 			// ffmpeg reads its input from frames until its own exit, which
 			// a part still to come mustn't hold up.
 			defer frames.CloseWithError(errJoinStopped)
 			audio, err = mp4.CopyFragments(ctx, out, r)
 			return err
 		}, args...)
-		return joinErr
 	})
 
 	if err := g.Wait(); err != nil {
 		if parent.Err() != nil {
 			return nil, errors.WithStack(parent.Err())
-		}
-		if errors.Is(err, errJoinStopped) && joinErr != nil {
-			return nil, joinErr
 		}
 		return nil, err
 	}
