@@ -131,7 +131,8 @@ class ApiClient private constructor(
 
     /**
      * The Download transfers running, by the address each goes to, so one at
-     * an address that stops being trusted can be cut off ([networkChanged]).
+     * an address that stops being trusted ([networkChanged]), or that another
+     * server answers at, can be cut off.
      */
     private val transfers = mutableMapOf<Call, String>()
 
@@ -259,35 +260,40 @@ class ApiClient private constructor(
      * certificate saying whose it is, unless there's no network at all. A
      * check running was made on the network before, so it decides nothing.
      *
-     * On a network, transfers to any of the account's plain HTTP local
-     * addresses stop too, since what answers there may not be the server any
-     * more, even at one no longer in use that a transfer kept going at:
+     * On a network, transfers to any plain HTTP local address stop too,
+     * since what answers there may not be the server any more, even at one
+     * no longer in use, or no longer listed, that a transfer kept going at:
      * Downloads carry on at the address in use once one answers, and the
-     * caller stops a stream from them. Returns those addresses. With none,
-     * nothing can reach them, so a stream plays on what it has until the
-     * next network says.
+     * caller stops a stream from one. With none, nothing can reach them, so
+     * a stream plays on what it has until the next network says.
      */
-    fun networkChanged(available: Boolean = true): List<String> {
-        val (untrusted, observer) = synchronized(lock) {
+    fun networkChanged(available: Boolean = true) {
+        val observer = synchronized(lock) {
             generation++
-            val untrusted = if (available) addressList.filter { !trusted(it) } else emptyList()
-            for ((call, address) in transfers) {
-                if (address in untrusted) {
-                    cutOff += call
-                    call.cancel()
-                }
-            }
+            if (available) cutOff { !ServerAddresses.trusted(it) }
             val current = inUse
-            val drop = current != null && (!available || !trusted(current))
+            val drop = current != null && (!available || !ServerAddresses.trusted(current))
             if (drop) inUse = null
-            untrusted to addressObserver.takeIf { drop }
+            addressObserver.takeIf { drop }
         }
         observer?.invoke(null)
-        return untrusted
     }
 
-    /** Whether address says whose server answers there on any network: one on the internet, or one with a certificate. */
-    private fun trusted(address: String): Boolean = !ServerAddresses.isLocal(address) || address.toHttpUrlOrNull()?.isHttps == true
+    /** Cuts off the transfers at addresses that match, which carry on at the address in use. Called holding the lock. */
+    private fun cutOff(matches: (String) -> Boolean) {
+        for ((call, address) in transfers) {
+            if (matches(address)) {
+                cutOff += call
+                call.cancel()
+            }
+        }
+    }
+
+    /**
+     * Whether a transfer that failed at address carries on instead: another
+     * address took over since, so the failure says nothing of the server.
+     */
+    private fun movedOnFrom(address: String): Boolean = synchronized(lock) { inUse != null && inUse != address }
 
     /** Whether call was cut off by a network change, rather than failing. */
     private fun wasCutOff(call: Call): Boolean = synchronized(lock) { cutOff.remove(call) }
@@ -326,6 +332,10 @@ class ApiClient private constructor(
         // background, and treats a VPN's address as just another. What it
         // costs: right after a network change, up to the timeout can pass
         // before an address that doesn't answer is ruled out.
+        // Whatever this check decides, nothing more goes where another
+        // server answered.
+        val others = answers.filterValues { it == ServerAddresses.Answer.Other }.keys
+        if (others.isNotEmpty()) synchronized(lock) { cutOff { it in others } }
         val choice = ServerAddresses.choose(addresses, answers)
         val chosen = (choice as? ServerAddresses.Choice.Use)?.address
         val replaced = choice is ServerAddresses.Choice.None && choice.replaced
@@ -391,6 +401,7 @@ class ApiClient private constructor(
      * server was set up again.
      */
     private fun anotherServerAt(address: String): ApiError {
+        synchronized(lock) { cutOff { it == address } }
         // An answer from an address no longer in use, as one removed, or left
         // for another while the request waited, says nothing of the account's
         // server.
@@ -601,7 +612,7 @@ class ApiClient private constructor(
                             call.execute()
                         } catch (error: IOException) {
                             ensureActive()
-                            if (wasCutOff(call)) return@coroutineScope null
+                            if (wasCutOff(call) || movedOnFrom(address)) return@coroutineScope null
                             failedAt(address, error)
                             throw transportError(error)
                         }
@@ -657,9 +668,10 @@ class ApiClient private constructor(
                                 }
                             } catch (error: IOException) {
                                 ensureActive()
-                                // Cut off by a network change: it carries on
-                                // from here at the address in use.
-                                if (wasCutOff(call)) {
+                                // Cut off by a network change, or failed at
+                                // an address since left for another: it
+                                // carries on from here at the one in use.
+                                if (wasCutOff(call) || movedOnFrom(address)) {
                                     from = if (resume && validator.exists()) into.length() else 0
                                     return@coroutineScope null
                                 }

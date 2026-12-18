@@ -445,7 +445,12 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
         }
         // Laid out as sign-in is, and as iOS's is: the labeled field, any
         // problem under it, and Add below them.
-        SheetBar(text(R.string.add_address), hide, "address.cancel")
+        // Cancel stops an address still being asked at once, not once the
+        // sheet has gone, so one that answers meanwhile isn't added.
+        SheetBar(text(R.string.add_address), {
+            adding?.cancel()
+            hide()
+        }, "address.cancel")
         // Full height, as iOS's is, so the keyboard leaves Add in view.
         Column(
             Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),

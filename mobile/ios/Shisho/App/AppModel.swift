@@ -302,6 +302,14 @@ final class AppModel {
                     self.addressChanged(to: current.client.addressInUse, in: current)
                 }
             }
+            session.client.observeOtherServer { [weak self] address in
+                Task { @MainActor in
+                    guard let self, let current = self.session, ObjectIdentifier(current) == opened else { return }
+                    let reason = "another server answered at its address"
+                    current.downloads.stopTransfers(where: { APIClient.url($0, isAt: address) }, because: reason)
+                    self.player?.stopStream(where: { APIClient.url($0, isAt: address) }, because: reason)
+                }
+            }
             addressInUse = session.client.addressInUse
             addressShown = ShownAddress()
             addressShown.inUse(addressInUse)
@@ -1607,11 +1615,8 @@ final class AppModel {
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        if newNetwork, let session {
-            for dropped in session.client.networkChanged(available: available) {
-                session.downloads.addressDropped(dropped)
-                player?.addressDropped(dropped)
-            }
+        if newNetwork {
+            session?.client.networkChanged(available: available)
         }
         downloadNetwork = !available ? .offline : wifi ? .wifi : .cellular
         session?.downloads.networkChanged(to: downloadNetwork)
@@ -1622,20 +1627,35 @@ final class AppModel {
         } else if !wasOnWiFi, let session {
             prefetchCoversIfWanted(session)
         }
-        guard available != networkAvailable else {
-            // Another network, as from Wi-Fi to cellular, may reach the
-            // server where the last one didn't, or not.
-            if available, let change { settleAddress(after: change) }
-            return
+        if available != networkAvailable {
+            networkAvailable = available
+            session?.client.reachability.networkChanged(available: available)
+            if session == nil {
+                connection = available ? .online : .offline
+            }
         }
-        networkAvailable = available
-        session?.client.reachability.networkChanged(available: available)
-        if session == nil {
-            connection = available ? .online : .offline
+        guard available, let session else { return }
+        if newNetwork {
+            // Transfers to a plain HTTP home address stop too, even one no
+            // longer listed or in use that a transfer kept going at. After
+            // the connection says there's a network, so a stream stopped
+            // here plays on once an address answers, rather than saying it
+            // needs a connection.
+            let reason = "the network changed under its address"
+            session.downloads.stopTransfers(where: { !APIClient.trusted($0) }, because: reason)
+            player?.stopStream(where: { !APIClient.trusted($0) }, because: reason)
+        } else {
+            // Another Wi-Fi network can look the same as far as a path
+            // says, through the same gateway: a check finds another server
+            // answering at the address in use, if one does, and transfers
+            // there stop (observeOtherServer).
+            Task { _ = await session.client.checkServer() }
         }
         // A quick check says at once whether this network reaches the
-        // server, rather than the first request finding out the slow way.
-        if available, let change { settleAddress(after: change) }
+        // server, rather than the first request finding out the slow way,
+        // and another network, as from Wi-Fi to cellular, may reach it
+        // where the last one didn't, or not.
+        if let change { settleAddress(after: change) }
     }
 
     /// Checks which address answers after a network change, and then shows

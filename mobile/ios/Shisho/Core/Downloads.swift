@@ -809,20 +809,20 @@ final class DownloadManager {
         pump()
     }
 
-    /// The network changed, and address, a plain HTTP home address, may be
-    /// someone else's server on this one: transfers going there stop before
-    /// they ask it for more, keeping what to carry on from, and go on at the
-    /// address in use once one answers, starting over at another.
+    /// Transfers going to a URL that matches stop before they ask there for
+    /// more, keeping what to carry on from, and go on at the address in use
+    /// once one answers, starting over at another: on a new network, those
+    /// at plain HTTP home addresses, which may be someone else's server on
+    /// it, and those at an address another server answered at.
     ///
     /// Only while the app runs: iOS carries on a transfer itself while the
     /// app is suspended, on whatever network the device joins meanwhile,
     /// until the app next hears of the change. One found at launch is
     /// stopped the same way when its address isn't confirmed (attach).
-    func addressDropped(_ address: URL) {
+    func stopTransfers(where matches: (URL) -> Bool, because reason: String) {
         for key in transfers.runningKeys {
-            guard let id = transfers.id(key: key), let url = tasks[id]?.originalRequest?.url,
-                  APIClient.url(url, isAt: address) else { continue }
-            log("file \(key.fileID): the network changed under its address, so it stops until an address answers")
+            guard let id = transfers.id(key: key), let url = tasks[id]?.originalRequest?.url, matches(url) else { continue }
+            log("file \(key.fileID): \(reason), so it stops until an address answers")
             pause(key)
         }
     }
@@ -1138,6 +1138,13 @@ final class DownloadManager {
             }
             guard ending == .current else {
                 // Paused on purpose, or ended by iOS before this launch.
+                pump()
+                return
+            }
+            // Failed at an address since left for another, which says
+            // nothing of the server: it goes on at the one in use.
+            if let made, let inUse = client.addressInUse, !APIClient.url(made, isAt: inUse) {
+                log("file \(fileID): stopped at an address no longer in use, going on at the one in use: \(Diagnostics.describe(error))")
                 pump()
                 return
             }

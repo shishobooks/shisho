@@ -212,8 +212,7 @@ final class AddressChoiceTests: XCTestCase {
         XCTAssertEqual(client.addressInUse, home)
 
         StubAddresses.set(StubAddresses.key(home), .shisho(instance: "two"))
-        // Said, so transfers going there stop too.
-        XCTAssertEqual(client.networkChanged(), [home])
+        client.networkChanged()
         XCTAssertNil(client.addressInUse)
         StubAddresses.reset([StubAddresses.key(home): .shisho(instance: "two"), StubAddresses.key(away): .shisho(instance: "one")])
         _ = try await client.changes(cursor: 0, expiredThrough: 0)
@@ -221,8 +220,7 @@ final class AddressChoiceTests: XCTestCase {
         XCTAssertFalse(StubAddresses.seen.contains { $0.address == StubAddresses.key(home) && $0.credential != nil })
 
         // An HTTPS address in use stays: its certificate says whose it is.
-        // A transfer that kept going at home stops all the same.
-        XCTAssertEqual(client.networkChanged(), [home])
+        client.networkChanged()
         XCTAssertEqual(client.addressInUse, away)
     }
 
@@ -243,6 +241,30 @@ final class AddressChoiceTests: XCTestCase {
         _ = await client.checkServer()
         XCTAssertEqual(client.addressInUse, away)
         XCTAssertEqual(replaced.withLock { $0 }, 0)
+    }
+
+    /// A check or a request that hears another server at an address says
+    /// so, for transfers made outside the client, still going there, to stop.
+    func testAnotherServerHeardAtAnAddressIsSaid() async throws {
+        StubAddresses.reset([StubAddresses.key(home): .shisho(instance: "one"), StubAddresses.key(away): .shisho(instance: "one")])
+        let client = client([home, away])
+        let heard = OSAllocatedUnfairLock(initialState: [URL]())
+        client.observeOtherServer { address in heard.withLock { $0.append(address) } }
+        _ = await client.checkServer()
+        XCTAssertEqual(heard.withLock { $0 }, [])
+
+        StubAddresses.set(StubAddresses.key(home), .shisho(instance: "two"))
+        _ = await client.checkServer()
+        XCTAssertEqual(client.addressInUse, away)
+        XCTAssertEqual(heard.withLock { $0 }, [home])
+
+        StubAddresses.set(StubAddresses.key(home), .shisho(instance: "one"))
+        _ = await client.checkServer()
+        XCTAssertEqual(client.addressInUse, home)
+        StubAddresses.set(StubAddresses.key(home), .shisho(instance: "two"))
+        _ = try? await client.changes(cursor: 0, expiredThrough: 0)
+        XCTAssertEqual(heard.withLock { $0 }.first, home)
+        XCTAssertGreaterThan(heard.withLock { $0 }.count, 1, "the request's answer is said too")
     }
 
     /// A check asks before the credential goes, so whatever is at an address
@@ -290,9 +312,7 @@ final class AddressChoiceTests: XCTestCase {
         let client = client([away])
         _ = await client.checkServer()
         XCTAssertEqual(client.addressInUse, away)
-        // Nothing can reach an address meanwhile, so a stream plays on what
-        // it has until the next network says.
-        XCTAssertEqual(client.networkChanged(available: false), [])
+        client.networkChanged(available: false)
         XCTAssertNil(client.addressInUse)
     }
 

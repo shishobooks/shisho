@@ -381,13 +381,14 @@ final class AudioPlayer {
         }
     }
 
-    /// The network changed, and address, a plain HTTP home address the
-    /// stream may come from, may be someone else's server on this one: a
-    /// stream from there stops before asking it for more, and loads again
-    /// from where it was at the address in use once one answers.
-    func addressDropped(_ address: URL) {
-        guard player != nil, !playingDownload, let streamURL, APIClient.url(streamURL, isAt: address) else { return }
-        log("file \(file?.fileID ?? 0): the network changed under the stream's address, loading it again")
+    /// A stream from a URL that matches stops before asking there for more,
+    /// and loads again from where it was at the address in use once one
+    /// answers: on a new network, one from a plain HTTP home address, which
+    /// may be someone else's server on it, and one from an address another
+    /// server answered at.
+    func stopStream(where matches: (URL) -> Bool, because reason: String) {
+        guard player != nil, !playingDownload, let streamURL, matches(streamURL) else { return }
+        log("file \(file?.fileID ?? 0): \(reason), loading the stream again")
         let wasPlaying = isPlaying
         pendingSeek = currentPosition()
         teardownItem()
@@ -407,6 +408,16 @@ final class AudioPlayer {
     /// Shows that the stream failed. Playing again builds a new one from
     /// where it was.
     private func couldNotPlay(_ failure: String) {
+        // Failed at an address since left for another: it plays on at the
+        // one in use, as the stream it was would have.
+        if isPlaying, !playingDownload, session.client.reachability.allowsRequests,
+           ServerAddresses.playAgain(failedPlayingAt: streamURL, inUse: session.client.addressInUse) {
+            log("file \(file?.fileID ?? 0): the stream failed at an address no longer in use, loading it again: \(failure)")
+            pendingSeek = currentPosition()
+            teardownItem()
+            play()
+            return
+        }
         failedPlayingAt = isPlaying && !playingDownload ? streamURL : nil
         streamFailed()
         isPlaying = false

@@ -614,13 +614,14 @@ class AudioPlayer(
     }
 
     /**
-     * The network changed, and address, the plain HTTP home address the
-     * stream may come from, may be someone else's server on this one: a
-     * stream from there stops before asking it for more, and loads again from
-     * where it was at the address in use once one answers.
+     * The device joined another network, on which a plain HTTP home address
+     * the stream may come from may be someone else's server: a stream from
+     * one stops before asking it for more, and loads again from where it was
+     * at the address in use once one answers.
      */
-    fun addressDropped(address: String) {
-        if (!loaded || !owns || playingDownload || streamAddress != address) return
+    fun networkChanged() {
+        val from = streamAddress
+        if (!loaded || !owns || playingDownload || from == null || ServerAddresses.trusted(from)) return
         log("file ${file?.fileId ?: 0}: the network changed under the stream's address, loading it again")
         val wasPlaying = isPlaying
         placeAt(currentPosition())

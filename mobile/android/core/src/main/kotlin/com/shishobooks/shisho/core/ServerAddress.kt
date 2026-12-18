@@ -213,6 +213,9 @@ object ServerAddresses {
 
     /** Whether address is on the local network, as [ServerAddress.isLocal] decides by its host. */
     fun isLocal(address: String): Boolean = ServerAddress.isLocal(address.toHttpUrlOrNull()?.host ?: address)
+
+    /** Whether address says whose server answers there on any network: one on the internet, or one with a certificate. */
+    fun trusted(address: String): Boolean = !isLocal(address) || address.toHttpUrlOrNull()?.isHttps == true
 }
 
 /**

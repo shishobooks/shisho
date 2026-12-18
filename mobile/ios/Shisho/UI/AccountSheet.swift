@@ -608,8 +608,13 @@ private struct AddAddressSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .accessibilityIdentifier("address.cancel")
+                    // At once, not once the sheet has gone, so an address
+                    // that answers meanwhile isn't added.
+                    Button("Cancel") {
+                        adding?.cancel()
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("address.cancel")
                 }
             }
             .onAppear { focused = true }

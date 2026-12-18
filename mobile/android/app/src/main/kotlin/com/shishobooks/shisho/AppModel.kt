@@ -717,7 +717,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
-        if (now != before) session?.client?.networkChanged(now.available)?.forEach { session?.player?.addressDropped(it) }
+        if (now != before) session?.client?.networkChanged(now.available)
         session?.downloads?.networkChanged(downloadNetwork(now))
         if (!now.unmetered) {
             stopPrefetching()
@@ -728,6 +728,10 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             session?.client?.reachability?.networkChanged(now.available)
             if (session == null) connection = if (now.available) Connection.Online else Connection.Offline
         }
+        // After the connection says there's a network, so a stream stopped
+        // here plays on once an address answers, rather than saying it needs
+        // a connection.
+        if (now != before && now.available) session?.player?.networkChanged()
         // A quick check says at once whether this network reaches the server,
         // rather than the first request finding out the slow way, and which
         // of its addresses to use on it.

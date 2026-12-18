@@ -105,6 +105,7 @@ final class APIClient: Sendable {
 
     private let addresses: OSAllocatedUnfairLock<Addresses>
     private let onAddress: OSAllocatedUnfairLock<(@Sendable (URL?) -> Void)?> = OSAllocatedUnfairLock(initialState: nil)
+    private let onOtherServer: OSAllocatedUnfairLock<(@Sendable (URL) -> Void)?> = OSAllocatedUnfairLock(initialState: nil)
 
     /// A client for one address that's known to answer as the server, as a
     /// sign-in's is, and the tests'.
@@ -168,6 +169,17 @@ final class APIClient: Sendable {
 
     private func notifyAddress(_ address: URL?) {
         onAddress.withLock { $0 }?(address)
+    }
+
+    /// Called with an address that a check or a request heard another
+    /// server answer at, from any thread: transfers made outside the client,
+    /// as background downloads and streams, stop going there.
+    func observeOtherServer(_ handler: @escaping @Sendable (URL) -> Void) {
+        onOtherServer.withLock { $0 = handler }
+    }
+
+    private func notifyOtherServer(_ address: URL) {
+        onOtherServer.withLock { $0 }?(address)
     }
 
     /// Replaces the account's addresses. The one in use stays while it's
@@ -324,6 +336,11 @@ final class APIClient: Sendable {
             state.failure = failure
             return (true, changed)
         }
+        // Whatever this check decides, nothing more goes where another
+        // server answered.
+        for address in list where answers[address] == .other {
+            notifyOtherServer(address)
+        }
         // A check of addresses since changed decides nothing.
         guard current else { return chosen != nil }
         if answered {
@@ -385,6 +402,7 @@ final class APIClient: Sendable {
     /// for another while the request waited, says nothing of the account's
     /// server.
     private func anotherServer(at address: URL) -> APIError {
+        notifyOtherServer(address)
         let (replaced, dropped) = addresses.withLock { state -> (Bool, Bool) in
             guard state.inUse == address else { return (false, false) }
             if ServerAddresses.replacedAt(address, addresses: state.list) {
@@ -414,25 +432,18 @@ final class APIClient: Sendable {
     /// all. A check running was made on the network before, so it decides
     /// nothing.
     ///
-    /// Returns, on a network, the account's plain HTTP local addresses:
-    /// transfers going to any of them, which the client doesn't make, stop
-    /// too, since what answers there may not be the server any more, even
-    /// at one no longer in use that a transfer kept going at. With none,
-    /// nothing can reach them, so a stream plays on what it has until the
-    /// next network says.
-    @discardableResult
-    func networkChanged(available: Bool = true) -> [URL] {
-        let (dropped, untrusted) = addresses.withLock { state -> (Bool, [URL]) in
+    /// Transfers the client doesn't make, as background downloads and
+    /// streams, are the caller's to stop.
+    func networkChanged(available: Bool = true) {
+        let dropped = addresses.withLock { state -> Bool in
             state.generation += 1
-            let untrusted = available ? state.list.filter { !APIClient.trusted($0) } : []
-            guard let inUse = state.inUse, !available || !APIClient.trusted(inUse) else { return (false, untrusted) }
+            guard let inUse = state.inUse, !available || !APIClient.trusted(inUse) else { return false }
             state.inUse = nil
-            return (true, untrusted)
+            return true
         }
         if dropped {
             notifyAddress(nil)
         }
-        return untrusted
     }
 
     /// Whether address says whose server answers there on any network: one
