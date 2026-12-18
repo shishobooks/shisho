@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/jobs"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -300,4 +301,40 @@ func (h *handler) delete(c echo.Context) error {
 	}
 
 	return c.NoContent(http.StatusNoContent)
+}
+
+func (h *handler) listUnopenedFiles(c echo.Context) error {
+	libraryID, err := httputil.ParamID(c, "id", "Library")
+	if err != nil {
+		return err
+	}
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	counts, err := h.libraryService.ListUnopenedFiles(c.Request().Context(), libraryID, user.ID)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, counts))
+}
+
+func (h *handler) dismissUnopenedFiles(c echo.Context) error {
+	libraryID, err := httputil.ParamID(c, "id", "Library")
+	if err != nil {
+		return err
+	}
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	given := c.Param("extension")
+	extension, ok := fileutils.UnopenedExtension("file." + given)
+	if !ok || extension != strings.ToLower(given) {
+		return errcodes.ValidationError("extension must be a file extension without its dot")
+	}
+	if err := h.libraryService.DismissUnopenedFiles(c.Request().Context(), user.ID, libraryID, extension); err != nil {
+		return err
+	}
+	return errors.WithStack(c.NoContent(http.StatusNoContent))
 }

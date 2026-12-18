@@ -14,6 +14,7 @@ import { QueryKey as LogsQueryKey } from "@/hooks/queries/logs";
 import { invalidateReadingRecords } from "@/hooks/queries/reading";
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { invalidateSkippedFiles } from "@/hooks/queries/skippedFiles";
+import { invalidateUnopenedFiles } from "@/hooks/queries/unopenedFiles";
 import { useAuth } from "@/hooks/useAuth";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
@@ -92,9 +93,11 @@ export function useSSE() {
           (data.status === "completed" || data.status === "failed")
         ) {
           markScanEnded(queryClient, data.job_id);
-          // A scan records the files its input converters skip before it
-          // can fail, so refresh them either way.
+          // A scan records the files its input converters skip, and the
+          // files Shisho can't open, before it can fail, so refresh them
+          // either way.
           invalidateSkippedFiles(queryClient);
+          void invalidateUnopenedFiles(queryClient);
         }
 
         // When a scan completes, invalidate book queries so lists refresh

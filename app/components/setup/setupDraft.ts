@@ -13,6 +13,11 @@ export interface SetupDraft {
    * until the admin changes the recommended ticks.
    */
   plugins: string[] | null;
+  /**
+   * Keys of the converters whose "Delete originals after converting" box is
+   * ticked. Drafts saved before it existed have none.
+   */
+  deleteOriginals: string[];
 }
 
 const STORAGE_KEY = "shisho:setup";
@@ -23,9 +28,17 @@ export const newSetupDraft = (userId: number): SetupDraft => ({
   paths: [""],
   organize: true,
   plugins: null,
+  deleteOriginals: [],
 });
 
-const isDraft = (value: unknown): value is SetupDraft => {
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((p) => typeof p === "string");
+
+const isDraft = (
+  value: unknown,
+): value is Omit<SetupDraft, "deleteOriginals"> & {
+  deleteOriginals?: string[];
+} => {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
@@ -34,9 +47,8 @@ const isDraft = (value: unknown): value is SetupDraft => {
     Array.isArray(v.paths) &&
     v.paths.every((p) => typeof p === "string") &&
     typeof v.organize === "boolean" &&
-    (v.plugins === null ||
-      (Array.isArray(v.plugins) &&
-        v.plugins.every((p) => typeof p === "string")))
+    (v.plugins === null || isStringList(v.plugins)) &&
+    (v.deleteOriginals === undefined || isStringList(v.deleteOriginals))
   );
 };
 
@@ -45,7 +57,9 @@ const readStored = (): SetupDraft | null => {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isDraft(parsed) ? parsed : null;
+    return isDraft(parsed)
+      ? { ...parsed, deleteOriginals: parsed.deleteOriginals ?? [] }
+      : null;
   } catch {
     return null;
   }

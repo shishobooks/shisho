@@ -24,6 +24,7 @@ import { SizeButton, SizePopover } from "@/components/library/SizePopover";
 import { SkippedFilesNotice } from "@/components/library/SkippedFilesNotice";
 import SortedByChips from "@/components/library/SortedByChips";
 import SortSheet, { SortButton } from "@/components/library/SortSheet";
+import { UnopenedFilesNotice } from "@/components/library/UnopenedFilesNotice";
 import { Button } from "@/components/ui/button";
 import { FILE_TYPE_OPTIONS } from "@/constants/fileTypes";
 import { getLanguageName } from "@/constants/languages";
@@ -570,7 +571,10 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
       {scan.scanning && <LibraryScanHeader scan={scan} />}
 
       {!currentlyReading && !seriesId && libraryIdNum !== undefined && (
-        <SkippedFilesNotice libraryId={libraryIdNum} />
+        <>
+          <UnopenedFilesNotice libraryId={libraryIdNum} />
+          <SkippedFilesNotice libraryId={libraryIdNum} />
+        </>
       )}
 
       {/* Search and Filters */}

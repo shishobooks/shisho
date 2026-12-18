@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import {
+  countOpenedByPlugins,
+  pluginsForUnopenedFiles,
+} from "@/components/plugins/unopenedFilePlugins";
 import { LibraryStep } from "@/components/setup/LibraryStep";
 import {
   pluginChoices,
@@ -25,6 +29,7 @@ import { useGettingStartedPanel } from "@/contexts/GettingStarted";
 import { useConfig } from "@/hooks/queries/config";
 import {
   fetchFolderCheck,
+  resetFileTypeDetection,
   useDetectFileTypes,
 } from "@/hooks/queries/filesystem";
 import { useCreateLibrary } from "@/hooks/queries/libraries";
@@ -32,6 +37,7 @@ import {
   useInstallPlugin,
   usePluginsAvailable,
   usePluginsInstalled,
+  useUpdatePlugin,
   type AvailablePlugin,
 } from "@/hooks/queries/plugins";
 import { useAuth } from "@/hooks/useAuth";
@@ -178,13 +184,37 @@ const SetupFlow = () => {
   const unreachable =
     (availableQuery.isError && !availableQuery.data) ||
     (availableQuery.isSuccess && !officialAvailable);
+  // Detection only shapes the recommendations, so when it fails the step
+  // offers the main plugins, as it does for empty folders. An earlier set of
+  // folders' answer, which stands in while these load, says nothing about
+  // them.
+  const detected =
+    detection.isError || detection.isPlaceholderData
+      ? undefined
+      : detection.data;
+  // Plugins that open what Shisho can't, and what found counts as once
+  // they do: a folder of CBRs is comics for the metadata plugins.
+  const fileTypePlugins = useMemo(
+    () =>
+      pluginsForUnopenedFiles(
+        detected?.unopened,
+        availableQuery.data ?? [],
+        installedKeys,
+      ),
+    [detected?.unopened, availableQuery.data, installedKeys],
+  );
+  const found = useMemo(
+    () => countOpenedByPlugins(detected, fileTypePlugins),
+    [detected, fileTypePlugins],
+  );
   const choices = useMemo(
     () =>
       pluginChoices(
         availableQuery.data ?? [],
-        recommendPlugins(detection.data),
+        recommendPlugins(found),
+        fileTypePlugins,
       ),
-    [availableQuery.data, detection.data],
+    [availableQuery.data, found, fileTypePlugins],
   );
   const selected = useMemo(
     () =>
@@ -196,12 +226,31 @@ const SetupFlow = () => {
     [draft.plugins, choices.preselectedKeys, installedKeys],
   );
 
+  // Converters whose originals Shisho deletes: ticked on the plugin's card,
+  // and only while the plugin is ticked and its copy can replace the source.
+  const deleteOriginals = useMemo(
+    () =>
+      new Set(
+        draft.deleteOriginals.filter(
+          (key) =>
+            selected.has(key) &&
+            choices.fileTypes.some(
+              (m) =>
+                pluginKey(m.plugin) === key &&
+                m.version.capabilities?.inputConverter?.replacesSource,
+            ),
+        ),
+      ),
+    [draft.deleteOriginals, selected, choices.fileTypes],
+  );
+
   const { data: config } = useConfig();
   const devLibraryPath = import.meta.env.DEV
     ? config?.dev_library_path || undefined
     : undefined;
 
   const installPlugin = useInstallPlugin();
+  const updatePlugin = useUpdatePlugin();
   const createLibrary = useCreateLibrary();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -235,22 +284,39 @@ const SetupFlow = () => {
     }
   };
 
-  // Installs each chosen plugin, then creates the library. A failed install
-  // is reported and the rest carries on: the "Add metadata plugins" step in
-  // Getting Started stays open for it.
-  const finish = async (plugins: AvailablePlugin[]) => {
+  // Installs each chosen plugin, turns on "Delete originals after
+  // converting" for the converters it's ticked on, then creates the library,
+  // so its first scan runs with both. A failed install is reported and the
+  // rest carries on, and the plugin can be installed later from
+  // Administration > Plugins. A failed save is reported too, and the
+  // setting can be turned on from the converter's page.
+  const finish = async (
+    plugins: AvailablePlugin[],
+    deleting: ReadonlySet<string> = new Set(),
+  ) => {
     const toInstall = plugins.flatMap((plugin) => {
       const version = plugin.versions.find((v) => v.compatible);
       return version ? [{ plugin, version }] : [];
     });
+    const toDelete = toInstall.filter(({ plugin }) =>
+      deleting.has(pluginKey(plugin)),
+    );
+    const deleteTaskKey = (plugin: AvailablePlugin) =>
+      `${pluginKey(plugin)}:delete-originals`;
     setTasks([
       ...toInstall.map(({ plugin }) => ({
         key: pluginKey(plugin),
         label: `Install ${plugin.name}`,
         status: "waiting" as const,
       })),
+      ...toDelete.map(({ plugin }) => ({
+        key: deleteTaskKey(plugin),
+        label: `Turn on Delete originals after converting for ${plugin.name}`,
+        status: "waiting" as const,
+      })),
       { key: "library", label: "Create your library", status: "waiting" },
     ]);
+    const installedNow = new Set<string>();
     for (const { plugin, version } of toInstall) {
       const key = pluginKey(plugin);
       setTaskStatus(key, "running");
@@ -262,6 +328,7 @@ const SetupFlow = () => {
           version: version.version,
         });
         setTaskStatus(key, "done");
+        installedNow.add(key);
         if (installed.status !== PluginStatusActive) {
           toast.warning(`${plugin.name} was installed but couldn't start`, {
             description: "Check it under Administration > Plugins.",
@@ -274,13 +341,40 @@ const SetupFlow = () => {
         });
       }
     }
+    for (const { plugin } of toDelete) {
+      const key = deleteTaskKey(plugin);
+      if (!installedNow.has(pluginKey(plugin))) {
+        setTaskStatus(key, "failed");
+        continue;
+      }
+      setTaskStatus(key, "running");
+      try {
+        await updatePlugin.mutateAsync({
+          scope: plugin.scope,
+          id: plugin.id,
+          payload: { delete_originals: true },
+        });
+        setTaskStatus(key, "done");
+      } catch (error) {
+        setTaskStatus(key, "failed");
+        toastRequestError(
+          error,
+          "Failed to turn on Delete originals after converting",
+          {
+            description: `Check it on ${plugin.name}'s page under Administration > Plugins.`,
+          },
+        );
+      }
+    }
     await createTheLibrary();
   };
 
   const selectedPlugins = () =>
-    [...choices.recommended, ...choices.others].filter((p) =>
-      selected.has(pluginKey(p)),
-    );
+    [
+      ...choices.fileTypes.map((m) => m.plugin),
+      ...choices.recommended,
+      ...choices.others,
+    ].filter((p) => selected.has(pluginKey(p)));
 
   // Counts Continue clicks, so a folder check that answers after the admin
   // has skipped Setup or left the page doesn't carry them on.
@@ -323,6 +417,11 @@ const SetupFlow = () => {
       setShowErrors(true);
       return;
     }
+    // The folders are there now, so an earlier count that found one missing
+    // would send the admin back from the next step.
+    if (detected?.missing_paths?.length) {
+      void resetFileTypeDetection(queryClient, paths);
+    }
     if (canInstall) {
       navigate("/setup/plugins");
     } else {
@@ -335,6 +434,13 @@ const SetupFlow = () => {
     if (checked) next.add(key);
     else next.delete(key);
     update({ plugins: [...next] });
+  };
+
+  const toggleDeleteOriginals = (key: string, checked: boolean) => {
+    const next = new Set(draft.deleteOriginals);
+    if (checked) next.add(key);
+    else next.delete(key);
+    update({ deleteOriginals: [...next] });
   };
 
   if (tasks) {
@@ -393,10 +499,10 @@ const SetupFlow = () => {
   }
 
   // Only an answer for these folders counts; one kept from before a failed
-  // request doesn't.
+  // request, or from earlier folders, doesn't.
   const missingOnPluginsStep =
-    step === "plugins" && detectionCurrent && !detection.isError
-      ? (detection.data?.missing_paths ?? [])
+    step === "plugins" && detectionCurrent
+      ? (detected?.missing_paths ?? [])
       : [];
   if (missingOnPluginsStep.length > 0) {
     // Reloaded here after a folder went away: back to where it's fixed.
@@ -413,28 +519,30 @@ const SetupFlow = () => {
     }
     return (
       <SetupLayout
-        description="Plugins fill in covers, descriptions, series, and more. Ticking a plugin installs it and approves what it can access."
+        description="Plugins open file types Shisho can't, and fill in covers, descriptions, series, and more. Ticking a plugin installs it and approves what it can access."
         onSkip={skipSetup}
         step="plugins"
-        title="Add metadata plugins"
+        title="Add plugins"
       >
         <PluginsStep
           choices={choices}
-          // Detection only shapes the recommendations, so when it fails the
-          // step offers the main plugins, as it does for empty folders.
-          detected={detection.isError ? undefined : detection.data}
+          deleteOriginals={deleteOriginals}
+          detected={found}
           installed={installedKeys}
           loading={
-            !detectionCurrent || detection.isLoading
+            !detectionCurrent ||
+            detection.isLoading ||
+            detection.isPlaceholderData
               ? "Looking through your folders…"
               : availableQuery.isLoading || installedQuery.isLoading
                 ? "Loading plugins…"
                 : null
           }
           onBack={() => navigate("/setup/library")}
-          onFinish={() => void finish(selectedPlugins())}
+          onFinish={() => void finish(selectedPlugins(), deleteOriginals)}
           onSkipStep={() => void finish([])}
           onToggle={toggle}
+          onToggleDeleteOriginals={toggleDeleteOriginals}
           selected={selected}
           unreachable={unreachable}
         />

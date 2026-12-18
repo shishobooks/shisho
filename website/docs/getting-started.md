@@ -97,7 +97,7 @@ See [Deployment and Maintenance](./deployment-and-maintenance.md) for updates, b
 
 ## Set Up Shisho
 
-Open `http://localhost:5173`. Setup walks the first admin through four steps: the account, the library, metadata plugins, and finishing. Your choices are kept in the browser until you finish, so reloading the page returns you to the same step with them intact.
+Open `http://localhost:5173`. Setup walks the first admin through four steps: the account, the library, plugins, and finishing. Your choices are kept in the browser until you finish, so reloading the page returns you to the same step with them intact.
 
 ### Create the Admin Account
 
@@ -113,11 +113,15 @@ Give the library a name, and under **Folders** enter `/media`, or select **Brows
 Back up the media first. Clear **Organize file structure during scans** before you finish if Shisho must keep your existing paths. You can change it later in the library's settings, but files already moved stay where they are.
 :::
 
-Select **Continue**. Setup checks that the server can find and read each folder, and marks any it can't, such as a mistyped path, a mount missing from the container, or a folder the container's user isn't allowed to read. It also counts the ebooks, audiobooks, and comics in the folders to recommend plugins on the next step; on a large library or a slow disk it counts only part of them.
+Select **Continue**. Setup checks that the server can find and read each folder, and marks any it can't, such as a mistyped path, a mount missing from the container, or a folder the container's user isn't allowed to read. It also counts the ebooks, audiobooks, and comics in the folders, and the files Shisho can't open, such as CBRs, to recommend plugins on the next step; on a large library or a slow disk it counts only part of them.
 
-### Add Metadata Plugins
+### Add Plugins
 
-Plugins fill in covers, descriptions, series, and other metadata from online sources. Shisho recommends plugins from the official repository based on what it found:
+Plugins open file types Shisho can't, and fill in covers, descriptions, series, and other metadata from online sources.
+
+When the folders hold files that an official plugin can open, such as CBR comics, the step lists that plugin first, ticked, with how many files it found. Those files count as the books they become, so a folder of CBRs counts as comics below. A converter whose copies can replace the originals, as the CBR Converter's can, also shows **Delete originals after converting**, unticked. Tick it only if Shisho may delete each original once its converted copy is imported. Deleted originals can't be recovered, so back them up first; see [Delete Originals After Converting](./plugins/overview.md#delete-originals-after-converting).
+
+Shisho also recommends metadata plugins from the official repository based on what it found:
 
 | Found | Ticked | Also shown |
 |-------|--------|------------|
@@ -132,11 +136,11 @@ Plugins fill in covers, descriptions, series, and other metadata from online sou
 A ticked plugin is installed when you finish, with the capabilities its card lists, such as network access to the sites named. Untick any plugin you don't want to run on your server. See [Using Plugins](./plugins/overview.md) before installing plugins from other sources.
 :::
 
-Select **Skip this step** to finish without plugins. If Shisho can't reach the plugin repository, the step says so and **Continue** finishes without them. You can install plugins later under **Administration > Plugins**, where **Discover** recommends the same plugins based on what your libraries hold until a metadata enricher is installed.
+Select **Skip this step** to finish without plugins. If Shisho can't reach the plugin repository, the step says so and **Continue** finishes without them. You can install plugins later under **Administration > Plugins**, where **Discover** recommends the same metadata plugins based on what your libraries hold until a metadata enricher is installed.
 
 ### Finish
 
-**Finish setup** installs the ticked plugins first and then creates the library, so its first scan runs with them. A plugin that fails to install is reported, and setup still creates the library. You land on the library page, which shows the scan's progress while books appear.
+**Finish setup** installs the ticked plugins and saves **Delete originals after converting** first, and then creates the library, so its first scan runs with them. If the setting can't be saved, setup says so, and you can turn it on later from the plugin's page. A plugin that fails to install is reported, and setup still creates the library. You land on the library page, which shows the scan's progress while books appear.
 
 **Skip setup**, on the library and plugin steps, leaves setup without creating a library. Setup doesn't come back on its own. To return to it at the library step, select **Set up a library** on the empty **Administration > Libraries** page, or **Set up your first library** in [Getting Started](./users-and-permissions.md#getting-started).
 

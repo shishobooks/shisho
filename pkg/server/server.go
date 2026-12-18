@@ -428,6 +428,15 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	librarySkippedFilesGroup.Use(authMiddleware.Authenticate)
 	plugins.RegisterSkippedFileRoutes(librarySkippedFilesGroup, svcs.plugins, pm, authMiddleware)
 
+	// The counts of files Shisho can't open are for users who can install
+	// plugins (Config Write) and access the library, so each route checks
+	// both. Demo Mode installs no plugins, so it leaves them out.
+	if !cfg.DemoMode {
+		libraryUnopenedFilesGroup := e.Group("/libraries")
+		libraryUnopenedFilesGroup.Use(authMiddleware.Authenticate)
+		libraries.RegisterUnopenedFileRoutes(libraryUnopenedFilesGroup, db, authMiddleware)
+	}
+
 	// Jobs routes
 	jobsGroup := e.Group("/jobs")
 	// Jobs permissions are per route: bulk download creators need only Books Read.

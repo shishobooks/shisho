@@ -79,7 +79,8 @@ func TestDetect_CountsRecognizedFilesByCategory(t *testing.T) {
 		"Audio/Dune.m4b",
 		"Audio/Emma.m4a",
 		"Manga/Vol 1.cbz",
-		// Not recognized: covers, sidecars, and anything else.
+		// Not recognized: covers, sidecars, and anything else. Sidecars
+		// aren't counted among the files Shisho can't open.
 		"Austen/cover.jpg",
 		"Austen/Pride and Prejudice.metadata.json",
 		"notes.txt",
@@ -90,7 +91,7 @@ func TestDetect_CountsRecognizedFilesByCategory(t *testing.T) {
 	status, resp, body := detect(t, newDetectHandler(), pathsBody(t, root))
 
 	require.Equal(t, http.StatusOK, status, body)
-	assert.Equal(t, DetectFileTypesResponse{Ebooks: 5, Audiobooks: 2, Comics: 1}, resp)
+	assert.Equal(t, DetectFileTypesResponse{Ebooks: 5, Audiobooks: 2, Comics: 1, Unopened: map[string]int{"jpg": 1, "txt": 1}}, resp)
 }
 
 // fakePlugins stands in for the plugin manager: the extensions file parsers
@@ -128,7 +129,7 @@ func TestDetect_CountsFileTypesPluginsParse(t *testing.T) {
 	status, resp, body := detect(t, h, pathsBody(t, root))
 
 	require.Equal(t, http.StatusOK, status, body)
-	assert.Equal(t, DetectFileTypesResponse{Ebooks: 2, Audiobooks: 1, Comics: 1}, resp)
+	assert.Equal(t, DetectFileTypesResponse{Ebooks: 2, Audiobooks: 1, Comics: 1, Unopened: map[string]int{"txt": 1, "jpg": 1}}, resp)
 }
 
 func TestDetect_CountsFileTypesPluginsConvert(t *testing.T) {
@@ -183,7 +184,7 @@ func TestDetect_MatchesPluginTypesAsTheScannerDoes(t *testing.T) {
 	status, resp, body := detect(t, h, pathsBody(t, root))
 
 	require.Equal(t, http.StatusOK, status, body)
-	assert.Equal(t, DetectFileTypesResponse{}, resp)
+	assert.Equal(t, DetectFileTypesResponse{Unopened: map[string]int{"fb2": 1}}, resp)
 }
 
 func TestDetect_SumsEveryPathAndCountsAnOverlapOnce(t *testing.T) {
@@ -267,7 +268,7 @@ func TestDetect_NamesFoldersThatDontExist(t *testing.T) {
 	status, resp, body := detect(t, newDetectHandler(), pathsBody(t, missing, root, notAFolder))
 
 	require.Equal(t, http.StatusOK, status, body)
-	assert.Equal(t, DetectFileTypesResponse{Ebooks: 1, MissingPaths: []string{missing, notAFolder}}, resp)
+	assert.Equal(t, DetectFileTypesResponse{Ebooks: 1, Unopened: map[string]int{"txt": 1}, MissingPaths: []string{missing, notAFolder}}, resp)
 }
 
 func TestDetect_NamesAFolderInsideOneThatCantBeOpened(t *testing.T) {
@@ -421,4 +422,52 @@ func TestDetect_SkipsAppleDoubleFiles(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Equal(t, DetectFileTypesResponse{Ebooks: 1}, resp)
+}
+
+func TestDetect_CountsUnopenedFilesByExtension(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, rel := range []string{
+		"Comics/Saga 01.cbr",
+		"Comics/Saga 02.CBR",
+		"Comics/Saga 03.cbz",
+		"Comics/Paper Girls.cb7",
+		"Books/Emma.epub",
+		"Books/Emma.epub.metadata.json",
+		"Books/Emma.epub.cover.jpg",
+		"Books/notes.txt",
+		"Books/README",
+		"Comics/._Saga 01.cbr",
+		".DS_Store",
+		// A plugin converts these, so Shisho opens them.
+		"Books/Dune.docx",
+	} {
+		touch(t, root, rel)
+	}
+	h := newDetectHandler()
+	h.plugins = fakePlugins{converters: map[string]string{"docx": "epub"}}
+
+	status, resp, body := detect(t, h, pathsBody(t, root))
+
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, DetectFileTypesResponse{
+		Ebooks:   2,
+		Comics:   1,
+		Unopened: map[string]int{"cbr": 2, "cb7": 1, "txt": 1},
+	}, resp)
+}
+
+func TestDetect_UnopenedFilesDontUseUpTheFileBudget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, name := range []string{"a.epub", "b.epub", "c.cbr", "d.cbr", "e.cbr", "f.cbr"} {
+		touch(t, root, name)
+	}
+	h := newDetectHandler()
+	h.detectBudget.Files = 2
+
+	status, resp, body := detect(t, h, pathsBody(t, root))
+
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, DetectFileTypesResponse{Ebooks: 2, Unopened: map[string]int{"cbr": 4}}, resp)
 }

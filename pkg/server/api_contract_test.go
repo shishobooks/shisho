@@ -268,6 +268,16 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Skipped file not found.",
 		},
 		{
+			name:   "dismissing the notice about files of a type that isn't an extension",
+			method: http.MethodPost, path: fmt.Sprintf("/api/libraries/%d/unopened-files/c-b-r/dismiss", f.lib.ID),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "extension must be a file extension without its dot",
+		},
+		{
+			name:   "dismissing the notice about files in a library that doesn't exist",
+			method: http.MethodPost, path: "/api/libraries/999999/unopened-files/cbr/dismiss",
+			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
+		},
+		{
 			name:   "editing a bookmark that doesn't exist",
 			method: http.MethodPatch, path: "/api/reading/bookmarks/999999",
 			body:   `{"note":"x"}`,

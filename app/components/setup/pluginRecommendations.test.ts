@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { pluginsForUnopenedFiles } from "@/components/plugins/unopenedFilePlugins";
 import type { AvailablePlugin } from "@/hooks/queries/plugins";
 
 import {
@@ -115,5 +116,61 @@ describe("pluginChoices", () => {
 
     expect(choices.recommended.map((p) => p.id)).toEqual([OPEN_LIBRARY]);
     expect(choices.preselectedKeys).toEqual([]);
+  });
+});
+
+describe("pluginChoices with plugins for found files", () => {
+  const withCapabilities = (
+    p: AvailablePlugin,
+    capabilities: NonNullable<
+      AvailablePlugin["versions"][number]["capabilities"]
+    >,
+  ): AvailablePlugin => ({
+    ...p,
+    versions: p.versions.map((v) => ({ ...v, capabilities })),
+  });
+  const cbrConverter = withCapabilities(plugin("cbr-converter"), {
+    identifierTypes: [],
+    inputConverter: {
+      description: "",
+      sourceTypes: ["cbr", "cbz"],
+      mimeTypes: [],
+      targetType: "cbz",
+    },
+  });
+
+  it("puts them in their own group, ticked, and out of the other lists", () => {
+    const available = [plugin(MANGA), plugin("zeta-parser"), cbrConverter];
+    const fileTypes = pluginsForUnopenedFiles(
+      { cbr: 12 },
+      available,
+      new Set(),
+    );
+
+    const choices = pluginChoices(
+      available,
+      recommendPlugins(detected(0, 0, 12)),
+      fileTypes,
+    );
+
+    expect(choices.fileTypes.map((m) => m.plugin.id)).toEqual([
+      "cbr-converter",
+    ]);
+    expect(choices.recommended.map((p) => p.id)).toEqual([MANGA]);
+    expect(choices.others.map((p) => p.id)).toEqual(["zeta-parser"]);
+    expect(choices.preselectedKeys).toEqual([
+      "shisho/cbr-converter",
+      `shisho/${MANGA}`,
+    ]);
+  });
+
+  it("has an empty group when nothing found needs a plugin", () => {
+    const choices = pluginChoices(
+      [plugin(GOODREADS), cbrConverter],
+      recommendPlugins(detected(3, 0, 0)),
+    );
+
+    expect(choices.fileTypes).toEqual([]);
+    expect(choices.others.map((p) => p.id)).toEqual(["cbr-converter"]);
   });
 });

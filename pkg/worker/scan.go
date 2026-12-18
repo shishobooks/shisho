@@ -560,6 +560,9 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 	// Files whose contents don't match their built-in extension, which only
 	// the input converters are offered.
 	var mislabeled []string
+	// Files Shisho can't open, by extension, stored once every folder is
+	// walked so the library page can recommend a plugin that opens them.
+	unopened := map[string]int{}
 	takesMislabeled := w.mislabeledTaker(ctx, library.ID, jobConversionLog(jobLog))
 
 	// Go through all the library paths to find all the .cbz files.
@@ -595,7 +598,11 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 						return nil
 					}
 				}
-				// Not a built-in or plugin-registered extension, skip.
+				// Not a built-in or plugin-registered extension, so Shisho
+				// can't open it.
+				if ext, counted := fileutils.UnopenedExtension(path); counted {
+					unopened[ext]++
+				}
 				return nil
 			}
 			// Skip MIME detection for files and Tracks we already know about:
@@ -637,6 +644,9 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 			progress.finish()
 			return nil
 		}
+	}
+	if err := w.libraryService.ReplaceUnopenedFiles(ctx, library.ID, unopened); err != nil {
+		jobLog.Warn("failed to store the files Shisho can't open", logger.Data{"error": err.Error()})
 	}
 
 	// Defer supplement-named PDFs so non-supplement files in the same

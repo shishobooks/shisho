@@ -306,6 +306,8 @@ var tablesNotInFeed = map[string]string{
 	"app_journal_bookmarks":         "written with its Bookmark and never changed, so the Bookmark's entry carries it",
 	"app_journal_lists":             "written with its List and never changed, so the List's entry carries it",
 	"jobs":                          reasonServer,
+	"library_unopened_files":        "the counts of files Shisho can't open, for the web library page's plugin notice",
+	"unopened_file_dismissals":      "which web library page plugin notices a user dismissed",
 	"history_imports":               "History Imports, which are only made and reviewed on the web; what applying one writes reaches the app through read_throughs and user_books",
 	"history_import_rows":           "a draft History Import's rows, which only the web reviews",
 	"job_logs":                      reasonServer,

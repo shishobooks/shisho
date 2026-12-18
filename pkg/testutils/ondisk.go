@@ -138,8 +138,10 @@ func tempFilePath(root, title string) (string, error) {
 }
 
 type createMediaFolderBook struct {
-	Title    string `json:"title" validate:"required"`
-	FileType string `json:"fileType" validate:"required,oneof=epub mobi cbz"`
+	Title string `json:"title" validate:"required"`
+	// cbr writes a file that only begins as a RAR does, which is all
+	// detection and a scan without the CBR Converter look at.
+	FileType string `json:"fileType" validate:"required,oneof=epub mobi cbz cbr"`
 }
 
 type createMediaFolderRequest struct {
@@ -179,8 +181,10 @@ func (h *handler) createMediaFolder(c echo.Context) error {
 			err = writeMinimalMOBI(path, book.Title)
 		case models.FileTypeCBZ:
 			err = writeMinimalCBZ(path, pageSpec{count: 3, width: 600, height: 900})
+		case "cbr":
+			err = os.WriteFile(path, []byte("Rar!\x1a\x07\x01\x00"), 0o644) //nolint:gosec // test-mode fixture, read by the server
 		default:
-			return errcodes.ValidationError("fileType must be epub, mobi, or cbz")
+			return errcodes.ValidationError("fileType must be epub, mobi, cbz, or cbr")
 		}
 		if err != nil {
 			return err

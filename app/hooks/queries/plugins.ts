@@ -121,12 +121,27 @@ export const usePluginsInstalled = () => {
   });
 };
 
+const CACHED_INDEX_STALE_MS = 10 * 60 * 1000;
+
 // `retry: false` suits a page that offers a way on without the repository,
-// rather than keeping the admin waiting through retries.
-export const usePluginsAvailable = ({ retry }: { retry?: boolean } = {}) => {
+// rather than keeping the admin waiting through retries. `cached: true`
+// reuses an index fetched in the last few minutes instead of asking the
+// repositories again on every mount, for a page that only glances at it.
+// It isn't kept longer because the server leaves out a repository it can't
+// reach, so an index from an outage would hide that repository's plugins.
+// `enabled: false` holds the request until the page needs it.
+export const usePluginsAvailable = ({
+  retry,
+  cached = false,
+  enabled = true,
+}: { retry?: boolean; cached?: boolean; enabled?: boolean } = {}) => {
+  const routeEnabled = usePluginRouteEnabled("config:read");
   return useQuery<AvailablePlugin[], ShishoAPIError>({
     ...(retry === undefined ? {} : { retry }),
-    enabled: usePluginRouteEnabled("config:read"),
+    ...(cached
+      ? { refetchOnMount: true, staleTime: CACHED_INDEX_STALE_MS }
+      : {}),
+    enabled: routeEnabled && enabled,
     queryKey: [QueryKey.PluginsAvailable],
     queryFn: ({ signal }) => {
       return API.request("GET", "/plugins/available", null, null, signal);

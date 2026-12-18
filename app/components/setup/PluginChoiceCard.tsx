@@ -21,6 +21,15 @@ interface PluginChoiceCardProps {
   onCheckedChange: (checked: boolean) => void;
   /** Already installed, so there's nothing to choose. */
   installed?: boolean;
+  /**
+   * The converter's "Delete originals after converting" choice, shown while
+   * the plugin is ticked. Only for a converter whose copy can replace its
+   * source.
+   */
+  deleteOriginals?: {
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+  };
 }
 
 /**
@@ -33,11 +42,13 @@ export const PluginChoiceCard = ({
   checked,
   onCheckedChange,
   installed,
+  deleteOriginals,
 }: PluginChoiceCardProps) => {
   const [expanded, setExpanded] = useState(false);
   const nameId = useId();
   const checkboxId = useId();
   const detailsId = useId();
+  const deleteOriginalsId = useId();
   const version = plugin.versions.find((v) => v.compatible);
   const capabilities = (version ?? plugin.versions[0])?.capabilities;
   const rows = filterDefsByCapabilities(CAPABILITY_DEFS, capabilities);
@@ -91,6 +102,35 @@ export const PluginChoiceCard = ({
           <p className="mt-1 break-words text-xs text-muted-foreground">
             {summarizeCapabilities(capabilities)}
           </p>
+          {deleteOriginals && checked && !installed && (
+            <div className="mt-3 flex items-start gap-2">
+              <Checkbox
+                aria-describedby={`${deleteOriginalsId}-description`}
+                checked={deleteOriginals.checked}
+                className="mt-0.5"
+                id={deleteOriginalsId}
+                onCheckedChange={(value) =>
+                  deleteOriginals.onCheckedChange(value === true)
+                }
+              />
+              <div className="space-y-0.5">
+                <Label
+                  className="cursor-pointer text-sm font-normal"
+                  htmlFor={deleteOriginalsId}
+                >
+                  Delete originals after converting
+                </Label>
+                <p
+                  className="text-xs text-muted-foreground"
+                  id={`${deleteOriginalsId}-description`}
+                >
+                  Once a copy this plugin made is imported, Shisho deletes the
+                  original it was made from. Deleted originals can't be
+                  recovered. You can change this later on the plugin's page.
+                </p>
+              </div>
+            </div>
+          )}
           {rows.length > 0 && (
             <>
               <Button

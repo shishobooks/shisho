@@ -116,6 +116,16 @@ export const formatCount = (
 ): string => `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
 
 /**
+ * Joins items into an English list with a serial comma.
+ * @example formatList(["a", "b", "c"]) // "a, b, and c"
+ */
+export const formatList = (items: string[]): string => {
+  if (items.length <= 1) return items.join("");
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+};
+
+/**
  * Formats what a person is credited with, leaving out a credit they have none
  * of. A merge moves both, so neither can be dropped when it is nonzero.
  * @example formatPersonCredits(3, 40) // "3 books authored and 40 files narrated"

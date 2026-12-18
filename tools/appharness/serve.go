@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -33,11 +34,17 @@ const qaPort = 3789
 // only on this machine, since whoever runs Setup first becomes its admin. With
 // -plugin-index, the official plugin repository is read from that URL, so a
 // plugin can be installed from a test index the way an admin installs one.
+// With -version, the server reports that version, as a release would, so QA
+// can see what an older Shisho is offered.
 func runServe(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
 	empty := flags.Bool("empty", false, "start before Setup, on this machine only: no account, Library, or books, and the Library watcher on")
 	pluginIndex := flags.String("plugin-index", "", "an https:// URL to read the official plugin index from")
+	reportedVersion := flags.String("version", "", "the version the server reports, such as 0.14.0, to see what an older Shisho is offered (plugins needing a newer one aren't)")
 	_ = flags.Parse(args)
+	if *reportedVersion != "" && !releaseVersionPattern.MatchString(*reportedVersion) {
+		return errors.Errorf("-version %q: give a release version such as 0.14.0", *reportedVersion)
+	}
 
 	env, err := devtool.ResolveEnvironment(ctx)
 	if err != nil {
@@ -83,7 +90,18 @@ func runServe(ctx context.Context, args []string) error {
 		serverEnv = append(serverEnv, "LIBRARY_MONITOR_ENABLED=true")
 		host = "127.0.0.1"
 	}
-	srv, err := startServer(ctx, env.CurrentRoot, dir, "", host, lease.Port(), serverEnv...)
+	binary := ""
+	if *reportedVersion != "" {
+		binary = filepath.Join(dir, "shisho")
+		// A release build is stamped this way, so plugin compatibility is
+		// judged against the version instead of a development build's "dev",
+		// which every plugin supports.
+		if err := buildServer(ctx, env.CurrentRoot, binary,
+			"-ldflags", "-X github.com/shishobooks/shisho/pkg/version.Version="+*reportedVersion); err != nil {
+			return err
+		}
+	}
+	srv, err := startServer(ctx, env.CurrentRoot, dir, binary, host, lease.Port(), serverEnv...)
 	if err != nil {
 		return err
 	}
@@ -96,6 +114,7 @@ func runServe(ctx context.Context, args []string) error {
 	if *empty {
 		fmt.Printf("Server:   http://localhost:%s (open it to run Setup; only this machine can reach it)\n", srv.port)
 		printPluginIndex(*pluginIndex)
+		printVersion(*reportedVersion)
 		fmt.Printf("Log:      %s\nCtrl-C stops it and deletes its data, but not the folders you add as Libraries.\n",
 			filepath.Join(dir, "server.log"))
 		<-ctx.Done()
@@ -129,6 +148,7 @@ func runServe(ctx context.Context, args []string) error {
 		fmt.Printf("LAN:      http://%s:%s (a phone on this network)\n", lan, srv.port)
 	}
 	printPluginIndex(*pluginIndex)
+	printVersion(*reportedVersion)
 	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
 	fmt.Printf("Audible:  %s (a made-up export for History Import)\n          %s (the same, with later listening)\n",
@@ -138,6 +158,16 @@ func runServe(ctx context.Context, args []string) error {
 	fmt.Println("Ctrl-C stops it and deletes its data.")
 	<-ctx.Done()
 	return nil
+}
+
+// releaseVersionPattern matches the versions -version takes: a release's,
+// with or without its "v".
+var releaseVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+func printVersion(version string) {
+	if version != "" {
+		fmt.Printf("Version:  reports %s, so plugins needing a newer Shisho aren't offered\n", version)
+	}
 }
 
 func printPluginIndex(url string) {

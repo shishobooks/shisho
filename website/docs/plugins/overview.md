@@ -7,7 +7,9 @@ Plugins extend Shisho with file conversion, file parsing, and metadata lookup. T
 Go to **Administration > Plugins**. The page has two tabs:
 
 - **Installed** lists plugins already on this Shisho server, their versions, capabilities, status, source repository, and available updates.
-- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-metadata-plugins).
+- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-plugins).
+
+When a scan finds files Shisho can't open that an official plugin can, such as CBRs, the library's page tells users with Config Read and Config Write how many there are and links to the plugin. Dismissing a notice hides it only for you, and only in that library.
 
 Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
 

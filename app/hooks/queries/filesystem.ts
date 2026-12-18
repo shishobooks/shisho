@@ -69,6 +69,19 @@ export const DETECT_MAX_PATHS = 100;
 export const invalidateFileTypeDetection = (queryClient: QueryClient) =>
   queryClient.invalidateQueries({ queryKey: [QueryKey.FilesystemDetect] });
 
+/**
+ * Drops the cached detection of these paths and asks again, for a folder
+ * check that found a folder the cached answer said was missing.
+ */
+export const resetFileTypeDetection = (
+  queryClient: QueryClient,
+  paths: string[],
+) =>
+  queryClient.resetQueries({
+    queryKey: detectFileTypesOptions(paths).queryKey,
+    exact: true,
+  });
+
 /** Detects the file types in the paths; an empty set asks nothing. */
 export const useDetectFileTypes = (paths: string[]) => {
   return useQuery<DetectFileTypesResponse, ShishoAPIError>({
