@@ -104,7 +104,8 @@ export const readThroughOutcomeLabel = (
   }
 };
 
-// A Read-through's days, such as "Mar 1, 2026 to Mar 9, 2026".
+// A Read-through's days, such as "Mar 1, 2026 to Mar 9, 2026", or the one
+// day it began and ended on.
 export const readThroughDatesLabel = (
   rt: Pick<ReadThrough, "outcome" | "begin_day" | "end_day">,
 ): string => {
@@ -113,7 +114,7 @@ export const readThroughDatesLabel = (
   if (rt.outcome === "underway") {
     return begin ? `Started ${begin}` : "Start date unknown";
   }
-  if (begin && end) return `${begin} to ${end}`;
+  if (begin && end) return begin === end ? begin : `${begin} to ${end}`;
   if (end) return `Ended ${end}, start date unknown`;
   if (begin) return `Started ${begin}, end date unknown`;
   return "Dates unknown";

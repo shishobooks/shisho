@@ -37,6 +37,7 @@ const reading: BookReadingResponse = {
   on_to_read: false,
   read_throughs: [readThrough(2, "2026-05-02"), readThrough(1, "2026-03-09")],
   session_counts: { 1: 2, 2: 0 },
+  other_session_count: 0,
   positions: [],
 };
 
@@ -123,6 +124,58 @@ describe("ReadingHistory on a book's page", () => {
       expect(request).toHaveBeenCalledWith(
         "DELETE",
         "/reading/sessions/31",
+        null,
+        null,
+      ),
+    );
+  });
+
+  it("lists the sessions on no Read-through apart, and says reimporting brings Audible's back", async () => {
+    const request = vi
+      .spyOn(API, "request")
+      .mockImplementation(async (method, path) => {
+        if (path === "/reading/books/7") {
+          return { ...reading, read_throughs: [], other_session_count: 1 };
+        }
+        if (path === "/reading/books/7/other-sessions") {
+          return { ...sessions, items: [sessions.items[1]] };
+        }
+        if (method === "DELETE") return undefined;
+        return {};
+      });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ReadingHistory bookId={7} title="Dune" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Not in a Read-through")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "1 session" }));
+    const list = await screen.findByRole("list", { name: "Sessions of Dune" });
+    expect(list).toHaveTextContent("Mar 5 · 21m · 40% to 47% · Audible");
+
+    // Two sessions can share a day, so how far it went tells them apart.
+    await user.click(
+      within(list).getByRole("button", {
+        name: "Delete session of Dune, Mar 5, 40% to 47%",
+      }),
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete this reading session?",
+    });
+    expect(confirm).toHaveTextContent(
+      "until you import your Audible history again, which brings it back",
+    );
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        "DELETE",
+        "/reading/sessions/32",
         null,
         null,
       ),

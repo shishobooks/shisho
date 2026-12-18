@@ -4,7 +4,9 @@ import { toast } from "sonner";
 
 import { EditReadThroughDialog } from "@/components/library/EditReadThroughDialog";
 import QueryError from "@/components/library/QueryError";
-import ReadThroughSessions from "@/components/library/ReadThroughSessions";
+import ReadThroughSessions, {
+  BookOtherSessions,
+} from "@/components/library/ReadThroughSessions";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useBookReading, useDeleteReadThrough } from "@/hooks/queries/reading";
@@ -20,6 +22,33 @@ import {
   readThroughOutcomeLabel,
 } from "@/utils/readingStatus";
 
+// SessionsToggle shows or hides a list of `count` sessions, `controls`
+// naming the list.
+const SessionsToggle = ({
+  count,
+  open,
+  controls,
+  onToggle,
+}: {
+  count: number;
+  open: boolean;
+  controls: string;
+  onToggle: () => void;
+}) => (
+  <Button
+    aria-controls={open ? controls : undefined}
+    aria-expanded={open}
+    className="gap-0.5 text-xs text-muted-foreground"
+    onClick={onToggle}
+    variant="link"
+  >
+    {formatCount(count, "session")}
+    <ChevronDown
+      className={cn("h-3 w-3 transition-transform", open && "rotate-180")}
+    />
+  </Button>
+);
+
 interface ReadingHistoryProps {
   bookId: number;
   /** The Book's title, which names it when deleting a session. */
@@ -28,14 +57,18 @@ interface ReadingHistoryProps {
 
 // The signed-in user's Read-throughs of a Book, newest first, with a
 // one-line summary. Each can have its dates edited or be deleted, and its
-// Reading Sessions listed and deleted.
+// Reading Sessions listed and deleted. Sessions on no Read-through, such as
+// listening again after finishing, are listed last, on their own.
 const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
   const { demoMode } = useAuth();
   const readingQuery = useBookReading(bookId);
   const deleteMutation = useDeleteReadThrough();
   const [editing, setEditing] = useState<ReadThrough | null>(null);
   const [deleting, setDeleting] = useState<ReadThrough | null>(null);
-  const [showingSessions, setShowingSessions] = useState<number | null>(null);
+  // The Read-through whose sessions show, or "other" for those on none.
+  const [showingSessions, setShowingSessions] = useState<
+    number | "other" | null
+  >(null);
 
   if (readingQuery.error && !readingQuery.data) {
     return (
@@ -48,7 +81,10 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
     );
   }
   const readThroughs = readingQuery.data?.read_throughs ?? [];
-  if (readThroughs.length === 0) return null;
+  const otherCount = readingQuery.data?.other_session_count ?? 0;
+  if (readThroughs.length === 0 && otherCount === 0) return null;
+  const othersOpen = showingSessions === "other";
+  const othersId = "book-other-sessions";
 
   const summary = readingSummary(readThroughs);
 
@@ -87,21 +123,12 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
                   <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     {readThroughDatesLabel(rt)}
                     {sessionCount > 0 && (
-                      <Button
-                        aria-controls={open ? sessionsId : undefined}
-                        aria-expanded={open}
-                        className="gap-0.5 text-xs text-muted-foreground"
-                        onClick={() => setShowingSessions(open ? null : rt.id)}
-                        variant="link"
-                      >
-                        {formatCount(sessionCount, "session")}
-                        <ChevronDown
-                          className={cn(
-                            "h-3 w-3 transition-transform",
-                            open && "rotate-180",
-                          )}
-                        />
-                      </Button>
+                      <SessionsToggle
+                        controls={sessionsId}
+                        count={sessionCount}
+                        onToggle={() => setShowingSessions(open ? null : rt.id)}
+                        open={open}
+                      />
                     )}
                   </p>
                 </div>
@@ -134,6 +161,25 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
             </li>
           );
         })}
+        {otherCount > 0 && (
+          <li className="px-3 py-2">
+            <p className="text-sm font-medium">Not in a Read-through</p>
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              Such as listening again after finishing
+              <SessionsToggle
+                controls={othersId}
+                count={otherCount}
+                onToggle={() => setShowingSessions(othersOpen ? null : "other")}
+                open={othersOpen}
+              />
+            </p>
+            {othersOpen && (
+              <div className="mt-2" id={othersId}>
+                <BookOtherSessions bookId={bookId} title={title} />
+              </div>
+            )}
+          </li>
+        )}
       </ul>
 
       {editing && (

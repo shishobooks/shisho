@@ -11,6 +11,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/sqliteconn"
+	"github.com/uptrace/bun"
 )
 
 // StatsHeatmap returns user's Session time on each day of year, or of the
@@ -468,6 +469,43 @@ func (svc *Service) ReadThroughSessions(ctx context.Context, userID, readThrough
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	return svc.sessionsResponse(ctx, userID, sessions, loc)
+}
+
+// otherSessions selects userID's Reading Sessions of bookID's Files that are
+// on no Read-through.
+func otherSessions(q *bun.SelectQuery, userID, bookID int) *bun.SelectQuery {
+	return q.Where("rs.user_id = ? AND rs.read_through_id IS NULL", userID).
+		Where("rs.file_id IN (SELECT id FROM files WHERE book_id = ?)", bookID)
+}
+
+// BookOtherSessions are userID's Reading Sessions of bookID's Files that are
+// on no Read-through, oldest first, as ReadThroughSessions lists a
+// Read-through's.
+func (svc *Service) BookOtherSessions(ctx context.Context, userID, bookID int) (*ReadThroughSessionsResponse, error) {
+	loc, err := userLocation(ctx, svc.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	var sessions []*models.ReadingSession
+	err = otherSessions(svc.db.NewSelect().Model(&sessions), userID, bookID).
+		OrderExpr("rs.started_at, rs.id").
+		Scan(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return svc.sessionsResponse(ctx, userID, sessions, loc)
+}
+
+// otherSessionCount is how many Sessions BookOtherSessions lists.
+func (svc *Service) otherSessionCount(ctx context.Context, userID, bookID int) (int, error) {
+	n, err := otherSessions(svc.db.NewSelect().Model((*models.ReadingSession)(nil)), userID, bookID).Count(ctx)
+	return int(n), errors.WithStack(err)
+}
+
+// sessionsResponse lists sessions, with their Devices' names, in the
+// user's zone loc.
+func (svc *Service) sessionsResponse(ctx context.Context, userID int, sessions []*models.ReadingSession, loc *time.Location) (*ReadThroughSessionsResponse, error) {
 	ids := make([]*string, 0, len(sessions))
 	for _, s := range sessions {
 		ids = append(ids, s.SourceDeviceID)

@@ -564,6 +564,14 @@ func TestAudible_ListeningAfterAFinishIsTimeWithNoReadThrough(t *testing.T) {
 	assert.NotNil(t, sessions[0].ReadThroughID)
 	assert.Nil(t, sessions[1].ReadThroughID, "the later listening is on the File alone")
 	assert.NotNil(t, sessions[1].FileID)
+
+	assert.Equal(t, 1, api.book(book.ID).OtherSessionCount, "the Book's page lists it apart")
+	rec := api.do(http.MethodGet, fmt.Sprintf("/books/%d/other-sessions", book.ID), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	others := decode[reading.ReadThroughSessionsResponse](t, rec)
+	require.Len(t, others.Items, 1)
+	assert.Equal(t, sessions[1].ID, others.Items[0].ID)
+	assert.True(t, others.Items[0].DayOnly)
 }
 
 func TestAudible_ImportingAgainAddsOnlyNewListening(t *testing.T) {

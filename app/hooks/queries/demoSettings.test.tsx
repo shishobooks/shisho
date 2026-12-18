@@ -141,6 +141,7 @@ describe("Demo Mode settings", () => {
       to_read_place: null,
       read_throughs: [],
       session_counts: {},
+      other_session_count: 0,
       positions: [],
       page_flow: null,
     };
@@ -193,6 +194,7 @@ describe("Demo Mode settings", () => {
       to_read_place: null,
       read_throughs: [],
       session_counts: {},
+      other_session_count: 0,
       positions: [],
       page_flow: null,
     });

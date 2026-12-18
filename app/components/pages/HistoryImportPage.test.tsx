@@ -657,7 +657,7 @@ describe("HistoryImportPage", () => {
       id: 1,
     });
     expect(
-      await screen.findByText("Imported 3 Read-throughs from Goodreads"),
+      await screen.findByText("Imported from Goodreads: 3 Read-throughs added"),
     ).toBeVisible();
   });
 
@@ -2214,6 +2214,75 @@ describe("HistoryImportPage", () => {
       path: "/api/reading/imports/draft/rows/1",
       body: { pass: 0, outcome: "underway" },
     });
+  });
+
+  it("says an unanswered Audible book waits on the answer, and stays open once answered", async () => {
+    const answered = audibleRow({
+      confirmed: true,
+      ready: true,
+      data: {
+        ...audibleRow().data,
+        passes: [
+          {
+            outcome: "underway",
+            begin_day: "2026-03-01",
+            end_day: null,
+            paused: false,
+          },
+        ],
+      },
+      listening: {
+        ...audibleRow().listening!,
+        passes: [{ ...audibleRow().listening!.passes[0], outcome: "underway" }],
+      },
+    });
+    // Another book left to decide keeps the section open.
+    const other = importRow(2, "Saltwater Hymn", { group: "suggested" });
+    const { user } = renderPage({
+      draft: { ...draftOf([audibleRow(), other]), service: "audible" },
+      respond: (request, replace) => {
+        if (request.method !== "PATCH") return undefined;
+        const next = {
+          ...draftOf([answered, other]),
+          service: "audible" as const,
+        };
+        replace(next);
+        return Response.json(next);
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    expect(
+      screen.getByText("Waits for your answer below about how it ended"),
+    ).toBeVisible();
+    expect(screen.getByText("Adds 2 listening sessions")).toBeVisible();
+    const row = within(rowOf("The Glass Orchard"));
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Waits for your answer below about how it ended"),
+      ).toBeNull(),
+    );
+    // Answering confirms it, but it stays open to show what it brings in.
+    expect(
+      within(rowOf("The Glass Orchard")).getByRole("radio", {
+        name: /Still listening/,
+      }),
+    ).toBeChecked();
+  });
+
+  it("says Audible's matches without authors were found by title alone", async () => {
+    const authorless = audibleRow({
+      data: { ...audibleRow().data, authors: [] },
+    });
+    renderPage({ draft: { ...draftOf([authorless]), service: "audible" } });
+
+    expect(
+      await screen.findByText(
+        "Check the matches Shisho found by title alone, since the export names no authors.",
+      ),
+    ).toBeVisible();
   });
 
   it("calls StoryGraph's shelves tags", async () => {

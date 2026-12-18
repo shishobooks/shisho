@@ -869,11 +869,14 @@ const DayDetail = ({
                             sessionDelete.requestDelete(
                               session.id,
                               `${title}, ${when}`,
+                              session.source,
                             )
                           }
                           session={session}
                           title={title}
-                          when={when}
+                          // The day's heading says the day a session
+                          // that knows only its day ran.
+                          when={session.day_only ? "" : when}
                         />
                       );
                     })}

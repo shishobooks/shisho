@@ -7,6 +7,7 @@ import {
   readingStatusLabel,
   readingSummary,
   readingTransitions,
+  readThroughDatesLabel,
   readThroughDeleteDescription,
   todayDay,
 } from "./readingStatus";
@@ -165,5 +166,20 @@ describe("readThroughDeleteDescription", () => {
     expect(
       readThroughDeleteDescription({ underway: false, unlinked: true }),
     ).toMatch(/^It won't count in your reading history anymore/);
+  });
+});
+
+describe("readThroughDatesLabel", () => {
+  it("names its days, or the one day it began and ended on", () => {
+    expect(
+      readThroughDatesLabel(
+        rt({ begin_day: "2026-03-01", end_day: "2026-03-09" }),
+      ),
+    ).toBe("Mar 1, 2026 to Mar 9, 2026");
+    expect(
+      readThroughDatesLabel(
+        rt({ begin_day: "2026-12-18", end_day: "2026-12-18" }),
+      ),
+    ).toBe("Dec 18, 2026");
   });
 });

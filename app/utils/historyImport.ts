@@ -1,4 +1,5 @@
 import type {
+  HistoryImport,
   HistoryImportFinish,
   HistoryImportRowResponse,
   HistoryImportService,
@@ -143,4 +144,39 @@ export const listeningLines = (row: HistoryImportRowResponse): string[] => {
     );
   }
   return lines;
+};
+
+// importCounts says what an applied import brought in, as its record and
+// the message after applying it list it.
+export const importCounts = (imp: HistoryImport): string => {
+  let added = `${formatCount(imp.read_throughs_created, "Read-through")} added`;
+  if (imp.unlinked_created > 0) {
+    added += ` (${imp.unlinked_created.toLocaleString()} unlinked)`;
+  }
+  const parts = [added];
+  if (imp.read_throughs_updated > 0) {
+    parts.push(`${imp.read_throughs_updated.toLocaleString()} updated`);
+  }
+  if (imp.read_throughs_linked > 0) {
+    parts.push(`${imp.read_throughs_linked.toLocaleString()} linked`);
+  }
+  if (imp.sessions_created > 0) {
+    parts.push(
+      `${formatCount(imp.sessions_created, "listening session")} added`,
+    );
+  }
+  if (imp.ratings_set > 0) {
+    parts.push(`${formatCount(imp.ratings_set, "Rating")} set`);
+  }
+  if (imp.to_read_added > 0) {
+    parts.push(`${formatCount(imp.to_read_added, "book")} added to To Read`);
+  }
+  if (imp.list_entries_added > 0) {
+    parts.push(
+      imp.lists_created > 0
+        ? `${formatCount(imp.list_entries_added, "book")} added to Lists (${formatCount(imp.lists_created, "new List")})`
+        : `${formatCount(imp.list_entries_added, "book")} added to Lists`,
+    );
+  }
+  return parts.join(", ");
 };

@@ -23,6 +23,20 @@ describe("PaceList", () => {
     expect(screen.getByText(/timed reading/)).toBeInTheDocument();
   });
 
+  it("says a listening speed too small to show is under the smallest it shows", () => {
+    render(
+      <PaceList
+        pace={{
+          words_per_minute: null,
+          comic_pages_per_hour: null,
+          pdf_pages_per_hour: null,
+          listening_speed: 0.0036,
+        }}
+      />,
+    );
+    expect(screen.getByText("Under 0.1× real time")).toBeInTheDocument();
+  });
+
   it("says when there isn't enough timed reading", () => {
     render(
       <PaceList

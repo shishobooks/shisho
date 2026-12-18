@@ -291,17 +291,15 @@ test.describe("History Import", () => {
       "3 listening sessions added",
     );
 
-    // On the calendar, the day lists its session with no time of day, and
-    // draws no strip for it.
+    // On the calendar, the day lists its session under the day with no time
+    // of day, and draws no strip for it.
     await page.goto("/reading-stats/calendar?month=2026-03&day=2026-03-04", {
       waitUntil: "domcontentloaded",
     });
     const sessions = page.getByRole("list", {
       name: "Sessions of Saltwater Hymn",
     });
-    await expect(sessions).toContainText(
-      "Mar 4 · 5h 0m · 50% to 100% · Audible",
-    );
+    await expect(sessions).toHaveText("5h 0m · 50% to 100% · Audible");
     await expect(page.locator("[data-timeline]")).toHaveCount(0);
   });
 });

@@ -172,7 +172,7 @@ Each time you read a book is a **Read-through**: when it started, when it ended,
 
 When a book turns up that an unlinked Read-through might be of, one with the same ISBN, ASIN, or Goodreads ID, or failing that the same title and an author in common, Reading History suggests it under that Read-through. Shisho never links one on its own. **Not this book** stops suggesting that book for good, for every Read-through of the same book.
 
-A Read-through with recorded time shows how many sessions it has. Select it to list each one, with where you read it. A book's page lists them the same way under **Reading history**. Deleting a session can't be undone: its time stops counting toward your [Reading Stats](./reading-stats.md).
+A Read-through with recorded time shows how many sessions it has. Select it to list each one, with where you read it. A book's page lists them the same way under **Reading history**, along with sessions that aren't part of any Read-through, such as listening again after finishing a book, under **Not in a Read-through**. Deleting a session can't be undone: its time stops counting toward your [Reading Stats](./reading-stats.md). A session [imported from Audible](./importing-reading-history.md#from-audible) comes back the next time you import your Audible history.
 
 A book in a library you no longer have access to shows its title with no link or cover, marked **No access to this library**. Its Read-throughs still count, and you can still edit or delete them.
 

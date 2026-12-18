@@ -119,6 +119,7 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useReadingStatsDay: requires("books:read", [{ day: "2026-06-01" }]),
   useReadingStatsHeatmap: requires("books:read", [{}]),
   useReadThroughSessions: requires("books:read", [1]),
+  useBookOtherSessions: requires("books:read", [1]),
   useLinkReadThroughPreview: requires("books:read", [1, { book_id: 2 }]),
   useReadingSuggestionCount: requires("books:read", []),
   // historyImport

@@ -20,7 +20,11 @@ type BookReadingResponse struct {
 	// SessionCounts is how many Reading Sessions each Read-through has, by
 	// its id.
 	SessionCounts map[int]int `json:"session_counts"`
-	PageFlow      *string     `json:"page_flow" tstype:"PageFlow | null"` // The flow chosen for the Page-based reader; null lets the reader pick
+	// OtherSessionCount is how many of the user's Reading Sessions of the
+	// Book's Files are on no Read-through, such as listening again after
+	// finishing it.
+	OtherSessionCount int     `json:"other_session_count"`
+	PageFlow          *string `json:"page_flow" tstype:"PageFlow | null"` // The flow chosen for the Page-based reader; null lets the reader pick
 	// Progress is how far through the Book the user is, from 0 to 1: the
 	// furthest of its main Files' positions, while a Read-through is underway.
 	Progress *float64 `json:"progress" tstype:"number | null"`

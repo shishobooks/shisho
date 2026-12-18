@@ -495,6 +495,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
 		},
 		{
+			name:   "sessions on no Read-through of a book that does not exist",
+			method: http.MethodGet, path: "/api/reading/books/999999/other-sessions",
+			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
+		},
+		{
 			name:   "read-through that does not exist",
 			method: http.MethodDelete, path: "/api/reading/read-throughs/999999",
 			status: http.StatusNotFound, code: "not_found", message: "Read-through not found.",

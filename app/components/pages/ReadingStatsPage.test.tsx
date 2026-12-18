@@ -1476,7 +1476,7 @@ describe("ReadingStatsPage", () => {
       ).toBeInTheDocument();
     });
 
-    // An Audible session knows only its day (ADR 0039): it's listed with
+    // An Audible session knows only its day (ADR 0039): it's listed under
     // its day, but has no place on the strip.
     const audible = (
       id: number,
@@ -1500,7 +1500,7 @@ describe("ReadingStatsPage", () => {
       device_name: null,
     });
 
-    it("lists a day's Audible sessions by their day, off the strip", async () => {
+    it("lists a day's Audible sessions under the day, off the strip", async () => {
       renderPage({
         calendar: june,
         initialEntry: `${CALENDAR}?day=2026-06-02`,
@@ -1538,9 +1538,16 @@ describe("ReadingStatsPage", () => {
         ),
       ];
       expect(lanes.map((lane) => lane.dataset.lane)).toEqual(["book-2"]);
+      // The day's heading says the day, so the line doesn't again.
+      const duneSessions = within(sessions).getByRole("list", {
+        name: "Sessions of Dune",
+      });
+      expect(duneSessions).toHaveTextContent(/^21m · 7% to 12% · Audible$/);
       expect(
-        within(sessions).getByRole("list", { name: "Sessions of Dune" }),
-      ).toHaveTextContent("Jun 2 · 21m · 7% to 12% · Audible");
+        within(duneSessions).getByRole("button", {
+          name: "Delete session of Dune, 7% to 12%",
+        }),
+      ).toBeVisible();
     });
 
     it("hides the strip on a day with only Audible sessions", async () => {

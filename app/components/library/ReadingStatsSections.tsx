@@ -550,7 +550,12 @@ const paceRows = (pace: ReadingStatsPace): { kind: string; value: string }[] =>
       ? null
       : {
           kind: "Audiobooks",
-          value: `${pace.listening_speed.toLocaleString(undefined, { maximumFractionDigits: 1 })}× real time`,
+          // A speed that rounds to 0 isn't none, so it says it's under the
+          // smallest it shows.
+          value:
+            pace.listening_speed < 0.05
+              ? `Under ${(0.1).toLocaleString()}× real time`
+              : `${pace.listening_speed.toLocaleString(undefined, { maximumFractionDigits: 1 })}× real time`,
         },
   ].filter((row) => row !== null);
 

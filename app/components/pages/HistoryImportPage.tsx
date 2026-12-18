@@ -72,6 +72,7 @@ import type {
 import { formatCount, formatDate, titleWithSubtitle } from "@/utils/format";
 import {
   clipNames,
+  importCounts,
   listeningLines,
   SERVICE_NAMES,
   SERVICE_POSSESSIVES,
@@ -310,6 +311,16 @@ const cardSummary = (
   const unlinked = live.every((row) => row.target === "unlinked");
   const lines: SummaryLine[] = [];
 
+  // A pass that stopped partway has no outcome until the user says how it
+  // went, so what it brings in isn't known yet.
+  if (
+    live.some((row) =>
+      row.listening?.passes.some((p) => p.asks && p.outcome === ""),
+    )
+  ) {
+    lines.push({ text: "Waits for your answer below about how it ended" });
+  }
+
   if (outcome.created.length > 0) {
     const noun = unlinked ? "unlinked Read-through" : "Read-through";
     // Unlinked ones only come in when confirmed, so say what they're for.
@@ -383,6 +394,18 @@ const cardSummary = (
     lines.push({
       text: `Links ${formatCount(outcome.linked.length, "unlinked Read-through")} of it to the book`,
       items: outcome.linked.map(passLabel),
+    });
+  }
+
+  // Listening comes in as sessions, whether or not it brings a Read-through
+  // with it, as listening after a finish doesn't.
+  const newSessions = live.reduce(
+    (sum, row) => sum + (row.listening?.new_sessions ?? 0),
+    0,
+  );
+  if (newSessions > 0) {
+    lines.push({
+      text: `Adds ${formatCount(newSessions, "listening session")}`,
     });
   }
 
@@ -998,8 +1021,12 @@ const ImportCard = ({
     }
   };
 
-  const change = (row: HistoryImportRowResponse, payload: RowChange) =>
-    update(row, payload, "Failed to save the choice");
+  const change = (row: HistoryImportRowResponse, payload: RowChange) => {
+    // Answering how a pass ended confirms the card, which stays open so the
+    // user sees what the answer brings in.
+    if (payload.outcome !== undefined) setOpenedByHand(true);
+    return update(row, payload, "Failed to save the choice");
+  };
 
   const confirm = async () => {
     setOpenedByHand(null);
@@ -1292,6 +1319,15 @@ const GroupSection = ({
   const [skipping, setSkipping] = useState(false);
   const headingId = `import-group-${group.key}`;
   const rows = cards.flatMap((c) => c.rows);
+  // Audible's listening history alone names no authors, so its titles are
+  // matched by title alone.
+  const authorless = rows.filter((row) => row.data.authors.length === 0);
+  const description =
+    group.key !== "suggested" || authorless.length === 0
+      ? group.copy.description
+      : authorless.length === rows.length
+        ? "Check the matches Shisho found by title alone, since the export names no authors."
+        : "Check the matches Shisho found by title and author, or by title alone where the export names no author.";
   // Keeping the books staying unlinked leaves one the user pointed at a
   // book, as the server does.
   const confirmable = rows.filter(
@@ -1373,9 +1409,7 @@ const GroupSection = ({
               </span>
             </Button>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {group.copy.description}
-          </p>
+          <p className="text-sm text-muted-foreground">{description}</p>
         </div>
         <div className="flex shrink-0 gap-2">
           {group.confirmAll && (
@@ -1778,9 +1812,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const handleApply = async () => {
     try {
       const applied = await applyMutation.mutateAsync(draft.id);
-      toast.success(
-        `Imported ${formatCount(applied.read_throughs_created, "Read-through")} from ${service}`,
-      );
+      toast.success(`Imported from ${service}: ${importCounts(applied)}`);
       navigate("/reading-history");
     } catch (error) {
       toastRequestError(error, "Failed to apply the import");

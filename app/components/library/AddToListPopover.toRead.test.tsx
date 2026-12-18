@@ -20,6 +20,7 @@ const reading = (
   on_to_read: false,
   read_throughs: [],
   session_counts: {},
+  other_session_count: 0,
   positions: [],
   ...overrides,
 });

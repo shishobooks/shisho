@@ -17,6 +17,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	h := &handler{readingService: NewService(db)}
 
 	g.GET("/books/:id", h.retrieve)
+	g.GET("/books/:id/other-sessions", h.listBookOtherSessions)
 	g.POST("/books/:id/start", h.start)
 	g.POST("/books/:id/pause", h.pause)
 	g.POST("/books/:id/resume", h.resume)
