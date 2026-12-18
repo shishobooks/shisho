@@ -65,12 +65,18 @@ import (
 //     publishing Shisho holds, and no chapters a user cleared
 //     (pkg/filegen/mp3.go); CBZ downloads keep their entries' dates
 //     (pkg/filegen/cbz.go).
-//   - 14: EPUB downloads keep a subtitle the source marks with a title-type
-//     refinement, and write Shisho's subtitle over it rather than over the
-//     second title, and their NCX names the unique identifier when Shisho's
-//     ISBN replaces it (pkg/filegen/epub.go); CBZ downloads keep the ComicInfo
-//     elements and page attributes the generator has no field for, such as
-//     Notes and Bookmark (pkg/filegen/cbz.go).
+//   - 14: EPUB downloads pick the main title and subtitle as a scan does,
+//     write Shisho's subtitle over the source's own rather than over the
+//     second title, drop the imprint and its refinements with a replaced
+//     publisher, and keep their NCX naming the unique identifier when
+//     Shisho's ISBN replaces it (pkg/filegen/epub.go, epub_toc.go); CBZ
+//     downloads drop the imprint with a replaced publisher and keep the
+//     ComicInfo elements, page attributes, and namespace declarations the
+//     generator has no field for, such as Notes and Bookmark
+//     (pkg/filegen/cbz.go); PDF downloads whose outline is gone stop opening
+//     on it (pkg/filegen/pdf.go); AZW3 conversions keep a cleared language
+//     neutral, and MOBI and AZW3 downloads drop the second ASIN record's
+//     copy of an ASIN they drop (pkg/mobi/write.go).
 const GeneratorVersion = 14
 
 // Fingerprint represents the metadata that affects file generation.

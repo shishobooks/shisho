@@ -330,6 +330,9 @@ func TestEPUBGenerator_ClearedIdentifiersAndLanguage(t *testing.T) {
 	// 0, the KF8 header, starts where the record list's first entry says.
 	data, err := os.ReadFile(azw3Path)
 	require.NoError(t, err)
+	// The PDB record list starts at byte 78 with record 0's offset; the
+	// MOBI header's locale sits 92 bytes into that record (pkg/mobi's
+	// offLocale).
 	header := binary.BigEndian.Uint32(data[78:])
 	assert.Zero(t, binary.BigEndian.Uint32(data[header+92:]), "the header's locale")
 }
@@ -369,64 +372,130 @@ func TestEPUBGenerator_ChapterEditsLeaveOPFAlone(t *testing.T) {
 	}
 }
 
-// refinedSubtitleOPF marks its subtitle with a title-type refinement on a
-// title whose id isn't "subtitle", and has a second title that isn't one.
-const refinedSubtitleOPF = `<?xml version="1.0" encoding="UTF-8"?>
+// subtitleOPF is a package with the given titles and title-type
+// refinements, and a manifest item with the given extra id, if any.
+func subtitleOPF(titles, itemID string) string {
+	item := ""
+	if itemID != "" {
+		item = `<item id="` + itemID + `" href="notes.xhtml" media-type="application/xhtml+xml"/>`
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
     <dc:identifier id="pub-id">urn:uuid:3b1c8a3e-0000-4000-8000-000000000001</dc:identifier>
-    <dc:title id="main-title">Source Title</dc:title>
-    <meta refines="#main-title" property="title-type">main</meta>
-    <dc:title id="collection-title">Source Collection</dc:title>
-    <meta refines="#collection-title" property="title-type">collection</meta>
-    <dc:title id="sub-title">Source Subtitle</dc:title>
-    <meta refines="#sub-title" property="title-type">subtitle</meta>
+    ` + titles + `
     <dc:language>en</dc:language>
   </metadata>
   <manifest>
     <item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    ` + item + `
   </manifest>
   <spine>
     <itemref idref="chapter1"/>
   </spine>
 </package>`
+}
 
-// A subtitle the source marks with a refinement stays a subtitle in the
-// download, whether Shisho keeps, changes, or clears it, and the title
-// that isn't one is left alone.
+// The download's titles read back as the parser reads them: Shisho's title
+// as the main title, and its subtitle kept, changed, or cleared, wherever
+// the source puts its titles. Titles of other types stay.
 func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
 	t.Parallel()
 
+	sources := []struct {
+		name, opf, subtitle, keeps string
+	}{
+		{
+			name: "subtitle after the main title",
+			opf: subtitleOPF(`<dc:title id="main-title">Source Title</dc:title>
+    <meta refines="#main-title" property="title-type">main</meta>
+    <dc:title id="collection-title">Source Collection</dc:title>
+    <meta refines="#collection-title" property="title-type">collection</meta>
+    <dc:title id="sub-title">Source Subtitle</dc:title>
+    <meta refines="#sub-title" property="title-type">subtitle</meta>`, ""),
+			subtitle: "Source Subtitle", keeps: "Source Collection",
+		},
+		{
+			name: "subtitle before the main title",
+			opf: subtitleOPF(`<dc:title id="sub-title">Source Subtitle</dc:title>
+    <meta refines="#sub-title" property="title-type">subtitle</meta>
+    <dc:title id="main-title">Source Title</dc:title>
+    <meta refines="#main-title" property="title-type">main</meta>`, ""),
+			subtitle: "Source Subtitle",
+		},
+		{
+			name: "two subtitles",
+			opf: subtitleOPF(`<dc:title id="main-title">Source Title</dc:title>
+    <dc:title id="sub-one">Source Subtitle One</dc:title>
+    <meta refines="#sub-one" property="title-type">subtitle</meta>
+    <dc:title id="sub-two">Source Subtitle Two</dc:title>
+    <meta refines="#sub-two" property="title-type">subtitle</meta>`, ""),
+			subtitle: "Source Subtitle Two",
+		},
+		{
+			name:     "one title and an item with the subtitle id",
+			opf:      subtitleOPF(`<dc:title>Source Title</dc:title>`, "subtitle"),
+			subtitle: "",
+		},
+	}
 	manual := models.DataSourceManual
 	newSubtitle := "New Subtitle"
 	cases := []struct {
 		name     string
 		book     *models.Book
-		subtitle string
+		subtitle func(source string) string
 	}{
-		{"never read", &models.Book{Title: "Title"}, "Source Subtitle"},
-		{"changed", &models.Book{Title: "Title", Subtitle: &newSubtitle}, "New Subtitle"},
-		{"cleared", &models.Book{Title: "Title", SubtitleSource: &manual}, ""},
+		{"never read", &models.Book{Title: "Title"}, func(source string) string { return source }},
+		{"changed", &models.Book{Title: "Title", Subtitle: &newSubtitle}, func(string) string { return "New Subtitle" }},
+		{"cleared", &models.Book{Title: "Title", SubtitleSource: &manual}, func(string) string { return "" }},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			tmpDir := t.TempDir()
-			srcPath := filepath.Join(tmpDir, "source.epub")
-			createEPUBWithOPF(t, srcPath, refinedSubtitleOPF, map[string]string{
-				"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One</p></body></html>`,
-			})
-			destPath := filepath.Join(tmpDir, "dest.epub")
-			require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, c.book, &models.File{FileType: models.FileTypeEPUB}))
-			assertNoNewEPUBCheckErrors(t, srcPath, destPath)
+	for _, src := range sources {
+		for _, c := range cases {
+			t.Run(src.name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				tmpDir := t.TempDir()
+				srcPath := filepath.Join(tmpDir, "source.epub")
+				createEPUBWithOPF(t, srcPath, src.opf, map[string]string{
+					"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>One</p></body></html>`,
+					"notes.xhtml":    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Notes</title></head><body><p>Notes</p></body></html>`,
+				})
+				destPath := filepath.Join(tmpDir, "dest.epub")
+				require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, c.book, &models.File{FileType: models.FileTypeEPUB}))
+				assertNoNewEPUBCheckErrors(t, srcPath, destPath)
 
-			meta, err := epub.Parse(destPath)
-			require.NoError(t, err)
-			assert.Equal(t, "Title", meta.Title)
-			assert.Equal(t, c.subtitle, meta.Subtitle)
-			assert.Contains(t, string(readFileFromEPUB(t, destPath, "content.opf")), "Source Collection")
-		})
+				meta, err := epub.Parse(destPath)
+				require.NoError(t, err)
+				assert.Equal(t, "Title", meta.Title)
+				assert.Equal(t, c.subtitle(src.subtitle), meta.Subtitle)
+				if src.keeps != "" {
+					assert.Contains(t, string(readFileFromEPUB(t, destPath, "content.opf")), src.keeps)
+				}
+			})
+		}
 	}
+}
+
+// The imprint goes with a replaced publisher, and so do the refinements of
+// it, which would otherwise point at nothing.
+func TestEPUBGenerator_ReplacedImprintTakesItsRefinements(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.epub")
+	createEPUBWithOPF(t, srcPath, subtitleOPF(`<dc:title>Source Title</dc:title>
+    <dc:publisher>Old Press</dc:publisher>
+    <meta property="ibooks:imprint" id="imprint">Old Imprint</meta>
+    <meta refines="#imprint" property="file-as">Imprint, Old</meta>`, ""), map[string]string{
+		"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>One</p></body></html>`,
+	})
+	destPath := filepath.Join(tmpDir, "dest.epub")
+	file := &models.File{FileType: models.FileTypeEPUB, Publisher: &models.Publisher{Name: "New Press"}}
+	require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "Title"}, file))
+	assertNoNewEPUBCheckErrors(t, srcPath, destPath)
+
+	opf := string(readFileFromEPUB(t, destPath, "content.opf"))
+	assert.NotContains(t, opf, "Old Imprint")
+	assert.NotContains(t, opf, `refines="#imprint"`)
 }
 
 // ncxUniqueOPF points unique-identifier at an ISBN and has an NCX that
@@ -460,13 +529,16 @@ const ncxUniqueNCX = `<?xml version="1.0" encoding="UTF-8"?>
 func TestEPUBGenerator_NCXFollowsUniqueIdentifier(t *testing.T) {
 	t.Parallel()
 
-	generate := func(t *testing.T, file *models.File) (string, string) {
+	// generate writes the package with its NCX at entry, named in the
+	// manifest by href, and returns the download's unique identifier and
+	// NCX.
+	generate := func(t *testing.T, href, entry, ncx string, file *models.File) (string, string) {
 		t.Helper()
 		tmpDir := t.TempDir()
 		srcPath := filepath.Join(tmpDir, "source.epub")
-		createEPUBWithOPF(t, srcPath, ncxUniqueOPF, map[string]string{
+		createEPUBWithOPF(t, srcPath, strings.Replace(ncxUniqueOPF, `href="toc.ncx"`, `href="`+href+`"`, 1), map[string]string{
 			"nav.xhtml":      epub3FidelityNav,
-			"toc.ncx":        ncxUniqueNCX,
+			entry:            ncx,
 			"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One</p></body></html>`,
 		})
 		destPath := filepath.Join(tmpDir, "dest.epub")
@@ -480,23 +552,50 @@ func TestEPUBGenerator_NCXFollowsUniqueIdentifier(t *testing.T) {
 				unique = id.Text
 			}
 		}
-		return unique, string(readFileFromEPUB(t, destPath, "toc.ncx"))
+		return unique, string(readFileFromEPUB(t, destPath, entry))
+	}
+	corrected := func() *models.File {
+		return &models.File{
+			FileType:    models.FileTypeEPUB,
+			Identifiers: []*models.FileIdentifier{{Type: "isbn_13", Value: "9780306406157"}},
+		}
 	}
 
 	t.Run("replaced", func(t *testing.T) {
 		t.Parallel()
-		unique, ncx := generate(t, &models.File{
-			FileType:    models.FileTypeEPUB,
-			Identifiers: []*models.FileIdentifier{{Type: "isbn_13", Value: "9780306406157"}},
-		})
+		unique, ncx := generate(t, "toc.ncx", "toc.ncx", ncxUniqueNCX, corrected())
 		assert.Equal(t, "9780306406157", unique)
 		assert.Contains(t, ncx, `<meta name="dtb:uid" content="9780306406157"/>`)
 		assert.Equal(t, strings.Replace(ncxUniqueNCX, "urn:isbn:9780316769488", "9780306406157", 1), ncx, "nothing else in the NCX changes")
 	})
+	t.Run("percent-encoded path", func(t *testing.T) {
+		t.Parallel()
+		_, ncx := generate(t, "my%20toc/toc.ncx", "my toc/toc.ncx", ncxUniqueNCX, corrected())
+		assert.Contains(t, ncx, `<meta name="dtb:uid" content="9780306406157"/>`)
+	})
+	t.Run("single-quoted", func(t *testing.T) {
+		t.Parallel()
+		quoted := strings.Replace(ncxUniqueNCX, `content="urn:isbn:9780316769488"`, `content='urn:isbn:9780316769488'`, 1)
+		_, ncx := generate(t, "toc.ncx", "toc.ncx", quoted, corrected())
+		assert.Equal(t, strings.Replace(quoted, "urn:isbn:9780316769488", "9780306406157", 1), ncx)
+	})
 	t.Run("unchanged", func(t *testing.T) {
 		t.Parallel()
-		unique, ncx := generate(t, &models.File{FileType: models.FileTypeEPUB})
+		unique, ncx := generate(t, "toc.ncx", "toc.ncx", ncxUniqueNCX, &models.File{FileType: models.FileTypeEPUB})
 		assert.Equal(t, "urn:isbn:9780316769488", unique)
 		assert.Equal(t, ncxUniqueNCX, ncx)
 	})
+}
+
+// syncNCXUID splices the new value into whichever quotes the attribute
+// uses, whatever the other quote character in the value.
+func TestSyncNCXUID_Quotes(t *testing.T) {
+	t.Parallel()
+
+	for _, attr := range []string{`content="it's"`, `content='say "hi"'`} {
+		ncx := `<ncx><head><meta name="dtb:uid" ` + attr + `/></head></ncx>`
+		out := syncNCXUID([]byte(ncx), "new")
+		require.NotNil(t, out, attr)
+		assert.Contains(t, string(out), `content=`+attr[8:9]+`new`+attr[8:9], attr)
+	}
 }

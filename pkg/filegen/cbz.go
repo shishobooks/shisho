@@ -2,6 +2,7 @@ package filegen
 
 import (
 	"archive/zip"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/xml"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -314,7 +316,7 @@ func dateLikeSource(header *zip.FileHeader, src *zip.File) {
 
 // cbzComicInfo represents ComicInfo.xml structure for CBZ generation.
 // The generator unmarshals the source ComicInfo.xml into it and marshals it
-// back. Elements it declares are the ones Shisho writes or reads; Extra
+// back. Elements it declares are the ones Shisho writes or reads; extra
 // keeps every other element as the source has it.
 type cbzComicInfo struct {
 	XMLName     xml.Name `xml:"ComicInfo"`
@@ -338,33 +340,46 @@ type cbzComicInfo struct {
 	// Imprint is kept for XML round-trip deserialization of existing ComicInfo.xml
 	// files that contain <Imprint>. Generation never sets it: a scan folds the
 	// imprint into Publisher, so it is dropped whenever Publisher is written.
-	Imprint         string            `xml:"Imprint,omitempty"`
-	Genre           string            `xml:"Genre,omitempty"`
-	Tags            string            `xml:"Tags,omitempty"`
-	Web             string            `xml:"Web,omitempty"`
-	Characters      string            `xml:"Characters,omitempty"`
-	Teams           string            `xml:"Teams,omitempty"`
-	Locations       string            `xml:"Locations,omitempty"`
-	StoryArc        string            `xml:"StoryArc,omitempty"`
-	AgeRating       string            `xml:"AgeRating,omitempty"`
-	CommunityRating string            `xml:"CommunityRating,omitempty"`
-	PageCount       string            `xml:"PageCount,omitempty"`
-	LanguageISO     string            `xml:"LanguageISO,omitempty"`
-	Format          string            `xml:"Format,omitempty"`
-	BlackAndWhite   string            `xml:"BlackAndWhite,omitempty"`
-	Manga           string            `xml:"Manga,omitempty"`
-	GTIN            string            `xml:"GTIN,omitempty"`
-	Extra           []cbzExtraElement `xml:",any"`
-	Pages           *cbzPages         `xml:"Pages,omitempty"`
+	Imprint         string    `xml:"Imprint,omitempty"`
+	Genre           string    `xml:"Genre,omitempty"`
+	Tags            string    `xml:"Tags,omitempty"`
+	Web             string    `xml:"Web,omitempty"`
+	Characters      string    `xml:"Characters,omitempty"`
+	Teams           string    `xml:"Teams,omitempty"`
+	Locations       string    `xml:"Locations,omitempty"`
+	StoryArc        string    `xml:"StoryArc,omitempty"`
+	AgeRating       string    `xml:"AgeRating,omitempty"`
+	CommunityRating string    `xml:"CommunityRating,omitempty"`
+	PageCount       string    `xml:"PageCount,omitempty"`
+	LanguageISO     string    `xml:"LanguageISO,omitempty"`
+	Format          string    `xml:"Format,omitempty"`
+	BlackAndWhite   string    `xml:"BlackAndWhite,omitempty"`
+	Manga           string    `xml:"Manga,omitempty"`
+	GTIN            string    `xml:"GTIN,omitempty"`
+	Pages           *cbzPages `xml:"Pages,omitempty"`
+
+	// rootAttrs is the source root's attributes as written, namespace
+	// declarations included, which encoding/xml can't write back. A kept
+	// element written with a prefix needs its declaration.
+	rootAttrs string
+	// extra holds the elements the struct has no field for, such as Notes
+	// or AlternateSeries, as the source wrote them. Re-encoding them through
+	// encoding/xml would lose their namespace prefixes.
+	extra []string
 }
 
-// cbzExtraElement is a ComicInfo element the generator has no field for,
-// such as Notes or AlternateSeries, kept as the source wrote it.
-type cbzExtraElement struct {
-	XMLName xml.Name
-	Attrs   opfAttrs `xml:",any,attr"`
-	Inner   string   `xml:",innerxml"`
-}
+// cbzComicInfoFields is the element names cbzComicInfo has a field for.
+var cbzComicInfoFields = func() map[string]bool {
+	fields := map[string]bool{}
+	typ := reflect.TypeFor[cbzComicInfo]()
+	for i := range typ.NumField() {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("xml"), ",")
+		if name != "" && name != "-" {
+			fields[name] = true
+		}
+	}
+	return fields
+}()
 
 type cbzPages struct {
 	Page []cbzPageInfo `xml:"Page"`
@@ -399,8 +414,63 @@ func parseComicInfoFromZip(f *zip.File) (*cbzComicInfo, error) {
 	if err := xml.Unmarshal(data, &comicInfo); err != nil {
 		return nil, err
 	}
+	comicInfo.rootAttrs = rootStartTagAttrs(data)
+	comicInfo.extra = undeclaredComicInfoElements(data)
 
 	return &comicInfo, nil
+}
+
+// undeclaredComicInfoElements returns the root's child elements that
+// cbzComicInfo has no field for, each as the source wrote it.
+func undeclaredComicInfoElements(data []byte) []string {
+	var extra []string
+	d := xml.NewDecoder(bytes.NewReader(data))
+	depth := 0
+	var start int64
+	var keep bool
+	for {
+		offset := d.InputOffset()
+		tok, err := d.Token()
+		if err != nil {
+			return extra
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 2 {
+				start = offset
+				keep = !cbzComicInfoFields[el.Name.Local]
+			}
+		case xml.EndElement:
+			if depth == 2 && keep {
+				extra = append(extra, string(data[start:d.InputOffset()]))
+			}
+			depth--
+		}
+	}
+}
+
+// rootStartTagAttrs returns the attributes of data's root start tag as
+// written, with the space before them, or "" when it has none.
+func rootStartTagAttrs(data []byte) string {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		start := d.InputOffset()
+		tok, err := d.Token()
+		if err != nil {
+			return ""
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		tag := strings.TrimSuffix(strings.TrimSuffix(string(data[start:d.InputOffset()]), ">"), "/")
+		name := el.Name.Local
+		if i := strings.Index(tag, name); i >= 0 {
+			return strings.TrimRight(tag[i+len(name):], " \t\r\n")
+		}
+		return ""
+	}
 }
 
 // modifyCBZComicInfo updates a ComicInfo structure with book metadata.
@@ -619,6 +689,27 @@ func marshalComicInfo(comicInfo *cbzComicInfo) ([]byte, error) {
 	output, err := xml.MarshalIndent(comicInfo, "", "  ")
 	if err != nil {
 		return nil, err
+	}
+	if comicInfo.rootAttrs != "" {
+		output = bytes.Replace(output, []byte("<ComicInfo>"), []byte("<ComicInfo"+comicInfo.rootAttrs+">"), 1)
+	}
+	if len(comicInfo.extra) > 0 {
+		var kept bytes.Buffer
+		for _, el := range comicInfo.extra {
+			kept.WriteString("\n  " + el)
+		}
+		// Kept elements go before Pages, or else last.
+		at := bytes.Index(output, []byte("\n  <Pages>"))
+		if at < 0 {
+			at = bytes.LastIndex(output, []byte("</ComicInfo>"))
+			if at > 0 && output[at-1] == '\n' {
+				at--
+			} else {
+				// A root with no children closes on the same line.
+				kept.WriteString("\n")
+			}
+		}
+		output = slices.Concat(output[:at], kept.Bytes(), output[at:])
 	}
 
 	// Add XML declaration

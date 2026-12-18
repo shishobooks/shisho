@@ -293,17 +293,22 @@ func planEPUB(ctx context.Context, src Source, book *models.Book, file *models.F
 		}
 	}
 	tocFiles := rewriteTOCs(ctx, navPath, navData, ncxPath, ncxData, file.Chapters)
-	// The NCX repeats the unique identifier, so it follows a new one.
-	if uniqueAfter != uniqueBefore && uniqueAfter != "" && ncxPath != "" {
-		ncx := ncxData
-		if rewritten, ok := tocFiles[ncxPath]; ok {
-			ncx = rewritten
+	// The NCX repeats the unique identifier, so it follows a new one. Its
+	// entry is found by the manifest href, decoded, which tocPaths doesn't
+	// do.
+	if ncxEntry := ncxEntryPath(pkg, opfPath); uniqueAfter != uniqueBefore && uniqueAfter != "" && ncxEntry != "" {
+		ncx, ok := tocFiles[ncxEntry]
+		if !ok {
+			ncx, err = readZipEntry(srcZip, ncxEntry)
+			if err != nil {
+				return nil, NewGenerationError(models.FileTypeEPUB, err, "failed to read table of contents from source EPUB")
+			}
 		}
 		if synced := syncNCXUID(ncx, uniqueAfter); synced != nil {
 			if tocFiles == nil {
 				tocFiles = map[string][]byte{}
 			}
-			tocFiles[ncxPath] = synced
+			tocFiles[ncxEntry] = synced
 		}
 	}
 
@@ -494,54 +499,71 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	// package is left with metas refining ids that no longer exist.
 	removedIDs := map[string]bool{}
 
-	// Update title. A retitled element drops its unmodeled attributes
-	// (xml:lang, dir, opf:file-as): they described the old text.
-	if len(pkg.Metadata.Titles) > 0 {
-		if pkg.Metadata.Titles[0].Text != title {
-			pkg.Metadata.Titles[0].Text = title
-			pkg.Metadata.Titles[0].Attrs = nil
-		}
-	} else {
-		pkg.Metadata.Titles = []opfTitle{{Text: title}}
-	}
-
-	// The subtitle is the title with the id "subtitle" or one a title-type
-	// refinement marks as one, as the parser reads it. The refinement stays
-	// with its title; it goes only if the title does.
-	subtitleIDs := map[string]bool{"subtitle": true}
+	// The titles are found as the parser (pkg/epub) finds them: the main
+	// title is the last one a title-type refinement or the id "title-main"
+	// marks, or else the first; the subtitle is the last one marked as one
+	// or with the id "subtitle". A refinement stays with its title and goes
+	// only if the title does.
+	titleType := map[string]string{}
 	for _, meta := range pkg.Metadata.Meta {
-		if meta.Property == "title-type" && strings.TrimSpace(meta.Text) == "subtitle" {
-			if id := strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#"); id != "" {
-				subtitleIDs[id] = true
+		if meta.Refines != "" && meta.Property == "title-type" {
+			titleType[strings.ReplaceAll(meta.Refines, "#", "")] = meta.Text
+		}
+	}
+	isSubtitle := func(t opfTitle) bool {
+		return t.ID == "subtitle" || (t.ID != "" && titleType[t.ID] == "subtitle")
+	}
+	main := 0
+	if len(pkg.Metadata.Titles) > 1 {
+		for i, t := range pkg.Metadata.Titles {
+			if t.ID == "title-main" || (t.ID != "" && titleType[t.ID] == "main") {
+				main = i
 			}
 		}
 	}
 
+	// Update title. A retitled element drops its unmodeled attributes
+	// (xml:lang, dir, opf:file-as): they described the old text.
+	if len(pkg.Metadata.Titles) == 0 {
+		pkg.Metadata.Titles = []opfTitle{{Text: title}}
+	} else if pkg.Metadata.Titles[main].Text != title {
+		pkg.Metadata.Titles[main].Text = title
+		pkg.Metadata.Titles[main].Attrs = nil
+	}
+
 	// A cleared subtitle goes with every title the source marked as one.
-	if cleared.Subtitle && len(pkg.Metadata.Titles) > 1 {
-		titles := pkg.Metadata.Titles[:1]
-		for _, t := range pkg.Metadata.Titles[1:] {
-			if subtitleIDs[t.ID] {
+	if cleared.Subtitle {
+		titles := pkg.Metadata.Titles[:0]
+		for i, t := range pkg.Metadata.Titles {
+			if i != main && isSubtitle(t) {
 				removedIDs[t.ID] = true
 				continue
+			}
+			if i == main {
+				main = len(titles)
 			}
 			titles = append(titles, t)
 		}
 		pkg.Metadata.Titles = titles
 	}
 
-	// Shisho's subtitle replaces the source's, or is added after the main
-	// title when the source has none, leaving the source's other titles.
+	// Shisho's subtitle replaces the one the parser reads, or is added after
+	// the main title when the source has none, leaving the other titles.
 	if book.Subtitle != nil && *book.Subtitle != "" {
 		subtitle := -1
-		for i := 1; i < len(pkg.Metadata.Titles); i++ {
-			if subtitleIDs[pkg.Metadata.Titles[i].ID] {
+		for i, t := range pkg.Metadata.Titles {
+			if i != main && isSubtitle(t) {
 				subtitle = i
-				break
 			}
 		}
 		if subtitle < 0 {
-			pkg.Metadata.Titles = slices.Insert(pkg.Metadata.Titles, 1, opfTitle{Text: *book.Subtitle, ID: "subtitle"})
+			sub := opfTitle{Text: *book.Subtitle, ID: uniqueID(usedIDs(pkg), "subtitle")}
+			pkg.Metadata.Titles = slices.Insert(pkg.Metadata.Titles, main+1, sub)
+			// Only the id "subtitle" marks one without a refinement, which
+			// EPUB 2 doesn't have.
+			if sub.ID != "subtitle" && isEPUB3(pkg.Version) {
+				pkg.Metadata.Meta = append(pkg.Metadata.Meta, opfMeta{Refines: "#" + sub.ID, Property: "title-type", Text: "subtitle"})
+			}
 		} else if pkg.Metadata.Titles[subtitle].Text != *book.Subtitle {
 			pkg.Metadata.Titles[subtitle].Text = *book.Subtitle
 			pkg.Metadata.Titles[subtitle].Attrs = nil
@@ -565,7 +587,11 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 			pkg.Metadata.Publisher = file.Publisher.Name
 		}
 		pkg.Metadata.Meta = slices.DeleteFunc(pkg.Metadata.Meta, func(m opfMeta) bool {
-			return m.Property == "ibooks:imprint" || m.Name == "imprint"
+			imprint := m.Property == "ibooks:imprint" || m.Name == "imprint"
+			if imprint && m.ID != "" {
+				removedIDs[m.ID] = true
+			}
+			return imprint
 		})
 	}
 
@@ -1225,10 +1251,10 @@ type opfGuideReference struct {
 // xmlNamespace is the namespace encoding/xml gives the xml: prefix.
 const xmlNamespace = "http://www.w3.org/XML/1998/namespace"
 
-// opfAttrs carries the attributes an OPF struct does not model by name, so
-// the generator round-trips them instead of dropping them. Without it,
-// manifest properties="nav" and "cover-image", itemref linear and
-// properties, and package prefix/xml:lang were lost on every generated EPUB.
+// opfAttrs carries the attributes an XML struct does not model by name, so
+// the generator round-trips them instead of dropping them: OPF manifest
+// properties="nav" and "cover-image", itemref linear and properties, package
+// prefix and xml:lang, and ComicInfo page attributes such as Bookmark.
 type opfAttrs []xml.Attr
 
 // UnmarshalXMLAttr records every leftover attribute except namespace

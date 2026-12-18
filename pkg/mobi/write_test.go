@@ -394,6 +394,14 @@ func TestRewrite_SecondASINRecord(t *testing.T) {
 
 	_, out = rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{Identifiers: true}})
 	assert.Empty(t, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
+
+	// A copy of the ASIN Shisho no longer has goes with it.
+	opts.ASIN = "B00SAMEASN"
+	opts.ASINAlt = "B00SAMEASN"
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ISBNs: []string{"9780306406157"}}})
+	h := headerAt(t, openPDB(t, out), 0)
+	assert.Empty(t, h.texts(exthASIN))
+	assert.Empty(t, h.texts(exthASINAlt))
 }
 
 func TestRewrite_PublisherReplacesImprint(t *testing.T) {

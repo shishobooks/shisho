@@ -1164,3 +1164,77 @@ func TestCBZGenerator_KeepsUndeclaredComicInfo(t *testing.T) {
 	}
 	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
 }
+
+// The root's namespace declarations stay, so a kept element written with a
+// prefix still names a declared namespace.
+// A kept element that declares its own namespace keeps the declaration.
+func TestCBZGenerator_KeepsComicInfoElementNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo>
+  <Title>Source</Title>
+  <x:Custom xmlns:x="urn:test" x:kind="a"><x:Inner>v</x:Inner></x:Custom>
+  <Notes>Kept &amp; escaped</Notes>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	raw := readFileFromCBZ(t, destPath, "ComicInfo.xml")
+	assertValidXML(t, raw)
+	out := string(raw)
+	assert.Contains(t, out, `<x:Custom xmlns:x="urn:test" x:kind="a"><x:Inner>v</x:Inner></x:Custom>`)
+	assert.Contains(t, out, `<Notes>Kept &amp; escaped</Notes>`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+func TestCBZGenerator_KeepsComicInfoRootNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:test">
+  <Title>Source</Title>
+  <Custom><x:Value>1</x:Value></Custom>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	assert.Contains(t, out, `<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:test">`)
+	assert.Contains(t, out, `<Custom><x:Value>1</x:Value></Custom>`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
+func TestMarshalComicInfo_KeptElements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no other elements", func(t *testing.T) {
+		t.Parallel()
+		out, err := marshalComicInfo(&cbzComicInfo{extra: []string{"<Notes>n</Notes>"}})
+		require.NoError(t, err)
+		assert.Equal(t, xml.Header+"<ComicInfo>\n  <Notes>n</Notes>\n</ComicInfo>", string(out))
+	})
+
+	t.Run("before pages", func(t *testing.T) {
+		t.Parallel()
+		out, err := marshalComicInfo(&cbzComicInfo{
+			Title: "T",
+			Pages: &cbzPages{Page: []cbzPageInfo{{Image: "0"}}},
+			extra: []string{"<Notes>n</Notes>"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, xml.Header+`<ComicInfo>
+  <Title>T</Title>
+  <Notes>n</Notes>
+  <Pages>
+    <Page Image="0"></Page>
+  </Pages>
+</ComicInfo>`, string(out))
+	})
+}
