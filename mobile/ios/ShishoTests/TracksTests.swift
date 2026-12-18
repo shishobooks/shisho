@@ -84,6 +84,9 @@ final class TrackListTests: XCTestCase {
         var longer = tracks
         longer[0] = AudioTrack(id: 7, sortOrder: 2, duration: 21, sizeBytes: 200)
         XCTAssertNotEqual(TrackList.stream(tracks), TrackList.stream(longer))
+        let close = [AudioTrack(id: 1, sortOrder: 1, duration: 10.0001, sizeBytes: 1)]
+        let closer = [AudioTrack(id: 1, sortOrder: 1, duration: 10.0004, sizeBytes: 1)]
+        XCTAssertNotEqual(TrackList.stream(close), TrackList.stream(closer), "lengths as the timeline lays them, not to the millisecond")
     }
 
     /// A catalog kept before the feed sent each Track's path and title

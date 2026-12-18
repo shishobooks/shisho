@@ -128,6 +128,10 @@ final class AudioPlayer {
     /// (`TrackList.key`), streamed or from a Download, which the catalog's
     /// can move on from while it plays.
     @ObservationIgnored private var builtTracks: String?
+    /// What a stream of several Tracks was built from (`TrackList.stream`),
+    /// nil when the item isn't one: the catalog can move on from it while
+    /// it plays.
+    @ObservationIgnored private var builtStream: String?
     /// Streams the next item even with a Download on the device, whose
     /// Tracks ended before the catalog's do.
     @ObservationIgnored private var streamNext = false
@@ -247,6 +251,7 @@ final class AudioPlayer {
         playingDownload = local != nil
         let parts = trackParts(file, local: local)
         builtTracks = parts == nil ? nil : local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
+        builtStream = parts == nil || local != nil ? nil : TrackList.stream(file.tracks)
         if let parts {
             let cookies = playingDownload ? nil : session.client.streamCookies
             Task { [weak self] in
@@ -379,8 +384,10 @@ final class AudioPlayer {
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place.
-        if player != nil, !isPlaying, !playingDownload, session.downloads.localFile(fileID: file.fileID) != nil {
+        // the Download, from the same place, and one whose Tracks changed
+        // while it played to a stream of the new ones.
+        if player != nil, !isPlaying, !playingDownload,
+           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) {
             pendingSeek = currentPosition()
             teardownItem()
         }
@@ -964,7 +971,7 @@ final class AudioPlayer {
             // them new ids, is built again from the new ones, from the same
             // place, unless it's playing on what it has. A new path or
             // title tag alone changes nothing it plays.
-            if TrackList.stream(updated.tracks) != TrackList.stream(file?.tracks ?? []), player != nil, !playingDownload, !isPlaying {
+            if streamIsStale(updated.tracks), !isPlaying {
                 teardownItem()
                 pendingSeek = exactPosition
             }
@@ -1150,6 +1157,12 @@ final class AudioPlayer {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             done()
         }
+    }
+
+    /// Whether the stream loaded was built from other Tracks than tracks.
+    private func streamIsStale(_ tracks: [AudioTrack]) -> Bool {
+        guard player != nil, !playingDownload, let builtStream else { return false }
+        return builtStream != TrackList.stream(tracks)
     }
 
     private func teardownItem() {

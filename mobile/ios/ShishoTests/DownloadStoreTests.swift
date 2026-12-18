@@ -145,6 +145,16 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.downloadableFiles($0, listID: 7) }, [30])
     }
 
+    /// A queued Download keeps the size it was queued at, and the tab says
+    /// the catalog's, which is what the transfer counts against.
+    func testAQueuedDownloadShowsTheCatalogsSize() throws {
+        try store.queueDownloads([10])
+        try store.apply(page(#"{"entries":[\#(book(1, files: [(10, "m4b", "main"), (11, "epub", "main"), (12, "pdf", "supplement")], sizes: [10: 5000]))],"cursor":5}"#))
+        let stored = try XCTUnwrap(store.pool.read(CatalogStore.storedDownloads).first { $0.fileID == 10 })
+        XCTAssertEqual(stored.sizeBytes, 1000, "the size it was queued at")
+        XCTAssertEqual(stored.fileSizeBytes, 5000)
+    }
+
     func testTheDownloadsTabListsEachWithItsBook() throws {
         try store.queueDownloads([10, 30])
         XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 900))

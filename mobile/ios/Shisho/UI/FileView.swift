@@ -558,13 +558,15 @@ private struct ChapterRow: View {
             Button { model.listen(fileID: file.id, from: start) } label: {
                 layout {
                     title
+                    // Its own line at accessibility sizes, so a long Track
+                    // number doesn't push the start time onto two.
+                    if let track {
+                        Text(verbatim: track)
+                            .font(.geist(.footnote))
+                            .foregroundStyle(Theme.mutedForeground)
+                            .fixedSize()
+                    }
                     HStack(alignment: .center, spacing: 10) {
-                        if let track {
-                            Text(verbatim: track)
-                                .font(.geist(.footnote))
-                                .foregroundStyle(Theme.mutedForeground)
-                                .fixedSize()
-                        }
                         Icon(.play, size: 14, relativeTo: nil)
                             .foregroundStyle(Theme.mutedForeground)
                         Text(verbatim: TimeLabels.clock(start, asWideAs: longest))

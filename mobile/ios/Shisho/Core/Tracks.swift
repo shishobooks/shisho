@@ -102,7 +102,8 @@ enum TrackList {
     /// their routes, and their order, sizes and lengths. A Track's path and
     /// title tag aren't part of it, so a rename leaves a stream as it is.
     static func stream(_ tracks: [AudioTrack]) -> String {
-        tracks.sorted { $0.sortOrder < $1.sortOrder }.map { "\($0.id):\(name($0))" }.joined(separator: "|")
+        tracks.sorted { $0.sortOrder < $1.sortOrder }
+            .map { "\($0.id):\($0.sortOrder):\($0.sizeBytes):\($0.duration)" }.joined(separator: "|")
     }
 
     /// The folder a File is in, as the web's On disk section names it. A
