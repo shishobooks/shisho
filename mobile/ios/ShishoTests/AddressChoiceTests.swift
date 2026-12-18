@@ -61,8 +61,10 @@ private final class StubAddresses: URLProtocol {
         case .shisho(let instance):
             answer(url, instance: instance)
         case .slow(let instance, let seconds):
-            nonisolated(unsafe) let loader = self
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { loader.answer(url, instance: instance) }
+            // Waits where it is, as the loader isn't Sendable to answer from
+            // elsewhere. Only one test is slow, and briefly.
+            Thread.sleep(forTimeInterval: seconds)
+            answer(url, instance: instance)
         case .refusing(let status, let body):
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                            headerFields: ["Content-Type": "application/json"])!
