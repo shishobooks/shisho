@@ -106,7 +106,7 @@ func mobiMetadata(book *models.Book, file *models.File) (*mobi.Metadata, error) 
 		}
 	}
 
-	if len(file.Identifiers) > 0 || cleared.Identifiers {
+	if len(file.Identifiers) > 0 {
 		ids := &mobi.Identifiers{}
 		for _, id := range file.Identifiers {
 			switch identifiers.Type(id.Type) {

@@ -95,7 +95,7 @@ See [Metadata Source Priority](#metadata-source-priority) for how sources are ra
 Clearing a checked field removes that value or relationship from the book or file and rewrites its sidecar metadata. It does not delete the media file or shared people, genre, tag, series, or publisher records. Before applying, verify every checked row and back up the database and sidecars if the current metadata matters. You can restore a value by editing it, identifying again, or using **Refresh all metadata**, but a custom value may not be recoverable. Leave a field unchecked to preserve it.
 :::
 
-If you check a field and remove its value, applying the result clears that metadata, including lists such as authors, genres, narrators, and identifiers. Title is required and cannot be cleared. A cleared field counts as a manual edit, so a normal scan leaves it empty even when a plugin's automatic search finds the same match again. A field cleared here or in **Edit** is also left out of downloads and conversions, even when the file on disk still has its own value, except that an EPUB keeps the one identifier every EPUB needs. **Refresh all metadata** and **Reset to file metadata** can fill it again. With file organization enabled, clearing authors or narrators also updates their names in the folder or filename.
+If you check a field and remove its value, applying the result clears that metadata, including lists such as authors, genres, narrators, and identifiers. Title is required and cannot be cleared. A cleared field counts as a manual edit, so a normal scan leaves it empty even when a plugin's automatic search finds the same match again. A cleared field is also left out of downloads and conversions, even when the file on disk still has its own value, except that an EPUB keeps the one identifier every EPUB needs. **Refresh all metadata** and **Reset to file metadata** can fill it again. With file organization enabled, clearing authors or narrators also updates their names in the folder or filename.
 
 ## Metadata Source Priority
 
@@ -144,7 +144,9 @@ Edited EPUB, KePub, MOBI, and AZW3 chapters appear in the web reader's table of 
 
 CBZ chapters are written into generated CBZ downloads as folders of pages; see [CBZ Downloads](./supported-formats.md#cbz-downloads).
 
-Edited M4B and MP3 chapters are written into downloads of the audiobook. When you delete every chapter of an M4B, MP3, CBZ, or PDF, its download has none, even if the file on disk has its own.
+Edited M4B and MP3 chapters are written into downloads of the audiobook.
+
+When you delete every chapter of an M4B, MP3, CBZ, or PDF, its download has none, even if the file on disk has its own.
 
 ## Fetch Chapters from Audible
 

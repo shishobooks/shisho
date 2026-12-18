@@ -558,20 +558,23 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 		pkg.Metadata.Date = ""
 	}
 
-	// Update language from file if available
+	// Update language from file if available. An EPUB must state a
+	// language, so a cleared one is undetermined, which scans read as none.
+	language := ""
 	if file != nil && file.Language != nil && *file.Language != "" {
-		pkg.Metadata.Language = *file.Language
+		language = *file.Language
+	} else if cleared.Language {
+		language = "und"
+	}
+	if language != "" {
+		pkg.Metadata.Language = language
 		// The package's xml:lang is the default language of its text, so
 		// it follows the file's language when the source declared one.
 		for i, attr := range pkg.Attrs {
 			if attr.Name.Space == xmlNamespace && attr.Name.Local == "lang" {
-				pkg.Attrs[i].Value = *file.Language
+				pkg.Attrs[i].Value = language
 			}
 		}
-	} else if cleared.Language {
-		// An EPUB must state a language, so a cleared one is undetermined,
-		// which scans read as none.
-		pkg.Metadata.Language = "und"
 	}
 
 	// Update authors: keep non-author creators and replace the authors with

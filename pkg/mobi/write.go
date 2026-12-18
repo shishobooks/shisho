@@ -39,8 +39,9 @@ type Metadata struct {
 	Identifiers *Identifiers
 	Genres      []string
 	// Cleared takes out the file's own records for each field the user
-	// cleared, where an empty field above otherwise keeps them. The file's
-	// identifiers go with Identifiers set but empty.
+	// cleared, where an empty field above otherwise keeps them. Only the
+	// fields Metadata holds count; a cleared language also sets the header's
+	// locale to neutral, since a reader falls back to it.
 	Cleared models.ClearedFields
 	// Cover is the new cover image. A JPEG or GIF is written as is; any
 	// other image is re-encoded as JPEG, since a MOBI6 reader shows no PNG
@@ -427,7 +428,7 @@ func normalizeCover(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// nonEmpty is value as the values of a record, none when it is empty.
+// nonEmpty returns value as a record's values, or none when it is empty.
 func nonEmpty(value string) []string {
 	if value == "" {
 		return nil
@@ -522,7 +523,11 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	// "calibre:<uuid>" into the source record. Those stay unless an ASIN
 	// replaces them; an ASIN or ISBN Shisho no longer has goes.
 	var dropASIN, dropSourceISBN bool
-	if ids := meta.Identifiers; ids != nil {
+	ids := meta.Identifiers
+	if ids == nil && cleared.Identifiers {
+		ids = &Identifiers{}
+	}
+	if ids != nil {
 		addText(exthISBN, ids.ISBNs...)
 		dropSourceISBN = true
 		if ids.ASIN != "" {
@@ -553,7 +558,7 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 		switch {
 		case replaced[r.typ]:
 			continue
-		case dropASIN && r.typ == exthASIN && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
+		case dropASIN && (r.typ == exthASIN || r.typ == exthASINAlt) && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN:
 			continue
 		case dropSourceISBN && r.typ == exthSource && strings.HasPrefix(strings.ToLower(h.decode(r.data)), "urn:isbn:"):
 			continue
@@ -585,6 +590,9 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	out.Write(make([]byte, padding))
 
 	result := out.Bytes()
+	if meta.Language == "" && cleared.Language && prefixEnd >= offLocale+4 {
+		be.PutUint32(result[offLocale:], 0)
+	}
 	be.PutUint32(result[offEXTHFlags:], be.Uint32(result[offEXTHFlags:])|exthFlagPresent)
 	be.PutUint32(result[offFullNameOffset:], uint32(newNameOffset)) //nolint:gosec // a header record is small
 	be.PutUint32(result[offFullNameLength:], uint32(len(name)))     //nolint:gosec // as above

@@ -347,10 +347,18 @@ func TestRewrite_ClearedFieldsRemoveFileValues(t *testing.T) {
 	require.NotNil(t, before.Language)
 	require.NotEmpty(t, before.Genres)
 
+	require.NotEmpty(t, before.Identifiers)
+
 	_, out := rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{
 		Authors: true, Description: true, Publisher: true, ReleaseDate: true, Language: true, Genres: true,
+		Identifiers: true,
 	}})
 	after := parseBytes(t, out)
+	assert.Empty(t, after.Identifiers)
+	// A reader falls back to the header's locale for the language.
+	rec, err := openPDB(t, out).record(0, maxHeaderRecord)
+	require.NoError(t, err)
+	assert.Zero(t, binary.BigEndian.Uint32(rec[offLocale:]))
 	assert.Empty(t, after.Authors)
 	assert.Empty(t, after.Description)
 	assert.Empty(t, after.Publisher)

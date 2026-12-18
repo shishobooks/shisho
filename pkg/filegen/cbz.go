@@ -106,7 +106,7 @@ func (g *CBZGenerator) Prepare(_ context.Context, src Source, book *models.Book,
 	}
 
 	p.imageFiles = cbz.PageImages(srcZip)
-	p.pagePaths = cbzChapterPagePaths(p.imageFiles, book, file)
+	p.pagePaths = cbzChapterPagePaths(p.imageFiles, file)
 	if p.pagePaths != nil {
 		// Folder entries would be left empty, and KOReader would count macOS
 		// metadata such as "._page1.jpg" as a page in the old folder's
@@ -140,12 +140,12 @@ type cbzPrepared struct {
 // cbzChapterPagePaths returns the paths that write the file's top-level
 // chapters as folders, or nil to keep the pages' names. Chapters the user
 // deleted take the source's folders with them.
-func cbzChapterPagePaths(pages []*zip.File, book *models.Book, file *models.File) []string {
+func cbzChapterPagePaths(pages []*zip.File, file *models.File) []string {
 	if file == nil {
 		return nil
 	}
 	if len(file.Chapters) == 0 {
-		if !models.ClearedFieldsOf(book, file).Chapters {
+		if !models.ClearedFieldsOf(nil, file).Chapters {
 			return nil
 		}
 		names := make([]string, len(pages))

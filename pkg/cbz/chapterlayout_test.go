@@ -458,9 +458,14 @@ func TestFlatPagePaths(t *testing.T) {
 		assert.Empty(t, DetectChapters(paths))
 	})
 
-	t.Run("pages with no chapters keep their names", func(t *testing.T) {
+	t.Run("pages in one folder move to the root", func(t *testing.T) {
+		t.Parallel()
+		// A scan finds no chapter in one folder, but KOReader lists it.
+		assert.Equal(t, []string{"0001.jpg", "0002.jpg"}, FlatPagePaths([]string{"Volume 1/a.jpg", "Volume 1/b.jpg"}))
+	})
+
+	t.Run("pages at the root with no chapters keep their names", func(t *testing.T) {
 		t.Parallel()
 		assert.Nil(t, FlatPagePaths(flatPages(3)))
-		assert.Nil(t, FlatPagePaths([]string{"Volume 1/a.jpg", "Volume 1/b.jpg"}))
 	})
 }

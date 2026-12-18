@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/epub"
+	"github.com/shishobooks/shisho/pkg/mobi"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -297,6 +298,31 @@ func TestEPUBGenerator_SameISBNWithURNPrefixIsNotDuplicated(t *testing.T) {
 
 	require.Len(t, pkg.Identifiers, 1)
 	assert.Equal(t, "pub-id", pkg.Identifiers[0].ID)
+}
+
+// Cleared identifiers leave the unique identifier an EPUB must have, but an
+// AZW3 converted from it holds none, and a cleared language is undetermined
+// in the package's xml:lang too.
+func TestEPUBGenerator_ClearedIdentifiersAndLanguage(t *testing.T) {
+	t.Parallel()
+
+	manual := models.DataSourceManual
+	cleared := func() *models.File {
+		return &models.File{FileType: models.FileTypeEPUB, IdentifierSource: &manual, LanguageSource: &manual}
+	}
+	destPath, pkg := generateFromOPF(t, isbnUniqueOPF, cleared())
+	require.Len(t, pkg.Identifiers, 1)
+	assert.Equal(t, "pub-id", pkg.Identifiers[0].ID)
+	assert.Equal(t, "und", pkg.Lang)
+
+	azw3Path := filepath.Join(t.TempDir(), "out.azw3")
+	gen, err := GeneratorFor(models.FileTypeEPUB, models.FileTypeAZW3)
+	require.NoError(t, err)
+	require.NoError(t, gen.Generate(context.Background(), destPath, azw3Path, &models.Book{Title: "T"}, cleared()))
+	meta, err := mobi.Parse(azw3Path)
+	require.NoError(t, err)
+	assert.Empty(t, meta.Identifiers)
+	assert.Nil(t, meta.Language)
 }
 
 func TestEPUBGenerator_RetitleDropsStaleTitleAttributes(t *testing.T) {

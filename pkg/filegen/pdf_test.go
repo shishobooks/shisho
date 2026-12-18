@@ -388,6 +388,47 @@ func TestPDFGenerator_Generate_ReleaseDate(t *testing.T) {
 	assert.NotContains(t, gen.buildProperties(book, file), "CreationDate")
 }
 
+// A cleared release date takes the CreationDate a scan reads it from, and a
+// cleared language the Info copy of it, which only one Shisho wrote holds.
+func TestPDFGenerator_ClearedReleaseDateAndLanguage(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.pdf")
+	writeTestPDF(t, srcPath, map[string]string{
+		"Title":        "My Book",
+		"CreationDate": "D:20010203000000Z",
+		"Language":     "fr",
+	})
+	read := func(t *testing.T, file *models.File) *model.XRefTable {
+		t.Helper()
+		destPath := filepath.Join(t.TempDir(), "dest.pdf")
+		file.FileType = models.FileTypePDF
+		require.NoError(t, (&PDFGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "My Book"}, file))
+		f, err := os.Open(destPath)
+		require.NoError(t, err)
+		defer f.Close()
+		conf := model.NewDefaultConfiguration()
+		conf.ValidationMode = model.ValidationRelaxed
+		pdfCtx, err := api.ReadAndValidate(context.Background(), f, conf)
+		require.NoError(t, err)
+		return pdfCtx.XRefTable
+	}
+
+	kept := read(t, &models.File{})
+	assert.NotEmpty(t, kept.CreationDate, "one Shisho never read stays")
+	info, err := kept.DereferenceDict(*kept.Info)
+	require.NoError(t, err)
+	assert.Contains(t, info, "Language")
+
+	manual := models.DataSourceManual
+	cleared := read(t, &models.File{ReleaseDateSource: &manual, LanguageSource: &manual})
+	assert.Empty(t, cleared.CreationDate)
+	info, err = cleared.DereferenceDict(*cleared.Info)
+	require.NoError(t, err)
+	assert.NotContains(t, info, "Language")
+}
+
 func TestPDFGenerator_Generate_SourceUnmodified(t *testing.T) {
 	t.Parallel()
 

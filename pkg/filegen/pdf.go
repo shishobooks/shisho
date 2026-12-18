@@ -100,11 +100,14 @@ func (g *PDFGenerator) buildUpdate(ctx context.Context, doc *incremental.Documen
 		info[incremental.Name(k)] = incremental.TextString(v)
 	}
 	// A field the user cleared goes from the source's Info, and so from
-	// the XMP made from it.
+	// the XMP made from it. A scan reads the release date from
+	// CreationDate, so a cleared one takes it, though Shisho never writes it.
 	for key, isCleared := range map[incremental.Name]bool{
-		"Author":   cleared.Authors,
-		"Subject":  cleared.Description,
-		"Keywords": cleared.Tags,
+		"Author":       cleared.Authors,
+		"Subject":      cleared.Description,
+		"Keywords":     cleared.Tags,
+		"Language":     cleared.Language,
+		"CreationDate": cleared.ReleaseDate,
 	} {
 		if isCleared {
 			delete(info, key)

@@ -124,7 +124,7 @@ Pages are read in file name order, folder names included, with numbers compared 
 
 ## CBZ Downloads
 
-A downloaded CBZ holds the file's top-level chapters as folders named after them, with the pages before the first chapter at the top level. KOReader lists these folders as the comic's chapters, and scanning the download into Shisho finds the same chapters when there are two or more. When the chapter names would not sort in reading order, the folders are numbered, as in `1. Prologue`, and a scan leaves the numbers out of the chapter names. A comic with no chapters, or whose folders already match its chapters, keeps its own folder and page names. When you delete every chapter, the pages are written at the top level, named by page number, so no chapters are found in them.
+A downloaded CBZ holds the file's top-level chapters as folders named after them, with the pages before the first chapter at the top level. KOReader lists these folders as the comic's chapters, and scanning the download into Shisho finds the same chapters when there are two or more. When the chapter names would not sort in reading order, the folders are numbered, as in `1. Prologue`, and a scan leaves the numbers out of the chapter names. A comic with no chapters, or whose folders already match its chapters, keeps its own folder and page names. When you delete every chapter, the pages are written at the top level, named by page number.
 
 A downloaded CBZ also carries the file's [Reading Direction](./metadata.md#reading-direction) in `ComicInfo.xml` (right to left as `Manga` set to `YesAndRightToLeft`), so a copy scanned into another library keeps it.
 
