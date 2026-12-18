@@ -195,6 +195,24 @@ func (h *handler) updateRow(c echo.Context) error {
 	return h.respond(c, params.Today)
 }
 
+// rowSessions lists the stretches of listening of one row of the caller's
+// draft.
+func (h *handler) rowSessions(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	rowID, err := httputil.ParamID(c, "rowId", "Import row")
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.RowSessions(c.Request().Context(), user.ID, rowID)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
 // updateRows changes every row of a group of the caller's draft.
 func (h *handler) updateRows(c echo.Context) error {
 	user, err := auth.RequireUser(c)

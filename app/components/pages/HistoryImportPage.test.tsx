@@ -2263,6 +2263,59 @@ describe("HistoryImportPage", () => {
     expect(row.queryByText(/1 new/)).toBeNull();
   });
 
+  it("opens a pass's listening sessions, to show where each began and ended", async () => {
+    const { served, user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+      respond: (request) =>
+        request.method === "GET" &&
+        request.path === "/api/reading/imports/draft/rows/1/sessions"
+          ? Response.json({
+              items: [
+                {
+                  day: "2026-02-01",
+                  seconds: 60,
+                  start_percentage: 0,
+                  end_percentage: 0.001,
+                  pass: 0,
+                },
+                {
+                  day: "2026-03-01",
+                  seconds: 3600,
+                  start_percentage: 0,
+                  end_percentage: 0.3,
+                  pass: 0,
+                },
+                {
+                  day: "2026-03-09",
+                  seconds: 600,
+                  start_percentage: 0.1,
+                  end_percentage: 0.12,
+                  pass: -1,
+                },
+              ],
+            })
+          : undefined,
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      served.some((r) => r.path.endsWith("/sessions")),
+      "fetched only when opened",
+    ).toBe(false);
+    await user.click(row.getByRole("button", { name: "Show sessions" }));
+
+    const list = await row.findByRole("list", { name: "Listening sessions" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Feb 1, 2026 · 1m · at 0%", "Mar 1, 2026 · 1h 0m · 0% to 30%"]);
+
+    await user.click(row.getByRole("button", { name: "Hide sessions" }));
+    expect(row.queryByRole("list", { name: "Listening sessions" })).toBeNull();
+  });
+
   it("asks how an Audible book that stopped partway ended before it can be confirmed", async () => {
     const { served, user } = renderPage({
       draft: { ...draftOf([audibleRow()]), service: "audible" },

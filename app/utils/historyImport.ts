@@ -97,6 +97,13 @@ const FINISH_LABELS: Record<HistoryImportFinish, string | null> = {
 const listeningTime = (seconds: number, sessions: number) =>
   `${formatDuration(seconds)} in ${formatCount(sessions, "session")}`;
 
+/** A line of an Audible entry's listening, and the pass its sessions are. */
+export interface ListeningLine {
+  text: string;
+  /** The pass's place in data.passes, or -1 for listening after a finish. */
+  pass: number;
+}
+
 /**
  * What an Audible entry of the review says of its listening: a line for
  * each pass with how Shisho decided it ended, and a line for listening
@@ -104,10 +111,12 @@ const listeningTime = (seconds: number, sessions: number) =>
  * says how many sessions come in, so no line totals them. Empty for an
  * entry from another service.
  */
-export const listeningLines = (row: HistoryImportRowResponse): string[] => {
+export const listeningLines = (
+  row: HistoryImportRowResponse,
+): ListeningLine[] => {
   const listening = row.listening;
   if (!listening) return [];
-  const lines: string[] = [];
+  const lines: ListeningLine[] = [];
   listening.passes.forEach((pass, i) => {
     const data = row.data.passes[i];
     const days = readThroughDatesLabel({
@@ -124,14 +133,16 @@ export const listeningLines = (row: HistoryImportRowResponse): string[] => {
     const how = pass.from_shisho
       ? "as Shisho has it"
       : FINISH_LABELS[pass.finish];
-    lines.push(
-      `${outcome}, ${days}: ${listeningTime(pass.seconds, pass.sessions)}${how ? `, ${how}` : ""}`,
-    );
+    lines.push({
+      text: `${outcome}, ${days}: ${listeningTime(pass.seconds, pass.sessions)}${how ? `, ${how}` : ""}`,
+      pass: i,
+    });
   });
   if (listening.extra.sessions > 0) {
-    lines.push(
-      `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through`,
-    );
+    lines.push({
+      text: `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through`,
+      pass: -1,
+    });
   }
   return lines;
 };

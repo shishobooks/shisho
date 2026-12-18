@@ -510,6 +510,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Read-through not found.",
 		},
 		{
+			name:   "sessions of an import row when there is no draft",
+			method: http.MethodGet, path: "/api/reading/imports/draft/rows/999999/sessions",
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
 			name:   "uploading an import that isn't a multipart file",
 			method: http.MethodPost, path: "/api/reading/imports",
 			body:   `{"today":"2026-03-02"}`,

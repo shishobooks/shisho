@@ -205,6 +205,30 @@ type HistoryImportListeningTime struct {
 	Sessions int `json:"sessions"`
 }
 
+// HistoryImportRowSessionsResponse lists an Audible row's stretches of
+// listening, each a Reading Session applying brings, in the order they ran.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportRowSessionsResponse struct {
+	Items []HistoryImportRowSession `json:"items"`
+}
+
+// HistoryImportRowSession is one stretch of an Audible row's listening: its
+// day, its time, and where in the Audible title it started and stopped, as
+// shares of the title's length, so the review can show whether a pass began
+// with a start that went nowhere.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportRowSession struct {
+	Day             string  `json:"day"`
+	Seconds         int     `json:"seconds"`
+	StartPercentage float64 `json:"start_percentage"`
+	EndPercentage   float64 `json:"end_percentage"`
+	// Pass is its pass's place in data.passes, or -1 for listening after
+	// a finish that isn't a pass of its own.
+	Pass int `json:"pass"`
+}
+
 // HistoryImportListeningPass is one pass of an Audible title: its
 // listening, how Shisho decided it ended, and for one that stopped partway,
 // how it went.

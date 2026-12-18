@@ -124,6 +124,7 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useReadingSuggestionCount: requires("books:read", []),
   // historyImport
   useHistoryImportDraft: requires("books:read", []),
+  useHistoryImportRowSessions: requires("books:read", [1, true]),
   useHistoryImports: requires("books:read", []),
   useHistoryImportUnlinked: requires("books:read", ["a", true]),
   // entity-search

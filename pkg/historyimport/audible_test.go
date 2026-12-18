@@ -965,3 +965,32 @@ func TestAudible_ListeningImportedUnlinkedGoesToTheAudiobookOnceShishoHasIt(t *t
 	assert.InDelta(t, 0.5, sessions[1].StartPercentage, 0.001)
 	assert.Empty(t, api.unlinkedReadThroughs())
 }
+
+func TestAudible_TheReviewListsARowsSessions(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+
+	// A start that went nowhere, the listening weeks later that finished
+	// it, and listening again after.
+	row := api.mustUpload(audibleCSV(t,
+		orchard.listen("2026-02-01", 0, 1),
+		orchard.listen("2026-03-01", 0, 300),
+		orchard.listen("2026-03-04", 300, 600),
+		orchard.listen("2026-04-01", 60, 120),
+	)).Rows[0]
+
+	rec := api.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got := decode[HistoryImportRowSessionsResponse](t, rec)
+	require.Len(t, got.Items, 4)
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-02-01", Seconds: 60, StartPercentage: 0, EndPercentage: 1.0 / 600, Pass: 0}, got.Items[0])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-01", Seconds: 300 * 60, StartPercentage: 0, EndPercentage: 0.5, Pass: 0}, got.Items[1])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-04", Seconds: 300 * 60, StartPercentage: 0.5, EndPercentage: 1, Pass: 0}, got.Items[2])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-04-01", Seconds: 60 * 60, StartPercentage: 0.1, EndPercentage: 0.2, Pass: -1}, got.Items[3], "listening after the finish is no pass's")
+
+	rec = api.do(http.MethodGet, "/imports/draft/rows/999999/sessions", nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "a row of no draft of the user's")
+}

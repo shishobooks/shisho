@@ -60,6 +60,8 @@ Skipping a book leaves it out of this import and changes nothing Shisho already 
 
 When Shisho already has a Read-through that's the same as one in the export, the two become one, and Audible's listening joins it. Where their dates differ, Shisho's are kept unless you choose the export's.
 
+To check an Audible book's dates before choosing, select **Show sessions** under its listening to see each session's day and how far it went, such as a start that stayed at 0% weeks before you really began.
+
 For an Audible book you stopped partway, choose whether you gave up on it (**Did Not Finish**) or are still listening. Shisho doesn't choose for you, and you can't confirm the book until you answer. It doesn't ask when a Read-through you already have over those days has ended, and goes by that one instead. Your answer is kept, so a later import asks again only when there's new listening of that book.
 
 ## Books Shisho Doesn't Have

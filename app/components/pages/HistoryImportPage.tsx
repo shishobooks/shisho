@@ -35,6 +35,7 @@ import {
   useApplyHistoryImport,
   useDiscardHistoryImport,
   useHistoryImportDraft,
+  useHistoryImportRowSessions,
   useUpdateHistoryImportRow,
   useUpdateHistoryImportRows,
   useUpdateHistoryImportShelf,
@@ -69,7 +70,12 @@ import type {
   ReferenceChoice,
   UpdateHistoryImportRowPayload,
 } from "@/types";
-import { formatCount, formatDate, titleWithSubtitle } from "@/utils/format";
+import {
+  formatCount,
+  formatDate,
+  formatDuration,
+  titleWithSubtitle,
+} from "@/utils/format";
 import {
   clipNames,
   importCounts,
@@ -77,7 +83,9 @@ import {
   SERVICE_NAMES,
   SERVICE_POSSESSIVES,
   SHELF_NOUNS,
+  type ListeningLine,
 } from "@/utils/historyImport";
+import { sessionProgressLine } from "@/utils/readingStats";
 import {
   readingStatusLabel,
   readThroughDatesLabel,
@@ -138,6 +146,65 @@ const GROUPS: {
     },
   },
 ];
+
+// A line of an Audible entry's listening, which opens the sessions it
+// counts: when each ran and how far it went in the Audible title, so the
+// reader can tell a start that went nowhere from the listening that counted.
+const ListeningLineItem = ({
+  row,
+  line,
+}: {
+  row: HistoryImportRowResponse;
+  line: ListeningLine;
+}) => {
+  const [open, setOpen] = useState(false);
+  const query = useHistoryImportRowSessions(row.id, open);
+  const id = `import-row-${row.id}-sessions-${line.pass}`;
+  const sessions = query.data?.items.filter((s) => s.pass === line.pass);
+  return (
+    <li>
+      <p>{line.text}</p>
+      <Button
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        className="mt-1 h-7 gap-1 px-2"
+        onClick={() => setOpen(!open)}
+        size="sm"
+        variant="outline"
+      >
+        {open ? "Hide sessions" : "Show sessions"}
+        <ChevronDown
+          className={cn("h-3 w-3 transition-transform", open && "rotate-180")}
+        />
+      </Button>
+      {open &&
+        (query.error && !query.data ? (
+          <QueryError
+            fallback="Failed to load the listening sessions"
+            query={query}
+          />
+        ) : !sessions ? (
+          <LoadingSpinner className="py-2" />
+        ) : (
+          <ul
+            aria-label="Listening sessions"
+            className="mt-1 max-h-64 space-y-0.5 overflow-y-auto border-l pl-3 text-xs tabular-nums"
+            id={id}
+          >
+            {sessions.map((session, i) => (
+              <li key={i}>
+                {[
+                  formatDate(session.day),
+                  formatDuration(session.seconds),
+                  sessionProgressLine(session),
+                ].join(" · ")}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </li>
+  );
+};
 
 // A pass whose listening stopped partway has no outcome until the reader
 // answers. Its days read like those of one underway: begun, not ended.
@@ -939,7 +1006,9 @@ const Entry = ({
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
             {row.listening
-              ? listeningLines(row).map((line, i) => <li key={i}>{line}</li>)
+              ? listeningLines(row).map((line) => (
+                  <ListeningLineItem key={line.pass} line={line} row={row} />
+                ))
               : row.data.passes.map((pass, i) => (
                   <li key={i}>{passLabel(pass)}</li>
                 ))}

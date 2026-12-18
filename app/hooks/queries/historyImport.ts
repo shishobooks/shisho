@@ -9,6 +9,7 @@ import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   HistoryImport,
   HistoryImportResponse,
+  HistoryImportRowSessionsResponse,
   HistoryImportUnlinked,
   UpdateHistoryImportRowPayload,
   UpdateHistoryImportRowsPayload,
@@ -29,6 +30,7 @@ export enum QueryKey {
   HistoryImportDraft = "HistoryImportDraft",
   HistoryImports = "HistoryImports",
   HistoryImportUnlinked = "HistoryImportUnlinked",
+  HistoryImportRowSessions = "HistoryImportRowSessions",
 }
 
 // The user's draft History Import, or null when there is none. A user has
@@ -50,6 +52,22 @@ export const useHistoryImportDraft = () => {
       )) ?? null,
   });
 };
+
+// The stretches of listening of a row of the draft, each a session
+// applying brings, fetched only when the review opens them.
+export const useHistoryImportRowSessions = (rowId: number, enabled: boolean) =>
+  useQuery<HistoryImportRowSessionsResponse, ShishoAPIError>({
+    enabled: useRequires("books:read", enabled),
+    queryKey: [QueryKey.HistoryImportRowSessions, rowId],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/reading/imports/draft/rows/${rowId}/sessions`,
+        null,
+        null,
+        signal,
+      ),
+  });
 
 // The user's applied History Imports, latest first, for Reading History.
 export const useHistoryImports = () =>
