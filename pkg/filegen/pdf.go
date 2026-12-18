@@ -134,6 +134,10 @@ func (g *PDFGenerator) buildUpdate(ctx context.Context, doc *incremental.Documen
 		newCatalog["Outlines"] = outlines
 	} else if cleared.Chapters {
 		delete(newCatalog, "Outlines")
+		// Opening on the outline panel would show it empty.
+		if newCatalog["PageMode"] == incremental.Name("UseOutlines") {
+			delete(newCatalog, "PageMode")
+		}
 	}
 
 	if prefs, ok := viewerPreferences(doc, newCatalog, file, cleared.ReadingDirection); ok {

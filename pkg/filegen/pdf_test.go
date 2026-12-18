@@ -1047,3 +1047,40 @@ func writeCatalogTestPDF(t *testing.T, path, catalogExtra string, extra ...strin
 	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
 	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 }
+
+// A PDF whose chapters were all deleted has no outline, so it no longer
+// opens on the outline panel.
+func TestPDFGenerator_ClearedChaptersDropOutlinePageMode(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	plainPath := filepath.Join(tmpDir, "plain.pdf")
+	writeTestPDFWithPages(t, plainPath, 2, map[string]string{"Title": "Test Book"})
+	start := 0
+	outlinedPath := filepath.Join(tmpDir, "outlined.pdf")
+	require.NoError(t, (&PDFGenerator{}).Generate(context.Background(), plainPath, outlinedPath, &models.Book{Title: "Test Book"}, &models.File{
+		FileType: models.FileTypePDF,
+		Chapters: []*models.Chapter{{Title: "One", StartPage: &start}},
+	}))
+	srcPath := filepath.Join(tmpDir, "source.pdf")
+	require.NoError(t, api.SetPageModeFile(context.Background(), outlinedPath, srcPath, model.PageModeUseOutlines, nil))
+
+	manual := models.DataSourceManual
+	destPath := filepath.Join(tmpDir, "dest.pdf")
+	require.NoError(t, (&PDFGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "Test Book"}, &models.File{
+		FileType:      models.FileTypePDF,
+		ChapterSource: &manual,
+	}))
+
+	f, err := os.Open(destPath)
+	require.NoError(t, err)
+	defer f.Close()
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	pdfCtx, err := api.ReadAndValidate(context.Background(), f, conf)
+	require.NoError(t, err)
+	catalog, err := pdfCtx.Catalog()
+	require.NoError(t, err)
+	assert.NotContains(t, catalog, "Outlines")
+	assert.NotContains(t, catalog, "PageMode")
+}
