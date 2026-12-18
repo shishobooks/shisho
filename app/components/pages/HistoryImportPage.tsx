@@ -670,42 +670,67 @@ const EntryChoices = ({
           value={passChoice(row, conflict.pass).keep_days}
         />
       ))}
-      {duplicates.map((duplicate) => (
-        <ChoiceGroup
-          choices={[
-            {
-              value: "separate",
-              label: "They're separate",
-              description: `Adds another Read-through (${passLabel(duplicate.imported)}).`,
-            },
-            {
-              value: "same_book_days",
-              label: "Same one, keep Shisho's dates",
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.shisho_days,
-              ),
-            },
-            {
-              value: "same_imported_days",
-              label: `Same one, use ${possessive} dates`,
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.imported_days,
-              ),
-            },
-          ]}
-          disabled={disabled}
-          id={`${id}-duplicate-${duplicate.pass}`}
-          inline
-          key={`duplicate-${duplicate.pass}`}
-          label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
-          onChange={(value) =>
-            onChange(row, { pass: duplicate.pass, duplicate: value })
-          }
-          value={passChoice(row, duplicate.pass).duplicate}
-        />
-      ))}
+      {duplicates.map((duplicate) => {
+        const separate = {
+          value: "separate" as const,
+          label: "They're separate",
+          description: `Adds another Read-through (${passLabel(duplicate.imported)}).`,
+        };
+        const keepShisho = daysLabel(
+          duplicate.existing.outcome,
+          duplicate.shisho_days,
+        );
+        const useImported = daysLabel(
+          duplicate.existing.outcome,
+          duplicate.imported_days,
+        );
+        const chosen = passChoice(row, duplicate.pass).duplicate;
+        // Keeping Shisho's dates fills the ones it doesn't know from the
+        // import, so when it knows none they come to the same dates, and
+        // asking whose to keep would offer one result twice.
+        const oneWay = keepShisho === useImported;
+        return (
+          <ChoiceGroup
+            choices={
+              oneWay
+                ? [
+                    separate,
+                    {
+                      value: "same_book_days",
+                      label: "Same one",
+                      description: keepShisho,
+                    },
+                  ]
+                : [
+                    separate,
+                    {
+                      value: "same_book_days",
+                      label: "Same one, keep Shisho's dates",
+                      description: keepShisho,
+                    },
+                    {
+                      value: "same_imported_days",
+                      label: `Same one, use ${possessive} dates`,
+                      description: useImported,
+                    },
+                  ]
+            }
+            disabled={disabled}
+            id={`${id}-duplicate-${duplicate.pass}`}
+            inline
+            key={`duplicate-${duplicate.pass}`}
+            label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
+            onChange={(value) =>
+              onChange(row, { pass: duplicate.pass, duplicate: value })
+            }
+            value={
+              oneWay && chosen === "same_imported_days"
+                ? "same_book_days"
+                : chosen
+            }
+          />
+        );
+      })}
       {plan.needs_reference_choice && (
         <ChoiceGroup
           choices={REFERENCE_CHOICES}

@@ -17,6 +17,7 @@ import { mockCoverDimensions } from "@/testing/coverDimensions";
 import type {
   HistoryImportCard,
   HistoryImportCombine,
+  HistoryImportDuplicate,
   HistoryImportGroup,
   HistoryImportOutcome,
   HistoryImportOutcomeCombined,
@@ -720,6 +721,59 @@ describe("HistoryImportPage", () => {
       pass: 0,
       duplicate: "same_imported_days",
     });
+  });
+
+  it("offers one way to join a duplicate when both keep the same dates", async () => {
+    // Shisho's Read-through has no dates, so keeping its dates fills them
+    // all from the import, as using the import's dates does.
+    const undated: HistoryImportCombine = {
+      ...conflict,
+      conflict: false,
+      existing: { ...conflict.existing, begin_day: null, end_day: null },
+      imported: {
+        ...conflict.imported,
+        begin_day: "2026-03-01",
+        end_day: "2026-03-09",
+      },
+      shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
+      imported_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
+    };
+    const render = (duplicate: HistoryImportDuplicate) =>
+      renderPage({
+        draft: draftOf([
+          importRow(7, "Ember Tide", {
+            plan: plan({ duplicates: [undated] }),
+            pass_choices: [{ keep_days: "book", duplicate }],
+          }),
+        ]),
+      });
+    const same = async () => {
+      await screen.findByRole("heading", { name: "Import from Goodreads" });
+      const row = within(rowOf("Ember Tide"));
+      expect(
+        row.queryByRole("radio", { name: /keep Shisho's dates/ }),
+      ).toBeNull();
+      expect(
+        row.queryByRole("radio", { name: /use Goodreads' dates/ }),
+      ).toBeNull();
+      return row.getByRole("radio", {
+        name: "Same one Mar 1, 2026 to Mar 9, 2026",
+      });
+    };
+
+    const { served, user } = render("separate");
+    const choice = await same();
+    expect(choice).not.toBeChecked();
+    await user.click(choice);
+    expect(last(served)?.body).toMatchObject({
+      pass: 0,
+      duplicate: "same_book_days",
+    });
+    cleanup();
+
+    // Either way of saying it was the same one shows as this choice.
+    render("same_imported_days");
+    expect(await same()).toBeChecked();
   });
 
   it("asks whose dates each conflict of a book keeps on its own", async () => {
