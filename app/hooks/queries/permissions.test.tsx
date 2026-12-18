@@ -184,7 +184,7 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   usePluginConfig: requires("config:read", ["local", "sample"]),
   usePluginManifest: requires("config:read", ["local", "sample", on]),
   usePluginRepositories: requires("config:read", []),
-  usePluginIdentifierTypes: requires(anyOf("books:read", "config:read"), [on]),
+  usePluginIdentifierTypes: requires("books:read", [on]),
   useLibraryPluginOrder: requires("libraries:read", ["1", "metadataEnricher"]),
   usePluginSearch: requires("books:write", [{ query: "dune", bookId: 1 }]),
   // publishers

@@ -559,18 +559,10 @@ func TestDeleteOriginals_DeletesTheOriginalsSidecar(t *testing.T) {
 // original at its new path.
 func TestDeleteOriginals_DeletesAnOriginalOrganizeMoved(t *testing.T) {
 	t.Parallel()
-	tc := newTestContext(t)
-	pluginDir, dataDir := t.TempDir(), t.TempDir()
-	pluginService := plugins.NewService(tc.db)
-	tc.worker.pluginService = pluginService
-	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
-	library := testgen.TempLibraryDir(t)
-	tc.createLibraryWithOptions([]string{library}, true)
-	e := &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
+	e := newOrganizedConvertEnv(t)
 	e.installQAPlugin("qa-comic")
 	source, output := e.convertedComic("Loose")
 
-	require.NoError(t, e.runScan())
 	require.NoError(t, e.runScan())
 
 	var records []*models.PluginConversion
@@ -590,4 +582,23 @@ func TestDeleteOriginals_DeletesAnOriginalOrganizeMoved(t *testing.T) {
 	assertNotExists(t, record.SourcePath)
 	assertExists(t, *record.OutputPath)
 	assert.True(t, e.hasFileAt(*record.OutputPath))
+}
+
+// In a folder named like the original, the Book's sidecar has the path the
+// original's own would, and it stays.
+func TestDeleteOriginals_KeepsTheBooksSidecarAtTheOriginalsSidecarPath(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source := e.writeRAR(testgen.RAR5Comic, filepath.Join("Comic.cbr", "Comic.cbr"))
+	require.NoError(t, e.runScan())
+	sidecarPath := sidecar.FileSidecarPath(source)
+	require.Equal(t, sidecar.BookSidecarPath(filepath.Dir(source)), sidecarPath)
+	require.NoError(t, os.WriteFile(sidecarPath, []byte(`{"version":1}`), 0o644))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, source)
+	assertExists(t, sidecarPath)
 }

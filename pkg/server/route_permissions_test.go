@@ -306,6 +306,8 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		assert.Equal(t, adminRec.Body.String(), rec.Body.String(), path)
 	}
 	assert.Contains(t, f.expect(auditor, http.MethodGet, "/api/plugins/installed", "", http.StatusOK), `"id":"example"`)
+	// Identifier types are book data, for Books Read only.
+	f.expect(auditor, http.MethodGet, "/api/plugins/identifier-types", "", http.StatusForbidden)
 
 	mutations := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/plugins/installed", `{}`},

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/libraries/api";
@@ -139,6 +140,62 @@ describe("PluginDeleteOriginalsSection", () => {
     );
 
     expect(patches(spy)).toEqual([{ delete_originals: true }]);
+  });
+
+  it("says earlier originals go too once it's on, and that they're kept once it's off", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    mockServer(0);
+    const success = vi.spyOn(toast, "success");
+    const { rerender } = renderSection(converter());
+
+    await user.click(toggle());
+    await vi.waitFor(() =>
+      expect(success).toHaveBeenCalledWith(
+        "Originals will be deleted, including ones converted earlier, once their copies are imported",
+      ),
+    );
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <PluginDeleteOriginalsSection
+          canWrite
+          installed={converter({ delete_originals: true })}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(toggle());
+    await vi.waitFor(() =>
+      expect(success).toHaveBeenLastCalledWith("Originals will be kept"),
+    );
+  });
+
+  it("stays open while turning on saves, then gives focus back to the switch", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let finishSave: (value: unknown) => void = () => {};
+    vi.spyOn(API, "request").mockImplementation(async (method, path) => {
+      if (method === "GET" && path === COUNT_PATH) return { count: 3 };
+      if (method === "PATCH" && path === PLUGIN_PATH) {
+        return new Promise((resolve) => {
+          finishSave = resolve;
+        });
+      }
+      return {};
+    });
+    renderSection(converter());
+
+    await user.click(toggle());
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete originals" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    finishSave({});
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    await vi.waitFor(() => expect(toggle()).toHaveFocus());
   });
 
   it("just turns on when nothing would be deleted", async () => {

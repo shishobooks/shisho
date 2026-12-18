@@ -2,12 +2,15 @@ import { ExternalLink } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
+import LoadingSpinner from "@/components/library/LoadingSpinner";
+import QueryError from "@/components/library/QueryError";
 import {
   useAllPluginOrders,
   type PluginHookType,
   type PluginMode,
 } from "@/hooks/queries/plugins";
 import { useCan } from "@/hooks/useCan";
+import { firstFailedQuery } from "@/libraries/api";
 import type { PluginResponse } from "@/types";
 
 interface PluginHookOrderSectionProps {
@@ -59,6 +62,9 @@ export const PluginHookOrderSection = ({
   const orderQueries = useAllPluginOrders(activeHooks.map((h) => h.value));
 
   if (activeHooks.length === 0) return null;
+  const failed = firstFailedQuery(...orderQueries);
+  // Not "Not registered" before the order has loaded.
+  const loading = orderQueries.some((query) => !query.data && !query.error);
 
   return (
     <section className="space-y-3 rounded-md border border-border p-4 md:p-6">
@@ -73,41 +79,38 @@ export const PluginHookOrderSection = ({
         </Link>
       </div>
 
-      <div className="divide-y divide-border">
-        {activeHooks.map((ht, i) => {
-          const query = orderQueries[i];
-          const order = query?.data ?? [];
-          const idx = order.findIndex(
-            (o) => o.scope === installed.scope && o.plugin_id === installed.id,
-          );
-          const entry = idx >= 0 ? order[idx] : undefined;
-          const position = idx >= 0 ? `#${idx + 1} of ${order.length}` : null;
+      {failed ? (
+        <QueryError fallback="Failed to load plugin order" query={failed} />
+      ) : loading ? (
+        <LoadingSpinner className="py-3" />
+      ) : (
+        <div className="divide-y divide-border">
+          {activeHooks.map((ht, i) => {
+            const order = orderQueries[i]?.data ?? [];
+            const idx = order.findIndex(
+              (o) =>
+                o.scope === installed.scope && o.plugin_id === installed.id,
+            );
+            const entry = idx >= 0 ? order[idx] : undefined;
+            const position = idx >= 0 ? `#${idx + 1} of ${order.length}` : null;
 
-          return (
-            <div
-              className="flex items-center justify-between gap-3 py-3"
-              key={ht.value}
-            >
-              <div className="text-sm font-medium">{ht.label}</div>
-              <div className="text-right text-xs text-muted-foreground">
-                {query?.data ? (
-                  <>
-                    {position && <span className="mr-2">{position}</span>}
-                    <span>
-                      {modeLabel(entry?.mode as PluginMode | undefined)}
-                    </span>
-                  </>
-                ) : query?.isError ? (
-                  <span>Couldn't load the order</span>
-                ) : (
-                  // Not "Not registered" before the order has loaded.
-                  <span>Loading...</span>
-                )}
+            return (
+              <div
+                className="flex items-center justify-between gap-3 py-3"
+                key={ht.value}
+              >
+                <div className="text-sm font-medium">{ht.label}</div>
+                <div className="text-right text-xs text-muted-foreground">
+                  {position && <span className="mr-2">{position}</span>}
+                  <span>
+                    {modeLabel(entry?.mode as PluginMode | undefined)}
+                  </span>
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 };

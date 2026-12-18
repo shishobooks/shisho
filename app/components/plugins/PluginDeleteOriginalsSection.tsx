@@ -69,7 +69,7 @@ const DeleteOriginalsSetting = ({
       setPendingCount(null);
       toast.success(
         deleteOriginals
-          ? "Originals will be deleted once their copies are imported"
+          ? "Originals will be deleted, including ones converted earlier, once their copies are imported"
           : "Originals will be kept",
       );
     } catch (err) {
@@ -153,11 +153,12 @@ const DeleteOriginalsSetting = ({
         isPending={updatePlugin.isPending}
         onConfirm={() => save(true)}
         onOpenChange={(open) => {
-          if (!open) setPendingCount(null);
+          // Not while saving: the switch is disabled until the save ends, so
+          // focus would have nowhere to go.
+          if (!open && !updatePlugin.isPending) setPendingCount(null);
         }}
         open={pendingCount !== null}
         returnFocusRef={switchRef}
-
         title="Delete originals after converting?"
       />
     </section>

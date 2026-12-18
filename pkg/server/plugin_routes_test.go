@@ -36,8 +36,9 @@ func TestPluginRoutes_Permissions(t *testing.T) {
 		return token
 	}
 
-	// A custom role with library access but no books:read proves the lookups
-	// check books:read rather than authentication alone.
+	// A custom role with library access but neither books:read nor
+	// config:read proves the lookups check a permission rather than
+	// authentication alone.
 	const noBooksRole = "no-books"
 	now := time.Now()
 	customRole := &models.Role{CreatedAt: now, UpdatedAt: now, Name: noBooksRole}

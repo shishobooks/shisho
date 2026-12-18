@@ -9,6 +9,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/search"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 )
 
 // deleteConvertedOriginals deletes the sources that
@@ -82,10 +83,26 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			continue
 		}
 		log.info("deleted converted original", data)
-		removeFileSidecar(record.SourcePath, log.warn)
+		w.removeOriginalsSidecar(ctx, record.SourcePath, log)
 		for _, path := range aliases {
 			w.removeSupplementEntries(ctx, path, log)
 		}
+	}
+}
+
+// removeOriginalsSidecar deletes the deleted original's file sidecar,
+// unless a Book's sidecar has that path: a Book in a folder named like the
+// original (Comic.cbr/Comic.cbr) keeps its sidecar there. One that can't be
+// told apart stays.
+func (w *Worker) removeOriginalsSidecar(ctx context.Context, source string, log conversionLog) {
+	path := sidecar.FileSidecarPath(source)
+	named, err := w.bookService.OtherBookNamesSidecar(ctx, path, 0)
+	if err != nil {
+		log.warn("failed to check whether a Book uses the deleted original's sidecar; it stays", logger.Data{"path": path, "error": err.Error()})
+		return
+	}
+	if !named {
+		removeFileSidecar(source, log.warn)
 	}
 }
 
