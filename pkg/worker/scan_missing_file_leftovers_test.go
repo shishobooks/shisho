@@ -356,3 +356,61 @@ func TestScan_RecognizedRootRenameTakesTheBookSidecar(t *testing.T) {
 		})
 	}
 }
+
+// fingerprintFiles records the SHA-256 of each File, as the hash-generation job
+// does, so a scan can recognize it at a new path.
+func fingerprintFiles(t *testing.T, f *metadataFileFixture, files ...*models.File) {
+	t.Helper()
+	for _, file := range files {
+		hash, err := computeSHA256ForTest(file.Filepath)
+		require.NoError(t, err)
+		require.NoError(t, f.tc.fingerprintService.Insert(f.tc.ctx, file.ID, models.FingerprintAlgorithmSHA256, hash))
+	}
+}
+
+// A Book with a folder names its sidecar after the folder. When a scan finds
+// the Book's files in another folder and the Book follows them there, the
+// sidecar takes the new folder's name, whether the folder was renamed or a
+// file left a library path's top level for a folder of its own.
+func TestScan_BookFollowingItsFilesTakesItsSidecar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("folder renamed", func(t *testing.T) {
+		t.Parallel()
+		f := newMetadataFileFixture(t, false)
+		dir := testgen.CreateSubDir(t, f.libraryPath, "Delta Book")
+		testgen.GenerateEPUB(t, dir, "A.epub", testgen.EPUBOptions{Title: "Delta", Authors: []string{"Dee"}, HasCover: true})
+		testgen.GenerateEPUB(t, dir, "B.epub", testgen.EPUBOptions{Title: "Delta", Authors: []string{"Dee"}, HasCover: true})
+		require.NoError(t, f.tc.runScan())
+		book := f.bookTitled(t, "Delta")
+		require.FileExists(t, filepath.Join(dir, "Delta Book.metadata.json"))
+		fingerprintFiles(t, f, book.Files...)
+
+		renamed := filepath.Join(f.libraryPath, "Delta Renamed")
+		require.NoError(t, os.Rename(dir, renamed))
+		require.NoError(t, f.tc.runScan())
+
+		require.Equal(t, renamed, f.book(t, book.ID).Filepath)
+		assert.FileExists(t, filepath.Join(renamed, "Delta Renamed.metadata.json"))
+		assert.NoFileExists(t, filepath.Join(renamed, "Delta Book.metadata.json"))
+	})
+
+	t.Run("top-level file moved into a folder", func(t *testing.T) {
+		t.Parallel()
+		f := newMetadataFileFixture(t, false)
+		testgen.GenerateEPUB(t, f.libraryPath, "Solo.epub", testgen.EPUBOptions{Title: "Solo", Authors: []string{"Sam"}, HasCover: true})
+		require.NoError(t, f.tc.runScan())
+		book := f.bookTitled(t, "Solo")
+		require.FileExists(t, filepath.Join(f.libraryPath, "Solo.metadata.json"))
+		fingerprintFiles(t, f, book.Files...)
+
+		folder := testgen.CreateSubDir(t, f.libraryPath, "Solo Folder")
+		require.NoError(t, os.Rename(filepath.Join(f.libraryPath, "Solo.epub"), filepath.Join(folder, "Solo.epub")))
+		require.NoError(t, f.tc.runScan())
+
+		require.Equal(t, folder, f.book(t, book.ID).Filepath)
+		assert.FileExists(t, filepath.Join(folder, "Solo Folder.metadata.json"))
+		assert.NoFileExists(t, filepath.Join(folder, "Solo.metadata.json"))
+		assert.NoFileExists(t, filepath.Join(f.libraryPath, "Solo.metadata.json"))
+	})
+}
