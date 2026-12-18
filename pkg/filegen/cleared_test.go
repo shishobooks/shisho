@@ -300,3 +300,58 @@ func TestGenerate_ClearingOneFieldKeepsTheRest(t *testing.T) {
 }
 
 func ptrInt64(v int64) *int64 { return &v }
+
+// A scan reads a file's imprint over its publisher, so the publisher
+// Shisho writes replaces both. With no publisher in Shisho, both stay.
+func TestGenerate_PublisherReplacesImprint(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		fileType string
+		source   func(t *testing.T, dir string) string
+		parse    func(path string) (*mediafile.ParsedMetadata, error)
+	}{
+		{
+			name: "EPUB", fileType: models.FileTypeEPUB, parse: epub.Parse,
+			source: func(t *testing.T, dir string) string {
+				return testgen.GenerateEPUB(t, dir, "source.epub", testgen.EPUBOptions{
+					Title: "Source", Publisher: "Old Press", Imprint: "Old Imprint",
+				})
+			},
+		},
+		{
+			name: "CBZ", fileType: models.FileTypeCBZ, parse: cbz.Parse,
+			source: func(t *testing.T, dir string) string {
+				return testgen.GenerateCBZ(t, dir, "source.cbz", testgen.CBZOptions{
+					Title: "Source", HasComicInfo: true, Publisher: "Old Press", Imprint: "Old Imprint",
+				})
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			source := c.source(t, t.TempDir())
+			generate := func(t *testing.T, publisher *models.Publisher) *mediafile.ParsedMetadata {
+				t.Helper()
+				gen, err := filegen.GeneratorFor(c.fileType, c.fileType)
+				require.NoError(t, err)
+				destPath := filepath.Join(t.TempDir(), "out."+c.fileType)
+				file := &models.File{FileType: c.fileType, FileRole: models.FileRoleMain, Filepath: source, Publisher: publisher}
+				require.NoError(t, gen.Generate(context.Background(), source, destPath, &models.Book{Title: "Title"}, file))
+				meta, err := c.parse(destPath)
+				require.NoError(t, err)
+				return meta
+			}
+
+			t.Run("set", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, "New Press", generate(t, &models.Publisher{Name: "New Press"}).Publisher)
+			})
+			t.Run("never read", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, "Old Imprint", generate(t, nil).Publisher)
+			})
+		})
+	}
+}

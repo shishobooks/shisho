@@ -18,6 +18,7 @@ type EPUBOptions struct {
 	SeriesNumber  *float64
 	Description   string // dc:description
 	Publisher     string // dc:publisher
+	Imprint       string // <meta property="ibooks:imprint">
 	Language      string // dc:language, defaults to "en"
 	Date          string // dc:date, e.g. "2020-01-02"
 	HasCover      bool
@@ -60,6 +61,8 @@ type CBZOptions struct {
 	Editor          string
 	Translator      string
 	Manga           string // ComicInfo Manga value, such as "YesAndRightToLeft"
+	Publisher       string
+	Imprint         string
 	PageCount       int    // defaults to 3
 	HasComicInfo    bool   // whether to include ComicInfo.xml
 	CoverPageType   string // "FrontCover", "InnerCover", or "" (none specified)

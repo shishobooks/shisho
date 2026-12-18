@@ -337,8 +337,8 @@ type cbzComicInfo struct {
 	Translator  string   `xml:"Translator,omitempty"`
 	Publisher   string   `xml:"Publisher,omitempty"`
 	// Imprint is kept for XML round-trip deserialization of existing ComicInfo.xml
-	// files that contain <Imprint>. It is never populated during generation — the
-	// imprint value is folded into Publisher at parse time.
+	// files that contain <Imprint>. Generation never sets it: a scan folds the
+	// imprint into Publisher, so it is dropped whenever Publisher is written.
 	Imprint         string    `xml:"Imprint,omitempty"`
 	Genre           string    `xml:"Genre,omitempty"`
 	Tags            string    `xml:"Tags,omitempty"`
@@ -506,11 +506,11 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 		comicInfo.Web = ""
 	}
 
-	// Update publisher
+	// Update publisher. A scan reads the imprint over the publisher, so the
+	// imprint goes whenever the publisher is replaced or cleared.
 	if file.Publisher != nil {
-		comicInfo.Publisher = file.Publisher.Name
+		comicInfo.Publisher, comicInfo.Imprint = file.Publisher.Name, ""
 	} else if cleared.Publisher {
-		// A scan reads the imprint as the publisher too.
 		comicInfo.Publisher, comicInfo.Imprint = "", ""
 	}
 

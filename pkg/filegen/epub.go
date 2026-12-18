@@ -541,11 +541,14 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	}
 
 	// Update publisher from file if available. The parser reads an imprint
-	// meta over dc:publisher, so a cleared publisher takes it too.
-	if file != nil && file.Publisher != nil {
-		pkg.Metadata.Publisher = file.Publisher.Name
-	} else if cleared.Publisher {
+	// meta over dc:publisher, so the imprint goes whenever the publisher is
+	// replaced or cleared.
+	setPublisher := file != nil && file.Publisher != nil
+	if setPublisher || cleared.Publisher {
 		pkg.Metadata.Publisher = ""
+		if setPublisher {
+			pkg.Metadata.Publisher = file.Publisher.Name
+		}
 		pkg.Metadata.Meta = slices.DeleteFunc(pkg.Metadata.Meta, func(m opfMeta) bool {
 			return m.Property == "ibooks:imprint" || m.Name == "imprint"
 		})

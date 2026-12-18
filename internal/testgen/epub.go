@@ -173,6 +173,9 @@ func generateOPF(opts EPUBOptions, coverFilename, coverMimeType string) string {
 	if opts.Publisher != "" {
 		buf.WriteString(fmt.Sprintf("    <dc:publisher>%s</dc:publisher>\n", escapeXML(opts.Publisher)))
 	}
+	if opts.Imprint != "" {
+		buf.WriteString(fmt.Sprintf("    <meta property=\"ibooks:imprint\">%s</meta>\n", escapeXML(opts.Imprint)))
+	}
 	if opts.Date != "" {
 		buf.WriteString(fmt.Sprintf("    <dc:date>%s</dc:date>\n", escapeXML(opts.Date)))
 	}
