@@ -54,4 +54,12 @@ type Book struct {
 	// naming a resource by an old name; nil once they are rewritten (ADR
 	// 0027). Internal: the API never shows it.
 	SidecarsStaleAt *time.Time `bun:",nullzero" json:"-"`
+
+	// MetadataFileID is the main File whose embedded metadata supplies the
+	// Book's title, subtitle, description, authors, series, genres, and
+	// tags; nil means the oldest main File. Triggers on files keep it
+	// current, and books.recordMetadataFile hands it to another File. A Bun
+	// write of a Book must never list it, or a stale value read earlier
+	// overwrites what the triggers set. Internal: the API never shows it.
+	MetadataFileID *int `json:"-"`
 }

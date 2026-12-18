@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 )
 
 // orphanEntry holds a candidate-orphan file ID with its stored sha256 hash.
@@ -264,7 +266,7 @@ func (w *Worker) reconcileMoves(
 // Multi-file books whose files are spread across multiple directories are
 // left alone; later moves of their other files can reconcile the book
 // independently.
-func (w *Worker) syncBookFilepathAfterMove(ctx context.Context, file *models.File, oldFilePath, newFilePath string, cache *ScanCache) error {
+func (w *Worker) syncBookFilepathAfterMove(ctx context.Context, file *models.File, oldFilePath, newFilePath string, cache *ScanCache) (retErr error) {
 	if file.BookID == 0 {
 		return nil
 	}
@@ -278,6 +280,15 @@ func (w *Worker) syncBookFilepathAfterMove(ctx context.Context, file *models.Fil
 	oldFilePathClean := filepath.Clean(oldFilePath)
 	newFilePathClean := filepath.Clean(newFilePath)
 	bookFilepathClean := filepath.Clean(book.Filepath)
+
+	// The Book's sidecar follows the Book to wherever it resolves once the
+	// move is recorded.
+	anchored := bookSidecarAnchoredAt(book, file.ID, oldFilePathClean)
+	defer func() {
+		if retErr == nil {
+			w.moveBookSidecarAfterMove(ctx, book, bookFilepathClean, oldFilePathClean, anchored)
+		}
+	}()
 
 	// Root-level single-file book: Book.Filepath points at the file itself.
 	// Bring it along to the new file path.
@@ -381,4 +392,89 @@ func (w *Worker) resolveLibraryRootPaths(ctx context.Context, libraryID int, cac
 		cache.SetLibraryRootPaths(roots)
 	}
 	return roots, nil
+}
+
+// bookSidecarAnchoredAt reports whether book, as it was before a scan found
+// the file with fileID moved from oldPath, kept its sidecar beside that file,
+// named after it without the extension. A Book with a folder on disk names
+// it after the folder instead. Otherwise, as sidecar.BookSidecarPathForBook
+// resolves it, a Book keyed by a file anchors it there, and any other at its
+// first main file. sidecar.BookSidecarPathForBook itself can't answer once
+// the move is on disk: a renamed folder no longer exists to be found.
+func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
+	if info, err := os.Stat(book.Filepath); err == nil && info.IsDir() {
+		return false
+	}
+	if filepath.Clean(book.Filepath) == oldPath {
+		return true
+	}
+	for _, f := range book.Files {
+		if f.FileRole == models.FileRoleMain {
+			return f.ID == fileID
+		}
+	}
+	return false
+}
+
+// moveBookSidecarAfterMove moves book's sidecar to where it resolves now
+// that a scan recorded one of its files at a new path and the Book may have
+// followed it, from oldBookPath. Left under its old name, it would go unread,
+// or be handed to the next file or folder given that name. It is looked for
+// in turn:
+//   - When anchored, the Book had no folder of its own and kept it beside the
+//     moved file, named after it without the extension.
+//   - A Book with a folder names it after the folder: in the old folder when
+//     it is still there, or else under the old folder's name in the Book's
+//     new folder, as after a folder rename.
+//
+// Nothing moves while a file is still at the old path, one another Book
+// names too stays for that Book, and nothing replaces what is at the new
+// name already. Failures are logged.
+func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book, oldBookPath, oldFilePath string, anchored bool) {
+	dst := sidecar.BookSidecarPathForBook(book)
+	if dst == "" {
+		return
+	}
+	// A file still at the old path means the Book was found at a copy, so
+	// the original keeps what is beside it.
+	if _, err := os.Lstat(oldFilePath); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	log := logger.FromContext(ctx)
+	var srcs []string
+	if anchored {
+		srcs = append(srcs, sidecar.BookSidecarPath(oldFilePath))
+	}
+	if oldBookPath != "" && oldBookPath != "." {
+		folderSidecar := filepath.Base(oldBookPath) + sidecar.SidecarSuffix
+		info, err := os.Stat(oldBookPath)
+		switch {
+		case err == nil && info.IsDir():
+			srcs = append(srcs, filepath.Join(oldBookPath, folderSidecar))
+		case errors.Is(err, fs.ErrNotExist):
+			srcs = append(srcs, filepath.Join(book.Filepath, folderSidecar))
+		}
+	}
+	for _, src := range srcs {
+		if src == dst {
+			return
+		}
+		if _, err := os.Lstat(src); err != nil {
+			continue
+		}
+		named, err := w.bookService.OtherBookNamesSidecar(ctx, src, book.ID)
+		if err != nil {
+			log.Warn("failed to check whether another book names a moved book's sidecar", logger.Data{"path": src, "error": err.Error()})
+		}
+		if named {
+			continue
+		}
+		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		if err := fileutils.MoveNoReplace(src, dst); err != nil {
+			log.Warn("failed to move book sidecar with its moved book", logger.Data{"from": src, "to": dst, "error": err.Error()})
+		}
+		return
+	}
 }

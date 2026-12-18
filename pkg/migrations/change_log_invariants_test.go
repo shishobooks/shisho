@@ -105,6 +105,7 @@ var columnsNotCompared = map[string]string{
 	"books.author_source":      reasonSource,
 	"books.series_source":      reasonSource,
 	"books.sidecars_stale_at":  "server-side sidecar bookkeeping",
+	"books.metadata_file_id":   "which File's embedded metadata a scan takes the Book's details from, which only the server reads",
 
 	"files.id":                       reasonPrimaryKey,
 	"files.library_id":               reasonLibrary,

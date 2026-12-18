@@ -26,6 +26,7 @@ import (
 // exist (see missingSupplements). Missing supplement rows are deleted first,
 // so a missing supplement is never promoted. Deleting one never deletes its
 // Book, and a surviving Book that lost one is searched for supplements again.
+// Each deleted File's cover and sidecar go too, and a deleted Book's sidecar.
 // The search index is not touched here: a full scan rebuilds every index when
 // it finishes.
 //
@@ -73,6 +74,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		} else {
 			for _, f := range missing {
 				rediscoverBookIDs[f.BookID] = struct{}{}
+				w.removeFileLeftovers(ctx, f, warn)
 			}
 		}
 	}
@@ -122,14 +124,16 @@ func (w *Worker) cleanupOrphanedFiles(
 	orphanDirs := make(map[string]struct{})
 
 	// Step 3: Handle partial orphan books.
-	// Collect file IDs from books where only SOME main files are orphaned.
-	var partialOrphanFileIDs []int
+	// Collect files from books where only SOME main files are orphaned.
+	var partialOrphanFiles []*models.File
 
-	// Also collect file IDs from full-orphan books where a supplement was promoted
-	var promotedBookOrphanFileIDs []int
+	// Also collect files from full-orphan books where a supplement was promoted
+	var promotedBookOrphanFiles []*models.File
 
-	// Collect book IDs for full deletion
+	// Collect books for full deletion, with their orphaned main files
 	var bookIDsToDelete []int
+	var booksToDelete []*models.Book
+	var bookOrphans [][]*models.File
 
 	for bookID, orphans := range orphansByBook {
 		// Track directories for all orphans
@@ -140,7 +144,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		if len(orphans) < totalFilesByBook[bookID] {
 			// Partial orphan: some main files remain
 			for _, f := range orphans {
-				partialOrphanFileIDs = append(partialOrphanFileIDs, f.ID)
+				partialOrphanFiles = append(partialOrphanFiles, f)
 				jobLog.Info("orphaned file (partial)", logger.Data{"file_id": f.ID, "filepath": f.Filepath})
 			}
 		}
@@ -150,11 +154,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		return
 	}
 	// Batch-delete partial orphan files
-	if len(partialOrphanFileIDs) > 0 {
-		if err := w.bookService.DeleteFilesByIDs(ctx, partialOrphanFileIDs); err != nil {
-			warn("failed to batch-delete partial orphan files", logger.Data{"error": err.Error()})
-		}
-	}
+	w.deleteOrphanFiles(ctx, partialOrphanFiles, "failed to batch-delete partial orphan files", warn)
 
 	// Step 4: Handle full orphan books.
 	// Build supported types set for supplement promotion.
@@ -196,6 +196,10 @@ func (w *Worker) cleanupOrphanedFiles(
 				}
 				if delErr := w.bookService.DeleteOrphanedBookChildren(ctx, bookID); delErr != nil {
 					warn("failed to delete orphaned book children", logger.Data{"book_id": bookID, "error": delErr.Error()})
+				} else {
+					for _, f := range orphans {
+						w.removeFileLeftovers(ctx, f, warn)
+					}
 				}
 				continue
 			}
@@ -220,7 +224,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		if hasNewMainFiles {
 			// New files were added during scan — delete only the orphaned files, keep the book
 			for _, f := range orphans {
-				promotedBookOrphanFileIDs = append(promotedBookOrphanFileIDs, f.ID)
+				promotedBookOrphanFiles = append(promotedBookOrphanFiles, f)
 				jobLog.Info("orphaned file (scan-updated book)", logger.Data{"file_id": f.ID, "filepath": f.Filepath})
 			}
 			continue
@@ -255,9 +259,7 @@ func (w *Worker) cleanupOrphanedFiles(
 
 		if promoted {
 			// Delete only the orphaned main files; book and supplements survive
-			for _, f := range orphans {
-				promotedBookOrphanFileIDs = append(promotedBookOrphanFileIDs, f.ID)
-			}
+			promotedBookOrphanFiles = append(promotedBookOrphanFiles, orphans...)
 		} else {
 			// No promotable supplement — delete the entire book
 			// Remove from search index first
@@ -267,6 +269,8 @@ func (w *Worker) cleanupOrphanedFiles(
 				}
 			}
 			bookIDsToDelete = append(bookIDsToDelete, bookID)
+			booksToDelete = append(booksToDelete, book)
+			bookOrphans = append(bookOrphans, orphans)
 			// Track book directory for cleanup
 			orphanDirs[book.Filepath] = struct{}{}
 			jobLog.Info("deleting orphaned book", logger.Data{"book_id": bookID})
@@ -277,16 +281,19 @@ func (w *Worker) cleanupOrphanedFiles(
 		return
 	}
 	// Batch-delete orphaned files from promoted books
-	if len(promotedBookOrphanFileIDs) > 0 {
-		if err := w.bookService.DeleteFilesByIDs(ctx, promotedBookOrphanFileIDs); err != nil {
-			warn("failed to batch-delete promoted book orphan files", logger.Data{"error": err.Error()})
-		}
-	}
+	w.deleteOrphanFiles(ctx, promotedBookOrphanFiles, "failed to batch-delete promoted book orphan files", warn)
 
 	// Batch-delete fully orphaned books (cascades to all their files and relations)
 	if len(bookIDsToDelete) > 0 {
 		if err := w.bookService.DeleteBooksByIDs(ctx, bookIDsToDelete); err != nil {
 			warn("failed to batch-delete orphaned books", logger.Data{"error": err.Error()})
+		} else {
+			for i, book := range booksToDelete {
+				for _, f := range bookOrphans[i] {
+					w.removeFileLeftovers(ctx, f, warn)
+				}
+				w.removeDeletedBookSidecar(ctx, book, bookOrphans[i], warn)
+			}
 		}
 	}
 
@@ -318,10 +325,29 @@ func (w *Worker) cleanupOrphanedFiles(
 
 	jobLog.Info("batch orphan cleanup complete", logger.Data{
 		"missing_supplements_attempted": len(missingIDs),
-		"partial_files_attempted":       len(partialOrphanFileIDs),
-		"promoted_files_attempted":      len(promotedBookOrphanFileIDs),
+		"partial_files_attempted":       len(partialOrphanFiles),
+		"promoted_files_attempted":      len(promotedBookOrphanFiles),
 		"books_attempted":               len(bookIDsToDelete),
 	})
+}
+
+// deleteOrphanFiles deletes the records of main Files found gone from disk,
+// and once they are deleted, the covers and sidecars kept beside them.
+func (w *Worker) deleteOrphanFiles(ctx context.Context, files []*models.File, failure string, warn func(msg string, data logger.Data)) {
+	if len(files) == 0 {
+		return
+	}
+	ids := make([]int, len(files))
+	for i, f := range files {
+		ids[i] = f.ID
+	}
+	if err := w.bookService.DeleteFilesByIDs(ctx, ids); err != nil {
+		warn(failure, logger.Data{"error": err.Error()})
+		return
+	}
+	for _, f := range files {
+		w.removeFileLeftovers(ctx, f, warn)
+	}
 }
 
 // rediscoverSupplements runs supplement discovery for an existing book, as a

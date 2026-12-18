@@ -489,7 +489,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// Get parent book to check file count
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &file.BookID})
 	if errors.Is(err, errcodes.NotFound("Book")) {
-		return w.scanOrphanedFile(ctx, file, opts, cache, logInfo)
+		return w.scanOrphanedFile(ctx, file, opts, cache, logInfo, logWarn)
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to retrieve parent book")
@@ -597,17 +597,14 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		}
 		if errors.Is(err, mediafile.ErrDRMProtected) {
 			// A DRM-protected file is never in the library, however it got
-			// here, so the record goes as if the file had disappeared. Its
-			// cover and sidecar go too: a DRM-free copy put in its place
-			// would otherwise adopt the old cover instead of its own.
+			// here, so its record goes. The file is still on disk, which
+			// keeps removeFileRecord from taking its cover and sidecar, so
+			// they go here: a DRM-free copy put in its place would otherwise
+			// adopt the old cover instead of its own. The Book's sidecar,
+			// named after the file or its folder, stays for that copy.
 			logDRMSkip(file.Filepath, logWarn)
 			logInfo("file is DRM-protected, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
-			if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
-				if err := os.Remove(covers.FileCoverPath(file)); err != nil && !os.IsNotExist(err) {
-					logWarn("failed to delete cover of DRM-protected file", logger.Data{"path": file.Filepath, "error": err.Error()})
-				}
-			}
-			removeFileSidecar(file.Filepath, logWarn)
+			w.removeFileCoverAndSidecar(ctx, file, logWarn)
 			return w.removeFileRecord(ctx, file, book, cache, logInfo, logWarn)
 		}
 		if err != nil {
@@ -768,8 +765,10 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 // removeFileRecord deletes the record of a file that can no longer be part of
 // the library: it is gone from disk, or it was replaced by a DRM-protected
 // copy. When it was the Book's last main file, a supplement of a main-eligible
-// type is promoted, or else the Book and its supplements are deleted. Empty
-// directories are cleaned up and the search index drops what was removed.
+// type is promoted, or else the Book and its supplements are deleted. The
+// file's cover and sidecar go, and the Book's sidecar when the Book goes.
+// Empty directories are cleaned up and the search index drops what was
+// removed.
 func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *models.Book, cache *ScanCache, logInfo, logWarn func(string, logger.Data)) (*ScanResult, error) {
 	// Files that directory cleanup removes with an empty directory (Shisho
 	// covers and sidecars plus OS junk). Never the user's exclude patterns.
@@ -819,6 +818,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 		if err := deleteRecord(); err != nil {
 			return nil, err
 		}
+		w.removeFileLeftovers(ctx, file, logWarn)
 		// Other main files exist, just clean up empty dirs. Only climb from
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
@@ -866,6 +866,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			if err := deleteRecord(); err != nil {
 				return nil, err
 			}
+			w.removeFileLeftovers(ctx, file, logWarn)
 		} else {
 			// No promotable supplements - delete the book, which deletes its
 			// files' records, the supplements' included
@@ -877,6 +878,13 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 				return nil, errors.Wrap(err, "failed to delete orphaned book")
 			}
 			logInfo("deleted orphaned book", logger.Data{"book_id": book.ID})
+			// The Book's supplements went with it; those gone from disk
+			// take their leftovers too.
+			w.removeFileLeftovers(ctx, file, logWarn)
+			for _, f := range supplements {
+				w.removeFileLeftovers(ctx, f, logWarn)
+			}
+			w.removeDeletedBookSidecar(ctx, book, []*models.File{file}, logWarn)
 
 			// Clean up empty directories up to library path
 			library, libErr := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
@@ -920,7 +928,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 // scanned as newly discovered, so it is imported as a new Book. Deleting the
 // rows one file at a time lets each sibling file of the missing Book take
 // the same path when it is scanned.
-func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts ScanOptions, cache *ScanCache, logInfo func(msg string, data logger.Data)) (*ScanResult, error) {
+func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts ScanOptions, cache *ScanCache, logInfo, logWarn func(msg string, data logger.Data)) (*ScanResult, error) {
 	logInfo("file belongs to a missing book, deleting record", logger.Data{"file_id": file.ID, "book_id": file.BookID, "path": file.Filepath})
 
 	// The missing Book may still have a search row and Series that list it.
@@ -942,6 +950,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 
 	_, err = os.Stat(file.Filepath)
 	if os.IsNotExist(err) {
+		w.removeFileLeftovers(ctx, file, logWarn)
 		return &ScanResult{FileDeleted: true}, nil
 	}
 	if err != nil {
@@ -1064,17 +1073,31 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 	// Initialize file results
 	fileResults := make([]*ScanResult, 0, len(book.Files))
 
-	// Loop through files and scan each, the metadata owner last so a refresh
-	// or reset ends with its values.
-	for _, file := range filesWithOwnerLast(book) {
-		fileResult, err := w.scanFileByID(ctx, ScanOptions{
-			FileID:        file.ID,
+	// The Book's Files are scanned with the metadata owner last, so a
+	// refresh or reset ends with its values. A Book of several Files is
+	// organized once, after all of them: a File scanned earlier would
+	// otherwise rename the Book's folder after its own values, moving the
+	// Tracks an audiobook owner's scan has planned, so that scan fails and
+	// the Book keeps the other File's details.
+	ownerID := bookMetadataOwnerID(book, nil)
+	ordered := filesWithOwnerLast(book)
+	organizeAfter := len(ordered) > 1
+	fileCtx := ctx
+	if organizeAfter {
+		fileCtx = withBookOrganizeDeferred(ctx)
+	}
+	scanFile := func(fileID int) (*ScanResult, error) {
+		return w.scanFileByID(fileCtx, ScanOptions{
+			FileID:        fileID,
 			ForceRefresh:  opts.ForceRefresh,
 			SkipPlugins:   opts.SkipPlugins,
 			Reset:         opts.Reset,
 			BookResetDone: opts.Reset,
 			JobLog:        opts.JobLog,
 		}, cache)
+	}
+	for _, file := range ordered {
+		fileResult, err := scanFile(file.ID)
 		if err != nil {
 			logWarn("failed to scan file in book, continuing", logger.Data{
 				"file_id": file.ID,
@@ -1098,10 +1121,69 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 		return nil, errors.Wrap(err, "failed to reload book after scanning files")
 	}
 
+	// The owner was gone from disk, so its scan deleted it and the oldest
+	// File left took over, after the loop scanned that File as a non-owner.
+	// It is scanned again as the owner.
+	if next := bookMetadataOwnerID(reloadedBook, nil); next != 0 && next != ownerID {
+		fileResult, err := scanFile(next)
+		switch {
+		case err != nil:
+			logWarn("failed to scan file in book, continuing", logger.Data{
+				"file_id": next,
+				"book_id": book.ID,
+				"error":   err.Error(),
+			})
+		case fileResult.BookDeleted:
+			return fileResult, nil
+		default:
+			for i, r := range fileResults {
+				if r.File != nil && r.File.ID == next {
+					fileResults[i] = fileResult
+				}
+			}
+		}
+	}
+
+	if organizeAfter {
+		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &book.LibraryID})
+		if err != nil {
+			logWarn("failed to retrieve library for book organization", logger.Data{"book_id": book.ID, "error": err.Error()})
+		} else if library.OrganizeFileStructure {
+			reloadedBook, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to reload book for organization")
+			}
+			if err := w.bookService.UpdateBook(ctx, reloadedBook, books.UpdateBookOptions{OrganizeFiles: true}); err != nil {
+				logWarn("failed to organize book files after scan", logger.Data{"book_id": book.ID, "error": err.Error()})
+			}
+		}
+	}
+	reloadedBook, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to reload book after scanning files")
+	}
+
 	return &ScanResult{
 		Book:  reloadedBook,
 		Files: fileResults,
 	}, nil
+}
+
+// bookOrganizeDeferredKey marks a context whose caller organizes the Book
+// itself once all of its Files are scanned (scanBook).
+type bookOrganizeDeferredKey struct{}
+
+// withBookOrganizeDeferred marks ctx so scanFileCore leaves the File's and
+// the Book's paths alone during a resync, while still reindexing search as
+// a resync does. DeferOrganize skips both, for a full scan that rebuilds
+// search at its end.
+func withBookOrganizeDeferred(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bookOrganizeDeferredKey{}, true)
+}
+
+func bookOrganizeDeferred(ctx context.Context) bool {
+	deferred, _ := ctx.Value(bookOrganizeDeferredKey{}).(bool)
+	return deferred
 }
 
 // scanFileCore updates a file and its parent book with parsed metadata.
@@ -1206,8 +1288,9 @@ func (w *Worker) scanFileCore(
 
 	// Book-level updates: only for main files, not supplements
 	if isMainFile {
-		// Only the book's oldest main file may replace book-level values
-		// that embedded metadata set; see keepOwnersBookValue.
+		// Only the file that supplies the book's details may replace
+		// book-level values that embedded metadata set; see
+		// bookMetadataOwnerID and keepsOwnersBookValue.
 		ownsBook := bookMetadataOwnerID(book, file) == file.ID
 		// Title (from metadata)
 		title := strings.TrimSpace(metadata.Title)
@@ -1222,7 +1305,7 @@ func (w *Worker) scanFileCore(
 				applySeriesNumberUnit(metadata, unit, titleSource)
 			}
 		}
-		if !keepOwnersBookValue(ownsBook, titleSource, book.TitleSource, forceRefresh) && shouldUpdateScalar(title, book.Title, titleSource, book.TitleSource, bookRules) {
+		if !bookRules.keepsOwnersBookValue(ownsBook, titleSource, book.TitleSource) && shouldUpdateScalar(title, book.Title, titleSource, book.TitleSource, bookRules) {
 			logInfo("updating book title", logger.Data{"from": book.Title, "to": title})
 			book.Title = title
 			book.TitleSource = titleSource
@@ -1231,7 +1314,7 @@ func (w *Worker) scanFileCore(
 
 			// Regenerate sort title
 			newSortTitle := sortname.ForTitle(title)
-			if !keepOwnersBookValue(ownsBook, titleSource, book.SortTitleSource, forceRefresh) && shouldUpdateScalar(newSortTitle, book.SortTitle, titleSource, book.SortTitleSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, titleSource, book.SortTitleSource) && shouldUpdateScalar(newSortTitle, book.SortTitle, titleSource, book.SortTitleSource, bookRules) {
 				book.SortTitle = newSortTitle
 				book.SortTitleSource = titleSource
 				bookUpdateOpts.Columns = append(bookUpdateOpts.Columns, "sort_title", "sort_title_source")
@@ -1268,7 +1351,7 @@ func (w *Worker) scanFileCore(
 				existingSubtitleSource = *book.SubtitleSource
 			}
 			subtitleSource := metadata.SourceForField("subtitle")
-			if !keepOwnersBookValue(ownsBook, subtitleSource, existingSubtitleSource, forceRefresh) && shouldUpdateScalar(subtitle, existingSubtitle, subtitleSource, existingSubtitleSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, subtitleSource, existingSubtitleSource) && shouldUpdateScalar(subtitle, existingSubtitle, subtitleSource, existingSubtitleSource, bookRules) {
 				logInfo("updating book subtitle", logger.Data{"from": existingSubtitle, "to": subtitle})
 				book.Subtitle = &subtitle
 				book.SubtitleSource = &subtitleSource
@@ -1307,7 +1390,7 @@ func (w *Worker) scanFileCore(
 				existingDescriptionSource = *book.DescriptionSource
 			}
 			descSource := metadata.SourceForField("description")
-			if !keepOwnersBookValue(ownsBook, descSource, existingDescriptionSource, forceRefresh) && shouldUpdateScalar(description, existingDescription, descSource, existingDescriptionSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, descSource, existingDescriptionSource) && shouldUpdateScalar(description, existingDescription, descSource, existingDescriptionSource, bookRules) {
 				logInfo("updating book description", nil)
 				book.Description = &description
 				book.DescriptionSource = &descSource
@@ -1354,7 +1437,7 @@ func (w *Worker) scanFileCore(
 			}
 
 			authorSource := metadata.SourceForField("authors")
-			if !keepOwnersBookValue(ownsBook, authorSource, book.AuthorSource, forceRefresh) && shouldUpdateRelationship(authorNames, existingAuthorNames, authorSource, book.AuthorSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, authorSource, book.AuthorSource) && shouldUpdateRelationship(authorNames, existingAuthorNames, authorSource, book.AuthorSource, bookRules) {
 				logInfo("updating authors", logger.Data{"new_count": len(metadata.Authors), "old_count": len(book.Authors)})
 
 				// Collect authors for batch insert (replaces immediate delete + create)
@@ -1454,7 +1537,7 @@ func (w *Worker) scanFileCore(
 			// membership on every scan.
 			metadata.Series = w.canonicalAttachedSeriesName(ctx, metadata.Series, book)
 			seriesSource := metadata.SourceForField("series")
-			if !keepOwnersBookValue(ownsBook, seriesSource, existingSeriesSource, forceRefresh) && shouldUpdateParsedSeries(metadata, book.BookSeries, existingSeriesSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, seriesSource, existingSeriesSource) && shouldUpdateParsedSeries(metadata, book.BookSeries, existingSeriesSource, bookRules) {
 				logInfo("updating series", logger.Data{"new_count": 1, "old_count": len(book.BookSeries)})
 
 				// Collect series for batch insert (replaces immediate delete + create)
@@ -1577,7 +1660,7 @@ func (w *Worker) scanFileCore(
 			sort.Strings(existingGenreNames)
 
 			genreSource := metadata.SourceForField("genres")
-			if !keepOwnersBookValue(ownsBook, genreSource, existingGenreSource, forceRefresh) && shouldUpdateRelationship(metadata.Genres, existingGenreNames, genreSource, existingGenreSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, genreSource, existingGenreSource) && shouldUpdateRelationship(metadata.Genres, existingGenreNames, genreSource, existingGenreSource, bookRules) {
 				logInfo("updating genres", logger.Data{"new_count": len(metadata.Genres), "old_count": len(book.BookGenres)})
 
 				// Collect genres for batch insert (replaces immediate delete + create)
@@ -1678,7 +1761,7 @@ func (w *Worker) scanFileCore(
 			sort.Strings(existingTagNames)
 
 			tagSource := metadata.SourceForField("tags")
-			if !keepOwnersBookValue(ownsBook, tagSource, existingTagSource, forceRefresh) && shouldUpdateRelationship(metadata.Tags, existingTagNames, tagSource, existingTagSource, bookRules) {
+			if !bookRules.keepsOwnersBookValue(ownsBook, tagSource, existingTagSource) && shouldUpdateRelationship(metadata.Tags, existingTagNames, tagSource, existingTagSource, bookRules) {
 				logInfo("updating tags", logger.Data{"new_count": len(metadata.Tags), "old_count": len(book.BookTags)})
 
 				// Collect tags for batch insert (replaces immediate delete + create)
@@ -2129,7 +2212,7 @@ func (w *Worker) scanFileCore(
 	// 2. fileNameChanged=false but current filename differs from expected: e.g., stripping
 	//    author prefix from files that still have it (like "[Author] Title.epub" -> "Title.epub")
 	// A File of several Tracks renames every Track to its numbered name.
-	if isResync {
+	if isResync && !bookOrganizeDeferred(ctx) {
 		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 			ID: &book.LibraryID,
 		})
@@ -2316,7 +2399,7 @@ func (w *Worker) scanFileCore(
 	// replaced membership is path-affecting even when the scanned file is
 	// the book's EPUB.
 	seriesChanged := relUpdates.DeleteSeries && bookHasMainCBZ(book, file)
-	if isMainFile && (bookTitleChanged || authorsChanged || narratorsChanged || seriesChanged) && isResync {
+	if isMainFile && (bookTitleChanged || authorsChanged || narratorsChanged || seriesChanged) && isResync && !bookOrganizeDeferred(ctx) {
 		book, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &book.ID})
 		if err != nil {
 			logWarn("failed to reload book for organization", logger.Data{"error": err.Error()})
@@ -2779,8 +2862,24 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	applyFilepathFallbacks(metadata, path, fpBookPath, fileType, isRootLevelFile)
 
 	// Determine book path
-	var bookPath string
+	bookPath := tempBookPath
 	if isRootLevelFile {
+		// A file that shares its name without the extension with a main file
+		// beside it joins that file's Book, as the files of a Book folder
+		// share one: "Story.epub" and "Story.pdf" are one Book in two formats,
+		// whatever their metadata says, and the Book's sidecar is named after
+		// that shared name. Holding the name's lock while looking keeps two
+		// such files scanned at once from making a Book each.
+		if cache != nil {
+			unlock := cache.LockBookPath(stemLockKey(path), opts.LibraryID)
+			defer unlock()
+		}
+		bookPath, err = w.bookPathOfSameNamedFile(ctx, opts.LibraryID, path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if isRootLevelFile && bookPath == "" {
 		// For root-level files, compute the expected organized folder path so that
 		// multiple root-level files with the same title/author will share a book.
 		// This ensures "Wind and Truth.epub" and "Wind and Truth.m4b" become one book.
@@ -2795,9 +2894,6 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 			FileType:    fileType,
 		})
 		bookPath = filepath.Join(containingLibraryPath, organizedFolderName)
-	} else {
-		// For directory-based files, use the directory path
-		bookPath = tempBookPath
 	}
 
 	// Acquire per-path lock to prevent concurrent book creation for same path.
@@ -3104,6 +3200,54 @@ func (w *Worker) discoverAndCreateSupplements(
 	}
 }
 
+// nameWithoutExtension is path's base name without its last extension, the
+// name a Book sidecar beside it takes, so "Story.kepub.epub" is named
+// "Story.kepub".
+func nameWithoutExtension(path string) string {
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+// stemLockKey is the ScanCache lock key for the name path shares with other
+// files beside it, without the extension. The trailing NUL keeps it apart
+// from any Book path, which can't contain one.
+func stemLockKey(path string) string {
+	return filepath.Join(filepath.Dir(path), nameWithoutExtension(path)) + "\x00"
+}
+
+// bookPathOfSameNamedFile returns the path of the Book of a main File beside
+// path, and still on disk, whose name without the extension is path's, or
+// "" when there is none.
+func (w *Worker) bookPathOfSameNamedFile(ctx context.Context, libraryID int, path string) (string, error) {
+	dir, stem := filepath.Dir(path), nameWithoutExtension(path)
+	// Paths from "dir/stem." up to "dir/stem/", "/" being the byte after
+	// ".". The "+" keeps SQLite off the library_id index, which it would
+	// otherwise prefer and read every File of the library through.
+	stemPath := filepath.Join(dir, stem)
+	var siblings []*models.File
+	err := w.db.NewSelect().Model(&siblings).
+		Relation("Book").
+		Where("+f.library_id = ?", libraryID).
+		Where("f.file_role = ?", models.FileRoleMain).
+		Where("f.filepath != ?", path).
+		Where("f.filepath >= ?", stemPath+".").
+		Where("f.filepath < ?", stemPath+"/").
+		Order("f.id ASC").
+		Scan(ctx)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to look for a file sharing the new file's name")
+	}
+	for _, f := range siblings {
+		if f.Book == nil || filepath.Dir(f.Filepath) != dir || nameWithoutExtension(f.Filepath) != stem {
+			continue
+		}
+		if _, err := os.Lstat(f.Filepath); err == nil {
+			return f.Book.Filepath, nil
+		}
+	}
+	return "", nil
+}
+
 // deriveInitialTitle determines the initial title for a new book from the filepath or metadata.
 // For CBZ files, series number indicators like "#007" are normalized to "v7"
 // and chapter indicators like "Ch.5" are normalized to "c5"; parenthesized
@@ -3228,6 +3372,86 @@ func removeFileSidecar(filePath string, logWarn func(msg string, data logger.Dat
 	}
 	if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
 		logWarn("failed to remove stale file sidecar", logger.Data{"path": sidecarPath, "error": err.Error()})
+	}
+}
+
+// goneFromDisk reports whether nothing is left at file's path or its
+// Tracks'. A File a library scan didn't find can still be on disk, as when
+// its library path was removed or no parser reads it any more.
+func goneFromDisk(file *models.File) bool {
+	for _, path := range append([]string{file.Filepath}, models.TrackPaths(file.Tracks)...) {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+// removeFileLeftovers deletes the cover and sidecar Shisho kept beside a File
+// whose record a scan deleted, as deleting the File in the app does. Left
+// behind, the sidecar would hand the File's metadata to the next file with
+// its name. Nothing goes while the File is still on disk.
+func (w *Worker) removeFileLeftovers(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) {
+	if goneFromDisk(file) {
+		w.removeFileCoverAndSidecar(ctx, file, logWarn)
+	}
+}
+
+// removeFileCoverAndSidecar deletes the cover and sidecar Shisho kept beside
+// file. The cover stays while another File in its folder names it. ENOENT is
+// silent; other errors are logged via logWarn.
+func (w *Worker) removeFileCoverAndSidecar(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) {
+	// A cover name holding a folder isn't one Shisho gave a File's cover.
+	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name {
+		named, err := w.bookService.CoverNamedInFolder(ctx, filepath.Dir(file.Filepath), *name, file.ID)
+		if err != nil {
+			logWarn("failed to check whether another file names a deleted file's cover", logger.Data{"file_id": file.ID, "error": err.Error()})
+		}
+		if !named {
+			coverPath := covers.FileCoverPath(file)
+			if err := os.Remove(coverPath); err != nil && !os.IsNotExist(err) {
+				logWarn("failed to remove cover of deleted file", logger.Data{"path": coverPath, "error": err.Error()})
+			}
+		}
+	}
+	removeFileSidecar(file.Filepath, logWarn)
+}
+
+// removeDeletedBookSidecar deletes the sidecar of a Book a scan deleted
+// because its main Files, mains, are gone. It stays while any of them is
+// still on disk, and while another Book names the same sidecar, as two Books
+// at a library path's top level with files of one name do.
+func (w *Worker) removeDeletedBookSidecar(ctx context.Context, book *models.Book, mains []*models.File, logWarn func(msg string, data logger.Data)) {
+	for _, f := range mains {
+		if !goneFromDisk(f) {
+			return
+		}
+	}
+	var paths []string
+	info, err := os.Stat(book.Filepath)
+	switch {
+	case err == nil && info.IsDir():
+		paths = append(paths, sidecar.BookSidecarPath(book.Filepath))
+	case errors.Is(err, fs.ErrNotExist):
+		// A Book with no folder named its sidecar after one of its files.
+		for _, f := range mains {
+			paths = append(paths, sidecar.BookSidecarPath(f.Filepath))
+		}
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		named, err := w.bookService.OtherBookNamesSidecar(ctx, path, book.ID)
+		if err != nil {
+			logWarn("failed to check whether another book names a deleted book's sidecar", logger.Data{"book_id": book.ID, "error": err.Error()})
+		}
+		if named {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			logWarn("failed to remove sidecar of deleted book", logger.Data{"path": path, "error": err.Error()})
+		}
 	}
 }
 

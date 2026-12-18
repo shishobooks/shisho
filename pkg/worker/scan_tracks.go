@@ -583,6 +583,23 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 		lists = append(lists, list)
 	}
 
+	// A File merged into one of another Book takes the role of supplying
+	// its Book's details with it (books.metadata_file_id), which the kept
+	// File takes up when it joins that Book below. The regroup's delete of
+	// the merged File has already handed the role to another File there.
+	takesDetailsOf := map[int]int{}
+	for _, plan := range groups {
+		if plan.file == nil {
+			continue
+		}
+		for _, m := range plan.merges {
+			if m.file.BookID != plan.file.BookID && m.file.Book != nil &&
+				m.file.Book.MetadataFileID != nil && *m.file.Book.MetadataFileID == m.file.ID {
+				takesDetailsOf[plan.file.ID] = m.file.BookID
+			}
+		}
+	}
+
 	if w.searchService != nil && !searchRebuildPending(ctx) && len(groups) > 0 {
 		ids := make([]int, 0, len(affectedBooks))
 		for id := range affectedBooks {
@@ -643,7 +660,7 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 			}
 			continue
 		}
-		if err := w.moveFileToBookDir(ctx, plan.file, bookDir, logInfo, logWarn); err != nil {
+		if err := w.moveFileToBookDir(ctx, plan.file, bookDir, takesDetailsOf[plan.file.ID], logInfo, logWarn); err != nil {
 			logWarn("failed to move audiobook File to its Book", logger.Data{"file_id": plan.file.ID, "error": err.Error()})
 		}
 	}
@@ -1002,7 +1019,9 @@ func (w *Worker) moveFileArtifacts(ctx context.Context, file *models.File, newPa
 // joined their parent's Book moves to the parent directory, or its File
 // joins the Book already there, which takes the Book's reading data when it
 // is left with no main File. file.Book is the File's Book as loaded with it.
-func (w *Worker) moveFileToBookDir(ctx context.Context, file *models.File, bookDir string, logInfo, logWarn func(string, logger.Data)) error {
+// When the File joins detailsOf, the Book whose details a File merged into
+// it supplied, it supplies them from then on.
+func (w *Worker) moveFileToBookDir(ctx context.Context, file *models.File, bookDir string, detailsOf int, logInfo, logWarn func(string, logger.Data)) error {
 	book := file.Book
 	if book == nil || book.ID != file.BookID {
 		return nil
@@ -1045,7 +1064,7 @@ func (w *Worker) moveFileToBookDir(ctx context.Context, file *models.File, bookD
 		logInfo("disc folder Book moves to its parent directory", logger.Data{"book_id": book.ID, "path": bookDir})
 		return w.bookService.UpdateBook(ctx, book, books.UpdateBookOptions{Columns: columns})
 	}
-	deleted, err := w.bookService.MoveAudioFileToBook(ctx, file.ID, book.ID, existing.ID)
+	deleted, err := w.bookService.MoveAudioFileToBook(ctx, file.ID, book.ID, existing.ID, detailsOf == existing.ID)
 	if err != nil {
 		return err
 	}

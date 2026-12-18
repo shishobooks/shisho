@@ -122,6 +122,8 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 
 	// Get or create target book
 	var targetBook *models.Book
+	// madeFrom is the File a new Book was made from.
+	var madeFrom *models.File
 	if opts.TargetBookID != nil {
 		// Fetch existing target book
 		targetBook, err = svc.RetrieveBook(ctx, RetrieveBookOptions{
@@ -143,6 +145,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 		for _, file := range filesInRequestOrder(files, opts.FileIDs) {
 			targetBook, err = svc.createBookFromFile(ctx, file, file.BookID, movingIDs, &library)
 			if !errors.Is(err, ErrNothingToSplit) {
+				madeFrom = file
 				break
 			}
 		}
@@ -387,6 +390,16 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				"to_book_id":   targetBook.ID,
 				"file_moved":   move.fileMoved,
 			})
+		}
+
+		// A new Book takes its details from the File it was made from,
+		// which names it, though an older File may move in with it. The
+		// triggers on files gave the role to the first File to arrive.
+		if madeFrom != nil {
+			if err := recordMetadataFile(ctx, tx, targetBook.ID, madeFrom.ID); err != nil {
+				failures := svc.rollbackFileMoves(ctx, moves)
+				return wrapErrorWithRollbackFailures(err, failures)
+			}
 		}
 
 		// Update target book's updated_at timestamp

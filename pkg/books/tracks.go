@@ -3,16 +3,21 @@ package books
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/uptrace/bun"
 )
 
@@ -376,6 +381,12 @@ func deleteMergedFiles(ctx context.Context, tx bun.Tx, list AudioTrackList) ([]D
 			sourceBooks = append(sourceBooks, m.BookID)
 		}
 	}
+	// When a File merged in supplied the Book's details, the combined File
+	// does now. Without this, deleting it would hand them to the Book's
+	// oldest main File left, which may be another format added between.
+	if err := recordMetadataFile(ctx, tx, list.BookID, list.FileID, ids...); err != nil {
+		return nil, err
+	}
 	if _, err := tx.NewDelete().Model((*models.File)(nil)).
 		Where("id IN (?)", bun.List(ids)).
 		Exec(ctx); err != nil {
@@ -432,8 +443,10 @@ func mergeEmptyBookInto(ctx context.Context, tx bun.Tx, sourceBookID, targetBook
 // disc folder that was its own Book joins its parent directory's Book. The
 // Book it leaves, when left with no main File, merges into the other: its
 // remaining Files and reading data move over and it is deleted, which the
-// returned DeletedBook reports.
-func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID, toBookID int) (*DeletedBook, error) {
+// returned DeletedBook reports. With takesDetails the File supplies the
+// other Book's details from then on, as when the File that did merged into
+// it.
+func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID, toBookID int, takesDetails bool) (*DeletedBook, error) {
 	var deleted *DeletedBook
 	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		deleted = nil
@@ -448,6 +461,11 @@ func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID,
 		}
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return ErrStaleAudioRegroup
+		}
+		if takesDetails {
+			if err := recordMetadataFile(ctx, tx, toBookID, fileID); err != nil {
+				return err
+			}
 		}
 		deleted, err = mergeEmptyBookInto(ctx, tx, fromBookID, toBookID)
 		return err
@@ -555,12 +573,22 @@ var ErrTrackPathTaken = errors.New("another audiobook File's Track is at that pa
 // RecordFileMove records that a File found moved on disk is now at newPath,
 // with its Track when it is an audiobook File of one Track, in one
 // transaction. A path another File's Track holds is refused with
-// ErrTrackPathTaken.
+// ErrTrackPathTaken. The File's cover and sidecar follow it, as
+// followMovedFile says, and go back if the record fails.
 func (svc *Service) RecordFileMove(ctx context.Context, file *models.File, newPath string) error {
 	now := time.Now()
+	coverNamedElsewhere := func(dir string) bool {
+		named, err := svc.CoverNamedInFolder(ctx, dir, *file.CoverImageFilename, file.ID)
+		if err != nil {
+			logger.FromContext(ctx).Warn("failed to check whether another file names a moved file's cover", logger.Data{"file_id": file.ID, "error": err.Error()})
+		}
+		return named
+	}
+	cover, undo := followMovedFile(ctx, file, newPath, coverNamedElsewhere)
 	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewUpdate().Model((*models.File)(nil)).
 			Set("filepath = ?", newPath).
+			Set("cover_image_filename = ?", cover).
 			Set("updated_at = ?", now).
 			Where("id = ?", file.ID).
 			Exec(ctx); err != nil {
@@ -589,15 +617,115 @@ func (svc *Service) RecordFileMove(ctx context.Context, file *models.File, newPa
 		return errors.WithStack(err)
 	})
 	if err != nil {
+		undo()
 		return errors.WithStack(err)
 	}
 	file.Filepath = newPath
+	file.CoverImageFilename = cover
 	file.UpdatedAt = now
 	for _, t := range file.Tracks {
 		t.Filepath = newPath
 	}
 	svc.RecomputeReviewedForFile(ctx, file.ID)
 	return nil
+}
+
+// followMovedFile moves the cover and sidecar Shisho keeps beside a File to
+// sit beside newPath under the File's new name, once the File itself was
+// found moved there. Left under the old name, they would be shared with, or
+// handed to, a new file given that name.
+//
+// Nothing moves while a file is still at the old path, since then the File
+// was found at a copy. Each is looked for beside the old path, or, when the
+// old folder is gone, as after a folder was renamed, under the old name
+// beside newPath, unless a file of the old name there keeps it. Neither
+// replaces something already at its new name, which is taken as the File's
+// instead, and the cover, when coverNamedElsewhere says another File in its
+// folder names it, is copied rather than moved. A File moved to another
+// folder whose cover didn't follow it records none: the old name there is
+// not its cover.
+//
+// It returns the cover filename to record and an undo that reverses what it
+// did (best effort; failures are logged).
+func followMovedFile(ctx context.Context, file *models.File, newPath string, coverNamedElsewhere func(dir string) bool) (*string, func()) {
+	log := logger.FromContext(ctx)
+	oldPath := file.Filepath
+	cover := file.CoverImageFilename
+	var undos []func()
+	undo := func() {
+		for i := len(undos) - 1; i >= 0; i-- {
+			undos[i]()
+		}
+	}
+	if _, err := os.Lstat(oldPath); !errors.Is(err, fs.ErrNotExist) {
+		return cover, undo
+	}
+	oldDir, newDir := filepath.Dir(oldPath), filepath.Dir(newPath)
+	dirs := []string{oldDir}
+	if _, err := os.Stat(oldDir); errors.Is(err, fs.ErrNotExist) && newDir != oldDir {
+		namesake := filepath.Join(newDir, filepath.Base(oldPath))
+		if _, err := os.Lstat(namesake); namesake == newPath || errors.Is(err, fs.ErrNotExist) {
+			dirs = append(dirs, newDir)
+		}
+	}
+
+	// follow puts what is under oldName at dst, copying it when shared says
+	// its folder's other Files need it, and reports whether something is at
+	// dst now.
+	follow := func(oldName, dst string, shared func(dir string) bool) bool {
+		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+			return err == nil
+		}
+		for _, dir := range dirs {
+			src := filepath.Join(dir, oldName)
+			if _, err := os.Lstat(src); err != nil {
+				continue
+			}
+			if shared != nil && shared(dir) {
+				if err := fileutils.CopyNoReplace(src, dst); err != nil {
+					log.Warn("failed to copy a moved file's cover for it", logger.Data{"from": src, "to": dst, "error": err.Error()})
+					return false
+				}
+				copied, _ := os.Lstat(dst)
+				undos = append(undos, func() {
+					// Only the copy goes, not a file written over it since.
+					// A file put in its place can reuse its inode number, so
+					// its size and time are compared too.
+					now, err := os.Lstat(dst)
+					if err != nil || copied == nil || !os.SameFile(copied, now) || now.Size() != copied.Size() || !now.ModTime().Equal(copied.ModTime()) {
+						return
+					}
+					if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						log.Warn("failed to remove a cover copied for a file move that failed to record", logger.Data{"path": dst, "error": err.Error()})
+					}
+				})
+				return true
+			}
+			if err := fileutils.MoveNoReplace(src, dst); err != nil {
+				log.Warn("failed to move a moved file's cover or sidecar with it", logger.Data{"from": src, "to": dst, "error": err.Error()})
+				return false
+			}
+			undos = append(undos, func() {
+				if err := fileutils.MoveNoReplace(dst, src); err != nil {
+					log.Warn("failed to move a cover or sidecar back after a file move failed to record", logger.Data{"from": dst, "to": src, "error": err.Error()})
+				}
+			})
+			return true
+		}
+		return false
+	}
+
+	// A cover name holding a folder isn't one Shisho gave a File's cover.
+	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name {
+		newName := fileutils.ComputeNewCoverFilename(*name, newPath)
+		if follow(*name, filepath.Join(newDir, newName), coverNamedElsewhere) {
+			cover = &newName
+		} else if newDir != oldDir {
+			cover = nil
+		}
+	}
+	follow(filepath.Base(oldPath)+sidecar.SidecarSuffix, newPath+sidecar.SidecarSuffix, nil)
+	return cover, undo
 }
 
 // SetSoleTrackFilepath keeps a single-Track File's Track at the File's path
