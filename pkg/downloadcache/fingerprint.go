@@ -65,7 +65,12 @@ import (
 //     publishing Shisho holds, and no chapters a user cleared
 //     (pkg/filegen/mp3.go); CBZ downloads keep their entries' dates
 //     (pkg/filegen/cbz.go).
-const GeneratorVersion = 13
+//   - 14: EPUB downloads keep a subtitle the source marks with a title-type
+//     refinement, and write Shisho's subtitle over it rather than over the
+//     second title (pkg/filegen/epub.go); CBZ downloads keep the ComicInfo
+//     elements and page attributes the generator has no field for, such as
+//     Notes and Bookmark (pkg/filegen/cbz.go).
+const GeneratorVersion = 14
 
 // Fingerprint represents the metadata that affects file generation.
 // Changes to any of these fields should invalidate the cached file.

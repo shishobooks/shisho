@@ -944,7 +944,10 @@ type testCBZOptions struct {
 	manga         string
 	pageCount     int
 	skipComicInfo bool
-	pages         []testPage // If specified, creates real images instead of dummy headers
+	// rawComicInfo, when set, is written as ComicInfo.xml in place of one
+	// made from the fields above.
+	rawComicInfo string
+	pages        []testPage // If specified, creates real images instead of dummy headers
 }
 
 func createTestCBZ(t *testing.T, path string, opts testCBZOptions) {
@@ -963,7 +966,12 @@ func createTestCBZ(t *testing.T, path string, opts testCBZOptions) {
 	}
 
 	// Add ComicInfo.xml unless skipped
-	if !opts.skipComicInfo {
+	if opts.rawComicInfo != "" {
+		comicInfoWriter, err := w.Create("ComicInfo.xml")
+		require.NoError(t, err)
+		_, err = comicInfoWriter.Write([]byte(opts.rawComicInfo))
+		require.NoError(t, err)
+	} else if !opts.skipComicInfo {
 		comicInfoWriter, err := w.Create("ComicInfo.xml")
 		require.NoError(t, err)
 
@@ -1116,4 +1124,43 @@ func readFileFromCBZ(t *testing.T, cbzPath, fileName string) []byte {
 
 	t.Fatalf("file %s not found in CBZ", fileName)
 	return nil
+}
+
+// Elements and page attributes the generator has no field for stay in the
+// download as the source has them.
+func TestCBZGenerator_KeepsUndeclaredComicInfo(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Title>Source</Title>
+  <Count>12</Count>
+  <AlternateSeries>Crossover &amp; Friends</AlternateSeries>
+  <Notes>Scanned from the 1990 printing.</Notes>
+  <SeriesGroup>Saga</SeriesGroup>
+  <Custom kind="x"><Nested>value</Nested></Custom>
+  <Pages>
+    <Page Image="0" Type="FrontCover" Bookmark="Start" Key="k0"/>
+  </Pages>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	for _, want := range []string{
+		"<Title>New Title</Title>",
+		"<Count>12</Count>",
+		"<AlternateSeries>Crossover &amp; Friends</AlternateSeries>",
+		"<Notes>Scanned from the 1990 printing.</Notes>",
+		"<SeriesGroup>Saga</SeriesGroup>",
+		`<Custom kind="x"><Nested>value</Nested></Custom>`,
+		`Bookmark="Start"`,
+		`Key="k0"`,
+	} {
+		assert.Contains(t, out, want)
+	}
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
 }

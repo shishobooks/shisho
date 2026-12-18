@@ -314,9 +314,8 @@ func dateLikeSource(header *zip.FileHeader, src *zip.File) {
 
 // cbzComicInfo represents ComicInfo.xml structure for CBZ generation.
 // The generator unmarshals the source ComicInfo.xml into it and marshals it
-// back with no catch-all, so an element the struct does not declare is
-// dropped from generated files. Add the element here to preserve it.
-// Uses pointers for optional string fields to distinguish empty from omitted.
+// back. Elements it declares are the ones Shisho writes or reads; Extra
+// keeps every other element as the source has it.
 type cbzComicInfo struct {
 	XMLName     xml.Name `xml:"ComicInfo"`
 	Title       string   `xml:"Title,omitempty"`
@@ -339,23 +338,32 @@ type cbzComicInfo struct {
 	// Imprint is kept for XML round-trip deserialization of existing ComicInfo.xml
 	// files that contain <Imprint>. Generation never sets it: a scan folds the
 	// imprint into Publisher, so it is dropped whenever Publisher is written.
-	Imprint         string    `xml:"Imprint,omitempty"`
-	Genre           string    `xml:"Genre,omitempty"`
-	Tags            string    `xml:"Tags,omitempty"`
-	Web             string    `xml:"Web,omitempty"`
-	Characters      string    `xml:"Characters,omitempty"`
-	Teams           string    `xml:"Teams,omitempty"`
-	Locations       string    `xml:"Locations,omitempty"`
-	StoryArc        string    `xml:"StoryArc,omitempty"`
-	AgeRating       string    `xml:"AgeRating,omitempty"`
-	CommunityRating string    `xml:"CommunityRating,omitempty"`
-	PageCount       string    `xml:"PageCount,omitempty"`
-	LanguageISO     string    `xml:"LanguageISO,omitempty"`
-	Format          string    `xml:"Format,omitempty"`
-	BlackAndWhite   string    `xml:"BlackAndWhite,omitempty"`
-	Manga           string    `xml:"Manga,omitempty"`
-	GTIN            string    `xml:"GTIN,omitempty"`
-	Pages           *cbzPages `xml:"Pages,omitempty"`
+	Imprint         string            `xml:"Imprint,omitempty"`
+	Genre           string            `xml:"Genre,omitempty"`
+	Tags            string            `xml:"Tags,omitempty"`
+	Web             string            `xml:"Web,omitempty"`
+	Characters      string            `xml:"Characters,omitempty"`
+	Teams           string            `xml:"Teams,omitempty"`
+	Locations       string            `xml:"Locations,omitempty"`
+	StoryArc        string            `xml:"StoryArc,omitempty"`
+	AgeRating       string            `xml:"AgeRating,omitempty"`
+	CommunityRating string            `xml:"CommunityRating,omitempty"`
+	PageCount       string            `xml:"PageCount,omitempty"`
+	LanguageISO     string            `xml:"LanguageISO,omitempty"`
+	Format          string            `xml:"Format,omitempty"`
+	BlackAndWhite   string            `xml:"BlackAndWhite,omitempty"`
+	Manga           string            `xml:"Manga,omitempty"`
+	GTIN            string            `xml:"GTIN,omitempty"`
+	Extra           []cbzExtraElement `xml:",any"`
+	Pages           *cbzPages         `xml:"Pages,omitempty"`
+}
+
+// cbzExtraElement is a ComicInfo element the generator has no field for,
+// such as Notes or AlternateSeries, kept as the source wrote it.
+type cbzExtraElement struct {
+	XMLName xml.Name
+	Attrs   opfAttrs `xml:",any,attr"`
+	Inner   string   `xml:",innerxml"`
 }
 
 type cbzPages struct {
@@ -369,6 +377,9 @@ type cbzPageInfo struct {
 	ImageSize   string `xml:"ImageSize,attr,omitempty"`
 	ImageWidth  string `xml:"ImageWidth,attr,omitempty"`
 	ImageHeight string `xml:"ImageHeight,attr,omitempty"`
+	// Attrs keeps the page attributes the generator has no field for, such
+	// as Bookmark and Key.
+	Attrs opfAttrs `xml:",any,attr"`
 }
 
 // parseComicInfoFromZip reads and parses ComicInfo.xml from a zip file entry.
