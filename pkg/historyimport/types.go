@@ -205,15 +205,8 @@ type HistoryImportListeningTime struct {
 	Sessions int `json:"sessions"`
 }
 
-// HistoryImportRowSessionsResponse lists an Audible row's stretches of
-// listening, each a Reading Session applying brings, in the order they ran.
-//
-//nolint:revive // named for History Import, as generated TS types are global
-type HistoryImportRowSessionsResponse struct {
-	Items []HistoryImportRowSession `json:"items"`
-}
-
-// HistoryImportRowSession is one stretch of an Audible row's listening: its
+// HistoryImportRowSession is one stretch of an Audible row's listening, a
+// Reading Session applying brings: its
 // day, its time, and where in the Audible title it started and stopped, as
 // shares of the title's length, so the review can show whether a pass began
 // with a start that went nowhere.

@@ -144,11 +144,7 @@ func (h *handler) retrieve(c echo.Context) error {
 	if err := reading.CheckDay(params.Today); err != nil {
 		return err
 	}
-	user, err := auth.RequireUser(c)
-	if err != nil {
-		return err
-	}
-	resp, err := h.service.Draft(c.Request().Context(), user, params.Today)
+	resp, err := h.draft(c, params.Today)
 	if errors.Is(err, ErrNoDraft) {
 		// Having no draft is the usual state, not a failure, so it isn't a
 		// 404 the browser logs as one.
@@ -160,16 +156,23 @@ func (h *handler) retrieve(c echo.Context) error {
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
 
+// respond answers a change with the draft as it now is. A draft gone since,
+// as another tab discarded it, is a 404, which has the page fetch it again.
 func (h *handler) respond(c echo.Context, today string) error {
-	user, err := auth.RequireUser(c)
-	if err != nil {
-		return err
-	}
-	resp, err := h.service.Draft(c.Request().Context(), user, today)
+	resp, err := h.draft(c, today)
 	if err != nil {
 		return refused(err)
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// draft is the caller's draft with its plans worked out for today.
+func (h *handler) draft(c echo.Context, today string) (HistoryImportResponse, error) {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return HistoryImportResponse{}, err
+	}
+	return h.service.Draft(c.Request().Context(), user, today)
 }
 
 // updateRow changes one row of the caller's draft.

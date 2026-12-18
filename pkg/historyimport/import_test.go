@@ -581,6 +581,20 @@ func TestImport_SearchesUnlinkedReadThroughsByIdentity(t *testing.T) {
 	assert.Len(t, decode[[]HistoryImportUnlinked](t, rec), 2)
 }
 
+// Failing to look up a row of a draft that exists is a server error, not a
+// row that isn't there.
+func TestImport_RowSessionsDatabaseFailureIs500(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	row := api.mustUpload(fixture(t, "goodreads.csv")).Rows[0]
+	_, err := db.ExecContext(context.Background(), `DROP TABLE history_import_rows`)
+	require.NoError(t, err)
+
+	rec := api.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+}
+
 // A database failure is a server error, not one of the refusals.
 func TestImport_DatabaseFailureIs500(t *testing.T) {
 	t.Parallel()
@@ -596,6 +610,7 @@ func TestImport_DatabaseFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, api.applyID(1).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/imports/draft/rows/1/sessions", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError,
 		api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: 1, Skip: true, Today: today}).Code)
 	assert.Equal(t, http.StatusInternalServerError,

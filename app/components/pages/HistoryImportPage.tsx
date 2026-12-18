@@ -160,14 +160,14 @@ const ListeningLineItem = ({
   const [open, setOpen] = useState(false);
   const query = useHistoryImportRowSessions(row.id, open);
   const id = `import-row-${row.id}-sessions-${line.pass}`;
-  const sessions = query.data?.items.filter((s) => s.pass === line.pass);
+  const sessions = query.data?.filter((s) => s.pass === line.pass);
   return (
     <li>
       <p>{line.text}</p>
       <Button
         aria-controls={open ? id : undefined}
         aria-expanded={open}
-        className="mt-1 h-7 gap-1 px-2"
+        className="mt-1 gap-1"
         onClick={() => setOpen(!open)}
         size="sm"
         variant="outline"
@@ -755,7 +755,10 @@ const EntryChoices = ({
         // Keeping Shisho's dates fills the ones it doesn't know from the
         // import, so when it knows none they come to the same dates, and
         // asking whose to keep would offer one result twice.
-        const oneWay = keepShisho === useImported;
+        const oneWay =
+          duplicate.shisho_days.begin_day ===
+            duplicate.imported_days.begin_day &&
+          duplicate.shisho_days.end_day === duplicate.imported_days.end_day;
         return (
           <ChoiceGroup
             choices={
@@ -1064,6 +1067,9 @@ interface ImportCardProps {
   serviceKey: HistoryImportService;
   includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
+  // Called on a choice in the card, so the section holding it stays open
+  // even when that choice decides its last book.
+  onAnswer: () => void;
 }
 
 // One card of the review: a Book, or where its rows go instead, with what
@@ -1074,6 +1080,7 @@ const ImportCard = ({
   serviceKey,
   includedShelves,
   onChoose,
+  onAnswer,
 }: ImportCardProps) => {
   const service = SERVICE_NAMES[serviceKey];
   const { card, rows } = cardRows;
@@ -1119,6 +1126,7 @@ const ImportCard = ({
     // Answering how a pass ended confirms the card, which stays open so the
     // user sees what the answer brings in.
     if (payload.outcome !== undefined) setOpenedByHand(true);
+    onAnswer();
     return update(row, payload, "Failed to save the choice");
   };
 
@@ -1568,6 +1576,7 @@ const GroupSection = ({
               draftId={draftId}
               includedShelves={includedShelves}
               key={cardRows.card.id}
+              onAnswer={() => setOpenedByHand(true)}
               onChoose={onChoose}
               serviceKey={serviceKey}
             />

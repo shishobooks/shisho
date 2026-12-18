@@ -984,13 +984,19 @@ func TestAudible_TheReviewListsARowsSessions(t *testing.T) {
 
 	rec := api.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	got := decode[HistoryImportRowSessionsResponse](t, rec)
-	require.Len(t, got.Items, 4)
-	assert.Equal(t, HistoryImportRowSession{Day: "2026-02-01", Seconds: 60, StartPercentage: 0, EndPercentage: 1.0 / 600, Pass: 0}, got.Items[0])
-	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-01", Seconds: 300 * 60, StartPercentage: 0, EndPercentage: 0.5, Pass: 0}, got.Items[1])
-	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-04", Seconds: 300 * 60, StartPercentage: 0.5, EndPercentage: 1, Pass: 0}, got.Items[2])
-	assert.Equal(t, HistoryImportRowSession{Day: "2026-04-01", Seconds: 60 * 60, StartPercentage: 0.1, EndPercentage: 0.2, Pass: -1}, got.Items[3], "listening after the finish is no pass's")
+	got := decode[[]HistoryImportRowSession](t, rec)
+	require.Len(t, got, 4)
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-02-01", Seconds: 60, StartPercentage: 0, EndPercentage: 1.0 / 600, Pass: 0}, got[0])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-01", Seconds: 300 * 60, StartPercentage: 0, EndPercentage: 0.5, Pass: 0}, got[1])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-03-04", Seconds: 300 * 60, StartPercentage: 0.5, EndPercentage: 1, Pass: 0}, got[2])
+	assert.Equal(t, HistoryImportRowSession{Day: "2026-04-01", Seconds: 60 * 60, StartPercentage: 0.1, EndPercentage: 0.2, Pass: -1}, got[3], "listening after the finish is no pass's")
 
 	rec = api.do(http.MethodGet, "/imports/draft/rows/999999/sessions", nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "a row of no draft of the user's")
+
+	// Another user with a draft of their own can't read this one's rows.
+	other := newImportAPI(t, db, newUser(t, db, "other"))
+	other.mustUpload(audibleCSV(t, orchard.listen("2026-05-01", 0, 60)))
+	rec = other.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }

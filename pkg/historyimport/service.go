@@ -823,22 +823,28 @@ func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 	}
 }
 
-// UpdateRow changes the decisions of row rowID of user's draft. Choosing
-// a target, or a Reference choice, confirms the row when it then needs no
-// other choice; confirming one that does is refused with ErrRowNotReady.
 // RowSessions lists the stretches of listening of a row of the user's
-// draft: none for a row that isn't Audible's.
-func (s *Service) RowSessions(ctx context.Context, userID, rowID int) (HistoryImportRowSessionsResponse, error) {
-	_, rows, err := s.draft(ctx, s.db, userID)
+// draft, in the order they ran: none for a row that isn't Audible's. It
+// reads that row alone, as an Audible draft's stretches run to many.
+func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]HistoryImportRowSession, error) {
+	imp := &models.HistoryImport{}
+	err := s.db.NewSelect().Model(imp).Column("hi.id").
+		Where("hi.user_id = ? AND hi.status = ?", userID, models.HistoryImportStatusDraft).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoDraft
+	}
 	if err != nil {
-		return HistoryImportRowSessionsResponse{}, err
+		return nil, errors.WithStack(err)
 	}
-	k := slices.IndexFunc(rows, func(r *models.HistoryImportRow) bool { return r.ID == rowID })
-	if k < 0 {
-		return HistoryImportRowSessionsResponse{}, ErrRowNotFound
+	row := &models.HistoryImportRow{}
+	err = s.db.NewSelect().Model(row).Where("hir.id = ? AND hir.history_import_id = ?", rowID, imp.ID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrRowNotFound
 	}
-	row := rows[k]
-	out := HistoryImportRowSessionsResponse{Items: make([]HistoryImportRowSession, 0, len(row.Stretches))}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	out := make([]HistoryImportRowSession, 0, len(row.Stretches))
 	var lengthMS float64
 	if row.Data.Listening != nil {
 		lengthMS = float64(row.Data.Listening.LengthSeconds) * 1000
@@ -850,7 +856,7 @@ func (s *Service) RowSessions(ctx context.Context, userID, rowID int) (HistoryIm
 		return min(1, max(0, float64(ms)/lengthMS))
 	}
 	for _, st := range row.Stretches {
-		out.Items = append(out.Items, HistoryImportRowSession{
+		out = append(out, HistoryImportRowSession{
 			Day: st.Day,
 			// Rounded as applying rounds each session's time.
 			Seconds:         int(math.Round(float64(st.DurationMS) / 1000)),
@@ -862,6 +868,9 @@ func (s *Service) RowSessions(ctx context.Context, userID, rowID int) (HistoryIm
 	return out, nil
 }
 
+// UpdateRow changes the decisions of row rowID of user's draft. Choosing
+// a target, or a Reference choice, confirms the row when it then needs no
+// other choice; confirming one that does is refused with ErrRowNotReady.
 func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, payload UpdateHistoryImportRowPayload) error {
 	v, err := s.view(ctx, user, payload.Today)
 	if err != nil {

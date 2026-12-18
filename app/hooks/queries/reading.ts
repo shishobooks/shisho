@@ -278,16 +278,9 @@ export const useReadThroughSessions = (
 // The signed-in user's Reading Sessions of a Book's Files that are on no
 // Read-through, such as listening again after finishing it. Like a
 // Read-through's, it sits under the Reading History key.
-export const useBookOtherSessions = (
-  bookId: number,
-  options: Omit<
-    UseQueryOptions<ReadThroughSessionsResponse, ShishoAPIError>,
-    "queryKey" | "queryFn"
-  > = {},
-) => {
+export const useBookOtherSessions = (bookId: number) => {
   return useQuery<ReadThroughSessionsResponse, ShishoAPIError>({
-    ...options,
-    enabled: useRequires("books:read", options.enabled ?? true),
+    enabled: useRequires("books:read"),
     queryKey: [QueryKey.ReadingHistory, "book-other-sessions", bookId],
     queryFn: ({ signal }) =>
       API.request(

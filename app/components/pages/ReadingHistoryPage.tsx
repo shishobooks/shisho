@@ -378,8 +378,6 @@ const HistoryRow = ({
   );
 };
 
-// What an applied History Import brought in, in a line.
-
 // The user's applied History Imports, latest first, under the header.
 const ImportRecords = () => {
   const importsQuery = useHistoryImports();

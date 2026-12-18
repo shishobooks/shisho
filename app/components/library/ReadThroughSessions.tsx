@@ -43,7 +43,9 @@ const SessionList = ({
       <QueryError fallback="Failed to load reading sessions" query={query} />
     );
   }
-  if (!data) {
+  // Another list's sessions, shown while this one loads, must never be
+  // offered for deleting.
+  if (!data || query.isPlaceholderData) {
     return <LoadingSpinner className="py-3" />;
   }
   if (data.items.length === 0) {

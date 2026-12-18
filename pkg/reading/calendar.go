@@ -532,5 +532,9 @@ func (svc *Service) sessionsResponse(ctx context.Context, userID int, sessions [
 		item.DeviceID, item.DeviceName = sessionDevice(names, s.SourceDeviceID)
 		resp.Items = append(resp.Items, item)
 	}
+	// By the times shown: a Session that knows only its day was stored with
+	// placeholder times, which can sort it past a timed one on the next day
+	// in a zone far from UTC.
+	slices.SortStableFunc(resp.Items, func(a, b ReadThroughSession) int { return a.StartedAt.Compare(b.StartedAt) })
 	return resp, nil
 }

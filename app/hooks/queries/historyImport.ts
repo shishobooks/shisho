@@ -9,7 +9,7 @@ import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   HistoryImport,
   HistoryImportResponse,
-  HistoryImportRowSessionsResponse,
+  HistoryImportRowSession,
   HistoryImportUnlinked,
   UpdateHistoryImportRowPayload,
   UpdateHistoryImportRowsPayload,
@@ -56,7 +56,7 @@ export const useHistoryImportDraft = () => {
 // The stretches of listening of a row of the draft, each a session
 // applying brings, fetched only when the review opens them.
 export const useHistoryImportRowSessions = (rowId: number, enabled: boolean) =>
-  useQuery<HistoryImportRowSessionsResponse, ShishoAPIError>({
+  useQuery<HistoryImportRowSession[], ShishoAPIError>({
     enabled: useRequires("books:read", enabled),
     queryKey: [QueryKey.HistoryImportRowSessions, rowId],
     queryFn: ({ signal }) =>

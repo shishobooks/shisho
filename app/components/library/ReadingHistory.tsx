@@ -59,7 +59,7 @@ interface ReadingHistoryProps {
 // one-line summary. Each can have its dates edited or be deleted, and its
 // Reading Sessions listed and deleted. Sessions on no Read-through, such as
 // listening again after finishing, are listed last, on their own.
-const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
+const ReadingHistoryBody = ({ bookId, title }: ReadingHistoryProps) => {
   const { demoMode } = useAuth();
   const readingQuery = useBookReading(bookId);
   const deleteMutation = useDeleteReadThrough();
@@ -165,7 +165,7 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
           <li className="px-3 py-2">
             <p className="text-sm font-medium">Not in a Read-through</p>
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-              Such as listening again after finishing
+              Reading or listening outside any Read-through
               <SessionsToggle
                 controls={othersId}
                 count={otherCount}
@@ -205,5 +205,12 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
     </section>
   );
 };
+
+// Keyed by the Book, so moving to another Book's page starts over: nothing
+// open, and none of the last Book's Read-throughs shown while the next
+// one's load, where a delete would name the wrong Book.
+const ReadingHistory = (props: ReadingHistoryProps) => (
+  <ReadingHistoryBody key={props.bookId} {...props} />
+);
 
 export default ReadingHistory;

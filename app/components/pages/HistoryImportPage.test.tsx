@@ -2232,7 +2232,7 @@ describe("HistoryImportPage", () => {
     ).toBeVisible();
     expect(
       row.getByText(
-        "Listened again after finishing: 3h 0m in 2 sessions, with no Read-through",
+        "Listened again after finishing: 3h 0m in 2 sessions, with no Read-through of its own",
       ),
     ).toBeVisible();
   });
@@ -2269,31 +2269,29 @@ describe("HistoryImportPage", () => {
       respond: (request) =>
         request.method === "GET" &&
         request.path === "/api/reading/imports/draft/rows/1/sessions"
-          ? Response.json({
-              items: [
-                {
-                  day: "2026-02-01",
-                  seconds: 60,
-                  start_percentage: 0,
-                  end_percentage: 0.001,
-                  pass: 0,
-                },
-                {
-                  day: "2026-03-01",
-                  seconds: 3600,
-                  start_percentage: 0,
-                  end_percentage: 0.3,
-                  pass: 0,
-                },
-                {
-                  day: "2026-03-09",
-                  seconds: 600,
-                  start_percentage: 0.1,
-                  end_percentage: 0.12,
-                  pass: -1,
-                },
-              ],
-            })
+          ? Response.json([
+              {
+                day: "2026-02-01",
+                seconds: 60,
+                start_percentage: 0,
+                end_percentage: 0.001,
+                pass: 0,
+              },
+              {
+                day: "2026-03-01",
+                seconds: 3600,
+                start_percentage: 0,
+                end_percentage: 0.3,
+                pass: 0,
+              },
+              {
+                day: "2026-03-09",
+                seconds: 600,
+                start_percentage: 0.1,
+                end_percentage: 0.12,
+                pass: -1,
+              },
+            ])
           : undefined,
     });
 
@@ -2392,6 +2390,52 @@ describe("HistoryImportPage", () => {
       ).toBeNull(),
     );
     // Answering confirms it, but it stays open to show what it brings in.
+    expect(
+      within(rowOf("The Glass Orchard")).getByRole("radio", {
+        name: /Still listening/,
+      }),
+    ).toBeChecked();
+  });
+
+  it("keeps a section open when its last book left to decide is answered", async () => {
+    const answered = audibleRow({
+      confirmed: true,
+      ready: true,
+      data: {
+        ...audibleRow().data,
+        passes: [
+          {
+            outcome: "underway",
+            begin_day: "2026-03-01",
+            end_day: null,
+            paused: false,
+          },
+        ],
+      },
+      listening: {
+        ...audibleRow().listening!,
+        passes: [{ ...audibleRow().listening!.passes[0], outcome: "underway" }],
+      },
+    });
+    const { user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+      respond: (request, replace) => {
+        if (request.method !== "PATCH") return undefined;
+        const next = { ...draftOf([answered]), service: "audible" as const };
+        replace(next);
+        return Response.json(next);
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Waits for your answer below about how it ended"),
+      ).toBeNull(),
+    );
     expect(
       within(rowOf("The Glass Orchard")).getByRole("radio", {
         name: /Still listening/,

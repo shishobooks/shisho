@@ -140,7 +140,7 @@ export const listeningLines = (
   });
   if (listening.extra.sessions > 0) {
     lines.push({
-      text: `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through`,
+      text: `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through of its own`,
       pass: -1,
     });
   }
