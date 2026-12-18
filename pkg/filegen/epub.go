@@ -492,19 +492,17 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 		pkg.Metadata.Titles = []opfTitle{{Text: title}}
 	}
 
-	// Update subtitle if present (using a refinement meta tag)
-	// First, remove existing subtitle refinements
+	// The subtitle is the title with the id "subtitle" or one a title-type
+	// refinement marks as one, as the parser reads it. The refinement stays
+	// with its title; it goes only if the title does.
 	subtitleIDs := map[string]bool{"subtitle": true}
-	var newMetas []opfMeta
 	for _, meta := range pkg.Metadata.Meta {
-		// Keep meta tags that aren't subtitle refinements
-		if meta.Property != "title-type" || meta.Text != "subtitle" {
-			newMetas = append(newMetas, meta)
-		} else if id := strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#"); id != "" {
-			subtitleIDs[id] = true
+		if meta.Property == "title-type" && strings.TrimSpace(meta.Text) == "subtitle" {
+			if id := strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#"); id != "" {
+				subtitleIDs[id] = true
+			}
 		}
 	}
-	pkg.Metadata.Meta = newMetas
 
 	// A cleared subtitle goes with every title the source marked as one.
 	if cleared.Subtitle && len(pkg.Metadata.Titles) > 1 {
@@ -519,17 +517,21 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 		pkg.Metadata.Titles = titles
 	}
 
-	// Add subtitle as a second title if book has a subtitle
+	// Shisho's subtitle replaces the source's, or is added after the main
+	// title when the source has none, leaving the source's other titles.
 	if book.Subtitle != nil && *book.Subtitle != "" {
-		// Check if we already have multiple titles
-		if len(pkg.Metadata.Titles) < 2 {
-			pkg.Metadata.Titles = append(pkg.Metadata.Titles, opfTitle{
-				Text: *book.Subtitle,
-				ID:   "subtitle",
-			})
-		} else if pkg.Metadata.Titles[1].Text != *book.Subtitle {
-			pkg.Metadata.Titles[1].Text = *book.Subtitle
-			pkg.Metadata.Titles[1].Attrs = nil
+		subtitle := -1
+		for i := 1; i < len(pkg.Metadata.Titles); i++ {
+			if subtitleIDs[pkg.Metadata.Titles[i].ID] {
+				subtitle = i
+				break
+			}
+		}
+		if subtitle < 0 {
+			pkg.Metadata.Titles = slices.Insert(pkg.Metadata.Titles, 1, opfTitle{Text: *book.Subtitle, ID: "subtitle"})
+		} else if pkg.Metadata.Titles[subtitle].Text != *book.Subtitle {
+			pkg.Metadata.Titles[subtitle].Text = *book.Subtitle
+			pkg.Metadata.Titles[subtitle].Attrs = nil
 		}
 	}
 

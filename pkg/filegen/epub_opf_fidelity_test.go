@@ -366,3 +366,62 @@ func TestEPUBGenerator_ChapterEditsLeaveOPFAlone(t *testing.T) {
 		assert.NotEqual(t, string(plain["OEBPS/toc.ncx"]), string(edited["OEBPS/toc.ncx"]), version)
 	}
 }
+
+// refinedSubtitleOPF marks its subtitle with a title-type refinement on a
+// title whose id isn't "subtitle", and has a second title that isn't one.
+const refinedSubtitleOPF = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:identifier id="pub-id">urn:uuid:3b1c8a3e-0000-4000-8000-000000000001</dc:identifier>
+    <dc:title id="main-title">Source Title</dc:title>
+    <meta refines="#main-title" property="title-type">main</meta>
+    <dc:title id="collection-title">Source Collection</dc:title>
+    <meta refines="#collection-title" property="title-type">collection</meta>
+    <dc:title id="sub-title">Source Subtitle</dc:title>
+    <meta refines="#sub-title" property="title-type">subtitle</meta>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="chapter1"/>
+  </spine>
+</package>`
+
+// A subtitle the source marks with a refinement stays a subtitle in the
+// download, whether Shisho keeps, changes, or clears it, and the title
+// that isn't one is left alone.
+func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
+	t.Parallel()
+
+	manual := models.DataSourceManual
+	newSubtitle := "New Subtitle"
+	cases := []struct {
+		name     string
+		book     *models.Book
+		subtitle string
+	}{
+		{"never read", &models.Book{Title: "Title"}, "Source Subtitle"},
+		{"changed", &models.Book{Title: "Title", Subtitle: &newSubtitle}, "New Subtitle"},
+		{"cleared", &models.Book{Title: "Title", SubtitleSource: &manual}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tmpDir := t.TempDir()
+			srcPath := filepath.Join(tmpDir, "source.epub")
+			createEPUBWithOPF(t, srcPath, refinedSubtitleOPF, map[string]string{
+				"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One</p></body></html>`,
+			})
+			destPath := filepath.Join(tmpDir, "dest.epub")
+			require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, c.book, &models.File{FileType: models.FileTypeEPUB}))
+
+			meta, err := epub.Parse(destPath)
+			require.NoError(t, err)
+			assert.Equal(t, "Title", meta.Title)
+			assert.Equal(t, c.subtitle, meta.Subtitle)
+			assert.Contains(t, string(readFileFromEPUB(t, destPath, "content.opf")), "Source Collection")
+		})
+	}
+}
