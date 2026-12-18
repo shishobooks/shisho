@@ -29,6 +29,15 @@ func init() {
 					PRIMARY KEY (user_id, library_id, extension)
 				)`,
 				`CREATE INDEX IF NOT EXISTS ix_unopened_file_dismissals_library_id ON unopened_file_dismissals (library_id)`,
+				// A Scan stores the counts, so one scan of every library
+				// fills them in without waiting for the scheduled one. Bun
+				// records a migration after it commits, so a server stopped
+				// between the two runs this again: it queues nothing when
+				// a scan of every library is already waiting or running.
+				`INSERT INTO jobs (type, status, data, progress, created_at, updated_at)
+					SELECT 'scan', 'pending', '{}', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+					WHERE EXISTS (SELECT 1 FROM libraries)
+					AND NOT EXISTS (SELECT 1 FROM jobs WHERE type = 'scan' AND status IN ('pending', 'in_progress') AND library_id IS NULL)`,
 			}
 			for _, statement := range statements {
 				if _, err := tx.ExecContext(ctx, statement); err != nil {
