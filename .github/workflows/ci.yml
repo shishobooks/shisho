@@ -645,6 +645,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           echo "::notice::Waiting up to 75 minutes for \`mise ios:signoff\` on $SHA."
           deadline=$((SECONDS + 75 * 60))
@@ -656,6 +657,13 @@ jobs:
               fi
             else
               echo "Couldn't read the commit's statuses; trying again."
+            fi
+            # This always() job can survive cancellation and block the
+            # newer push in the same concurrency group.
+            if head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.sha') &&
+               [ -n "$head" ] && [ "$head" != "$SHA" ]; then
+              echo "::notice::A newer commit superseded $SHA. Stopping the wait."
+              exit 1
             fi
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "::error::No iOS signoff on $SHA. Run \`mise ios:signoff\` on this commit, on a Mac; it posts the signoff and reruns this job. To use GitHub's runners, add ios-on-github before the next push."

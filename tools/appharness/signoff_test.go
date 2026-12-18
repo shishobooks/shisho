@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -109,6 +110,24 @@ func TestCancellingSignoffStopsTheBuildsChild(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return syscall.Kill(pid, 0) == syscall.ESRCH
 	}, time.Second, 10*time.Millisecond)
+}
+
+// mise can return on cancellation while the test runner in another
+// process group is still stopping xcodebuild and holds its simulator.
+func TestCancelledSignoffWaitsForTestSimulatorCleanup(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "tests.lock")
+	release, err := waitForLock(t.Context(), path)
+	require.NoError(t, err)
+	_, err = lockForShutdown(t.Context(), path, "tests")
+	require.ErrorIs(t, err, errBusy)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	time.AfterFunc(50*time.Millisecond, release)
+	unlock, err := lockForShutdown(ctx, path, "tests")
+	require.NoError(t, err)
+	unlock()
 }
 
 func TestASignoffSaysWhenMasterHasMovedOn(t *testing.T) {
@@ -255,6 +274,7 @@ func TestCIRunsTheIOSChecksOrWaitsForTheSignoffNeverNeither(t *testing.T) {
 			Steps   []struct {
 				Name string `yaml:"name"`
 				If   string `yaml:"if"`
+				Run  string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -266,6 +286,18 @@ func TestCIRunsTheIOSChecksOrWaitsForTheSignoffNeverNeither(t *testing.T) {
 	for _, step := range workflow.Jobs["ci-ok"].Steps {
 		if step.Name == "Wait for the iOS signoff" {
 			wait = step.If
+			// A superseded CI OK must free the concurrency group for the next
+			// push without passing the old commit or sleeping for a signoff.
+			cmd := exec.CommandContext(t.Context(), "bash", "-ec", `
+gh() { case "$2" in */pulls/1) echo newer ;; esac; }
+sleep() { exit 42; }
+GITHUB_REPOSITORY=owner/repo PR=1 SHA=old
+`+step.Run)
+			output, err := cmd.CombinedOutput()
+			require.Error(t, err)
+			require.NotNil(t, cmd.ProcessState)
+			assert.Equal(t, 1, cmd.ProcessState.ExitCode(), "%s", output)
+			assert.Contains(t, string(output), "superseded")
 		}
 	}
 	assert.Equal(t, changed+" && needs.app-changes.outputs.signoff == 'true'", wait)
