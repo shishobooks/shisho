@@ -689,7 +689,10 @@ func followMovedFile(ctx context.Context, file *models.File, newPath string, cov
 				copied, _ := os.Lstat(dst)
 				undos = append(undos, func() {
 					// Only the copy goes, not a file written over it since.
-					if now, err := os.Lstat(dst); err != nil || copied == nil || !os.SameFile(copied, now) {
+					// A file put in its place can reuse its inode number, so
+					// its size and time are compared too.
+					now, err := os.Lstat(dst)
+					if err != nil || copied == nil || !os.SameFile(copied, now) || now.Size() != copied.Size() || !now.ModTime().Equal(copied.ModTime()) {
 						return
 					}
 					if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
