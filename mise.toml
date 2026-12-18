@@ -98,7 +98,11 @@ outputs = [
 description = "Run Go linting"
 depends = ["lint:emdash", "lint:docrefs", "lint:versions", "lint:apptypes", "lint:swiftconcurrency"]
 # check:quiet sets SHISHO_GO_PACKAGE_DIRS; see the comment there.
-run = "golangci-lint run ${SHISHO_GO_PACKAGE_DIRS:-./...}"
+run = "./scripts/go-check.sh lint ${SHISHO_GO_PACKAGE_DIRS:-./...}"
+
+[tasks."lint:go"]
+description = "Run golangci-lint on the given packages"
+run = "./scripts/go-check.sh lint"
 
 [tasks."lint:emdash"]
 description = "Reject em-dashes on lines added since the merge base with master"
@@ -139,12 +143,17 @@ run = "pnpm lint:types"
 description = "Run Go tests with coverage"
 env = { TZ = "America/Chicago", CI = "true" }
 # check:quiet sets SHISHO_GO_PACKAGE_DIRS; see the comment there.
-run = "go test ${SHISHO_GO_PACKAGE_DIRS:-./...} -coverprofile coverage.out"
+run = "./scripts/go-check.sh test ${SHISHO_GO_PACKAGE_DIRS:-./...} -coverprofile coverage.out"
+
+[tasks."test:go"]
+description = "Run go test on the given packages"
+env = { TZ = "America/Chicago", CI = "true" }
+run = "./scripts/go-check.sh test"
 
 [tasks."test:race"]
 description = "Run Go tests with race detection"
 env = { TZ = "America/Chicago", CI = "true" }
-run = "go test -race ./... -coverprofile coverage.out"
+run = "./scripts/go-check.sh test -race ./... -coverprofile coverage.out"
 
 [tasks."test:js"]
 description = "Run all JS tests"
@@ -160,7 +169,7 @@ run = "pnpm test:unit"
 
 [tasks."test:scripts"]
 description = "Run the script tests (changelog generation, em-dash check, Swift concurrency check, the app checks' and store uploads' path filters, CI's download retry, doc reference check, tool version check)"
-run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/ci-retry_test.sh", "./scripts/check-swift-concurrency_test.sh", "go test ./tools/checkdocrefs ./tools/checkversions"]
+run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/ci-retry_test.sh", "./scripts/go-check_test.sh", "./scripts/check-swift-concurrency_test.sh", "./scripts/go-check.sh test ./tools/checkdocrefs ./tools/checkversions"]
 
 [tasks."test:e2e"]
 description = "Run E2E tests"
@@ -181,7 +190,7 @@ run = "go run ./tools/koreaderharness"
 [tasks."test:koreader"]
 description = "Run the KOReader round-trip scenarios against a test server (needs Docker)"
 env = { TZ = "America/Chicago", CI = "true" }
-run = "go test -tags koreaderharness -count=1 -v -timeout 12m ./tools/koreaderharness"
+run = "./scripts/go-check.sh test -tags koreaderharness -count=1 -v -timeout 12m ./tools/koreaderharness"
 
 # The pkg/filegen tests that validate generated EPUBs and KePubs skip when
 # epubcheck isn't on PATH, as in the Go Test shards, so this fetches the
@@ -207,7 +216,7 @@ printf '#!/bin/sh\nexec java -jar "%s/epubcheck.jar" "$@"\n' "$dir" > "$dir/bin/
 chmod +x "$dir/bin/epubcheck"
 export PATH="$dir/bin:$PATH"
 epubcheck --version
-go test -count=1 ./pkg/filegen
+./scripts/go-check.sh test -count=1 ./pkg/filegen
 '''
 
 [tasks."e2e:docs"]
