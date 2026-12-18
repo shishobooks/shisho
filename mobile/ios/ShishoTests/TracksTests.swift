@@ -308,7 +308,7 @@ final class TrackDownloadTests: XCTestCase {
         AccountData(accountID: session.account.id).remove()
     }
 
-    private func apply(ids: [Int], sizes: [Int] = [1, 2, 3], cursor: Int) throws {
+    private func apply(ids: [Int], sizes: [Int] = [1, 2, 3], cursor: Int, requires: String = "") throws {
         let tracks = zip(ids, sizes).enumerated().map { index, track in
             #"{"id":\#(track.0),"sort_order":\#(index + 1),"duration_seconds":\#(index + 1),"size_bytes":\#(track.1)}"#
         }.joined(separator: ",")
@@ -316,7 +316,7 @@ final class TrackDownloadTests: XCTestCase {
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Fiction","cover_aspect_ratio":"book"}},
          {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Book","sort_title":"Book","created_at":"2026-01-01T00:00:00Z",
           "cover_version":"1-1","files":[{"id":10,"file_type":"mp3","file_role":"main","size_bytes":\(sizes.reduce(0, +)),
-            "tracks":[\(tracks)],"requires":[]}]}}],
+            "tracks":[\(tracks)],"requires":[\(requires)]}]}}],
          "cursor":\(cursor)}
         """.utf8)))
     }
@@ -442,6 +442,35 @@ final class TrackDownloadTests: XCTestCase {
         let folder = try XCTUnwrap(session.downloads.localFile(fileID: 10))
         XCTAssertEqual(TrackList.stored(in: folder).map(\.track.sizeBytes), [1, 2, 4])
         XCTAssertEqual(try String(contentsOf: TrackList.stored(in: folder)[0].url, encoding: .utf8), "a")
+    }
+
+    /// A Download of several Tracks still on its way when its File became
+    /// one file is of that file, which a sync doesn't replace again.
+    func testAQueuedFolderThatBecameOneFileKeepsTheFilesTracks() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try apply(ids: [105], sizes: [3], cursor: 3)
+        XCTAssertEqual(try copies.next(fileID: 10), .whole)
+        XCTAssertNotNil(try copies.publish(fileID: 10, from: transferred("xyz"), mimeType: "audio/mpeg"))
+        XCTAssertEqual(try session.store.pool.read(CatalogStore.replacedDownloads), [])
+    }
+
+    /// A File that requires something this version doesn't know (ADR 0037)
+    /// isn't downloaded, even when its Download was already on its way: no
+    /// transfer starts for it, and what arrives isn't kept.
+    func testADownloadStopsWhenItsFileRequiresSomethingUnknown() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try apply(ids: [101, 102, 103], cursor: 3, requires: #""something-new""#)
+        XCTAssertEqual(try copies.next(fileID: 10), .nothing)
+        XCTAssertEqual(try session.store.pool.read(CatalogStore.transferable), [], "no transfer starts for it")
+        let arrived = try transferred("bb")
+        XCTAssertEqual(try copies.publishTrack(fileID: 10, name: name(2, size: 2), from: arrived), .nothing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: arrived.path), "a Track that arrives meanwhile isn't kept")
+        XCTAssertNil(session.downloads.localFile(fileID: 10))
+
+        try apply(ids: [101], sizes: [3], cursor: 4, requires: #""something-new""#)
+        XCTAssertNil(try copies.publish(fileID: 10, from: transferred("abc"), mimeType: "audio/mpeg"))
     }
 
     func testRemovingADownloadDeletesItsTracks() throws {

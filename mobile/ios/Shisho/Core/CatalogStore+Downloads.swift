@@ -110,6 +110,17 @@ extension CatalogStore {
             """).map(downloadRow)
     }
 
+    /// The Downloads on their way that a transfer can start: not those of a
+    /// File this version can't open now (ADR 0037), which the sync's cleanup
+    /// removes.
+    static func transferable(_ db: Database) throws -> [DownloadRow] {
+        try Row.fetchAll(db, sql: """
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads d
+            WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT \(openableFile("f")))
+            ORDER BY requested_at, file_id
+            """).map(downloadRow)
+    }
+
     static func download(_ db: Database, fileID: Int) throws -> DownloadRow? {
         try Row.fetchOne(db, sql: """
             SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads WHERE file_id = ?

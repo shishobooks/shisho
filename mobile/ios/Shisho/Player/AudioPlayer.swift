@@ -132,13 +132,16 @@ final class AudioPlayer {
     @ObservationIgnored private var playingDownload = false
     /// Where the stream playing goes, while one is.
     @ObservationIgnored private var streamURL: URL?
-    /// The Tracks the player's audio of several was built from
-    /// (`TrackList.key`), streamed or from a Download, which the catalog's
-    /// can move on from while it plays.
+    /// The Tracks the player's audio was built from (`TrackList.key`),
+    /// streamed or from a Download, which the catalog's can move on from
+    /// while it plays.
     @ObservationIgnored private var builtTracks: String?
-    /// What a stream of several Tracks was built from (`TrackList.stream`),
-    /// nil when the item isn't one: the catalog can move on from it while
-    /// it plays.
+    /// What `builtTracks` says of one file loaded for a File of several
+    /// Tracks: no `TrackList.key` is.
+    private static let oneFile = "one file"
+    /// What a stream was built from (`TrackList.stream`), nil when the item
+    /// isn't one or its server sent no Tracks: the catalog can move on from
+    /// it while it plays.
     @ObservationIgnored private var builtStream: String?
     /// Streams the next item even with a Download on the device, whose
     /// Tracks ended before the catalog's do.
@@ -267,8 +270,18 @@ final class AudioPlayer {
         // after it stops, goes to the one in use then.
         streamURL = address.map { session.client.streamURL(fileID: file.fileID, at: $0) }
         let parts = trackParts(file, local: local, at: address)
-        builtTracks = parts == nil ? nil : local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
-        builtStream = parts == nil || local != nil ? nil : TrackList.stream(file.tracks)
+        if parts != nil {
+            builtTracks = local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
+            builtStream = local == nil ? TrackList.stream(file.tracks) : nil
+        } else {
+            // A File loaded as one file is its one Track, when the server
+            // gave it: one that gains Tracks, as after a Scan, plays on into
+            // them too. A Download of one file whose File has several Tracks
+            // now ends before they do, whatever they are.
+            let one = file.tracks.count == 1 ? file.tracks : nil
+            builtTracks = one.map(TrackList.key) ?? (file.isMultiTrack ? Self.oneFile : nil)
+            builtStream = local == nil ? one.map(TrackList.stream) : nil
+        }
         if let parts {
             let cookies = address.map { session.client.streamCookies(at: $0) }
             Task { [weak self] in

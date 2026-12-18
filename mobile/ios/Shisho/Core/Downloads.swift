@@ -869,8 +869,8 @@ final class DownloadManager {
     private func attach(_ found: [Bool: [URLSessionDownloadTask]]) {
         // A read that fails keeps every transfer, rather than cancelling
         // them all as unwanted.
-        let rows = try? store.pool.read { try CatalogStore.downloads($0) }
-        let queued = rows.map { Set($0.filter { $0.state == .queued }.map(\.fileID)) }
+        let rows = try? store.pool.read { try CatalogStore.transferable($0) }
+        let queued = rows.map { Set($0.map(\.fileID)) }
         for (offCellular, task) in found.flatMap({ kind, tasks in tasks.map { (kind, $0) } }) {
             guard let key = TransferKey(tag: task.taskDescription), queued?.contains(key.fileID) ?? true,
                   !transfers.busy(key: key), let session = sessions[offCellular] else {
@@ -917,7 +917,7 @@ final class DownloadManager {
     /// allows, from what an interrupted transfer left when there is some.
     private func pump() {
         guard !stopped, !replaying else { return }
-        let rows = ((try? store.pool.read { try CatalogStore.downloads($0) }) ?? []).filter { $0.state == .queued }
+        let rows = (try? store.pool.read { try CatalogStore.transferable($0) }) ?? []
         guard !rows.isEmpty else { return }
         // A Download goes to iOS even while it waits for Wi-Fi or a
         // connection, so it starts once there's one, with the app suspended.
@@ -1315,8 +1315,9 @@ struct DownloadCopies: Sendable {
 
     /// Moves a transfer's file into the File's place as its new copy, and
     /// returns which copy it is. Nil, leaving the file where it is, when the
-    /// Download isn't on its way: removed meanwhile, or finished by another
-    /// transfer, whose copy of the same File stays.
+    /// Download isn't on its way: removed meanwhile, finished by another
+    /// transfer, whose copy of the same File stays, or of a File this
+    /// version can't open now.
     /// A File that has several Tracks now, as after a Scan, takes only its
     /// Tracks: a whole-File transfer of it, started before or carried on
     /// from then, brings a zip of them. An audiobook served as a zip
@@ -1324,12 +1325,21 @@ struct DownloadCopies: Sendable {
     /// `StaleTracks`.
     func publish(fileID: Int, from file: URL, mimeType: String? = nil) throws -> UUID? {
         try keepingReplaced { db, replaced in
-            guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued,
+            guard let row = try queued(db, fileID: fileID),
                   try CatalogStore.fileTracks(db, fileID: fileID).count <= 1 else { return nil }
             if FileTypes.isAudiobook(row.fileType), mimeType == DownloadCopies.trackZipType {
                 throw StaleTracks()
             }
-            return try place(file, row: row, in: db, replaced: &replaced)
+            guard let copy = try place(file, row: row, in: db, replaced: &replaced) else { return nil }
+            // Queued as Tracks that are one file now, as after a Scan, it
+            // downloaded that file: what's on the device is the File as it
+            // is now, which a sync doesn't replace again.
+            try db.execute(sql: """
+                UPDATE downloads SET catalog_tracks = (SELECT track_key FROM book_files WHERE id = ?),
+                    catalog_size = (SELECT size_bytes FROM book_files WHERE id = ?)
+                WHERE file_id = ? AND catalog_tracks != (SELECT track_key FROM book_files WHERE id = ?)
+                """, arguments: [fileID, fileID, fileID, fileID])
+            return copy
         }
     }
 
@@ -1498,7 +1508,7 @@ struct DownloadCopies: Sendable {
     /// is dropped. Bytes other than the Track's throw `StaleTracks`.
     func publishTrack(fileID: Int, name: String, from file: URL) throws -> Next {
         try keepingReplaced { db, replaced in
-            guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+            guard let row = try queued(db, fileID: fileID) else { return .nothing }
             let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
             if tracks.count > 1, let track = tracks.first(where: { TrackList.name($0) == name }) {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? -1
@@ -1514,8 +1524,18 @@ struct DownloadCopies: Sendable {
         }
     }
 
+    /// The File's Download, while it's on its way and its File is one this
+    /// version can open: one that requires something it doesn't know now
+    /// (ADR 0037) stops where it is, and the sync's cleanup removes it.
+    private func queued(_ db: Database, fileID: Int) throws -> DownloadRow? {
+        guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return nil }
+        let unopenable = try Bool.fetchOne(db, sql: "SELECT 1 FROM book_files WHERE id = ? AND NOT \(CatalogStore.openableFile(""))",
+                                           arguments: [fileID]) ?? false
+        return unopenable ? nil : row
+    }
+
     private func advance(_ db: Database, fileID: Int, replaced: inout Replaced?) throws -> Next {
-        guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+        guard let row = try queued(db, fileID: fileID) else { return .nothing }
         let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
         let staging = staging(fileID: fileID, fileType: row.fileType)
         guard tracks.count > 1 else {
