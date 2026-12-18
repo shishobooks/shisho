@@ -553,3 +553,41 @@ func TestDeleteOriginals_DeletesTheOriginalsSidecar(t *testing.T) {
 	assertNotExists(t, source)
 	assertNotExists(t, sidecarPath)
 }
+
+// Organizing moves the original and its copy, and their conversion record
+// moves with them, so turning the setting on afterwards still deletes the
+// original at its new path.
+func TestDeleteOriginals_DeletesAnOriginalOrganizeMoved(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	pluginDir, dataDir := t.TempDir(), t.TempDir()
+	pluginService := plugins.NewService(tc.db)
+	tc.worker.pluginService = pluginService
+	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
+	library := testgen.TempLibraryDir(t)
+	tc.createLibraryWithOptions([]string{library}, true)
+	e := &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Loose")
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+
+	var records []*models.PluginConversion
+	require.NoError(t, e.db.NewSelect().Model(&records).Scan(e.ctx))
+	require.Len(t, records, 1)
+	record := records[0]
+	require.NotNil(t, record.OutputPath)
+	require.NotEqual(t, source, record.SourcePath, "organize moved the original")
+	require.NotEqual(t, output, *record.OutputPath, "organize moved the copy")
+	assertExists(t, record.SourcePath)
+	require.True(t, e.hasFileAt(*record.OutputPath))
+	require.Equal(t, []string{record.SourcePath}, e.deletableOriginals("qa-comic"))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, record.SourcePath)
+	assertExists(t, *record.OutputPath)
+	assert.True(t, e.hasFileAt(*record.OutputPath))
+}
