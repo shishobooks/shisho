@@ -98,13 +98,21 @@ enum TrackList {
         return max(0, ordered.count - 1)
     }
 
+    /// What a stream of the Tracks is built from: their ids, which name
+    /// their routes, and their order, sizes and lengths. A Track's path and
+    /// title tag aren't part of it, so a rename leaves a stream as it is.
+    static func stream(_ tracks: [AudioTrack]) -> String {
+        tracks.sorted { $0.sortOrder < $1.sortOrder }.map { "\($0.id):\(name($0))" }.joined(separator: "|")
+    }
+
     /// The folder a File is in, as the web's On disk section names it. A
-    /// File of Tracks is in its Book folder, above any disc folder: its
-    /// path is its first Track's, which sits at that Track's relative path.
+    /// File of several Tracks is in its Book folder, above any disc folder:
+    /// its path is its first Track's, which sits at that Track's relative
+    /// path. A File of one is where its file is, which its File row names.
     static func folder(filepath: String, tracks: [AudioTrack]) -> String {
         let ordered = tracks.sorted { $0.sortOrder < $1.sortOrder }
         var folder = (filepath as NSString).deletingLastPathComponent
-        if let first = ordered.first, !first.relativePath.isEmpty, filepath.hasSuffix("/" + first.relativePath) {
+        if ordered.count > 1, let first = ordered.first, !first.relativePath.isEmpty, filepath.hasSuffix("/" + first.relativePath) {
             folder = String(filepath.dropLast(first.relativePath.count + 1))
         }
         return folder.isEmpty ? "/" : folder

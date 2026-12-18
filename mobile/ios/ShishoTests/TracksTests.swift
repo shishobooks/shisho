@@ -66,9 +66,33 @@ final class TrackListTests: XCTestCase {
             AudioTrack(id: 2, sortOrder: 2, duration: 1, sizeBytes: 1, relativePath: "CD2/01.mp3"),
         ]
         XCTAssertEqual(TrackList.folder(filepath: "/books/Emma/CD1/01.mp3", tracks: discs), "/books/Emma")
-        XCTAssertEqual(TrackList.folder(filepath: "/books/Emma/01.mp3", tracks: [discs[0]]), "/books/Emma", "a File of one Track")
+        XCTAssertEqual(TrackList.folder(filepath: "/books/Emma/CD1/01.mp3", tracks: [discs[0]]), "/books/Emma/CD1",
+                       "a File of one Track is where its file is, as its File row names it")
         XCTAssertEqual(TrackList.folder(filepath: "/books/Emma.m4b", tracks: []), "/books")
         XCTAssertEqual(TrackList.folder(filepath: "/Emma.m4b", tracks: []), "/")
+    }
+
+    /// A stream is built from its Tracks' ids, order, sizes and lengths, so
+    /// a new path or title tag leaves it as it is, and anything else
+    /// builds it again.
+    func testAStreamIsBuiltFromWhatItPlays() {
+        let renamed = tracks.map { AudioTrack(id: $0.id, sortOrder: $0.sortOrder, duration: $0.duration, sizeBytes: $0.sizeBytes,
+                                              relativePath: "moved/\($0.id).mp3", title: "Retitled") }
+        XCTAssertEqual(TrackList.stream(tracks), TrackList.stream(renamed))
+        let rescanned = tracks.map { AudioTrack(id: $0.id + 100, sortOrder: $0.sortOrder, duration: $0.duration, sizeBytes: $0.sizeBytes) }
+        XCTAssertNotEqual(TrackList.stream(tracks), TrackList.stream(rescanned), "new ids are new routes")
+        var longer = tracks
+        longer[0] = AudioTrack(id: 7, sortOrder: 2, duration: 21, sizeBytes: 200)
+        XCTAssertNotEqual(TrackList.stream(tracks), TrackList.stream(longer))
+    }
+
+    /// A catalog kept before the feed sent each Track's path and title
+    /// still reads its Tracks.
+    func testTracksKeptBeforeTheirPathsStillRead() {
+        let kept = CatalogStore.tracks(#"[{"id":5,"sort_order":1,"duration":10,"size_bytes":100}]"#)
+        XCTAssertEqual(kept, [AudioTrack(id: 5, sortOrder: 1, duration: 10, sizeBytes: 100)])
+        XCTAssertEqual(kept.first?.relativePath, "")
+        XCTAssertNil(kept.first?.title)
     }
 
     /// A File of several Tracks says how many, as the web's facts do; one

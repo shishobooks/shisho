@@ -52,7 +52,7 @@ func (f *fixture) trackLibrary() {
 func TestFeed_ATrackInADiscFolderIsNamedWithIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	dir := filepath.Join(f.t.TempDir(), "Emma")
+	dir := filepath.Join(t.TempDir(), "Emma")
 	for _, disc := range []string{"CD1", "CD2"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, disc), 0o755))
 	}

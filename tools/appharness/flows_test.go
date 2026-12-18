@@ -107,11 +107,7 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 // platformSelection selects the flows platform's runs take, leaving out
 // those its app can't run yet, as the runs do before sharding.
 func platformSelection(platform string) flowSelection {
-	sel := flowSelection{platform: platform}
-	if platform == "android" {
-		sel.waiting = waitingOnAndroid
-	}
-	return sel
+	return flowSelection{platform: platform, waiting: flowsWaitingOn(platform)}
 }
 
 // flowSeconds names every flow, and only flows that exist: a flow missing

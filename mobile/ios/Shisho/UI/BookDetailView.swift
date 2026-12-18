@@ -449,7 +449,7 @@ private struct FileCard: View {
                                              wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
                                 .padding(.top, 3)
                         }
-                        DownloadStatusLine(fileID: file.id, row: download ?? nil)
+                        DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.coverSlot, alignment: .leading)

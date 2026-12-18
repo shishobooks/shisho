@@ -962,8 +962,9 @@ final class AudioPlayer {
             let coverChanged = updated.coverVersion != file?.coverVersion
             // A stream of Tracks the server changed, as after a Scan gave
             // them new ids, is built again from the new ones, from the same
-            // place, unless it's playing on what it has.
-            if updated.tracks != file?.tracks, player != nil, !playingDownload, !isPlaying {
+            // place, unless it's playing on what it has. A new path or
+            // title tag alone changes nothing it plays.
+            if TrackList.stream(updated.tracks) != TrackList.stream(file?.tracks ?? []), player != nil, !playingDownload, !isPlaying {
                 teardownItem()
                 pendingSeek = exactPosition
             }

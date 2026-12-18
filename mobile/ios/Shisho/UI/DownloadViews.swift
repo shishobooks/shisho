@@ -13,7 +13,8 @@ enum DownloadWords {
     }
 
     /// What a Download is doing. One underway gives the File's size after
-    /// how far it's got, when sizeBytes knows it.
+    /// how far it's got, when sizeBytes knows it: the catalog's, which is
+    /// what the transfer counts against.
     static func status(_ status: DownloadStatus, sizeBytes: Int? = nil) -> String? {
         let size = sizeBytes.flatMap { $0 > 0 ? FileFacts.size($0) : nil }
         switch status {
@@ -25,9 +26,8 @@ enum DownloadWords {
             let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
             guard let size else { return String(localized: "Downloading · \(percent)") }
             return String(localized: "Downloading · \(percent) of \(size)")
-        case .running(nil):
-            guard let size else { return String(localized: "Downloading") }
-            return String(localized: "Downloading · \(size)")
+        // A size alone would read as what has arrived.
+        case .running(nil): return String(localized: "Downloading")
         case .downloaded: return String(localized: "Downloaded")
         case .failed(let message): return String(localized: "Download failed: \(message)")
         }
@@ -137,12 +137,13 @@ struct DownloadControl: View {
 struct DownloadStatusLine: View {
     @Environment(AppModel.self) private var model
     let fileID: Int
+    /// The File's size in the catalog.
+    let sizeBytes: Int
     let row: DownloadRow?
 
     var body: some View {
         let status = model.session?.downloads.status(row) ?? .notDownloaded
-        // The row's size is the catalog's while it's queued.
-        if let words = DownloadWords.status(status, sizeBytes: row?.sizeBytes) {
+        if let words = DownloadWords.status(status, sizeBytes: sizeBytes) {
             Label(verbatim: words, icon: icon(status), size: 13, relativeTo: .footnote)
                 .font(.geist(.footnote, weight: .medium))
                 .foregroundStyle(isFailure(status) ? Theme.destructive : Theme.mutedForeground)
@@ -633,7 +634,7 @@ private struct DownloadRowView: View {
                             .foregroundStyle(Theme.mutedForeground)
                             // Room to wrap at large text, so the format isn't cut off.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 1)
-                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status, sizeBytes: item.sizeBytes) ?? "")
+                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status, sizeBytes: item.fileSizeBytes) ?? "")
                             .font(.geist(.footnote))
                             .foregroundStyle(item.state == .failed ? Theme.destructive : Theme.mutedForeground)
                             .monospacedDigit()

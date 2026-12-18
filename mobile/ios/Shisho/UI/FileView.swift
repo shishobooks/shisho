@@ -269,7 +269,7 @@ struct FileView: View {
                         .modifier(NeedsConnection(available: model.connection == .online))
                 }
             }
-            DownloadStatusLine(fileID: file.id, row: download ?? nil)
+            DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                 .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -331,8 +331,9 @@ struct FileView: View {
     private func tracksSection(_ file: BookDetail.File) -> some View {
         if FileTypes.isAudiobook(file.fileType), let heading = FileFacts.tracks(file.tracks.count) {
             FileSectionHeading(text: heading)
-            VStack(spacing: 0) {
-                ForEach(Array(file.tracks.enumerated()), id: \.element.id) { index, track in
+            // Lazy, since an audiobook can have hundreds.
+            LazyVStack(spacing: 0) {
+                ForEach(Array(file.tracks.sorted { $0.sortOrder < $1.sortOrder }.enumerated()), id: \.element.id) { index, track in
                     if index > 0 {
                         Divider().overlay(Theme.border)
                     }
@@ -539,6 +540,7 @@ struct LabelRows: View {
 /// under the chapters they belong to.
 private struct ChapterRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let chapter: FileChapter
     let file: BookDetail.File
     /// The latest start among the File's chapters, which sets how wide
@@ -549,20 +551,26 @@ private struct ChapterRow: View {
         if FileTypes.isAudiobook(file.fileType), FileSupport(fileType: file.fileType, requires: file.requires).isSupported,
            let start = chapter.startSeconds {
             let track = trackLabel(start)
+            // The Track and start under the title at accessibility text
+            // sizes, so the title keeps the row's width.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
             Button { model.listen(fileID: file.id, from: start) } label: {
-                HStack(alignment: .center, spacing: 10) {
+                layout {
                     title
-                    if let track {
-                        Text(verbatim: track)
-                            .font(.geist(.footnote))
+                    HStack(alignment: .center, spacing: 10) {
+                        if let track {
+                            Text(verbatim: track)
+                                .font(.geist(.footnote))
+                                .foregroundStyle(Theme.mutedForeground)
+                                .fixedSize()
+                        }
+                        Icon(.play, size: 14, relativeTo: nil)
                             .foregroundStyle(Theme.mutedForeground)
-                            .fixedSize()
+                        Text(verbatim: TimeLabels.clock(start, asWideAs: longest))
+                            .font(.geistMono(.footnote))
+                            .foregroundStyle(Theme.mutedForeground)
                     }
-                    Icon(.play, size: 14, relativeTo: nil)
-                        .foregroundStyle(Theme.mutedForeground)
-                    Text(verbatim: TimeLabels.clock(start, asWideAs: longest))
-                        .font(.geistMono(.footnote))
-                        .foregroundStyle(Theme.mutedForeground)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -625,11 +633,15 @@ private struct TrackRow: View {
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(minWidth: 24, alignment: .trailing)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: track.relativePath)
-                    .font(.geist(.subheadline))
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                // A catalog kept before the feed sent paths has none; its
+                // title tag, if any, names it until the Book is sent again.
+                if !track.relativePath.isEmpty {
+                    Text(verbatim: track.relativePath)
+                        .font(.geist(.subheadline))
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 if let title = track.title, !title.isEmpty {
                     Text(verbatim: title)
                         .font(.geist(.footnote))
