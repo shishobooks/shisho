@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -104,35 +105,41 @@ func takeTranscodes(t *testing.T, n int) {
 	}
 }
 
-func TestAcquireTranscode_TwoAtATime(t *testing.T) {
+// A transcode may run on every core but one, as many as Go lets the server
+// use (fewer in a container limited to fewer), and two at least.
+func TestAcquireTranscode_OnePerCoreButOne(t *testing.T) {
+	slots := max(2, runtime.GOMAXPROCS(0)-1)
 	first, err := AcquireTranscode(t.Context())
 	require.NoError(t, err)
-	takeTranscodes(t, 1)
+	// A failed assertion mustn't keep the slot from the tests after.
+	first = sync.OnceFunc(first)
+	t.Cleanup(first)
+	takeTranscodes(t, slots-1)
 
-	third := make(chan func(), 1)
+	next := make(chan func(), 1)
 	go func() {
 		r, err := AcquireTranscode(context.Background())
 		if err == nil {
-			third <- r
+			next <- r
 		}
 	}()
 	select {
-	case <-third:
-		t.Fatal("a third transcode started while two ran")
+	case <-next:
+		t.Fatal("a transcode started while every slot was taken")
 	case <-time.After(50 * time.Millisecond):
 	}
 
 	first()
 	select {
-	case r := <-third:
+	case r := <-next:
 		r()
 	case <-time.After(5 * time.Second):
-		t.Fatal("the third transcode never started after the first ended")
+		t.Fatal("the waiting transcode never started after the first ended")
 	}
 }
 
 func TestAcquireTranscode_StopsWaitingWhenCanceled(t *testing.T) {
-	takeTranscodes(t, 2)
+	takeTranscodes(t, cap(transcodes))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -147,7 +154,7 @@ func TestTranscode_YieldsItsSlotWhileTheOutputWaits(t *testing.T) {
 		t.Skip("ffmpeg not available")
 	}
 	// The other slot is busy, so the stalled transcode holds the last.
-	takeTranscodes(t, 1)
+	takeTranscodes(t, cap(transcodes)-1)
 	stalled, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var out countingWriter
@@ -220,7 +227,7 @@ func TestTranscode_KeptWriterWritesStraightThroughOnceItEnds(t *testing.T) {
 	}
 
 	// Both slots are free: the write gave up none it didn't hold.
-	takeTranscodes(t, 2)
+	takeTranscodes(t, cap(transcodes))
 	assert.Zero(t, TranscodesWaiting())
 }
 
@@ -248,7 +255,7 @@ func TestTranscode_PanickingOutputGivesUpItsSlotOnce(t *testing.T) {
 		t.Fatal("the transcode's end waited to give up a slot it had given up")
 	}
 	// Both slots are free, and no other was taken in its place.
-	takeTranscodes(t, 2)
+	takeTranscodes(t, cap(transcodes))
 }
 
 type writerFunc func([]byte) (int, error)

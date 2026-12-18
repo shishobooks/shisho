@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +18,9 @@ import (
 // M4BJoinGenerator delivers an M4B File of several Tracks as one M4B joined
 // from them by ffmpeg, with Shisho's metadata and chapters (ADR 0036). When
 // every Track shares its codec, sample rate and channels the audio is
-// copied; otherwise it is transcoded to AAC, two transcodes at most at once
-// across the server. ffmpeg writes the joined audio to a pipe in fragments, which
-// go out as they come, and the index that makes them an ordinary M4B follows
+// copied; otherwise it is transcoded to AAC, in parts encoded at once
+// (encodeInParts). ffmpeg writes the joined audio to a pipe in fragments,
+// which go out as they come, and the index that makes them an ordinary M4B follows
 // (mp4.CopyFragments), so the join streams; its size isn't known up front.
 type M4BJoinGenerator struct{}
 
@@ -119,9 +118,10 @@ type m4bJoinPrepared struct {
 	join joinFunc
 }
 
-// joinFunc has ffmpeg join tracks into one fragmented MP4 and has move send
-// it to out.
-type joinFunc func(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error
+// joinFunc has ffmpeg join tracks into one fragmented MP4, copied to out as
+// it comes (mp4.CopyFragments), and returns the audio copied, whose index
+// follows it.
+type joinFunc func(ctx context.Context, tracks []*models.FileTrack, out io.Writer) (*mp4.FragmentedAudio, error)
 
 func (p *m4bJoinPrepared) Size() (int64, bool) {
 	return 0, false
@@ -134,11 +134,7 @@ func (p *m4bJoinPrepared) Write(ctx context.Context, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
 	defer cancel()
 
-	var audio *mp4.FragmentedAudio
-	err := p.join(ctx, p.tracks, w, func(w io.Writer, r io.Reader) (err error) {
-		audio, err = mp4.CopyFragments(ctx, w, r)
-		return err
-	})
+	audio, err := p.join(ctx, p.tracks, w)
 	if err != nil {
 		return NewGenerationError(models.FileTypeM4B, err, "failed to join the Tracks: "+err.Error())
 	}
@@ -222,9 +218,6 @@ func sharedAudioFormat(tracks []*models.FileTrack) bool {
 	return true
 }
 
-// copyFunc moves ffmpeg's output from r to w.
-type copyFunc func(w io.Writer, r io.Reader) error
-
 // fragmentArgs make ffmpeg write its output, the audio alone, to a pipe as
 // it goes: an MP4 in fragments of 10 seconds. The chapters, tags and cover
 // come from Shisho. delay_moov has the codec's setup written after the first
@@ -236,13 +229,13 @@ var fragmentArgs = []string{
 }
 
 // concatCopy joins the Tracks with ffmpeg's concat demuxer, copying the
-// audio as it is, and has move send the output to out.
-func concatCopy(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error {
+// audio as it is.
+func concatCopy(ctx context.Context, tracks []*models.FileTrack, out io.Writer) (*mp4.FragmentedAudio, error) {
 	var list strings.Builder
 	for _, t := range tracks {
 		path, err := filepath.Abs(t.Filepath)
 		if err != nil {
-			return errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
 		// The list quotes a path in single quotes, ending the quote around
 		// each single quote in it. Without the file: scheme, ffmpeg resolves
@@ -250,7 +243,12 @@ func concatCopy(ctx context.Context, tracks []*models.FileTrack, out io.Writer, 
 		list.WriteString("file 'file:" + strings.ReplaceAll(path, "'", `'\''`) + "'\n")
 	}
 	args := []string{"-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", "pipe:0", "-map", "0:a:0", "-c", "copy"}
-	return ffmpeg.Pipe(ctx, strings.NewReader(list.String()), func(r io.Reader) error { return move(out, r) }, append(args, fragmentArgs...)...)
+	var audio *mp4.FragmentedAudio
+	err := ffmpeg.Pipe(ctx, strings.NewReader(list.String()), func(r io.Reader) (err error) {
+		audio, err = mp4.CopyFragments(ctx, out, r)
+		return err
+	}, append(args, fragmentArgs...)...)
+	return audio, err
 }
 
 // AAC bitrate bounds for a transcode: the output matches the source's
@@ -260,19 +258,6 @@ const (
 	maxTranscodeBitrate     = 128000
 	defaultTranscodeBitrate = 64000
 )
-
-// concatTranscode joins Tracks whose formats differ by decoding each and
-// encoding the whole to AAC, at the highest sample rate and channel count
-// among them (stereo at most) and their average bitrate within the bounds.
-// It waits for one of the server's transcode slots first, and has move send
-// the output to out.
-func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error {
-	sampleRate, channels, bitrate := transcodeTarget(tracks)
-	args := append(decodeTracksArgs(tracks, sampleRate, channels),
-		"-c:a", "aac", "-b:a", strconv.Itoa(bitrate),
-	)
-	return ffmpeg.Transcode(ctx, out, move, append(args, fragmentArgs...)...)
-}
 
 // decodeTracksArgs are the ffmpeg arguments that decode tracks, in order, into
 // one stream of audio at sampleRate with channels (one or two), for an

@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -134,12 +135,20 @@ func (e *endReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// transcodes holds two slots: at most two transcodes run at once across the
-// server, so several downloads at once can't overwhelm a small machine, and
-// a long one doesn't keep another download waiting for its first byte
-// longer than a client such as KOReader waits (ADR 0036). Joins that copy
-// the audio don't take one.
-var transcodes = make(chan struct{}, 2)
+// transcodes holds a slot for each ffmpeg encoder that may run at once
+// across the server: one per core Go lets the server use but one, and two
+// at least. An encoder uses one core, so several downloads at once can't
+// overwhelm the machine and its other work keeps a core, while a long
+// conversion, encoded in parts that each take a slot, can use the rest.
+// With at least two, a long one doesn't keep another download waiting for
+// its first byte longer than a client such as KOReader waits (ADR 0036).
+// Joins that copy the audio don't take one.
+var transcodes = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)-1))
+
+// TranscodeSlots is how many transcodes may run at once across the server.
+func TranscodeSlots() int {
+	return cap(transcodes)
+}
 
 // waiting counts the callers of AcquireTranscode waiting for a slot.
 var waiting atomic.Int64
