@@ -266,3 +266,47 @@ func TestScan_RescanTakesAMissingSupplementsSidecar(t *testing.T) {
 	assert.Empty(t, f.tc.listBooks())
 	assert.ElementsMatch(t, []string{"keep.txt", "keep.txt.metadata.json"}, dirNames(t, dir))
 }
+
+// A File a scan recognizes at a new path, renamed or moved to another
+// folder, takes its cover and sidecar along under its new name, so a new
+// file given the old name gets a cover and sidecar of its own.
+func TestScan_RecognizedMoveTakesItsCoverAndSidecar(t *testing.T) {
+	t.Parallel()
+	for _, toFolder := range []string{"", "Elsewhere"} {
+		name := "renamed"
+		if toFolder != "" {
+			name = "moved to another folder"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMetadataFileFixture(t, false)
+			dir := testgen.CreateSubDir(t, f.libraryPath, "Pair")
+			testgen.GenerateEPUB(t, dir, "Old.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+			testgen.GenerateEPUB(t, dir, "Kept.epub", testgen.EPUBOptions{Title: "Pair", Authors: []string{"Pat"}, HasCover: true})
+			require.NoError(t, f.tc.runScan())
+			moved := fileNamed(t, f.bookTitled(t, "Pair"), "Old.epub")
+			require.FileExists(t, filepath.Join(dir, "Old.epub.cover.png"))
+			require.FileExists(t, filepath.Join(dir, "Old.epub.metadata.json"))
+			hash, err := computeSHA256ForTest(moved.Filepath)
+			require.NoError(t, err)
+			require.NoError(t, f.tc.fingerprintService.Insert(f.tc.ctx, moved.ID, models.FingerprintAlgorithmSHA256, hash))
+
+			newDir := dir
+			if toFolder != "" {
+				newDir = testgen.CreateSubDir(t, f.libraryPath, toFolder)
+			}
+			newPath := filepath.Join(newDir, "New.epub")
+			require.NoError(t, os.Rename(filepath.Join(dir, "Old.epub"), newPath))
+			require.NoError(t, f.tc.runScan())
+
+			file := f.file(t, moved.ID)
+			require.Equal(t, newPath, file.Filepath)
+			require.NotNil(t, file.CoverImageFilename)
+			assert.Equal(t, "New.epub.cover.png", *file.CoverImageFilename)
+			assert.FileExists(t, filepath.Join(newDir, "New.epub.cover.png"))
+			assert.FileExists(t, filepath.Join(newDir, "New.epub.metadata.json"))
+			assert.NoFileExists(t, filepath.Join(dir, "Old.epub.cover.png"))
+			assert.NoFileExists(t, filepath.Join(dir, "Old.epub.metadata.json"))
+		})
+	}
+}

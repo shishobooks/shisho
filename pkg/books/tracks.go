@@ -3,16 +3,21 @@ package books
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/uptrace/bun"
 )
 
@@ -568,12 +573,15 @@ var ErrTrackPathTaken = errors.New("another audiobook File's Track is at that pa
 // RecordFileMove records that a File found moved on disk is now at newPath,
 // with its Track when it is an audiobook File of one Track, in one
 // transaction. A path another File's Track holds is refused with
-// ErrTrackPathTaken.
+// ErrTrackPathTaken. The File's cover and sidecar follow it, as
+// followMovedFile says, and go back if the record fails.
 func (svc *Service) RecordFileMove(ctx context.Context, file *models.File, newPath string) error {
 	now := time.Now()
+	cover, undo := followMovedFile(ctx, file, newPath)
 	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewUpdate().Model((*models.File)(nil)).
 			Set("filepath = ?", newPath).
+			Set("cover_image_filename = ?", cover).
 			Set("updated_at = ?", now).
 			Where("id = ?", file.ID).
 			Exec(ctx); err != nil {
@@ -602,15 +610,79 @@ func (svc *Service) RecordFileMove(ctx context.Context, file *models.File, newPa
 		return errors.WithStack(err)
 	})
 	if err != nil {
+		undo()
 		return errors.WithStack(err)
 	}
 	file.Filepath = newPath
+	file.CoverImageFilename = cover
 	file.UpdatedAt = now
 	for _, t := range file.Tracks {
 		t.Filepath = newPath
 	}
 	svc.RecomputeReviewedForFile(ctx, file.ID)
 	return nil
+}
+
+// followMovedFile moves the cover and sidecar Shisho keeps beside a File to
+// sit beside newPath under the File's new name, once the File itself was
+// found moved there. Left under the old name, they would be shared with, or
+// handed to, a new file given that name. Each is looked for beside the old
+// path, or beside newPath under the old name when the old folder is gone, as
+// after a folder was renamed. One already at its new name is left alone, and
+// so is the File's cover when something else is there. It returns the cover
+// filename to record and an undo that moves back what it moved (best
+// effort; failures are logged).
+func followMovedFile(ctx context.Context, file *models.File, newPath string) (*string, func()) {
+	log := logger.FromContext(ctx)
+	oldPath := file.Filepath
+	oldDir, newDir := filepath.Dir(oldPath), filepath.Dir(newPath)
+	_, err := os.Stat(oldDir)
+	folderGone := errors.Is(err, fs.ErrNotExist)
+	var moved [][2]string
+	// follow moves the first of the old names found to dst, and reports
+	// whether what was there is at dst now.
+	follow := func(oldName, dst string) bool {
+		srcs := []string{filepath.Join(oldDir, oldName)}
+		if folderGone && newDir != oldDir {
+			srcs = append(srcs, filepath.Join(newDir, oldName))
+		}
+		for _, src := range srcs {
+			if src == dst {
+				return true
+			}
+			if _, err := os.Lstat(src); err != nil {
+				continue
+			}
+			if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
+			if err := fileutils.MoveFile(src, dst); err != nil {
+				log.Warn("failed to move a moved file's cover or sidecar with it", logger.Data{"from": src, "to": dst, "error": err.Error()})
+				return false
+			}
+			moved = append(moved, [2]string{src, dst})
+			return true
+		}
+		return false
+	}
+
+	cover := file.CoverImageFilename
+	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name {
+		newName := fileutils.ComputeNewCoverFilename(*name, newPath)
+		if follow(*name, filepath.Join(newDir, newName)) {
+			cover = &newName
+		}
+	}
+	follow(filepath.Base(oldPath)+sidecar.SidecarSuffix, newPath+sidecar.SidecarSuffix)
+
+	undo := func() {
+		for i := len(moved) - 1; i >= 0; i-- {
+			if err := fileutils.MoveFile(moved[i][1], moved[i][0]); err != nil {
+				log.Warn("failed to move a cover or sidecar back after a file move failed to record", logger.Data{"from": moved[i][1], "to": moved[i][0], "error": err.Error()})
+			}
+		}
+	}
+	return cover, undo
 }
 
 // SetSoleTrackFilepath keeps a single-Track File's Track at the File's path
