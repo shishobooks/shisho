@@ -98,6 +98,7 @@ const KOBO_STORE = plugin("kobo-store-enricher", "Kobo Store");
 
 const installed = (p: AvailablePlugin): Plugin => ({
   auto_update: true,
+  delete_originals: false,
   id: p.id,
   installed_at: "2024-01-01T00:00:00Z",
   name: p.name,

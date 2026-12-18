@@ -231,6 +231,19 @@ type UpdatePluginPayload struct {
 	Config                   map[string]string `json:"config,omitempty"`
 	ConfidenceThreshold      *float64          `json:"confidence_threshold"`
 	ClearConfidenceThreshold *bool             `json:"clear_confidence_threshold"`
+	// DeleteOriginals turns "Delete originals after converting" on or off.
+	// Only an input converter whose manifest says its output can replace
+	// the source takes true.
+	DeleteOriginals *bool `json:"delete_originals"`
+}
+
+// DeletableOriginalsResponse is the body of
+// GET /plugins/installed/:scope/:id/deletable-originals: how many originals
+// the next Scans would delete if the plugin's "Delete originals after
+// converting" setting were on, for the admin to confirm before turning it
+// on.
+type DeletableOriginalsResponse struct {
+	Count int `json:"count"`
 }
 
 // PluginSearchPayload is the body of POST /plugins/search.

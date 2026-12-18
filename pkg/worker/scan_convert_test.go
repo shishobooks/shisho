@@ -34,6 +34,17 @@ type convertEnv struct {
 
 func newConvertEnv(t *testing.T) *convertEnv {
 	t.Helper()
+	return newConvertEnvWithOptions(t, false)
+}
+
+// newOrganizedConvertEnv is newConvertEnv with Organize file structure on.
+func newOrganizedConvertEnv(t *testing.T) *convertEnv {
+	t.Helper()
+	return newConvertEnvWithOptions(t, true)
+}
+
+func newConvertEnvWithOptions(t *testing.T, organize bool) *convertEnv {
+	t.Helper()
 	tc := newTestContext(t)
 	pluginDir := t.TempDir()
 	dataDir := t.TempDir()
@@ -42,7 +53,7 @@ func newConvertEnv(t *testing.T) *convertEnv {
 	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
 
 	library := testgen.TempLibraryDir(t)
-	tc.createLibrary([]string{library})
+	tc.createLibraryWithOptions([]string{library}, organize)
 	return &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
 }
 
@@ -771,15 +782,8 @@ func TestScanConvert_OutputKeepsItsProducerAfterTheSourceIsDeclined(t *testing.T
 
 func TestScanConvert_OrganizedLibraryDoesNotConvertAgain(t *testing.T) {
 	t.Parallel()
-	tc := newTestContext(t)
-	pluginDir := t.TempDir()
-	dataDir := t.TempDir()
-	pluginService := plugins.NewService(tc.db)
-	tc.worker.pluginService = pluginService
-	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
-	library := testgen.TempLibraryDir(t)
-	tc.createLibraryWithOptions([]string{library}, true)
-	e := &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
+	e := newOrganizedConvertEnv(t)
+	library := e.library
 
 	e.installPlugin("copier", `{
   "manifestVersion": 1,

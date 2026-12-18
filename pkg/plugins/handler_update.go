@@ -92,6 +92,13 @@ func (h *handler) update(c echo.Context) error {
 		}
 	}
 
+	// The setting is Shisho's, offered only for a converter that says its
+	// output can replace the source (ADR 0038). Turning it off is always
+	// allowed.
+	if payload.DeleteOriginals != nil && *payload.DeleteOriginals && !replacesSource(manifest) {
+		return errcodes.InvalidState("Plugin is not an input converter whose copies can replace the originals.")
+	}
+
 	if payload.AutoUpdate != nil {
 		plugin.AutoUpdate = *payload.AutoUpdate
 	}
@@ -103,6 +110,10 @@ func (h *handler) update(c echo.Context) error {
 	settingsColumns := []string{"auto_update", "updated_at"}
 	if clearThreshold || payload.ConfidenceThreshold != nil {
 		settingsColumns = append(settingsColumns, "confidence_threshold")
+	}
+	if payload.DeleteOriginals != nil {
+		plugin.DeleteOriginals = *payload.DeleteOriginals
+		settingsColumns = append(settingsColumns, "delete_originals")
 	}
 
 	// Every write commits together, so a PATCH that fails has changed
@@ -150,6 +161,35 @@ func (h *handler) update(c echo.Context) error {
 	}
 
 	return errors.WithStack(c.JSON(http.StatusOK, pluginResponse(plugin, manifest)))
+}
+
+// replacesSource reports whether manifest declares an input converter whose
+// output can replace its source.
+func replacesSource(manifest *Manifest) bool {
+	return manifest != nil && manifest.Capabilities.InputConverter != nil && manifest.Capabilities.InputConverter.ReplacesSource
+}
+
+// countDeletableOriginals returns how many originals the next Scans would
+// delete if the plugin's "Delete originals after converting" setting were
+// on, so the admin can confirm the number before turning it on.
+func (h *handler) countDeletableOriginals(c echo.Context) error {
+	ctx := c.Request().Context()
+	scope := c.Param("scope")
+	id := c.Param("id")
+	if err := validatePluginRef(scope, id); err != nil {
+		return err
+	}
+	if _, err := h.service.RetrievePlugin(ctx, scope, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errcodes.NotFound("Plugin")
+		}
+		return errors.WithStack(err)
+	}
+	count, err := h.manager.CountDeletableOriginals(ctx, scope, id)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, DeletableOriginalsResponse{Count: count}))
 }
 
 // keepsSavedSecret reports whether a config write of value to key stands

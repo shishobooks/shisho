@@ -41,6 +41,8 @@ export interface CapabilityDef {
   description: string;
   /** Lines naming what the capability covers, shown under the description. */
   detail: (cap: PluginCapabilities) => string | string[] | undefined;
+  /** Sentences about the capability for the admin, under the detail. */
+  note?: (cap: PluginCapabilities) => string[];
   /** Whether the plugin has this capability. Defaults to its key being set. */
   present?: (cap: PluginCapabilities) => boolean;
 }
@@ -91,6 +93,16 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
         ? `${converter.sourceTypes.join(", ")} \u2192 ${targets.join(", ")}`
         : undefined;
     },
+    // The converter's own description says what it does with each kind of
+    // file, such as a .cbz that is really a RAR. It goes under Shisho's
+    // wording rather than in its place, as the publisher wrote it.
+    note: (cap) =>
+      [
+        cap.inputConverter?.description?.trim(),
+        cap.inputConverter?.replacesSource
+          ? 'Its copies can replace the originals. Originals are kept unless "Delete originals after converting" is turned on for this plugin.'
+          : undefined,
+      ].filter((line): line is string => Boolean(line)),
   },
   {
     key: "fileParser",
@@ -151,3 +163,13 @@ export function filterDefsByCapabilities(
     def.present ? def.present(capabilities) : capabilities[def.key] != null,
   );
 }
+
+/** What a CapabilityRow shows for def on a plugin with capabilities. */
+export const capabilityRowProps = (
+  def: CapabilityDef,
+  capabilities: PluginCapabilities | undefined,
+): { description: string; detail?: string | string[]; note?: string[] } => ({
+  description: def.description,
+  detail: capabilities ? def.detail(capabilities) : undefined,
+  note: capabilities ? def.note?.(capabilities) : undefined,
+});

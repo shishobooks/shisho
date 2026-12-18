@@ -1,6 +1,7 @@
 package models
 
 import (
+	"os"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -66,6 +67,10 @@ type Plugin struct {
 	LoadError              *string      `json:"load_error"`
 	UpdateAvailableVersion *string      `json:"update_available_version"`
 	ConfidenceThreshold    *float64     `json:"confidence_threshold"`
+	// DeleteOriginals has Shisho delete the sources this input converter
+	// converted once their outputs are imported, when its manifest says
+	// the output can replace the source (ADR 0038).
+	DeleteOriginals bool `bun:",notnull,default:false" json:"delete_originals"`
 }
 
 type PluginConfig struct {
@@ -179,6 +184,14 @@ type PluginConversion struct {
 	CodeHash   string  `bun:",notnull" json:"code_hash"`
 	Outcome    string  `bun:",notnull" json:"outcome"`
 	OutputPath *string `json:"output_path"`
+	// OutputPlaced says whether Shisho moved OutputPath into place itself
+	// (true) or found a file of that name already there (false). It is nil
+	// on records made before Shisho kept track, which count as unknown.
+	OutputPlaced *bool `json:"output_placed"`
+	// OutputSize and OutputModifiedAt are the output's when Shisho placed
+	// it, so a different file put at OutputPath later isn't taken for it.
+	OutputSize       *int64     `json:"output_size"`
+	OutputModifiedAt *time.Time `json:"output_modified_at"`
 	// Reason is why the converter declined or gave up, for the user: the
 	// plugin's own reason, or Shisho's.
 	Reason *string `json:"reason"`
@@ -189,4 +202,39 @@ type PluginConversion struct {
 	Timeouts  int       `bun:",notnull" json:"timeouts"`
 	CreatedAt time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
 	UpdatedAt time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}
+
+// SourceUnchanged reports whether the source the record was made from has
+// info's size and modification time, so it hasn't changed since.
+func (c *PluginConversion) SourceUnchanged(info os.FileInfo) bool {
+	// The database keeps times to the microsecond.
+	return c.SourceSize == info.Size() &&
+		c.SourceModifiedAt.Truncate(time.Microsecond).Equal(info.ModTime().Truncate(time.Microsecond))
+}
+
+// MadeOutput reports whether Shisho moved the record's output into place
+// itself, rather than finding a file of that name already there. A record
+// from before Shisho kept track doesn't count.
+func (c *PluginConversion) MadeOutput() bool {
+	return c.OutputPath != nil && c.OutputPlaced != nil && *c.OutputPlaced
+}
+
+// SetOutput records info, the output's as Shisho placed it.
+func (c *PluginConversion) SetOutput(info os.FileInfo) {
+	size, modifiedAt := info.Size(), info.ModTime()
+	c.OutputSize, c.OutputModifiedAt = &size, &modifiedAt
+}
+
+// OutputUnchanged reports whether info, the file now at OutputPath, has
+// the size and modification time the output had when Shisho placed it.
+func (c *PluginConversion) OutputUnchanged(info os.FileInfo) bool {
+	// The database keeps times to the microsecond.
+	return c.OutputSize != nil && c.OutputModifiedAt != nil && *c.OutputSize == info.Size() &&
+		c.OutputModifiedAt.Truncate(time.Microsecond).Equal(info.ModTime().Truncate(time.Microsecond))
+}
+
+// FoundOutput reports whether the record's output is a file that was
+// already there under the output's name, so the converter didn't make it.
+func (c *PluginConversion) FoundOutput() bool {
+	return c.OutputPath != nil && c.OutputPlaced != nil && !*c.OutputPlaced
 }

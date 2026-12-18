@@ -295,6 +295,8 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		"/api/plugins/installed/community/example/manifest",
 		"/api/plugins/installed/community/example/image",
 		"/api/plugins/installed/community/example/skipped-files",
+		"/api/plugins/installed/community/example/deletable-originals",
+		"/api/plugins/order/" + models.PluginHookInputConverter,
 	}
 	for _, path := range reads {
 		adminRec := f.do(f.admin, http.MethodGet, path, "")
@@ -304,12 +306,15 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		assert.Equal(t, adminRec.Body.String(), rec.Body.String(), path)
 	}
 	assert.Contains(t, f.expect(auditor, http.MethodGet, "/api/plugins/installed", "", http.StatusOK), `"id":"example"`)
+	// Identifier types are book data, for Books Read only.
+	f.expect(auditor, http.MethodGet, "/api/plugins/identifier-types", "", http.StatusForbidden)
 
 	mutations := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/plugins/installed", `{}`},
 		{http.MethodPost, "/api/plugins/scan", ""},
 		{http.MethodDelete, "/api/plugins/installed/community/example", ""},
 		{http.MethodPatch, "/api/plugins/installed/community/example", `{}`},
+		{http.MethodPatch, "/api/plugins/installed/community/example", `{"delete_originals":false}`},
 		{http.MethodPut, "/api/plugins/installed/community/example/fields", `{"fields":{}}`},
 		{http.MethodPost, "/api/plugins/installed/community/example/reload", ""},
 		{http.MethodPost, "/api/plugins/installed/community/example/update", ""},

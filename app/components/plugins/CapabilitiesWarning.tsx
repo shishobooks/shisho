@@ -11,7 +11,11 @@ import {
 import type { AvailablePlugin } from "@/hooks/queries/plugins";
 
 import { CapabilityRow } from "./CapabilityRow";
-import { CAPABILITY_DEFS, filterDefsByCapabilities } from "./capabilityRows";
+import {
+  CAPABILITY_DEFS,
+  capabilityRowProps,
+  filterDefsByCapabilities,
+} from "./capabilityRows";
 
 interface CapabilitiesWarningProps {
   isPending: boolean;
@@ -55,12 +59,7 @@ export const CapabilitiesWarning = ({
             <div className="space-y-2">
               {rows.map((def) => (
                 <CapabilityRow
-                  description={def.description}
-                  detail={
-                    latestVersion?.capabilities
-                      ? def.detail(latestVersion.capabilities)
-                      : undefined
-                  }
+                  {...capabilityRowProps(def, latestVersion?.capabilities)}
                   icon={def.icon}
                   key={def.key}
                   label={def.label}

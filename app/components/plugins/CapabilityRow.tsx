@@ -12,6 +12,8 @@ export interface CapabilityRowProps {
   flat?: boolean;
   icon: LucideIcon;
   label: string;
+  // Sentences about the capability for the admin, under the detail.
+  note?: string[];
 }
 
 export const CapabilityRow = ({
@@ -20,6 +22,7 @@ export const CapabilityRow = ({
   flat,
   icon: Icon,
   label,
+  note,
 }: CapabilityRowProps) => (
   <div
     className={cn(
@@ -40,6 +43,14 @@ export const CapabilityRow = ({
             {line}
           </p>
         ))}
+      {note?.map((line) => (
+        <p
+          className="mt-1 text-xs break-words text-muted-foreground"
+          key={line}
+        >
+          {line}
+        </p>
+      ))}
     </div>
   </div>
 );

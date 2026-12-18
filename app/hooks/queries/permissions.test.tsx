@@ -175,8 +175,12 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   // plugins
   usePluginsInstalled: requires("config:read", []),
   usePluginsAvailable: requires("config:read", []),
-  usePluginOrder: requires("books:read", ["metadataEnricher"]),
-  useAllPluginOrders: requires("books:read", [["metadataEnricher"]]),
+  usePluginOrder: requires(anyOf("books:read", "config:read"), [
+    "metadataEnricher",
+  ]),
+  useAllPluginOrders: requires(anyOf("books:read", "config:read"), [
+    ["metadataEnricher"],
+  ]),
   usePluginConfig: requires("config:read", ["local", "sample"]),
   usePluginManifest: requires("config:read", ["local", "sample", on]),
   usePluginRepositories: requires("config:read", []),

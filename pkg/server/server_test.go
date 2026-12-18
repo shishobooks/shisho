@@ -194,6 +194,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"GET /kobo/:credential/library/:scopeId/v1/library/sync",
 				"GET /api/plugins/installed",
 				"GET /api/plugins/installed/:scope/:id/skipped-files",
+				"GET /api/plugins/installed/:scope/:id/deletable-originals",
 				"GET /api/plugins/identifier-types",
 				"GET /api/plugins/order/:hookType",
 				"POST /api/plugins/search",

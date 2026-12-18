@@ -30,6 +30,7 @@ const makeInstalled = (
 ): PluginResponse => ({
   auto_update: false,
   capabilities,
+  delete_originals: false,
   id: "my-plugin",
   installed_at: "2024-01-01T00:00:00Z",
   name: "My Plugin",

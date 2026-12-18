@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { CapabilityRow } from "@/components/plugins/CapabilityRow";
 import {
   CAPABILITY_DEFS,
+  capabilityRowProps,
   filterDefsByCapabilities,
 } from "@/components/plugins/capabilityRows";
 import { PluginLogo } from "@/components/plugins/PluginLogo";
@@ -112,10 +113,7 @@ export const PluginChoiceCard = ({
                 <div className="divide-y divide-border" id={detailsId}>
                   {rows.map((def) => (
                     <CapabilityRow
-                      description={def.description}
-                      detail={
-                        capabilities ? def.detail(capabilities) : undefined
-                      }
+                      {...capabilityRowProps(def, capabilities)}
                       flat
                       icon={def.icon}
                       key={def.key}

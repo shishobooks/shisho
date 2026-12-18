@@ -63,7 +63,9 @@ func RegisterRoutes(g *echo.Group, service *Service, manager *Manager, installer
 
 // RegisterReadRoutes registers the plugin management reads the plugins page
 // makes: the installed and available lists, repositories, and an installed
-// plugin's config (secrets masked), field settings, manifest, and image. The
+// plugin's config (secrets masked), field settings, manifest, image, and the
+// count of originals its "Delete originals after converting" setting would
+// delete. The
 // server mounts them on a group that requires config:read, the permission
 // the page itself needs; the mutations in RegisterRoutes stay on
 // config:write.
@@ -76,6 +78,7 @@ func RegisterReadRoutes(g *echo.Group, service *Service, manager *Manager, insta
 	g.GET("/installed/:scope/:id/image", h.getImage)
 	g.GET("/installed/:scope/:id/manifest", h.getManifest)
 	g.GET("/installed/:scope/:id/skipped-files", h.listPluginSkippedFiles)
+	g.GET("/installed/:scope/:id/deletable-originals", h.countDeletableOriginals)
 
 	g.GET("/repositories", h.listRepositories)
 
@@ -83,15 +86,22 @@ func RegisterReadRoutes(g *echo.Group, service *Service, manager *Manager, insta
 	g.GET("/available/:scope/:id", h.retrieveAvailable)
 }
 
-// RegisterLookupRoutes registers read-only plugin lookups: identifier types,
-// which book and file pages render for every role, and hook order, which the
-// identify dialog reads. The server mounts them on a group that requires
-// books:read; the management routes that change the same data stay on
-// config:write.
+// RegisterLookupRoutes registers identifier types, which book and file pages
+// render for every role. The server mounts them on a group that requires
+// books:read.
 func RegisterLookupRoutes(g *echo.Group, service *Service) {
 	h := &handler{service: service}
 
 	g.GET("/identifier-types", h.listIdentifierTypes)
+}
+
+// RegisterOrderLookupRoutes registers the read-only hook order, which the
+// identify dialog reads with books:read and a plugin's page and the Order
+// settings read with config:read. The server mounts it on a group that
+// allows either; changing the order stays on config:write.
+func RegisterOrderLookupRoutes(g *echo.Group, service *Service) {
+	h := &handler{service: service}
+
 	g.GET("/order/:hookType", h.getOrder)
 }
 

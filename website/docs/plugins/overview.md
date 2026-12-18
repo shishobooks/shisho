@@ -9,7 +9,7 @@ Go to **Administration > Plugins**. The page has two tabs:
 - **Installed** lists plugins already on this Shisho server, their versions, capabilities, status, source repository, and available updates.
 - **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-metadata-plugins).
 
-Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. The **Order** view under **Advanced plugin settings** also needs Books Read. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
+Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
 
 ## Install a Plugin
 
@@ -44,8 +44,23 @@ Select an installed plugin to open its detail page. The page can show:
 - **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
 - **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch.
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
+- **Delete originals after converting**, for a converter whose copies can replace the files they are made from (see below)
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).
+
+### Delete Originals After Converting
+
+A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**.
+
+:::danger[Deleting originals is permanent]
+Shisho deletes originals from disk. They don't go to a trash folder and can't be recovered, so back up any you may want again before turning this on.
+:::
+
+When it is on, Shisho deletes an original once its copy has been imported as a book's file, during the scan or as soon as the file watcher imports the copy, and the original no longer appears in that book's supplements. Turning it on also covers files converted earlier: Shisho shows how many originals the next scan will delete and asks you to confirm.
+
+Shisho deletes an original only if Shisho itself put the copy in the folder, neither file has changed since, the copy was imported, and the plugin is enabled for that library. So it keeps an original when a file with the copy's name was already there, when either file was changed or replaced, when the copy is gone or failed to import, while the plugin is disabled or set to **Never** for that library, and when the original is itself a book's main file or audiobook track.
+
+The scan's job log names each original it deletes; the file watcher's deletions go to the server log. One Shisho can't delete, for example in a read-only folder, is a warning in the log; both files stay, and the next scan tries again.
 
 ## Set Global Order and Modes
 

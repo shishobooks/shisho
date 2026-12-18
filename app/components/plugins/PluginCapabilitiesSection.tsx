@@ -5,7 +5,11 @@ import type {
 import type { PluginResponse } from "@/types";
 
 import { CapabilityRow } from "./CapabilityRow";
-import { CAPABILITY_DEFS, filterDefsByCapabilities } from "./capabilityRows";
+import {
+  CAPABILITY_DEFS,
+  capabilityRowProps,
+  filterDefsByCapabilities,
+} from "./capabilityRows";
 
 interface PluginCapabilitiesSectionProps {
   available?: AvailablePlugin;
@@ -33,8 +37,7 @@ export const PluginCapabilitiesSection = ({
       <div className="divide-y divide-border">
         {rows.map((def) => (
           <CapabilityRow
-            description={def.description}
-            detail={def.detail(caps)}
+            {...capabilityRowProps(def, caps)}
             flat
             icon={def.icon}
             key={def.key}

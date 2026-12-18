@@ -978,6 +978,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Invalid scope or plugin ID",
 		},
 		{
+			name:   "deletable originals of a plugin that is not installed",
+			method: http.MethodGet, path: "/api/plugins/installed/contract/missing/deletable-originals",
+			status: http.StatusNotFound, code: "not_found", message: "Plugin not found.",
+		},
+		{
 			name:   "plugin order for an unknown hook type",
 			method: http.MethodPut, path: "/api/plugins/order/outputGenerator",
 			body:   `{"order":[{"scope":"contract","id":"installed"}]}`,
@@ -1153,6 +1158,21 @@ func TestAPIContract_LibraryFieldSettingsForMissingLibrary(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, "not_found", code)
 	assert.Equal(t, "Library not found.", message)
+}
+
+// Turning on "Delete originals after converting" for a plugin that isn't an
+// input converter declaring replacesSource is refused. It is not in
+// TestAPIContract_StatusCodes, whose shared fixture has no plugin manager.
+func TestAPIContract_DeleteOriginalsForAPluginThatCantReplace(t *testing.T) {
+	t.Parallel()
+	f, _ := newPluginContractFixture(t, "en",
+		`{"manifestVersion":1,"id":"en","name":"Enricher","version":"1.0.0","capabilities":{"metadataEnricher":{"fileTypes":["epub"],"fields":["title"]}}}`,
+		`var plugin={metadataEnricher:{search:function(){return{results:[]}}}};`)
+
+	status, code, message := f.requestError(t, http.MethodPatch, "/api/plugins/installed/contract/en", `{"delete_originals":true}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
+	assert.Equal(t, "invalid_state", code)
+	assert.Equal(t, "Plugin is not an input converter whose copies can replace the originals.", message)
 }
 
 // The unpaginated chapters and caches lists are bare arrays, and a library

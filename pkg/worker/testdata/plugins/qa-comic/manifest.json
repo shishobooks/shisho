@@ -10,7 +10,8 @@
       "description": "Repacks CBRs as CBZs",
       "sourceTypes": ["cbr", "cbz"],
       "mimeTypes": ["application/vnd.rar", "application/zip"],
-      "targetType": "cbz"
+      "targetType": "cbz",
+      "replacesSource": true
     }
   }
 }

@@ -26,24 +26,8 @@ describe("AdvancedOrderSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("explains that the order needs Books Read for a role with only Config Read", async () => {
+  it("loads the order for a role with only Config Read", async () => {
     setAuth({ permissions: ["config:read"] });
-    const request = vi.spyOn(API, "request").mockResolvedValue([]);
-
-    renderSection();
-
-    expect(
-      await screen.findByText(/Viewing the plugin order requires Books Read/),
-    ).toBeInTheDocument();
-    expect(
-      request.mock.calls.filter((call) =>
-        String(call[1]).startsWith("/plugins/order/"),
-      ),
-    ).toHaveLength(0);
-  });
-
-  it("loads the order for a role with Books Read", async () => {
-    setAuth({ permissions: ["config:read", "books:read"] });
     const request = vi.spyOn(API, "request").mockResolvedValue([]);
 
     renderSection();
@@ -52,6 +36,29 @@ describe("AdvancedOrderSection", () => {
     expect(request.mock.calls.map((call) => call[1])).toContain(
       "/plugins/order/metadataEnricher",
     );
+  });
+
+  it("says when each plugin runs to a role that can't change it", async () => {
+    setAuth({ permissions: ["config:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/plugins/order/metadataEnricher"
+        ? [
+            { scope: "shisho", plugin_id: "first", mode: "enabled" },
+            { scope: "shisho", plugin_id: "second", mode: "manual_only" },
+          ]
+        : [],
+    );
+
+    renderSection();
+
+    expect(
+      await screen.findByText("Only when manually identifying"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("For every new file")).toBeInTheDocument();
+    expect(screen.getAllByText("Runs:")).toHaveLength(2);
+    expect(
+      screen.queryByRole("combobox", { name: "When this plugin runs" }),
+    ).not.toBeInTheDocument();
   });
 });
 

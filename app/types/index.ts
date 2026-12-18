@@ -121,6 +121,7 @@ export {
   type ConfigFieldType,
   ConfigSecretMask,
   type ConfigSchema,
+  type DeletableOriginalsResponse,
   type EnrichSearchResult as PluginSearchResult,
   type InstallPluginPayload,
   type LibraryPluginOrderPlugin,

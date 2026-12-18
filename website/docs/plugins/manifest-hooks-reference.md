@@ -74,7 +74,8 @@ A plugin can declare and implement any combination of the three hook capabilitie
 
 - `sourceTypes` is required and lists accepted file extensions without a leading dot.
 - Declare exactly one of `targetType`, which names the produced extension, and `targetTypes`, which lists every extension the converter can produce, such as `["epub", "pdf"]` for a converter that repairs both. A manifest with both or neither fails to load. `targetTypes` needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it.
-- `mimeTypes` and `description` are optional. With `mimeTypes`, Shisho detects each file's type from its contents and declines a file whose type isn't listed, with a reason in the skipped files.
+- `mimeTypes` and `description` are optional. With `mimeTypes`, Shisho detects each file's type from its contents and declines a file whose type isn't listed, with a reason in the skipped files. `description` is shown to admins under **Format Conversion** when they install the plugin and on its page, so say what the converter does with each kind of file.
+- `replacesSource` is optional. Set it to `true` only when the output holds everything the source does, so nothing is lost if the source goes. It deletes nothing by itself: it offers admins **Delete originals after converting** on the plugin's page, and with that on, Shisho deletes each source once its output is imported (see [Using Plugins](./overview.md#delete-originals-after-converting)). Needs Shisho 0.15.0 or later; older versions ignore it.
 - A file with a built-in extension whose contents don't match it, such as a `.cbz` that is really a RAR archive, can't be imported. From Shisho 0.15.0, it is offered to a converter that declares both its extension and its detected type (`cbz` and `application/vnd.rar`). Without one, the scan logs a warning and leaves it out.
 
 An output whose type the manifest doesn't declare is not moved into the library, and Shisho logs a warning naming the plugin: in the scan's job log, or in the server log when the file watcher ran the converter. Shisho treats it as a declined conversion (see [Remembered Conversions](#remembered-conversions)).
@@ -270,7 +271,7 @@ plugin = {
 
 Return the actual output path, a file inside `targetDir`; Shisho ignores an output anywhere else. Hook-provided source and target paths are available to filesystem and archive operations without broad `fileAccess`.
 
-Shisho moves the output into the source's folder under the output's file name. If a file with that name is already there, the output is discarded, and the existing file is kept and counts as the conversion's output. A converter that keeps the File Type, such as one that writes a repaired EPUB from an EPUB, must name its output differently from its source, for example `Book (repaired).epub`.
+Shisho moves the output into the source's folder under the output's file name. If a file with that name is already there, the output is discarded and the existing file is kept. The conversion is remembered as converted, but the existing file isn't counted as the converter's own output: the converter is still offered it as a source, and the source is never deleted for it. A converter that keeps the File Type, such as one that writes a repaired EPUB from an EPUB, must name its output differently from its source, for example `Book (repaired).epub`.
 
 Converters run during library scans and, for a library the file watcher monitors, as soon as the watcher sees a new or changed file.
 

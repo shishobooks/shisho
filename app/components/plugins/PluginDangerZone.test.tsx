@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { describe, expect, it, vi } from "vitest";
@@ -32,6 +38,7 @@ vi.mock("sonner", () => ({
 
 const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   auto_update: false,
+  delete_originals: false,
   id: "my-plugin",
   installed_at: "2024-01-01T00:00:00Z",
   name: "My Plugin",
@@ -55,6 +62,20 @@ describe("PluginDangerZone", () => {
       screen.getByRole("button", { name: /uninstall/i }),
     ).toBeInTheDocument();
     expect(screen.getByText(/danger zone/i)).toBeInTheDocument();
+  });
+
+  // A click that doesn't focus the button, as in Safari, still gets focus
+  // back to it when the dialog closes, rather than the page.
+  it("returns focus to Uninstall when the dialog is cancelled", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<PluginDangerZone canWrite={true} plugin={makePlugin()} />);
+    const uninstall = screen.getByRole("button", { name: /uninstall/i });
+
+    fireEvent.click(uninstall);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(uninstall).toHaveFocus());
   });
 
   it("opens the confirm dialog when the uninstall button is clicked", async () => {

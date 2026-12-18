@@ -771,7 +771,8 @@ func (m *Monitor) processPendingEvents() {
 		warn: func(msg string, data logger.Data) { m.log.Warn(msg, data) },
 	}
 	for libraryID, paths := range convertCandidates {
-		for _, path := range m.worker.runInputConverters(ctx, libraryID, paths, log, m.IgnorePath) {
+		produced := m.worker.runInputConverters(ctx, libraryID, paths, log, m.IgnorePath)
+		for _, path := range produced {
 			result, err := m.worker.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID}, nil)
 			if err != nil {
 				m.log.Err(err).Warn("failed to scan converted file", logger.Data{"path": path})
@@ -782,6 +783,14 @@ func (m *Monitor) processPendingEvents() {
 				librariesWithNewFiles[libraryID] = struct{}{}
 			}
 		}
+		// The batch's originals whose copies are now imported, by the rule a
+		// Scan uses. A file made in a chain is an original of the next step.
+		library, err := m.worker.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &libraryID})
+		if err != nil {
+			m.log.Err(err).Warn("failed to load library to delete converted originals", logger.Data{"library_id": libraryID})
+			continue
+		}
+		m.worker.deleteConvertedOriginals(ctx, library, slices.Concat(paths, produced), log, m.IgnorePath)
 	}
 
 	// ── Step 2: process REMOVE events second ────────────────────────────────

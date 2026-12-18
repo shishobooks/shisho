@@ -20,6 +20,7 @@ import { API, type ShishoAPIError } from "@/libraries/api";
 import type {
   AddPluginRepositoryPayload,
   AvailablePlugin,
+  DeletableOriginalsResponse,
   InstallPluginPayload,
   LibraryPluginOrderResponse,
   PluginApplyPayload,
@@ -40,7 +41,7 @@ import type {
 } from "@/types";
 
 import { invalidateGettingStarted } from "./gettingStarted";
-import { useRequires, type Requirement } from "./permissions";
+import { anyOf, useRequires, type Requirement } from "./permissions";
 import { PluginSearchQueryKey } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
 import { invalidateSkippedFiles } from "./skippedFiles";
@@ -94,6 +95,7 @@ export enum QueryKey {
   PluginIdentifierTypes = "PluginIdentifierTypes",
   PluginManifest = "PluginManifest",
   LibraryPluginOrder = "LibraryPluginOrder",
+  PluginDeletableOriginals = "PluginDeletableOriginals",
 }
 
 // --- Queries ---
@@ -132,6 +134,10 @@ export const usePluginsAvailable = ({ retry }: { retry?: boolean } = {}) => {
   });
 };
 
+// The hook order serves books:read, for the identify dialog, and
+// config:read, for a plugin's page and the Order settings.
+const PLUGIN_ORDER_LOOKUP = anyOf("books:read", "config:read");
+
 const pluginOrderQuery = (hookType: string, enabled: boolean) => ({
   enabled,
   queryKey: [QueryKey.PluginOrder, hookType],
@@ -150,14 +156,17 @@ export const usePluginOrder = (
   hookType: string,
   options: { enabled?: boolean } = {},
 ) => {
-  const enabled = usePluginRouteEnabled("books:read", options.enabled ?? true);
+  const enabled = usePluginRouteEnabled(
+    PLUGIN_ORDER_LOOKUP,
+    options.enabled ?? true,
+  );
   return useQuery<PluginHookConfig[], ShishoAPIError>(
     pluginOrderQuery(hookType, enabled),
   );
 };
 
 export const useAllPluginOrders = (hookTypes: string[]) => {
-  const enabled = usePluginRouteEnabled("books:read");
+  const enabled = usePluginRouteEnabled(PLUGIN_ORDER_LOOKUP);
   return useQueries({
     queries: hookTypes.map((ht) => pluginOrderQuery(ht, enabled)),
   });
@@ -303,6 +312,28 @@ export const useUninstallPlugin = () => {
   });
 };
 
+// Asks the server now, never from the cache, how many originals the next
+// Scans would delete if the plugin's "Delete originals after converting"
+// setting were on, for the admin to confirm before turning it on. Callers
+// sit behind Config Write, which covers the endpoint's Config Read.
+export const fetchDeletableOriginals = (
+  queryClient: QueryClient,
+  scope: string,
+  id: string,
+) =>
+  queryClient.fetchQuery<DeletableOriginalsResponse, ShishoAPIError>({
+    queryKey: [QueryKey.PluginDeletableOriginals, scope, id],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/plugins/installed/${scope}/${id}/deletable-originals`,
+        null,
+        null,
+        signal,
+      ),
+    staleTime: 0,
+  });
+
 export const useUpdatePlugin = () => {
   const queryClient = useQueryClient();
 
@@ -314,6 +345,10 @@ export const useUpdatePlugin = () => {
     mutationFn: ({ scope, id, payload }) => {
       return API.request("PATCH", `/plugins/installed/${scope}/${id}`, payload);
     },
+    // Sent even offline, to fail now: a save paused until the connection
+    // returns would leave its confirmation stuck open, and a change such as
+    // deleting originals shouldn't happen later unseen.
+    networkMode: "always",
     // A failed enable still mutates server state (Malfunctioned status +
     // load_error get persisted), so the detail page needs PluginsInstalled
     // refetched on error too; otherwise the error alert doesn't appear

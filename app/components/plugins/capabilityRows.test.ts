@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
 
-import { CAPABILITY_DEFS, filterDefsByCapabilities } from "./capabilityRows";
+import {
+  CAPABILITY_DEFS,
+  capabilityRowProps,
+  filterDefsByCapabilities,
+} from "./capabilityRows";
 
 const converterDetail = (
   inputConverter: PluginCapabilities["inputConverter"],
@@ -166,5 +170,41 @@ describe("identifier types capability", () => {
         identifierTypes: null as unknown as [],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("input converter capability row", () => {
+  const def = CAPABILITY_DEFS.find((d) => d.key === "inputConverter")!;
+  const props = (inputConverter: PluginCapabilities["inputConverter"]) =>
+    capabilityRowProps(def, { identifierTypes: [], inputConverter });
+
+  it("keeps Shisho's description and adds the converter's own words", () => {
+    const row = props({
+      ...converter,
+      description: "Converts each CBR into a CBZ.",
+      targetType: "cbz",
+    });
+    expect(row.description).toBe("Converts files between formats");
+    expect(row.note).toEqual(["Converts each CBR into a CBZ."]);
+  });
+
+  it("adds nothing when the converter gives no description", () => {
+    expect(
+      props({ ...converter, description: "  ", targetType: "epub" }).note,
+    ).toEqual([]);
+  });
+
+  it("says when its copies can replace the originals", () => {
+    expect(
+      props({
+        ...converter,
+        description: "Converts each CBR into a CBZ.",
+        replacesSource: true,
+        targetType: "cbz",
+      }).note,
+    ).toEqual([
+      "Converts each CBR into a CBZ.",
+      'Its copies can replace the originals. Originals are kept unless "Delete originals after converting" is turned on for this plugin.',
+    ]);
   });
 });
