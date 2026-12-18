@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -173,18 +174,35 @@ var handedOut = struct {
 	ports map[int]bool
 }{ports: map[int]bool{}}
 
+// Server ports come from below the ports the kernel gives client sockets,
+// from 32768 on Linux and 49152 on macOS. While a flow has the server
+// offline the app keeps trying to reach it, through adb's reverse tunnel on
+// Android, and a client socket given the server's own port connects to
+// itself and holds it, so the server couldn't bind it when it came back.
+const (
+	firstServerPort = 20000
+	lastServerPort  = 32767
+	portTries       = 200
+)
+
 // freePort returns a port nothing listens on, which the caller then binds;
 // one it gave out before is never given again.
 func freePort(ctx context.Context) (int, error) {
 	handedOut.Lock()
 	defer handedOut.Unlock()
+	tries := 0
 	return pickPort(handedOut.ports, func() (int, error) {
-		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
-		if err != nil {
-			return 0, errors.WithStack(err)
+		for tries < portTries {
+			tries++
+			port := firstServerPort + rand.IntN(lastServerPort-firstServerPort+1)
+			listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				continue
+			}
+			listener.Close()
+			return port, nil
 		}
-		defer listener.Close()
-		return listener.Addr().(*net.TCPAddr).Port, nil
+		return 0, errors.Errorf("no free port from %d to %d", firstServerPort, lastServerPort)
 	})
 }
 

@@ -43,6 +43,20 @@ func TestTheShardsOfARunNeverShareAServerPort(t *testing.T) {
 	assert.Equal(t, 5002, second)
 }
 
+func TestAServerPortIsNeverOneTheKernelPicksForAClient(t *testing.T) {
+	t.Parallel()
+	// While a flow has the server offline, the app keeps trying to reach
+	// it, through adb's reverse tunnel on Android. A client socket the
+	// kernel gives the server's own port connects to itself and holds the
+	// port, so the server can't bind it when it comes back. Linux hands
+	// clients ports from 32768 and macOS from 49152.
+	for range 20 {
+		port, err := freePort(t.Context())
+		require.NoError(t, err)
+		assert.Less(t, port, 32768)
+	}
+}
+
 func TestARunRefusesAFolderWithNoFlows(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
