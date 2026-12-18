@@ -115,13 +115,17 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 func iosDevice(ctx context.Context, r flowRun, _ string) (*flowDevice, error) {
 	sim, err := simulatorForRun(ctx, r.root, r.purpose, r.appID)
 	if err != nil {
+		// Boot can succeed before a cancelled reset returns an error.
+		if r.shutdownAfter {
+			shutdownWorktreeSimulator(ctx, r.root, r.purpose)
+		}
 		return nil, err
 	}
 	release := sim.Release
 	if r.shutdownAfter {
 		// Before Release, so no other run takes it mid-shutdown.
 		release = func() {
-			_, _ = simctl(context.WithoutCancel(ctx), "shutdown", sim.UDID)
+			shutdownSimulator(ctx, sim.UDID)
 			sim.Release()
 		}
 	}

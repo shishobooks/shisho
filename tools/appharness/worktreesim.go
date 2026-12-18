@@ -326,7 +326,7 @@ func readyWorktreeSimulator(ctx context.Context, paths worktreeSimulatorFiles, r
 	now := time.Now()
 	_ = os.Chtimes(paths.state, now, now)
 	if device.State != "Booted" {
-		fmt.Fprintln(logOut(ctx), "appharness: booting this worktree's simulator, which stays booted for later runs")
+		fmt.Fprintln(logOut(ctx), "appharness: booting this worktree's simulator")
 		if _, err := simctl(ctx, "boot", state.UDID); err != nil {
 			return "", false, err
 		}
@@ -366,12 +366,16 @@ func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
 	}
 	defer unlockFile(lock)
 	if state := readSimulatorState(paths.state); state.UDID != "" {
-		// Give a cancelled signoff time to free its simulator without a
-		// stalled shutdown blocking every worktree behind it.
-		stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		_, _ = simctl(stopping, "shutdown", state.UDID)
+		shutdownSimulator(ctx, state.UDID)
 	}
+}
+
+// Give even a cancelled run time to free its simulator without a stalled
+// shutdown holding the signoff lock indefinitely.
+func shutdownSimulator(ctx context.Context, udid string) {
+	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	_, _ = simctl(stopping, "shutdown", udid)
 }
 
 // discardWorktreeSimulator deletes the worktree's simulator for purpose,
