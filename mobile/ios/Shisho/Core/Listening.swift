@@ -392,4 +392,16 @@ enum TimeLabels {
         }
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+
+    /// clock, zero-padded to as wide as longest's, so a column of times
+    /// lines up: "0:09:26" in a list that runs to "4:17:31".
+    static func clock(_ seconds: Double, asWideAs longest: Double) -> String {
+        let width = clock(longest)
+        var label = clock(seconds)
+        if width.filter({ $0 == ":" }).count == 2, label.filter({ $0 == ":" }).count == 1 {
+            let minutes = label.prefix { $0 != ":" }
+            label = "0:" + String(repeating: "0", count: max(0, 2 - minutes.count)) + label
+        }
+        return String(repeating: "0", count: max(0, width.count - label.count)) + label
+    }
 }

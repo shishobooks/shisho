@@ -297,13 +297,16 @@ struct FileView: View {
                     // then scrolling within it: a long list would push the
                     // rest of the page far down. Lazy, since an EPUB can have
                     // thousands.
+                    // Every start as wide as the last, so the play buttons
+                    // and Tracks beside them line up.
+                    let longest = chapters.compactMap(\.startSeconds).max() ?? 0
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
                                 if index > 0 {
                                     Divider().overlay(Theme.border)
                                 }
-                                ChapterRow(chapter: chapter, file: file)
+                                ChapterRow(chapter: chapter, file: file, longest: longest)
                             }
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { chaptersHeight = $0 }
@@ -538,6 +541,9 @@ private struct ChapterRow: View {
     @Environment(AppModel.self) private var model
     let chapter: FileChapter
     let file: BookDetail.File
+    /// The latest start among the File's chapters, which sets how wide
+    /// every start is written.
+    let longest: Double
 
     var body: some View {
         if FileTypes.isAudiobook(file.fileType), FileSupport(fileType: file.fileType, requires: file.requires).isSupported,
@@ -554,7 +560,7 @@ private struct ChapterRow: View {
                     }
                     Icon(.play, size: 14, relativeTo: nil)
                         .foregroundStyle(Theme.mutedForeground)
-                    Text(verbatim: TimeLabels.clock(start))
+                    Text(verbatim: TimeLabels.clock(start, asWideAs: longest))
                         .font(.geistMono(.footnote))
                         .foregroundStyle(Theme.mutedForeground)
                 }
