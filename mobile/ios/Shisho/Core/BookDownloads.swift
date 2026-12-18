@@ -17,6 +17,8 @@ struct BookDownloads: Equatable, Sendable {
         /// Queued again because the server replaced it, with the old copy
         /// still on the device.
         var replacing = false
+        /// Queued, and paused by the user.
+        var paused = false
     }
 
     /// Where the Book's Downloads stand, as its Download button shows it.
@@ -32,6 +34,9 @@ struct BookDownloads: Equatable, Sendable {
         /// and why it isn't moving, as when it waits for Wi-Fi, or nil while
         /// it may.
         case downloading(Double?, bytes: Int = 0, waiting: DownloadRules.Wait? = nil)
+        /// Everything on its way is paused, with how far all of it has got,
+        /// or nil before anything is known, and its bytes, as downloading's.
+        case paused(Double?, bytes: Int = 0)
         /// Some downloaded and the rest not: Download the rest.
         case partlyDownloaded(files: Int, bytes: Int)
         /// Everything downloaded, with how many Files and bytes.
@@ -57,6 +62,9 @@ struct BookDownloads: Equatable, Sendable {
     /// What Cancel Download stops: everything on its way except a replaced
     /// File's new copy, whose old one stays usable until it arrives.
     var cancellable: [Int] { files.filter { $0.state == .queued && !$0.replacing }.map(\.fileID) }
+
+    /// Something is on its way and all of it is paused.
+    var isPaused: Bool { isDownloading && !files.contains { $0.state == .queued && !$0.paused } }
 
     /// Every File with a Download of any kind, for removing them all.
     var removable: [Int] { files.filter { $0.state != nil }.map(\.fileID) }
@@ -99,6 +107,8 @@ struct BookDownloads: Equatable, Sendable {
     func phase(progress: [Int: Double], wait: DownloadRules.Wait? = nil) -> Phase {
         if isDownloading {
             let bytes = files.filter { $0.state == .queued || $0.state == .done }.reduce(0) { $0 + max(0, $1.sizeBytes) }
+            // Paused by the user, it says so whatever the network.
+            if isPaused { return .paused(fraction(progress: progress), bytes: bytes) }
             return .downloading(fraction(progress: progress), bytes: bytes, waiting: wait)
         }
         let missing = missing
@@ -141,6 +151,7 @@ struct BookDownloads: Equatable, Sendable {
     /// What a Book's cell says to VoiceOver about its Downloads, or nil
     /// with none.
     func words(progress: [Int: Double]) -> String? {
+        if isPaused { return String(localized: "Paused") }
         if isDownloading {
             guard let fraction = fraction(progress: progress) else { return String(localized: "Downloading") }
             return String(localized: "Downloading, \(fraction.formatted(.percent.precision(.fractionLength(0))))")
@@ -153,7 +164,7 @@ extension CatalogStore {
     /// The Files a Book's Downloads are about: its main Files a Download can
     /// be made of, and any other File of it with a Download.
     private static let bookDownloadsSQL = """
-        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing
+        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused
         FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
         """
 
@@ -189,6 +200,6 @@ extension CatalogStore {
         BookDownloads.File(fileID: row["id"], sizeBytes: row["size_bytes"],
                            state: (row["state"] as String?).map { DownloadState(rawValue: $0) ?? .failed },
                            supplement: (row["file_role"] as String) == "supplement",
-                           replacing: (row["replacing"] as Bool?) ?? false)
+                           replacing: (row["replacing"] as Bool?) ?? false, paused: (row["paused"] as Bool?) ?? false)
     }
 }

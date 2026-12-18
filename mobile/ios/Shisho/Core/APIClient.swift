@@ -478,6 +478,17 @@ final class APIClient: Sendable {
         Task { await self.checkServer() }
     }
 
+    /// The account's addresses, in order of preference.
+    var listedAddresses: [URL] { addresses.withLock { $0.list } }
+
+    /// How address answers now, as a check asks it, for a transfer made
+    /// outside the client: a background download, which iOS holds while
+    /// its address doesn't answer.
+    func answer(at address: URL) async -> ServerAddresses.Answer {
+        let answer = await probe(address)
+        return ServerAddresses.answer(instance: answer.instance, account: instance.withLock { $0 })
+    }
+
     /// Whether url goes to address.
     static func url(_ url: URL, isAt address: URL) -> Bool {
         let base = address.path().hasSuffix("/") ? String(address.path().dropLast()) : address.path()

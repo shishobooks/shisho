@@ -5,7 +5,7 @@ import GRDB
 /// running has got is kept in memory by `DownloadManager`, not here.
 enum DownloadState: String, Sendable {
     /// Wanted and not on the device yet: running, or waiting for a
-    /// connection or for Wi-Fi.
+    /// connection or for Wi-Fi, or paused by the user (`DownloadRow.paused`).
     case queued
     /// On the device, pinned until removed.
     case done
@@ -29,6 +29,9 @@ struct DownloadRow: Equatable, Sendable {
     /// Which copy is in the File's place on the device, new each time one
     /// is put there (`DownloadCopies`).
     var copy: UUID?
+    /// Queued, but paused by the user: what it has so far stays, and the
+    /// queue passes it over until it's resumed.
+    var paused = false
 }
 
 /// One Download, as the Downloads tab lists it.
@@ -54,6 +57,8 @@ struct StoredDownload: Equatable, Identifiable, Sendable {
     /// The File's size in the catalog, which a queued Download counts
     /// against, though sizeBytes was taken when it was queued.
     var fileSizeBytes = 0
+    /// Queued, but paused by the user (DownloadRow.paused).
+    var paused = false
 }
 
 extension CatalogStore {
@@ -89,6 +94,13 @@ extension CatalogStore {
         }
     }
 
+    /// Queued, but paused by the user (`DownloadRow.paused`).
+    static func addDownloadPause(_ db: Database) throws {
+        try db.alter(table: "downloads") { t in
+            t.add(column: "paused", .boolean).notNull().defaults(to: false)
+        }
+    }
+
     /// The File Types a Download can be made of: the ones this version
     /// knows (ADR 0020).
     static var downloadableTypes: String {
@@ -106,16 +118,16 @@ extension CatalogStore {
 
     static func downloads(_ db: Database) throws -> [DownloadRow] {
         try Row.fetchAll(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads ORDER BY requested_at, file_id
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads ORDER BY requested_at, file_id
             """).map(downloadRow)
     }
 
-    /// The Downloads on their way that a transfer can start: not those of a
-    /// File this version can't open now (ADR 0037), which the sync's cleanup
-    /// removes.
+    /// The Downloads on their way that a transfer can start, once any the
+    /// user paused is resumed: not those of a File this version can't open
+    /// now (ADR 0037), which the sync's cleanup removes.
     static func transferable(_ db: Database) throws -> [DownloadRow] {
         try Row.fetchAll(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads d
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads d
             WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT \(openableFile("f")))
             ORDER BY requested_at, file_id
             """).map(downloadRow)
@@ -123,14 +135,14 @@ extension CatalogStore {
 
     static func download(_ db: Database, fileID: Int) throws -> DownloadRow? {
         try Row.fetchOne(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads WHERE file_id = ?
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads WHERE file_id = ?
             """, arguments: [fileID]).map(downloadRow)
     }
 
     private static func downloadRow(_ row: Row) -> DownloadRow {
         DownloadRow(fileID: row["file_id"], fileType: row["file_type"],
                     state: DownloadState(rawValue: row["state"]) ?? .failed, sizeBytes: row["size_bytes"], error: row["error"],
-                    replacing: row["replacing"], copy: (row["copy_id"] as String?).flatMap(UUID.init(uuidString:)))
+                    replacing: row["replacing"], copy: (row["copy_id"] as String?).flatMap(UUID.init(uuidString:)), paused: row["paused"])
     }
 
     /// Finished Downloads whose File was replaced on the server, which the
@@ -195,7 +207,7 @@ extension CatalogStore {
     /// tab.
     static func storedDownloads(_ db: Database) throws -> [StoredDownload] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, f.display_name, f.book_id, f.cover_version,
+            SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, d.paused, f.display_name, f.book_id, f.cover_version,
                 f.size_bytes AS file_size,
                 COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                     (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
@@ -214,7 +226,7 @@ extension CatalogStore {
                                   label: name.isEmpty ? FileTypes.label(type) : name,
                                   state: DownloadState(rawValue: row["state"]) ?? .failed, sizeBytes: row["size_bytes"],
                                   error: row["error"], coverVersion: row["cover_version"], progress: row["progress"],
-                                  replacing: row["replacing"], fileSizeBytes: row["file_size"])
+                                  replacing: row["replacing"], fileSizeBytes: row["file_size"], paused: row["paused"])
         }
     }
 
@@ -250,8 +262,10 @@ extension CatalogStore {
     // MARK: - Writing
 
     /// Asks for Downloads of fileIDs, skipping Files of a type this version
-    /// doesn't know, and ones already downloaded or on their way. A failed
-    /// one is tried again from the start. Returns the Files newly queued.
+    /// doesn't know, and ones already downloaded or on their way, paused
+    /// ones included, so an automatic rule never starts one the user paused.
+    /// A failed one is tried again from the start. Returns the Files newly
+    /// queued.
     @discardableResult
     func queueDownloads(_ fileIDs: [Int], at: Date = Date()) throws -> [Int] {
         guard !fileIDs.isEmpty else { return [] }
@@ -273,7 +287,7 @@ extension CatalogStore {
                 VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued',
                     size_bytes = excluded.size_bytes, catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks,
-                    error = NULL, remove_pending = 0, requested_at = excluded.requested_at
+                    error = NULL, remove_pending = 0, paused = 0, requested_at = excluded.requested_at
                 """, arguments: [fileID, row["file_type"], row["size_bytes"], row["size_bytes"], row["track_key"],
                                  at.timeIntervalSince1970 + Double(offset) / 1000])
             queued.append(fileID)
@@ -287,7 +301,7 @@ extension CatalogStore {
     static func markDownloaded(_ db: Database, fileID: Int, sizeBytes: Int) throws -> UUID? {
         let copy = UUID()
         try db.execute(sql: """
-            UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, copy_id = ?
+            UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, paused = 0, copy_id = ?
             WHERE file_id = ? AND state = 'queued'
             """, arguments: [sizeBytes, copy.uuidString, fileID])
         return db.changesCount > 0 ? copy : nil
@@ -295,8 +309,37 @@ extension CatalogStore {
 
     func markDownloadFailed(fileID: Int, message: String) throws {
         try pool.write { db in
-            try db.execute(sql: "UPDATE downloads SET state = 'failed', error = ? WHERE file_id = ? AND state = 'queued'",
+            try db.execute(sql: "UPDATE downloads SET state = 'failed', error = ?, paused = 0 WHERE file_id = ? AND state = 'queued'",
                            arguments: [message, fileID])
+        }
+    }
+
+    /// Pauses the Downloads of fileIDs on their way and not paused already,
+    /// and returns them. Each keeps what it has so far, and the queue passes
+    /// it over until `resumeDownloads`.
+    @discardableResult
+    func pauseDownloads(_ fileIDs: [Int]) throws -> [Int] {
+        try setPaused(fileIDs, true)
+    }
+
+    /// Resumes the paused Downloads of fileIDs, and returns them.
+    @discardableResult
+    func resumeDownloads(_ fileIDs: [Int]) throws -> [Int] {
+        try setPaused(fileIDs, false)
+    }
+
+    private func setPaused(_ fileIDs: [Int], _ paused: Bool) throws -> [Int] {
+        guard !fileIDs.isEmpty else { return [] }
+        let ids = fileIDs.map(String.init).joined(separator: ",")
+        return try pool.write { db in
+            let changed = try Int.fetchAll(db, sql: """
+                SELECT file_id FROM downloads WHERE file_id IN (\(ids)) AND state = 'queued' AND paused != ?
+                ORDER BY requested_at, file_id
+                """, arguments: [paused])
+            guard !changed.isEmpty else { return [] }
+            try db.execute(sql: "UPDATE downloads SET paused = ? WHERE file_id IN (\(changed.map(String.init).joined(separator: ",")))",
+                           arguments: [paused])
+            return changed
         }
     }
 

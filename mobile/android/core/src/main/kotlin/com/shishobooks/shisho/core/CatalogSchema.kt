@@ -21,6 +21,11 @@ internal val catalogMigrations = listOf(
         addTracks(db)
         addFeedProtocol(db)
     },
+    // Its own migration, since closed testing's builds may already have run "v2".
+    Migration("v3") { db ->
+        // Queued, but paused by the user (DownloadRow.paused).
+        db.run("ALTER TABLE downloads ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
+    },
 )
 
 /**

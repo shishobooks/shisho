@@ -201,6 +201,9 @@ final class CatalogStore: Sendable {
             try CatalogStore.addTracks(db)
             try CatalogStore.addFeedProtocol(db)
         }
+        migrator.registerMigration("v7") { db in
+            try CatalogStore.addDownloadPause(db)
+        }
         return migrator
     }
 

@@ -443,6 +443,7 @@ final class AppModel {
         guard accounts.save(account, makeCurrent: false) else { return }
         accountsChanged += 1
         session.client.setAddresses(list)
+        session.downloads.addressesListed()
         addressInUse = session.client.addressInUse
         addressShown.inUse(addressInUse)
         updatePreferredAddressChecks()

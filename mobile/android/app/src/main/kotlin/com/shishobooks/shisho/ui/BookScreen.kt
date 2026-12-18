@@ -486,7 +486,8 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
         // opens the one read last.
         if (file.fileType in ReaderTypes.readable && supported) FileReadButton(file.id, file.label, model.canOpen(file.id))
         // Every File downloads on its own, so the space goes only to
-        // what the user wants offline.
+        // what the user wants offline. One on its way pauses beside it.
+        DownloadPauseControl(file.id, file.label, download)
         DownloadControl(file.id, file.label, supported, download)
     }
     Card(Modifier.fillMaxWidth()) {

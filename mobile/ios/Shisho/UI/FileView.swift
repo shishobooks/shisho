@@ -246,7 +246,7 @@ struct FileView: View {
                         .disabled(!support.isSupported)
                         .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
                         .accessibilityLabel(support.downloadLabel(file.label))
-                    case .waiting, .running:
+                    case .waiting, .running, .paused:
                         Button { downloads?.remove([file.id]) } label: {
                             Label("Stop Download", icon: .x)
                         }

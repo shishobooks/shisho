@@ -1632,6 +1632,22 @@
     "Pause" : {
 
     },
+    "Pause Download" : {
+
+    },
+    "Pause downloading %@" : {
+
+    },
+    "Pause downloading %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Pause downloading %1$@, %2$@"
+          }
+        }
+      }
+    },
     "Paused" : {
 
     },
@@ -1903,6 +1919,22 @@
     },
     "Resume" : {
 
+    },
+    "Resume Download" : {
+
+    },
+    "Resume downloading %@" : {
+
+    },
+    "Resume downloading %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Resume downloading %1$@, %2$@"
+          }
+        }
+      }
     },
     "Resume listening" : {
 

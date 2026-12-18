@@ -20,6 +20,8 @@ enum DownloadStatus: Equatable, Sendable {
     /// Transferring, with how far it's got from 0 to 1, or nil before the
     /// size is known.
     case running(Double?)
+    /// Queued, and paused by the user until resumed.
+    case paused
     case downloaded
     case failed(String)
 }
@@ -60,9 +62,28 @@ enum DownloadRules {
         case .done: return .downloaded
         case .failed: return .failed(row.error ?? String(localized: "Try again."))
         case .queued:
+            if row.paused { return .paused }
             if let wait { return .waiting(wait) }
             return running ? .running(progress) : .waiting(.turn)
         }
+    }
+
+    /// Which of the account's addresses a transfer goes to.
+    enum TransferAddress: Equatable, Sendable {
+        case inUse
+        /// Another the account lists, which may have stopped answering.
+        case listed(URL)
+        /// One the account no longer lists.
+        case unlisted
+    }
+
+    /// Which address a transfer to url goes to: the one whose path it's
+    /// under most closely, so one at a path on another's host is told apart
+    /// from it.
+    static func transferAddress(_ url: URL, inUse: URL, listed: [URL]) -> TransferAddress {
+        let address = (listed + [inUse]).filter { APIClient.url(url, isAt: $0) }.max { $0.path().count < $1.path().count }
+        guard let address else { return .unlisted }
+        return address == inUse ? .inUse : .listed(address)
     }
 
     /// Whether a server's answer is worth trying again later, as while a
@@ -325,6 +346,9 @@ final class DownloadManager {
     /// every Track.
     @ObservationIgnored private var gathered: [Int: DownloadCopies.Gathered] = [:]
     private static let freshTransfer: TimeInterval = 10
+    /// How long a transfer at an address that didn't answer a check has to
+    /// get bytes to keep going there (`leaveSilentAddresses`).
+    private static let silence: TimeInterval = 10
     /// Transfers that failed in a row without finishing, by File, so one
     /// that keeps failing stops being tried.
     @ObservationIgnored private var failures: [Int: Int] = [:]
@@ -762,6 +786,54 @@ final class DownloadManager {
         remove([fileID])
     }
 
+    // MARK: - Pausing
+
+    /// Pauses Downloads on their way until `resumeDownloads`: a transfer
+    /// running stops where it is, keeping what to carry on from, and the
+    /// queue passes them over. Not Wi-Fi only's stopping or an address
+    /// change's (`pause(_:)`), which carry on at once and never mark a
+    /// Download paused.
+    func pauseDownloads(_ fileIDs: [Int]) {
+        let paused: [Int]
+        do {
+            paused = try store.pauseDownloads(fileIDs)
+        } catch {
+            log("couldn't pause \(fileIDs): \(Diagnostics.describe(error))")
+            return
+        }
+        guard !paused.isEmpty else { return }
+        for fileID in paused {
+            for key in transfers.runningKeys where key.fileID == fileID {
+                pause(key)
+            }
+            failures[fileID] = nil
+            notBefore[fileID] = nil
+        }
+        log("paused \(paused.map { "file \($0)" }.joined(separator: ", "))")
+        pump()
+    }
+
+    /// Resumes paused Downloads at the address in use. Each carries on from
+    /// where it was while that's the address it was paused at, and starts
+    /// over at another, since what it carries on from works only at the URL
+    /// it came from (`DownloadResume.take`).
+    func resumeDownloads(_ fileIDs: [Int]) {
+        let resumed: [Int]
+        do {
+            resumed = try store.resumeDownloads(fileIDs)
+        } catch {
+            log("couldn't resume \(fileIDs): \(Diagnostics.describe(error))")
+            return
+        }
+        guard !resumed.isEmpty else { return }
+        for fileID in resumed {
+            failures[fileID] = nil
+            notBefore[fileID] = nil
+        }
+        log("resumed \(resumed.map { "file \($0)" }.joined(separator: ", "))")
+        pump()
+    }
+
     /// Removes Downloads whose File left the catalog copy: deleted on the
     /// server, or in a Library the user can't access anymore. It runs once
     /// a sync has caught up, never between its pages, where a File moving
@@ -824,11 +896,72 @@ final class DownloadManager {
     /// Another of the account's addresses is in use, or one is again: what
     /// waited for one starts there, at once, as a failure at the address
     /// before says nothing of this one. Transfers running stay where they
-    /// are while that keeps working.
+    /// are while that keeps working (`leaveSilentAddresses`).
     func addressChanged() {
         failures = [:]
         notBefore = [:]
         pump()
+        leaveSilentAddresses()
+    }
+
+    /// iOS holds a background transfer whose address stops answering until
+    /// it answers again, so the app never hears that it should move. The
+    /// transfers running at an address other than the one in use go on at
+    /// the one in use, starting over there, as a resumed one does: those at
+    /// an address the account no longer lists at once, those at one another
+    /// server answers at once it's asked, and those at one that doesn't
+    /// answer once they get no bytes for a while, so a check slow to answer
+    /// doesn't throw away one getting through. The rest keep going.
+    private func leaveSilentAddresses() {
+        guard let inUse = client.addressInUse else { return }
+        let listed = client.listedAddresses
+        var asked: Set<URL> = []
+        // What each got so far, by the address it's at.
+        var received: [TransferID: (address: URL, bytes: Int64)] = [:]
+        var unlisted = false
+        for key in transfers.runningKeys {
+            guard let id = transfers.id(key: key), let task = tasks[id], let url = task.originalRequest?.url else { continue }
+            switch DownloadRules.transferAddress(url, inUse: inUse, listed: listed) {
+            case .inUse: break
+            case .listed(let address):
+                asked.insert(address)
+                received[id] = (address, task.countOfBytesReceived)
+            case .unlisted: unlisted = true
+            }
+        }
+        if unlisted {
+            stopTransfers(where: { DownloadRules.transferAddress($0, inUse: inUse, listed: listed) == .unlisted },
+                          because: "the account no longer lists its address", so: "it starts again at the address in use")
+        }
+        guard !asked.isEmpty else { return }
+        let client = client
+        Task { [weak self] in
+            let since = Date()
+            var answers: [URL: ServerAddresses.Answer] = [:]
+            for address in asked {
+                answers[address] = await client.answer(at: address)
+            }
+            guard answers.values.contains(where: { $0 != .same }) else { return }
+            if answers.values.contains(.none) {
+                let left = DownloadManager.silence - Date().timeIntervalSince(since)
+                if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            }
+            guard let self, !stopped, client.addressInUse != nil else { return }
+            for (id, before) in received {
+                guard let answer = answers[before.address], answer != .same,
+                      let key = transfers.runningKeys.first(where: { transfers.id(key: $0) == id }), let task = tasks[id],
+                      answer == .other || task.countOfBytesReceived == before.bytes else { continue }
+                let reason = answer == .other ? "another server answered at its address" : "its address stopped answering and nothing came"
+                log("file \(key.fileID): \(reason), so it starts again at the address in use")
+                pause(key)
+            }
+        }
+    }
+
+    /// The account's addresses changed: a transfer at one removed goes on
+    /// at the one in use.
+    func addressesListed() {
+        leaveSilentAddresses()
     }
 
     /// Transfers going to a URL that matches stop before they ask there for
@@ -841,18 +974,20 @@ final class DownloadManager {
     /// app is suspended, on whatever network the device joins meanwhile,
     /// until the app next hears of the change. One found at launch is
     /// stopped the same way when its address isn't confirmed (attach).
-    func stopTransfers(where matches: (URL) -> Bool, because reason: String) {
+    func stopTransfers(where matches: (URL) -> Bool, because reason: String, so outcome: String = "it stops until an address answers") {
         for key in transfers.runningKeys {
             guard let id = transfers.id(key: key), let url = tasks[id]?.originalRequest?.url, matches(url) else { continue }
-            log("file \(key.fileID): \(reason), so it stops until an address answers")
+            log("file \(key.fileID): \(reason), so \(outcome)")
             pause(key)
         }
     }
 
-    /// Tries the queue again, as when the app comes back to the front.
+    /// Tries the queue again, as when the app comes back to the front, and
+    /// moves transfers off an address that stopped answering meanwhile.
     func resume() {
         backgroundEventsArrived = []
         pump()
+        leaveSilentAddresses()
     }
 
     // MARK: - Transfers
@@ -893,6 +1028,7 @@ final class DownloadManager {
         // them all as unwanted.
         let rows = try? store.pool.read { try CatalogStore.transferable($0) }
         let queued = rows.map { Set($0.map(\.fileID)) }
+        let paused = Set((rows ?? []).filter(\.paused).map(\.fileID))
         for (offCellular, task) in found.flatMap({ kind, tasks in tasks.map { (kind, $0) } }) {
             guard let key = TransferKey(tag: task.taskDescription), queued?.contains(key.fileID) ?? true,
                   !transfers.busy(key: key), let session = sessions[offCellular] else {
@@ -922,6 +1058,11 @@ final class DownloadManager {
         replaying = true
         for event in waiting { handle(event) }
         replaying = false
+        // One the user paused before iOS ended it stops, keeping what to
+        // carry on from.
+        for key in transfers.runningKeys where paused.contains(key.fileID) {
+            pause(key)
+        }
         // One in the session the setting doesn't ask for moves.
         moveToPolicySession()
         // One going to a plain HTTP home address waits until that address
@@ -933,13 +1074,16 @@ final class DownloadManager {
             log("file \(key.fileID): found going to an address not yet confirmed on this network, so it stops until an address answers")
             pause(key)
         }
+        // The address in use may have changed before these were known.
+        leaveSilentAddresses()
     }
 
     /// Starts every queued Download that isn't running, when the network
     /// allows, from what an interrupted transfer left when there is some.
     private func pump() {
         guard !stopped, !replaying else { return }
-        let rows = (try? store.pool.read { try CatalogStore.transferable($0) }) ?? []
+        // One the user paused waits until it's resumed.
+        let rows = ((try? store.pool.read { try CatalogStore.transferable($0) }) ?? []).filter { !$0.paused }
         guard !rows.isEmpty else { return }
         // A Download goes to iOS even while it waits for Wi-Fi or a
         // connection, so it starts once there's one, with the app suspended.

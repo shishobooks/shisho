@@ -533,6 +533,8 @@ private struct FileCard: View {
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline. One this version doesn't know
             // shows Download, disabled.
+            // One on its way pauses beside it.
+            DownloadPauseControl(fileID: file.id, label: name, row: download ?? nil)
             DownloadControl(fileID: file.id, label: name, support: support, row: download ?? nil)
         }
     }

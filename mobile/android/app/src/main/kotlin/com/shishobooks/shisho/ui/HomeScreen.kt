@@ -453,6 +453,8 @@ private fun ResumeDownloadMenuItems(item: ContinueItem, downloads: BookDownloads
             DownloadMenuItem.Remove -> MenuItem(
                 text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
             )
+            // A Book's rules offer neither.
+            DownloadMenuItem.Pause, DownloadMenuItem.Resume -> {}
         }
     }
 }
@@ -507,7 +509,7 @@ fun Modifier.progressFill(fraction: Double): Modifier {
 
 /**
  * Where a resume card's Downloads stand, under its title: a filling ring
- * while on the way, then Downloaded. Only a card downloading reads the
+ * while on the way or paused, then Downloaded. Only a card downloading reads the
  * transfers' progress, so the rest aren't redrawn as bytes arrive.
  */
 @Composable
@@ -518,11 +520,15 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
             val fraction = downloads.fraction(transfers)
             Row(modifier.clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(13.dp), Alignment.Center) {
-                    Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction) }
+                    Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction, moving = !downloads.isPaused) }
+                }
+                val words = when {
+                    downloads.isPaused -> text(R.string.download_paused)
+                    else -> fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading)
                 }
                 // The word when it fits, else only the percent, else the ring alone.
                 FirstThatFits(
-                    { Text(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    { Text(words, color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
                     { Text(fraction?.let(Format::percent).orEmpty(), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
                     {},
                 )

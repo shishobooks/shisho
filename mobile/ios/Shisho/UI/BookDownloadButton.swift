@@ -56,35 +56,17 @@ struct BookDownloadButton: View {
             // Held, as for Wi-Fi, it says why rather than a percentage that
             // isn't moving.
             let waitWords = waiting.flatMap { DownloadWords.status(.waiting($0)) }
-            Button { confirmingStop = true } label: {
-                HStack(spacing: 8) {
-                    DownloadRing(fraction: fraction)
-                    Text(verbatim: waitWords ?? DownloadWords.status(.running(fraction), sizeBytes: bytes) ?? String(localized: "Downloading"))
-                        .monospacedDigit()
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(SmallOutlineStyle())
-            .allowsHitTesting(stoppable)
-            .accessibilityLabel(stoppable ? String(localized: "Stop downloading this Book") : String(localized: "Downloading"))
-            .accessibilityValue(waitWords ?? fraction.map { fraction in
-                let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
-                guard bytes > 0 else { return percent }
-                return String(localized: "\(percent) of \(FileFacts.size(bytes))")
-            } ?? String(localized: "Downloading"))
-            .accessibilityIdentifier("book.download")
-            // On the button, so where iOS shows it as a popover, it points
-            // at the button.
-            .confirmationDialog(String(localized: "Stop downloading this Book?"), isPresented: $confirmingStop, titleVisibility: .visible) {
-                Button("Stop Download", role: .destructive) { model.session?.downloads.cancelBook(bookID) }
-                    .accessibilityIdentifier("book.download.stop")
-            } message: {
-                // Stopping deletes what's partway, so only Files already
-                // here stay: a Book with none says nothing about it.
-                if downloads?.hasDownloaded == true {
-                    Text("What's already downloaded stays on this device.")
-                }
-            }
+            stopControl(fraction: fraction, moving: true, stoppable: stoppable,
+                        text: waitWords ?? DownloadWords.status(.running(fraction), sizeBytes: bytes) ?? String(localized: "Downloading"),
+                        state: String(localized: "Downloading"),
+                        value: waitWords ?? fraction.map { fraction in
+                            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+                            guard bytes > 0 else { return percent }
+                            return String(localized: "\(percent) of \(FileFacts.size(bytes))")
+                        } ?? String(localized: "Downloading"))
+        case .paused(let fraction, _):
+            stopControl(fraction: fraction, moving: false, stoppable: stoppable, text: String(localized: "Paused"),
+                        state: String(localized: "Paused"), value: String(localized: "Paused"))
         case .downloaded(_, let bytes):
             Button { confirmingRemove = true } label: {
                 row(icon: .check, text: String(localized: "Downloaded · \(FileFacts.size(bytes))"))
@@ -99,6 +81,36 @@ struct BookDownloadButton: View {
                     .accessibilityIdentifier("book.download.remove")
             } message: {
                 Text("It stays in your library, and you can download it again later.")
+            }
+        }
+    }
+
+    /// The Book on its way, or paused, which a tap offers stopping. state
+    /// is its VoiceOver label when there's nothing to stop (`control`).
+    private func stopControl(fraction: Double?, moving: Bool, stoppable: Bool, text: String, state: String, value: String) -> some View {
+        Button { confirmingStop = true } label: {
+            HStack(spacing: 8) {
+                DownloadRing(fraction: fraction, moving: moving)
+                Text(verbatim: text)
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(SmallOutlineStyle())
+        .allowsHitTesting(stoppable)
+        .accessibilityLabel(stoppable ? String(localized: "Stop downloading this Book") : state)
+        .accessibilityValue(value)
+        .accessibilityIdentifier("book.download")
+        // On the button, so where iOS shows it as a popover, it points at
+        // the button.
+        .confirmationDialog(String(localized: "Stop downloading this Book?"), isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button("Stop Download", role: .destructive) { model.session?.downloads.cancelBook(bookID) }
+                .accessibilityIdentifier("book.download.stop")
+        } message: {
+            // Stopping deletes what's partway, so only Files already here
+            // stay: a Book with none says nothing about it.
+            if downloads?.hasDownloaded == true {
+                Text("What's already downloaded stays on this device.")
             }
         }
     }
@@ -241,7 +253,8 @@ struct FileDownloadMenu: View {
 
     var body: some View {
         let downloads = model.session?.downloads
-        switch downloads?.status(row) ?? .notDownloaded {
+        let status = downloads?.status(row) ?? .notDownloaded
+        switch status {
         case .notDownloaded, .failed:
             if support.isSupported {
                 Button { downloads?.download([fileID]) } label: {
@@ -250,7 +263,18 @@ struct FileDownloadMenu: View {
                 .disabled(!support.canDownload(online: model.connection == .online))
                 .accessibilityIdentifier("file.menu.download.\(fileID)")
             }
-        case .waiting, .running:
+        case .waiting, .running, .paused:
+            let paused = status == .paused
+            Button {
+                if paused {
+                    downloads?.resumeDownloads([fileID])
+                } else {
+                    downloads?.pauseDownloads([fileID])
+                }
+            } label: {
+                Label(paused ? "Resume Download" : "Pause Download", menuIcon: paused ? .download : .pause)
+            }
+            .accessibilityIdentifier(paused ? "file.menu.resumeDownload.\(fileID)" : "file.menu.pauseDownload.\(fileID)")
             // A replaced File's new copy comes with its old one still here:
             // stopping it means removing both, so say so.
             if row?.replacing == true {
@@ -287,7 +311,9 @@ struct BookDownloadMark: View {
 
     var body: some View {
         if let downloads, downloads.isDownloading {
-            CoverDownloadProgress(fraction: downloads.fraction(progress: model.session?.downloads.progress ?? [:]))
+            // Paused, it stays still.
+            let fraction = downloads.fraction(progress: model.session?.downloads.progress ?? [:])
+            CoverDownloadProgress(fraction: downloads.isPaused ? fraction ?? 0 : fraction)
                 .accessibilityIdentifier("book.downloading")
         } else if downloaded || downloads?.hasDownloaded == true {
             CoverDownloadBadge()

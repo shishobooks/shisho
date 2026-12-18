@@ -28,6 +28,7 @@ enum DownloadWords {
             return String(localized: "Downloading · \(percent) of \(size)")
         // A size alone would read as what has arrived.
         case .running(nil): return String(localized: "Downloading")
+        case .paused: return String(localized: "Paused")
         case .downloaded: return String(localized: "Downloaded")
         case .failed(let message): return String(localized: "Download failed: \(message)")
         }
@@ -89,8 +90,9 @@ struct DownloadControl: View {
                 .accessibilityValue(DownloadWords.status(status) ?? "")
                 // Downloading needs the server, as listening and reading do.
                 .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
-            case .waiting, .running:
-                let ring = DownloadRing(fraction: { if case .running(let fraction) = status { return fraction } else { return nil } }())
+            case .waiting, .running, .paused:
+                let ring = DownloadRing(fraction: { if case .running(let fraction) = status { return fraction } else { return nil } }(),
+                                        moving: status != .paused)
                     .controlCircle(tinted: true)
                 if row?.replacing == true {
                     // A replaced File's new copy comes with its old one
@@ -132,6 +134,41 @@ struct DownloadControl: View {
     }
 }
 
+/// Pauses a File's Download on its way, beside its stop ring on its Book's
+/// page, or resumes one paused. Nothing without one on its way.
+struct DownloadPauseControl: View {
+    @Environment(AppModel.self) private var model
+    let fileID: Int
+    let label: String
+    let row: DownloadRow?
+
+    var body: some View {
+        let downloads = model.session?.downloads
+        switch downloads?.status(row) ?? .notDownloaded {
+        case .waiting, .running:
+            Button { downloads?.pauseDownloads([fileID]) } label: {
+                Icon(.pause, size: 18, relativeTo: nil)
+                    .foregroundStyle(Theme.primary)
+                    .controlCircle(tinted: true)
+            }
+            .buttonStyle(PlayerControlStyle())
+            .accessibilityLabel(String(localized: "Pause downloading \(label)"))
+            .accessibilityIdentifier("file.pauseDownload.\(fileID)")
+        case .paused:
+            Button { downloads?.resumeDownloads([fileID]) } label: {
+                Icon(.download, size: 18, relativeTo: nil)
+                    .foregroundStyle(Theme.primary)
+                    .controlCircle(tinted: true)
+            }
+            .buttonStyle(PlayerControlStyle())
+            .accessibilityLabel(String(localized: "Resume downloading \(label)"))
+            .accessibilityIdentifier("file.resumeDownload.\(fileID)")
+        case .notDownloaded, .downloaded, .failed:
+            EmptyView()
+        }
+    }
+}
+
 /// A line saying where a File's Download stands, under its facts. Nothing
 /// without one.
 struct DownloadStatusLine: View {
@@ -159,6 +196,7 @@ struct DownloadStatusLine: View {
         case .failed: .circleAlert
         case .waiting(.wifi): .wifi
         case .waiting(.connection): .wifiOff
+        case .paused: .pause
         default: .download
         }
     }
@@ -199,9 +237,11 @@ private struct ActionLabel: View {
 }
 
 /// A ring that fills as a Download goes, around a stop square; it turns
-/// while the size isn't known or the Download waits.
+/// while the size isn't known or the Download waits. One not moving, as a
+/// paused Download, shows only its track.
 struct DownloadRing: View {
     let fraction: Double?
+    var moving = true
     @State private var turning = false
 
     var body: some View {
@@ -209,11 +249,11 @@ struct DownloadRing: View {
             Circle()
                 .stroke(Theme.primary.opacity(0.2), lineWidth: 2.5)
             Circle()
-                .trim(from: 0, to: fraction.map { max(0.02, $0) } ?? 0.25)
+                .trim(from: 0, to: fraction.map { max(0.02, $0) } ?? (moving ? 0.25 : 0))
                 .stroke(Theme.primary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .rotationEffect(.degrees(fraction == nil && turning ? 270 : -90))
-                .animation(fraction == nil ? .linear(duration: 1).repeatForever(autoreverses: false) : .easeOut(duration: 0.2),
-                           value: fraction == nil && turning)
+                .rotationEffect(.degrees(fraction == nil && moving && turning ? 270 : -90))
+                .animation(fraction == nil && moving ? .linear(duration: 1).repeatForever(autoreverses: false) : .easeOut(duration: 0.2),
+                           value: fraction == nil && moving && turning)
                 .animation(.easeOut(duration: 0.2), value: fraction)
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Theme.primary)
@@ -616,7 +656,7 @@ private struct DownloadRowView: View {
 
     var body: some View {
         let row = DownloadRow(fileID: item.fileID, fileType: item.fileType, state: item.state, sizeBytes: item.sizeBytes,
-                              error: item.error)
+                              error: item.error, paused: item.paused)
         let status = model.session?.downloads.status(row) ?? .downloaded
         HStack(spacing: 12) {
             Button { model.push(.book(item.book)) } label: {
@@ -649,6 +689,21 @@ private struct DownloadRowView: View {
             .accessibilityHint(String(localized: "Opens the Book"))
             .accessibilityIdentifier("downloads.row")
 
+            // One on its way pauses, or resumes, beside its stop button.
+            if item.state == .queued {
+                Button { togglePause() } label: {
+                    Icon(item.paused ? .download : .pause, size: 18, relativeTo: nil)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.paused
+                                    ? String(localized: "Resume downloading \(item.book.title), \(item.label)")
+                                    : String(localized: "Pause downloading \(item.book.title), \(item.label)"))
+                .accessibilityIdentifier(item.paused ? "downloads.resume" : "downloads.pause")
+            }
+
             Button { model.session?.downloads.remove([item.fileID]) } label: {
                 Icon(item.state == .done || item.replacing ? .trash : .x, size: 18, relativeTo: nil)
                     .foregroundStyle(Theme.mutedForeground)
@@ -664,9 +719,24 @@ private struct DownloadRowView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .contextMenu {
+            if item.state == .queued {
+                Button { togglePause() } label: {
+                    Label(item.paused ? "Resume Download" : "Pause Download", menuIcon: item.paused ? .download : .pause)
+                }
+                .accessibilityIdentifier(item.paused ? "downloads.row.resume" : "downloads.row.pause")
+            }
             Button(role: .destructive) { model.session?.downloads.remove([item.fileID]) } label: {
                 Label(item.state == .done || item.replacing ? "Remove Download" : "Stop Download", menuIcon: .trash)
             }
+            .accessibilityIdentifier("downloads.row.remove")
+        }
+    }
+
+    private func togglePause() {
+        if item.paused {
+            model.session?.downloads.resumeDownloads([item.fileID])
+        } else {
+            model.session?.downloads.pauseDownloads([item.fileID])
         }
     }
 }

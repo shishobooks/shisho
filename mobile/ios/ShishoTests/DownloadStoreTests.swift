@@ -127,6 +127,38 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.replacedDownloads), [])
     }
 
+    /// A paused Download stays on its way, with what it has so far, and
+    /// asking for it again, as the automatic rules do, doesn't start it.
+    /// Only one on its way pauses.
+    func testAPausedDownloadStaysPausedUntilResumed() throws {
+        try store.queueDownloads([10, 11, 30])
+        XCTAssertNotNil(try store.markDownloaded(fileID: 30, sizeBytes: 5))
+        XCTAssertEqual(try store.pauseDownloads([10, 30, 99]), [10], "only one on its way")
+        let paused = try XCTUnwrap(store.pool.read { try CatalogStore.download($0, fileID: 10) })
+        XCTAssertEqual(paused.state, .queued)
+        XCTAssertTrue(paused.paused)
+        XCTAssertEqual(try store.pauseDownloads([10]), [], "already paused")
+        XCTAssertEqual(try store.queueDownloads([10]), [], "asking again doesn't start it")
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.paused, true)
+        XCTAssertEqual(try store.pool.read(CatalogStore.storedDownloads).first { $0.fileID == 10 }?.paused, true)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.bookDownloads($0, bookID: 1) }.files.first?.paused, true)
+
+        XCTAssertEqual(try store.resumeDownloads([10, 11]), [10], "only one paused")
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.paused, false)
+    }
+
+    /// Paused is about a Download on its way: one that finishes anyway, as
+    /// by opening it in the reader, or fails and is asked for again, isn't.
+    func testFinishingOrFailingEndsThePause() throws {
+        try store.queueDownloads([10, 11])
+        try store.pauseDownloads([10, 11])
+        XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 5))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.paused, false)
+        try store.markDownloadFailed(fileID: 11, message: "gone")
+        XCTAssertEqual(try store.queueDownloads([11]), [11])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.paused, false)
+    }
+
     func testASeriesDownloadsItsBooksFilesItKnows() throws {
         let files = try store.pool.read { try CatalogStore.downloadableFiles($0, seriesID: 1) }
         XCTAssertEqual(files, [10, 11, 12, 20], "supplements too, after their Book's main Files, and no File Type this version doesn't know")
@@ -224,6 +256,11 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertEqual(DownloadRules.status(done, running: false, progress: nil, wait: .wifi), .downloaded)
         let failed = DownloadRow(fileID: 1, fileType: "m4b", state: .failed, sizeBytes: 10, error: "gone")
         XCTAssertEqual(DownloadRules.status(failed, running: false, progress: nil, wait: nil), .failed("gone"))
+        var paused = queued
+        paused.paused = true
+        XCTAssertEqual(DownloadRules.status(paused, running: false, progress: nil, wait: nil), .paused)
+        XCTAssertEqual(DownloadRules.status(paused, running: true, progress: 0.5, wait: .wifi), .paused,
+                       "paused by the user, whatever the network, and while its transfer stops")
     }
 
     /// A finished transfer is the File only when it's a success that wasn't
@@ -249,6 +286,25 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertThrowsError(try APIClient.checkDownloaded(file, response: response(404, ["Content-Type": "application/json"]))) {
             XCTAssertEqual($0 as? APIError, .server(status: 404, message: "File not found"))
         }
+    }
+
+    /// A transfer is at the address in use, at another the account lists,
+    /// which is asked whether it still answers, or at one it no longer
+    /// lists, which it leaves at once.
+    func testWhichAddressATransferGoesTo() {
+        let home = URL(string: "http://192.168.1.10:5173")!
+        let away = URL(string: "https://example.com/shisho")!
+        let root = URL(string: "https://example.com")!
+        func download(_ base: String) -> URL { URL(string: base + "/mobile/files/1/download")! }
+
+        XCTAssertEqual(DownloadRules.transferAddress(download("http://192.168.1.10:5173"), inUse: home, listed: [home, away]), .inUse)
+        XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com/shisho"), inUse: home, listed: [home, away]),
+                       .listed(away))
+        XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com/shisho"), inUse: home, listed: [home]), .unlisted,
+                       "an address removed from the account")
+        XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com/shisho"), inUse: root, listed: [away, root]),
+                       .listed(away), "under the root's host, but at the address at its path")
+        XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com"), inUse: away, listed: [away, root]), .listed(root))
     }
 }
 
@@ -279,6 +335,7 @@ final class DownloadWordsTests: XCTestCase {
         XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 0), "Downloading · \(percent)", "a size the catalog doesn't know")
         XCTAssertEqual(DownloadWords.status(.running(0.42)), "Downloading · \(percent)")
         XCTAssertEqual(DownloadWords.status(.waiting(.wifi), sizeBytes: 180_000_000), "Waiting for Wi-Fi")
+        XCTAssertEqual(DownloadWords.status(.paused, sizeBytes: 180_000_000), "Paused")
     }
 
     /// The stop button says how far a Download has got, or why it waits.

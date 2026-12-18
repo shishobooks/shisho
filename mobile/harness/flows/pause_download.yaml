@@ -1,0 +1,83 @@
+# Pause a Download on its way from its Book's page, and resume it from the
+# Downloads tab (#1130). The server goes offline just before Download is
+# tapped, so the Download can't finish before it's paused: the app hasn't
+# heard yet, so Download still works, and the transfer can't get anywhere.
+# Paused, it's still paused after a relaunch with the server back, and
+# resumed there, it downloads.
+appId: ${APP_ID}
+name: Pause and resume a Download
+---
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow: subflows/launch_signed_in.yaml
+- runFlow:
+    file: subflows/open_book.yaml
+    env:
+      TITLE: The Harness Novel
+- scrollUntilVisible:
+    element:
+      id: file\.download\.[0-9]+
+    direction: DOWN
+    centerElement: true
+    timeout: 90000
+
+- runScript:
+    file: scripts/go_offline.js
+    env:
+      CONTROL: ${CONTROL}
+# A second tap stops a Download that has started, so it's tapped again only
+# while its Pause button, which a Download starting shows, hasn't.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.pauseDownload\\.[0-9]+"
+# A second tap on Resume, which takes Pause's place, would undo it, so
+# Pause is tapped again only while Resume hasn't shown.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.pauseDownload\\.[0-9]+"
+      UNTIL_ID: "file\\.resumeDownload\\.[0-9]+"
+- extendedWaitUntil:
+    visible:
+      id: file\.downloadStatus\.[0-9]+
+      text: Paused
+    timeout: 30000
+
+# Still paused after a relaunch, with the server back.
+- stopApp
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- launchApp:
+    stopApp: false
+    permissions: {}
+- extendedWaitUntil:
+    visible:
+      id: account.button
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "The Harness Novel.*Paused.*"
+- assertVisible:
+    id: downloads.resume
+
+# Resumed, it downloads, and its Pause and Resume buttons go.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: downloads.resume
+      UNTIL_ID: downloads.resume
+      UNTIL_GONE: "true"
+- extendedWaitUntil:
+    visible: Downloaded
+    timeout: 60000
+- assertNotVisible:
+    id: downloads.pause

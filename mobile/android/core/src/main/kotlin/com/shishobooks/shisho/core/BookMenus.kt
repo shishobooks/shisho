@@ -52,7 +52,7 @@ object BookListsMenu {
 }
 
 /** An item of a Book's or File's press-and-hold Download menu. */
-enum class DownloadMenuItem { Download, Cancel, Remove }
+enum class DownloadMenuItem { Download, Pause, Resume, Cancel, Remove }
 
 /** What a press-and-hold menu offers for Downloads, as the Download buttons do. */
 object DownloadMenu {
@@ -77,13 +77,14 @@ object DownloadMenu {
     }
 
     /**
-     * One File's: Download, Cancel while it's on its way, or Remove. A
-     * replaced File's new copy comes with its old one still here, which
-     * stopping it removes too, so it says Remove.
+     * One File's: Download, Pause or Resume and Cancel while it's on its
+     * way, or Remove. A replaced File's new copy comes with its old one still
+     * here, which stopping it removes too, so it says Remove.
      */
     fun file(status: DownloadStatus, replacing: Boolean, supported: Boolean): List<DownloadMenuItem> = when (status) {
         DownloadStatus.NotDownloaded, is DownloadStatus.Failed -> if (supported) listOf(DownloadMenuItem.Download) else emptyList()
-        is DownloadStatus.Waiting, is DownloadStatus.Running -> listOf(if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
+        is DownloadStatus.Waiting, is DownloadStatus.Running -> listOf(DownloadMenuItem.Pause, if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
+        DownloadStatus.Paused -> listOf(DownloadMenuItem.Resume, if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
         DownloadStatus.Downloaded -> listOf(DownloadMenuItem.Remove)
     }
 }

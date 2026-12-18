@@ -621,6 +621,13 @@
     <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
     <string name="waiting_for_connection">Waiting for a connection</string>
     <string name="waiting_to_download">Waiting to download</string>
+    <string name="download_paused">Paused</string>
+    <string name="pause_download">Pause Download</string>
+    <string name="resume_download">Resume Download</string>
+    <string name="pause_downloading">Pause downloading %1$s</string>
+    <string name="resume_downloading">Resume downloading %1$s</string>
+    <string name="pause_downloading_of">Pause downloading %1$s, %2$s</string>
+    <string name="resume_downloading_of">Resume downloading %1$s, %2$s</string>
     <string name="download_failed">Download failed: %1$s</string>
     <string name="download_failed_plain">Download failed</string>
     <string name="download_kept_stopping">It kept stopping. Check your connection and try again.</string>

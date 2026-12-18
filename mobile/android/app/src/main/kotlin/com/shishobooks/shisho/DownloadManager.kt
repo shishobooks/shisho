@@ -43,12 +43,14 @@ import com.shishobooks.shisho.core.isSupplement
 import com.shishobooks.shisho.core.markDownloadFailed
 import com.shishobooks.shisho.core.markRemovePending
 import com.shishobooks.shisho.core.orphanedDownloads
+import com.shishobooks.shisho.core.pauseDownloads
 import com.shishobooks.shisho.core.pendingAccess
 import com.shishobooks.shisho.core.protocolHiddenDownloads
 import com.shishobooks.shisho.core.queueDownloads
 import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
+import com.shishobooks.shisho.core.resumeDownloads
 import com.shishobooks.shisho.core.syncState
 import com.shishobooks.shisho.core.toReadDownloadables
 import com.shishobooks.shisho.core.transferable
@@ -228,6 +230,9 @@ class DownloadManager(
     /** Counts addresses taking over, each a fresh start for Files that stopped at the one before. */
     @Volatile private var addressesTaken = 0
 
+    /** Files resumed since the worker last looked, which it no longer leaves for later. */
+    private val resumedNow = ConcurrentHashMap.newKeySet<Long>()
+
     /** Finds the Downloads on the device and carries on with any on their way, once the account shows. */
     fun start() {
         folder.mkdirs()
@@ -262,7 +267,7 @@ class DownloadManager(
             if (incomplete.isNotEmpty()) log("files ${incomplete.joinToString()}: a Track is gone, so they download again")
             store.requeueDownloads(missing.map { it.fileId })
             sweep()
-            if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
+            if (rows.any { it.waitsToTransfer } || missing.isNotEmpty()) pump()
             // After the sweep, so it doesn't take the part of a Book it
             // queues for one left over.
             watchCurrentlyReading()
@@ -384,6 +389,46 @@ class DownloadManager(
             onChange?.invoke(fileId)
         }
         log("removed ${files(fileIds)}")
+    }
+
+    /**
+     * Pauses Downloads on their way, until [resumeDownloads]: a transfer
+     * running stops, keeping what it has so far, and the queue starts the
+     * next in its place. Not Wi-Fi only's stopping, which moves transfers
+     * between workers and is never the user's pause.
+     */
+    fun pauseDownloads(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        scope.launch {
+            // Under the lock the worker starts transfers under, so it never
+            // starts one paused meanwhile.
+            val paused = claims.withLock {
+                store.pauseDownloads(fileIds).onEach { transfers[it]?.cancel() }
+            }
+            if (paused.isEmpty()) return@launch
+            paused.forEach { failures.remove(it) }
+            log("paused ${files(paused)}")
+            // The worker reads the queue again for the next in its place.
+            wake.trySend(Unit)
+        }
+    }
+
+    /**
+     * Resumes paused Downloads at the address in use, carrying on from what
+     * each has so far.
+     */
+    fun resumeDownloads(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        scope.launch {
+            val resumed = store.resumeDownloads(fileIds)
+            if (resumed.isEmpty()) return@launch
+            resumed.forEach { failures.remove(it) }
+            resumedNow += resumed
+            log("resumed ${files(resumed)}")
+            // A worker waiting out a backoff is replaced, as when the app
+            // comes back to the front (resume).
+            pump(replace = !transferring.isLocked)
+        }
     }
 
     fun removeAll() {
@@ -586,7 +631,9 @@ class DownloadManager(
         while (true) {
             awaitTransfer(fileId, report)?.let { return Fetched(it, null) }
             val started = claims.withLock {
-                val active = transfers[fileId]?.takeIf { it.isActive }
+                // One cancelled, as by a pause, is waited for too, as it
+                // may write once more before it stops.
+                val active = transfers[fileId]?.takeIf { !it.isCompleted }
                 if (active == null) {
                     fetching += fileId
                     running = running + fileId
@@ -763,7 +810,7 @@ class DownloadManager(
      */
     fun resume() {
         scope.launch {
-            if (store.read(::downloads).none { it.state == DownloadState.Queued }) return@launch
+            if (store.read(::downloads).none { it.waitsToTransfer }) return@launch
             pump(replace = !transferring.isLocked)
         }
     }
@@ -820,7 +867,13 @@ class DownloadManager(
                 addressesSeen = addressesTaken
                 later.clear()
             }
+            // Before taking what's resumed, so one resumed after counts as
+            // asked, and the worker reads the queue again for it.
             val askedBefore = asked
+            resumedNow.toList().let { ids ->
+                resumedNow.removeAll(ids.toSet())
+                later -= ids.toSet()
+            }
             val queued = store.read(::transferable)
             val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing + fetching)
             // What's left once the transfers running end, when no more may start.

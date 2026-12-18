@@ -64,6 +64,22 @@ final class BookDownloadsTests: XCTestCase {
                        "only a Book with something on its way waits")
     }
 
+    /// A Book whose Files on their way are all paused says so; while any
+    /// still moves, it's downloading. Cancelling takes paused ones too.
+    func testABookPausedSaysSo() {
+        let paused = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                           File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(paused.phase(progress: [:], wait: .wifi), .paused(300.0 / 400, bytes: 400), "paused, whatever the network")
+        XCTAssertEqual(paused.cancellable, [11])
+        XCTAssertTrue(paused.isPaused)
+        let some = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false),
+                         File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(some.phase(progress: [10: 0.5]), .downloading(150.0 / 400))
+        XCTAssertFalse(some.isPaused)
+        XCTAssertFalse(book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false)]).isPaused,
+                       "nothing on its way is nothing paused")
+    }
+
     func testABookWithNothingItCanDownload() {
         XCTAssertEqual(BookDownloads.empty(1).phase(progress: [:]), .unavailable)
     }
@@ -133,6 +149,8 @@ final class BookDownloadsTests: XCTestCase {
         let downloading = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false)])
         XCTAssertEqual(downloading.words(progress: [10: 0.4]), "Downloading, 40%")
         XCTAssertEqual(downloading.words(progress: [:]), "Downloading")
+        let paused = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(paused.words(progress: [:]), "Paused")
         XCTAssertEqual(book([File(fileID: 10, sizeBytes: 100, state: .done, supplement: false)]).words(progress: [:]), "Downloaded")
         XCTAssertNil(book([File(fileID: 10, sizeBytes: 100, state: nil, supplement: false)]).words(progress: [:]))
     }

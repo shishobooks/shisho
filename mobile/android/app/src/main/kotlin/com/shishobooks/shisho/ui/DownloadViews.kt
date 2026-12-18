@@ -126,6 +126,7 @@ fun downloadWords(status: DownloadStatus, sizeBytes: Long? = null): String? = wh
     }
         // A size alone would read as what has arrived.
         ?: text(R.string.downloading)
+    DownloadStatus.Paused -> text(R.string.download_paused)
     DownloadStatus.Downloaded -> text(R.string.downloaded)
     is DownloadStatus.Failed -> status.message?.let { text(R.string.download_failed, it) } ?: text(R.string.download_failed_plain)
 }
@@ -184,7 +185,7 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                     ControlSquare(tinted = supported) { FixedIcon(Lucide.Download, 18.dp, tint = if (supported) Theme.primary else Theme.mutedForeground) }
                 }
             }
-            is DownloadStatus.Waiting, is DownloadStatus.Running -> {
+            is DownloadStatus.Waiting, is DownloadStatus.Running, DownloadStatus.Paused -> {
                 val fraction = (status as? DownloadStatus.Running)?.fraction
                 // A replaced File's new copy comes with its old one still
                 // here, which stopping it removes too, so it asks.
@@ -193,7 +194,7 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                 Control(
                     tag, "$label2, $value", { if (row?.replacing == true) menu = true else downloads?.remove(listOf(fileId)) }, Modifier.size(44.dp),
                     shape = RoundedCornerShape(10.dp),
-                ) { ControlSquare(tinted = true) { DownloadRing(fraction) } }
+                ) { ControlSquare(tinted = true) { DownloadRing(fraction, moving = status != DownloadStatus.Paused) } }
             }
             DownloadStatus.Downloaded -> {
                 Control(tag, text(R.string.is_downloaded, label), { menu = true }, Modifier.size(44.dp), shape = RoundedCornerShape(10.dp)) {
@@ -212,6 +213,26 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                 leadingIcon = { Icon(Lucide.Trash, 17.dp, tint = Theme.destructive) },
             )
         }
+    }
+}
+
+/**
+ * Pauses a File's Download on its way, beside its stop ring on its Book's
+ * page, or resumes one paused. Nothing without one on its way.
+ */
+@Composable
+fun DownloadPauseControl(fileId: Long, label: String, row: DownloadRow?) {
+    val downloads = LocalModel.current.session?.downloads
+    when (downloads?.status(row) ?: DownloadStatus.NotDownloaded) {
+        is DownloadStatus.Waiting, is DownloadStatus.Running -> Control(
+            "file.pauseDownload.$fileId", text(R.string.pause_downloading, label), { downloads?.pauseDownloads(listOf(fileId)) },
+            Modifier.size(44.dp), shape = RoundedCornerShape(10.dp),
+        ) { ControlSquare(tinted = true) { FixedIcon(Lucide.Pause, 18.dp, tint = Theme.primary) } }
+        DownloadStatus.Paused -> Control(
+            "file.resumeDownload.$fileId", text(R.string.resume_downloading, label), { downloads?.resumeDownloads(listOf(fileId)) },
+            Modifier.size(44.dp), shape = RoundedCornerShape(10.dp),
+        ) { ControlSquare(tinted = true) { FixedIcon(Lucide.Download, 18.dp, tint = Theme.primary) } }
+        else -> {}
     }
 }
 
@@ -238,6 +259,7 @@ fun DownloadStatusLine(fileId: Long, sizeBytes: Long, row: DownloadRow?, modifie
             DownloadRules.Wait.Connection -> Lucide.WifiOff
             DownloadRules.Wait.Turn -> Lucide.Download
         }
+        DownloadStatus.Paused -> Lucide.Pause
         else -> Lucide.Download
     }
     Row(
@@ -250,11 +272,15 @@ fun DownloadStatusLine(fileId: Long, sizeBytes: Long, row: DownloadRow?, modifie
     }
 }
 
-/** A ring that fills as a Download goes, around a stop square; it turns while the size isn't known or it waits. */
+/**
+ * A ring that fills as a Download goes, around a stop square; it turns while
+ * the size isn't known or it waits. One not moving, as a paused Download,
+ * shows only its track.
+ */
 @Composable
-fun DownloadRing(fraction: Double?) {
+fun DownloadRing(fraction: Double?, moving: Boolean = true) {
     val primary = Theme.primary
-    val turning = if (fraction == null) {
+    val turning = if (fraction == null && moving) {
         rememberInfiniteTransition(label = "ring").animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
     } else {
         0f
@@ -263,8 +289,8 @@ fun DownloadRing(fraction: Double?) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 2.5.dp.toPx()
             drawCircle(primary.copy(alpha = 0.2f), radius = size.minDimension / 2 - stroke / 2, style = Stroke(stroke))
-            val sweep = if (fraction != null) 360f * maxOf(0.02f, fraction.toFloat()) else 90f
-            drawArc(primary, -90f + turning, sweep, false, style = Stroke(stroke, cap = StrokeCap.Round), topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke))
+            val sweep = if (fraction != null) 360f * maxOf(0.02f, fraction.toFloat()) else if (moving) 90f else 0f
+            if (sweep > 0f) drawArc(primary, -90f + turning, sweep, false, style = Stroke(stroke, cap = StrokeCap.Round), topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke))
         }
         Box(Modifier.size(7.dp).background(primary, RoundedCornerShape(1.5.dp)))
     }
@@ -289,7 +315,7 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
                 tagged.needsConnection(!supported || online()), enabled = supported && online(),
                 description = listOfNotNull(if (supported) text(R.string.download_named, label) else text(R.string.cannot_download, label), value).joinToString(", "),
             )
-            is DownloadStatus.Waiting, is DownloadStatus.Running -> OutlineButton(
+            is DownloadStatus.Waiting, is DownloadStatus.Running, DownloadStatus.Paused -> OutlineButton(
                 text(R.string.stop_download), Lucide.X, { downloads?.remove(listOf(fileId)) }, tagged,
                 description = listOfNotNull(text(R.string.stop_downloading, label), value).joinToString(", "),
             )
@@ -349,12 +375,18 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
                 Text(title, style = Type.footnote.medium.tabular)
             }
         }
-        is BookDownloads.Phase.Downloading -> {
+        is BookDownloads.Phase.Downloading, is BookDownloads.Phase.Paused -> {
+            val paused = phase is BookDownloads.Phase.Paused
+            val fraction = if (phase is BookDownloads.Phase.Downloading) phase.fraction else (phase as BookDownloads.Phase.Paused).fraction
             // Held, as for Wi-Fi, it says why rather than a percentage that isn't moving.
-            val waitWords = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
-            val words = waitWords ?: downloadWords(DownloadStatus.Running(phase.fraction), phase.bytes) ?: text(R.string.downloading)
-            val size = phase.bytes.takeIf { it > 0 }?.let { fileSize(it) }
-            val value = waitWords ?: phase.fraction?.let { fraction ->
+            val waitWords = (phase as? BookDownloads.Phase.Downloading)?.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
+            val bytes = if (phase is BookDownloads.Phase.Downloading) phase.bytes else (phase as BookDownloads.Phase.Paused).bytes
+            val words = when {
+                paused -> text(R.string.download_paused)
+                else -> waitWords ?: downloadWords(DownloadStatus.Running(fraction), bytes) ?: text(R.string.downloading)
+            }
+            val size = bytes.takeIf { it > 0 }?.let { fileSize(it) }
+            val value = if (paused) words else waitWords ?: fraction?.let { fraction ->
                 val percent = Format.percent(fraction)
                 size?.let { text(R.string.position_of, percent, it) } ?: percent
             } ?: text(R.string.downloading)
@@ -363,11 +395,11 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
             // stays at full strength, saying it's downloading, but doesn't
             // take taps.
             val stoppable = current.cancellable.isNotEmpty()
-            val label = text(if (stoppable) R.string.stop_downloading_book else R.string.downloading)
+            val label = if (stoppable) text(R.string.stop_downloading_book) else if (paused) words else text(R.string.downloading)
             BookDownloadRow(
                 "book.download", listOf(label, value).distinct().joinToString(", "), { confirmingStop = true }, modifier, tappable = stoppable,
             ) {
-                DownloadRing(phase.fraction)
+                DownloadRing(fraction, moving = !paused)
                 Text(words, style = Type.footnote.medium.tabular)
             }
         }
@@ -458,6 +490,8 @@ fun BookDownloadMenuItems(book: BookSummary, downloads: BookDownloads?, close: (
                 },
                 Lucide.Trash, destructive = true,
             )
+            // A Book's menu offers neither: each File pauses on its own.
+            DownloadMenuItem.Pause, DownloadMenuItem.Resume -> {}
         }
     }
 }
@@ -479,6 +513,12 @@ fun FileDownloadMenuItems(fileId: Long, supported: Boolean, row: DownloadRow?, c
         when (item) {
             DownloadMenuItem.Download -> MenuItem(
                 text(R.string.download), "file.menu.download.$fileId", { act { manager?.download(listOf(fileId)) } }, Lucide.Download, enabled = online(),
+            )
+            DownloadMenuItem.Pause -> MenuItem(
+                text(R.string.pause_download), "file.menu.pauseDownload.$fileId", { act { manager?.pauseDownloads(listOf(fileId)) } }, Lucide.Pause,
+            )
+            DownloadMenuItem.Resume -> MenuItem(
+                text(R.string.resume_download), "file.menu.resumeDownload.$fileId", { act { manager?.resumeDownloads(listOf(fileId)) } }, Lucide.Download,
             )
             DownloadMenuItem.Cancel -> MenuItem(text(R.string.cancel_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
             DownloadMenuItem.Remove -> MenuItem(
@@ -507,15 +547,20 @@ fun hasFileDownloadItems(supported: Boolean, row: DownloadRow?): Boolean {
 fun BookDownloadMark(downloads: BookDownloads?, modifier: Modifier = Modifier) {
     when {
         downloads == null -> {}
-        downloads.isDownloading -> CoverDownloadProgress(downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty()), modifier.testTag("book.downloading"))
+        downloads.isDownloading -> {
+            val fraction = downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty())
+            // Paused, it stays still.
+            CoverDownloadProgress(if (downloads.isPaused) fraction ?: 0.0 else fraction, modifier.testTag("book.downloading"))
+        }
         downloads.hasDownloaded -> CoverDownloadBadge(modifier.testTag("book.downloaded"))
     }
 }
 
-/** Where a Book's Downloads stand, for what TalkBack says of its cell: "Downloading, 40%", or "Downloaded". */
+/** Where a Book's Downloads stand, for what TalkBack says of its cell: "Downloading, 40%", "Paused", or "Downloaded". */
 @Composable
 fun bookDownloadWords(downloads: BookDownloads?): String? = when {
     downloads == null -> null
+    downloads.isPaused -> text(R.string.download_paused)
     downloads.isDownloading -> downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty())
         ?.let { text(R.string.downloading_book_percent, Format.percent(it)) } ?: text(R.string.downloading)
     downloads.hasDownloaded -> text(R.string.downloaded)
@@ -750,13 +795,14 @@ private fun Section(title: String, items: List<StoredDownload>) {
 private fun DownloadRowView(item: StoredDownload) {
     val model = LocalModel.current
     val downloads = model.session?.downloads
-    val row = DownloadRow(item.fileId, item.fileType, item.state, item.sizeBytes, item.error, item.replacing)
+    val row = DownloadRow(item.fileId, item.fileType, item.state, item.sizeBytes, item.error, item.replacing, item.paused)
     val status = downloads?.status(row) ?: DownloadStatus.Downloaded
     val facts = downloadFacts(item)
     val line = if (item.state == DownloadState.Done) fileSize(item.sizeBytes) else downloadWords(status, item.fileSizeBytes).orEmpty()
     val label = item.displayName.ifEmpty { FileTypes.label(item.fileType) }
     val removable = item.state == DownloadState.Done || item.replacing
     var menu by remember { mutableStateOf(false) }
+    val togglePause = { if (item.paused) downloads?.resumeDownloads(listOf(item.fileId)) else downloads?.pauseDownloads(listOf(item.fileId)) }
     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             Control(
@@ -777,6 +823,17 @@ private fun DownloadRowView(item: StoredDownload) {
             }
             // Pressing and holding the row offers the same, as on iOS.
             ChoiceMenu(menu, { menu = false }) {
+                if (item.state == DownloadState.Queued) {
+                    MenuItem(
+                        text(if (item.paused) R.string.resume_download else R.string.pause_download),
+                        if (item.paused) "downloads.row.resume" else "downloads.row.pause",
+                        {
+                            menu = false
+                            togglePause()
+                        },
+                        if (item.paused) Lucide.Download else Lucide.Pause,
+                    )
+                }
                 MenuItem(
                     text(if (removable) R.string.remove_download else R.string.stop_download), "downloads.row.remove",
                     {
@@ -786,6 +843,15 @@ private fun DownloadRowView(item: StoredDownload) {
                     Lucide.Trash, destructive = true,
                 )
             }
+        }
+        // One on its way pauses, or resumes, beside its stop button.
+        if (item.state == DownloadState.Queued) {
+            Control(
+                if (item.paused) "downloads.resume" else "downloads.pause",
+                text(if (item.paused) R.string.resume_downloading_of else R.string.pause_downloading_of, item.book.title, label),
+                { togglePause() },
+                Modifier.size(44.dp),
+            ) { FixedIcon(if (item.paused) Lucide.Download else Lucide.Pause, 18.dp, tint = Theme.mutedForeground) }
         }
         Control(
             "downloads.remove",
