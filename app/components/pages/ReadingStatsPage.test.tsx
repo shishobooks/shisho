@@ -1185,6 +1185,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              day_only: false,
             },
           ],
         }),
@@ -1226,6 +1227,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              day_only: false,
             },
           ],
         }),
@@ -1285,6 +1287,7 @@ describe("ReadingStatsPage", () => {
               measured: false,
               device_id: null,
               device_name: null,
+              day_only: false,
             },
             {
               id: 42,
@@ -1299,6 +1302,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: "kobo-1",
               device_name: "Bedside Kobo",
+              day_only: false,
             },
             {
               id: 43,
@@ -1313,6 +1317,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              day_only: false,
             },
           ],
         }),
@@ -1389,6 +1394,7 @@ describe("ReadingStatsPage", () => {
         started_at,
         ended_at,
         seconds,
+        day_only: false,
         start_percentage: 0.1,
         end_percentage: 0.2,
         kind: "reading" as const,
@@ -1468,6 +1474,95 @@ describe("ReadingStatsPage", () => {
       expect(
         within(sessions).getByRole("list", { name: "Sessions of Emma" }),
       ).toBeInTheDocument();
+    });
+
+    // An Audible session knows only its day (ADR 0039): it's listed with
+    // its day, but has no place on the strip.
+    const audible = (
+      id: number,
+      book: ReadingStatsBookRef,
+      started_at: string,
+      ended_at: string,
+      seconds: number,
+    ) => ({
+      id,
+      book,
+      started_at,
+      ended_at,
+      seconds,
+      day_only: true,
+      start_percentage: 0.07,
+      end_percentage: 0.12,
+      kind: "listening" as const,
+      source: "audible" as const,
+      measured: true,
+      device_id: null,
+      device_name: null,
+    });
+
+    it("lists a day's Audible sessions by their day, off the strip", async () => {
+      renderPage({
+        calendar: june,
+        initialEntry: `${CALENDAR}?day=2026-06-02`,
+        day: (day) => ({
+          ...emptyDay(day),
+          sessions: [
+            audible(
+              1,
+              dune,
+              "2026-06-02T12:00:00Z",
+              "2026-06-02T12:21:00Z",
+              1260,
+            ),
+            {
+              ...audible(
+                2,
+                emma,
+                "2026-06-02T07:00:00Z",
+                "2026-06-02T07:30:00Z",
+                1800,
+              ),
+              day_only: false,
+              source: "web_reader" as const,
+            },
+          ],
+        }),
+      });
+      const sessions = await screen.findByRole("list", {
+        name: "Reading sessions",
+      });
+
+      const lanes = [
+        ...document.querySelectorAll<HTMLElement>(
+          "[data-timeline] [data-lane]",
+        ),
+      ];
+      expect(lanes.map((lane) => lane.dataset.lane)).toEqual(["book-2"]);
+      expect(
+        within(sessions).getByRole("list", { name: "Sessions of Dune" }),
+      ).toHaveTextContent("Jun 2 · 21m · 7% to 12% · Audible");
+    });
+
+    it("hides the strip on a day with only Audible sessions", async () => {
+      renderPage({
+        calendar: june,
+        initialEntry: `${CALENDAR}?day=2026-06-02`,
+        day: (day) => ({
+          ...emptyDay(day),
+          sessions: [
+            audible(
+              1,
+              dune,
+              "2026-06-02T12:00:00Z",
+              "2026-06-02T12:21:00Z",
+              1260,
+            ),
+          ],
+        }),
+      });
+      await screen.findByRole("list", { name: "Reading sessions" });
+
+      expect(document.querySelector("[data-timeline]")).toBeNull();
     });
   });
 });

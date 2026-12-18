@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -160,6 +162,16 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 		ID int `json:"id"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/lists", `{"name":"Classics"}`, http.StatusCreated)), &classics))
+
+	noHistoryBody, noHistoryHeader := importUpload(t, "Audible.zip", zipOf(t, map[string]string{"Your Audible Billing/Purchase History.csv": "Order ID,Total\nD01,12.99\n"}))
+	tooLargeBody, tooLargeHeader := importUpload(t, "Audible.zip", oversizedHistoryZip(t))
+	var manyStretches strings.Builder
+	manyStretches.WriteString(audibleHistoryHeader + "\n")
+	// One more stretch than Shisho imports from one export.
+	for i := range 100_001 {
+		fmt.Fprintf(&manyStretches, "B0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,%d,1000,Offline,UTC,1.00,Many,2026-03-01,%d,Audible\n", i+1000, i)
+	}
+	tooManyBody, tooManyHeader := importUpload(t, "Listening History.csv", []byte(manyStretches.String()))
 
 	tests := []struct {
 		name   string
@@ -501,7 +513,28 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			name:   "uploading an import that isn't a multipart file",
 			method: http.MethodPost, path: "/api/reading/imports",
 			body:   `{"today":"2026-03-02"}`,
-			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Choose a Goodreads or StoryGraph export to upload.",
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Choose a Goodreads, StoryGraph, or Audible export to upload.",
+		},
+		{
+			name:   "uploading an Audible zip with no listening history",
+			method: http.MethodPost, path: "/api/reading/imports",
+			header: noHistoryHeader, body: noHistoryBody,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "This zip has no Audible listening history. Upload the Audible.zip Amazon sent you as it came, or the Listening History.csv inside it.",
+		},
+		{
+			name:   "uploading an Audible zip whose listening history unpacks too large",
+			method: http.MethodPost, path: "/api/reading/imports",
+			header: tooLargeHeader, body: tooLargeBody,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "A file in this zip is too large to import. Upload the Audible.zip Amazon sent you as it came.",
+		},
+		{
+			name:   "uploading an Audible listening history with too many stretches",
+			method: http.MethodPost, path: "/api/reading/imports",
+			header: tooManyHeader, body: tooManyBody,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "This listening history logs more than 100000 stretches of listening, more than Shisho imports at once.",
 		},
 		{
 			name:   "applying an import draft when there is none",
@@ -1104,6 +1137,86 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An import draft's rejections, which need a draft that the cases above
+// check isn't there.
+func TestAPIContract_ImportDraftStatusCodes(t *testing.T) {
+	t.Parallel()
+	f := newResourceDeleteFixture(t)
+	history := audibleHistoryHeader + "\nB0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,36000000,36000000,Offline,UTC,1.00,Heard Through,2026-03-01,0,Audible\n"
+	body, header := importUpload(t, "Listening History.csv", []byte(history))
+	token, err := f.authSvc.GenerateToken(f.admin)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/reading/imports", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, header[echo.HeaderContentType])
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var draft struct {
+		Rows []struct {
+			ID int `json:"id"`
+		} `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &draft))
+	require.Len(t, draft.Rows, 1)
+
+	status, code, message := f.requestError(t, http.MethodPatch, fmt.Sprintf("/api/reading/imports/draft/rows/%d", draft.Rows[0].ID), `{"outcome":"abandoned","today":"2026-03-02"}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, status, "an answer for listening that finished")
+	assert.Equal(t, "invalid_state", code)
+	assert.Equal(t, "This book's listening already shows how it ended.", message)
+}
+
+// audibleHistoryHeader is the header row of Audible's listening history.
+const audibleHistoryHeader = "ASIN,App Version,Asin Owned,Audio Type,Book Length Milliseconds,Bookmark,Delivery Type,End Date,End Position Milliseconds,Event Duration Milliseconds,Listening Mode,Local Timezone,Narration Speed,Product Name,Start Date,Start Position Milliseconds,Store"
+
+// importUpload is a History Import upload of content as a file named
+// name: its multipart body, and the header that says so.
+func importUpload(t *testing.T, name string, content []byte) (string, map[string]string) {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	require.NoError(t, w.WriteField("today", "2026-03-02"))
+	part, err := w.CreateFormFile("file", name)
+	require.NoError(t, err)
+	_, err = part.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	return body.String(), map[string]string{echo.HeaderContentType: w.FormDataContentType()}
+}
+
+// zipOf is a zip of files, by path.
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, content := range files {
+		f, err := w.Create(name)
+		require.NoError(t, err)
+		_, err = f.Write([]byte(content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	return buf.Bytes()
+}
+
+// oversizedHistoryZip is an Audible zip whose listening history claims to
+// unpack to more than the 64 MB Shisho unpacks.
+func oversizedHistoryZip(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	content := []byte(audibleHistoryHeader + "\n")
+	f, err := w.CreateRaw(&zip.FileHeader{
+		Name: "Your Audible Library & Listening/Listening History.csv", Method: zip.Store,
+		CRC32: crc32.ChecksumIEEE(content), CompressedSize64: uint64(len(content)), UncompressedSize64: 64<<20 + 1,
+	})
+	require.NoError(t, err)
+	_, err = f.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	return buf.Bytes()
 }
 
 // newPluginContractFixture builds a server with a plugin manager, which the

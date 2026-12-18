@@ -72,6 +72,7 @@ fun Resources.sourceName(source: ReadingSource, listening: Boolean): String = wh
     ReadingSource.ShishoApp -> getString(if (listening) R.string.source_app_player else R.string.source_app_reader)
     ReadingSource.Kobo -> getString(R.string.source_kobo)
     ReadingSource.Koreader -> getString(R.string.source_koreader)
+    ReadingSource.Audible -> getString(R.string.source_audible)
     is ReadingSource.Unknown -> source.raw
 }
 

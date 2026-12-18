@@ -490,7 +490,8 @@ func claimSitting(ctx context.Context, tx bun.Tx, u PositionUpdate, rtID int, si
 	_, err = tx.NewUpdate().
 		Model((*models.ReadingSession)(nil)).
 		Set("read_through_id = ?", rtID).
-		Where("user_id = ? AND file_id = ? AND read_through_id IS NULL AND started_at >= ?", u.UserID, u.FileID, since).
+		// A Session that knows only its day has placeholder times.
+		Where("user_id = ? AND file_id = ? AND read_through_id IS NULL AND session_day IS NULL AND started_at >= ?", u.UserID, u.FileID, since).
 		Exec(ctx)
 	return errors.WithStack(err)
 }

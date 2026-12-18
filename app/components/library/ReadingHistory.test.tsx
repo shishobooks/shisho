@@ -36,7 +36,7 @@ const reading: BookReadingResponse = {
   rating: null,
   on_to_read: false,
   read_throughs: [readThrough(2, "2026-05-02"), readThrough(1, "2026-03-09")],
-  session_counts: { 1: 1, 2: 0 },
+  session_counts: { 1: 2, 2: 0 },
   positions: [],
 };
 
@@ -48,10 +48,26 @@ const sessions: ReadThroughSessionsResponse = {
       started_at: "2026-03-02T19:00:00Z",
       ended_at: "2026-03-02T20:00:00Z",
       seconds: 3600,
+      day_only: false,
       start_percentage: 0,
       end_percentage: 0.4,
       kind: "listening",
       source: "web_reader",
+      measured: true,
+      device_id: null,
+      device_name: null,
+    },
+    // Imported from Audible, which logs no time of day.
+    {
+      id: 32,
+      started_at: "2026-03-05T12:00:00Z",
+      ended_at: "2026-03-05T12:21:00Z",
+      seconds: 1260,
+      day_only: true,
+      start_percentage: 0.4,
+      end_percentage: 0.47,
+      kind: "listening",
+      source: "audible",
       measured: true,
       device_id: null,
       device_name: null,
@@ -83,7 +99,7 @@ describe("ReadingHistory on a book's page", () => {
       </QueryClientProvider>,
     );
 
-    const toggle = await screen.findByRole("button", { name: "1 session" });
+    const toggle = await screen.findByRole("button", { name: "2 sessions" });
     // Only the read with sessions offers them.
     expect(screen.getAllByRole("button", { name: /session/ })).toHaveLength(1);
     await user.click(toggle);
@@ -91,9 +107,13 @@ describe("ReadingHistory on a book's page", () => {
     expect(list).toHaveTextContent(
       "Mar 2, 7:00 PM to 8:00 PM · 1h 0m · 0% to 40% · Shisho web player",
     );
+    // A session that knows only its day says its day alone.
+    expect(list).toHaveTextContent("Mar 5 · 21m · 40% to 47% · Audible");
 
     await user.click(
-      within(list).getByRole("button", { name: /^Delete session of Dune/ }),
+      within(list).getByRole("button", {
+        name: /^Delete session of Dune, Mar 2/,
+      }),
     );
     const confirm = await screen.findByRole("dialog", {
       name: "Delete this reading session?",

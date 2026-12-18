@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/internal/audiblesample"
 	"github.com/shishobooks/shisho/internal/devtool"
 )
 
@@ -22,7 +23,9 @@ import (
 const qaPort = 3789
 
 // runServe starts the harness's seeded server and keeps it running until
-// interrupted, printing what to sign in with. Its files go when it stops.
+// interrupted, printing what to sign in with and where it wrote a made-up
+// Audible export and its newer version (audiblesample) to try History Import
+// with. Its files go when it stops.
 // `mise start:qa` builds the web app first, so the server serves it too.
 //
 // With -empty, the server starts before Setup, with no account, Library, or
@@ -115,6 +118,12 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	defer control.Close()
+	// Made-up Audible exports whose titles are the seeded audiobooks, to
+	// upload on the Import page.
+	audible, newerAudible, err := audiblesample.Write(filepath.Join(dir, "audible"))
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Server:   http://localhost:%s\n", srv.port)
 	if lan := devtool.LANAddress(); lan != "" {
 		fmt.Printf("LAN:      http://%s:%s (a phone on this network)\n", lan, srv.port)
@@ -122,6 +131,8 @@ func runServe(ctx context.Context, args []string) error {
 	printPluginIndex(*pluginIndex)
 	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
+	fmt.Printf("Audible:  %s (a made-up export for History Import)\n          %s (the same, with later listening)\n",
+		audible, newerAudible)
 	fmt.Printf("Protocol: curl -X POST '%s/app-protocols?range=1-1' accepts only app protocol 1, as a server that hasn't upgraded;\n"+
 		"          curl -X POST %s/online puts its own range back. Both keep its data.\n", control.URL, control.URL)
 	fmt.Println("Ctrl-C stops it and deletes its data.")

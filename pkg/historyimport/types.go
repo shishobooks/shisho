@@ -175,6 +175,53 @@ type HistoryImportRowResponse struct {
 	// Plan is what applying the row would do now, null for a row that's
 	// skipped or has no target.
 	Plan *HistoryImportRowPlan `json:"plan" tstype:"HistoryImportRowPlan | null,required"`
+	// Listening is what an Audible row's listening comes to, null for other
+	// services.
+	Listening *HistoryImportRowListening `json:"listening" tstype:"HistoryImportRowListening | null,required"`
+}
+
+// HistoryImportRowListening is an Audible title's listening: its days and
+// time, how many stretches of listening it has, and how many of them the
+// user has no Reading Session of yet, which applying adds.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportRowListening struct {
+	FirstDay    string `json:"first_day"`
+	LastDay     string `json:"last_day"`
+	Seconds     int    `json:"seconds"`
+	Sessions    int    `json:"sessions"`
+	NewSessions int    `json:"new_sessions"`
+	// Passes are each pass's, by its place in data.passes.
+	Passes []HistoryImportListeningPass `json:"passes"`
+	// Extra is the listening after a finish that isn't a pass of its own.
+	Extra HistoryImportListeningTime `json:"extra"`
+}
+
+// HistoryImportListeningTime is an amount of listening.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportListeningTime struct {
+	Seconds  int `json:"seconds"`
+	Sessions int `json:"sessions"`
+}
+
+// HistoryImportListeningPass is one pass of an Audible title: its
+// listening, how Shisho decided it ended, and for one that stopped partway,
+// how it went.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportListeningPass struct {
+	HistoryImportListeningTime `tstype:",extends"`
+	Finish                     string `json:"finish" tstype:"HistoryImportFinish"`
+	// Outcome is the pass's outcome, empty while the user hasn't said how a
+	// pass that stopped partway went.
+	Outcome string `json:"outcome" tstype:"ReadThroughOutcome | \"\""`
+	// Asks is whether the user says how it went, Did Not Finish or still
+	// listening, which holds back confirming the row until they answer.
+	Asks bool `json:"asks"`
+	// FromShisho is an outcome taken from a Read-through the user has over
+	// the same days, which they aren't asked about.
+	FromShisho bool `json:"from_shisho"`
 }
 
 // HistoryImportUnlinked is one of the user's Unlinked Read-throughs, by
@@ -284,6 +331,9 @@ type UpdateHistoryImportRowPayload struct {
 	// Reference is the choice for a pass underway on a Reference Book; an
 	// empty string clears it.
 	Reference *string `json:"reference,omitempty" validate:"omitempty,oneof=finish abandon remove_reference" tstype:"ReferenceChoice | \"\""`
+	// Outcome is how the Audible pass at Pass that stopped partway went:
+	// abandoned (Did Not Finish) or underway (still listening).
+	Outcome *string `json:"outcome,omitempty" validate:"omitempty,oneof=abandoned underway" tstype:"ReadThroughOutcome"`
 	// Today is the user's date, which a Reference choice that ends a pass
 	// ends it on, for the plan returned.
 	Today string `json:"today" validate:"required"`

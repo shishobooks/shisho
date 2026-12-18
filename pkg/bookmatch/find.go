@@ -172,7 +172,7 @@ func booksByTitleAndAuthor(ctx context.Context, db bun.IDB, libraryIDs []int, ke
 	for i, key := range keys {
 		var exact, partial []int
 		for _, id := range candidates[i] {
-			if !sharesAuthor(key.authors, authors[id]) {
+			if !key.authorsAgree(authors[id]) {
 				continue
 			}
 			if key.title.exactly(titles[id]) {
@@ -221,6 +221,11 @@ func bookAuthors(ctx context.Context, db bun.IDB, bookIDs []int) (map[int][][]st
 // whose titles say exactly the same join. So a bare "Mistborn" could be
 // either of "Mistborn: The Final Empire" and "Mistborn: The Well of
 // Ascension", and joins neither.
+//
+// A key matching by title alone (TitleOnly) has no authors to tell two
+// books of one title apart, so it joins a group with authors only when
+// every one it matches is already in the same group, and never brings two
+// together.
 func Group(keys []Key) []int {
 	groups := newUnion(len(keys))
 	byIdentifier := map[string]int{}
@@ -246,13 +251,23 @@ func Group(keys []Key) []int {
 	}
 
 	var edges [][2]int
+	// loose are, by title-only key, the keys with authors it matches.
+	loose := map[int][]int{}
 	byMain := map[string][]int{}
 	for i, key := range keys {
 		if !key.byTitle() {
 			continue
 		}
 		for _, j := range byMain[key.title.main] {
-			if key.sameTitleAndAuthor(keys[j]) {
+			if !key.sameTitleAndAuthor(keys[j]) {
+				continue
+			}
+			switch {
+			case key.titleOnly && !keys[j].titleOnly:
+				loose[i] = append(loose[i], j)
+			case keys[j].titleOnly && !key.titleOnly:
+				loose[j] = append(loose[j], i)
+			default:
 				edges = append(edges, [2]int{groups.root(i), groups.root(j)})
 			}
 		}
@@ -277,12 +292,40 @@ func Group(keys []Key) []int {
 			groups.join(e[0], e[1])
 		}
 	}
+	joinLoose(keys, groups, loose)
 
 	out := make([]int, len(keys))
 	for i := range keys {
 		out[i] = groups.root(i)
 	}
 	return out
+}
+
+// joinLoose joins each group of title-only keys to the one group with
+// authors its keys match, when they match exactly one, and that group is
+// the only one with authors among them.
+func joinLoose(keys []Key, groups union, loose map[int][]int) {
+	authored := map[int]bool{}
+	for i, key := range keys {
+		if !key.titleOnly {
+			authored[groups.root(i)] = true
+		}
+	}
+	matched := map[int][]int{}
+	for i, js := range loose {
+		r := groups.root(i)
+		for _, j := range js {
+			if rj := groups.root(j); !slices.Contains(matched[r], rj) {
+				matched[r] = append(matched[r], rj)
+			}
+		}
+	}
+	for r, roots := range matched {
+		if len(roots) != 1 || authored[r] && roots[0] != r {
+			continue
+		}
+		groups.join(roots[0], r)
+	}
 }
 
 // union is a union-find over n items.

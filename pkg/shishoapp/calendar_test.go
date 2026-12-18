@@ -173,3 +173,28 @@ func TestStatsDay_RefusesABadDay(t *testing.T) {
 	rec = f.do(call{path: "/mobile/stats/calendar?year=2026&month=13", credential: f.credential})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 }
+
+// A Session imported from Audible knows only its day (ADR 0039): the day
+// route says so and sends placeholder times on the day.
+func TestStatsDay_SaysWhenASessionKnowsOnlyItsDay(t *testing.T) {
+	t.Parallel()
+	f := &calendarFixture{readingFixture: newReadingFixture(t)}
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, audiobook_duration_seconds)
+		VALUES (5, 1, 1, '/dune.m4b', 'm4b', 1, 6000)`)
+	day := f.ago(24 * time.Hour).Format(time.DateOnly)
+	f.exec(`INSERT INTO reading_sessions (user_id, file_id, source, kind, measured, started_at, ended_at, duration,
+		start_percentage, end_percentage, session_day, created_at)
+		VALUES (?, 5, 'audible', 'listening', 1, ?, ?, 1800, 0.1, 0.4, ?, ?)`,
+		f.userID, day+" 00:00:00", day+" 00:00:00", day, f.now)
+	require.NoError(t, reading.LayOutDays(f.ctx, f.db, f.userID, []string{day}))
+
+	var resp StatsDayResponse
+	f.get("/mobile/stats/day?day="+day, &resp)
+	require.Len(t, resp.Sessions, 1)
+	s := resp.Sessions[0]
+	assert.True(t, s.DayOnly)
+	assert.Equal(t, "audible", s.Source)
+	assert.Equal(t, day, s.StartedAt.Format(time.DateOnly))
+	assert.Equal(t, day, s.EndedAt.Format(time.DateOnly))
+	assert.Equal(t, 1800, s.Seconds)
+}

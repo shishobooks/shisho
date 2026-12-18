@@ -122,7 +122,7 @@ func (h *handler) statsDay(c echo.Context) error {
 		Sessions: make([]StatsDaySession, 0, len(resp.Sessions)), FeedCursor: cursor}
 	for _, s := range resp.Sessions {
 		out.Sessions = append(out.Sessions, StatsDaySession{
-			ID: s.ID, Book: bookRef(s.Book), StartedAt: s.StartedAt, EndedAt: s.EndedAt, Seconds: s.Seconds,
+			ID: s.ID, Book: bookRef(s.Book), StartedAt: s.StartedAt, EndedAt: s.EndedAt, DayOnly: s.DayOnly, Seconds: s.Seconds,
 			StartPercentage: s.StartPercentage, EndPercentage: s.EndPercentage, Kind: s.Kind, Source: s.Source,
 			Measured: s.Measured, DeviceID: s.DeviceID, DeviceName: s.DeviceName,
 		})

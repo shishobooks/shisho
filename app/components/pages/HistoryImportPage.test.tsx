@@ -108,8 +108,57 @@ const importRow = (
   reference: null,
   to_read_place: null,
   plan: plan(),
+  listening: null,
   ...overrides,
 });
+
+// audibleRow is an Audible entry stopped partway, which asks how it ended.
+const audibleRow = (
+  overrides: Partial<HistoryImportRowResponse> = {},
+): HistoryImportRowResponse =>
+  importRow(1, "The Glass Orchard", {
+    group: "suggested",
+    ready: false,
+    data: {
+      title: "The Glass Orchard",
+      authors: ["Mara Quill"],
+      identifiers: [{ type: "asin", value: "B0TESTORCH" }],
+      format: "audio",
+      status: "",
+      passes: [
+        {
+          outcome: "",
+          begin_day: "2026-03-01",
+          end_day: "2026-03-02",
+          paused: false,
+        },
+      ],
+      read_count: 0,
+      rating_units: null,
+      shelves: [],
+      to_read_order: null,
+    },
+    plan: plan({ creates: [], rating_applies: false }),
+    listening: {
+      first_day: "2026-03-01",
+      last_day: "2026-03-02",
+      seconds: 200 * 60,
+      sessions: 2,
+      new_sessions: 2,
+      passes: [
+        {
+          seconds: 200 * 60,
+          sessions: 2,
+          finish: "none",
+          outcome: "",
+          asks: true,
+          from_shisho: false,
+        },
+      ],
+      extra: { seconds: 0, sessions: 0 },
+    },
+    ...overrides,
+  });
 
 const conflict: HistoryImportCombine = {
   existing: {
@@ -251,6 +300,7 @@ const draftOf = (
     to_read_added: 0,
     lists_created: 0,
     list_entries_added: 0,
+    sessions_created: 0,
     rows,
     undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
     shelves: [],
@@ -2022,6 +2072,148 @@ describe("HistoryImportPage", () => {
         name: new RegExp(`Adds 1 book to your List ${name} · 1 book`),
       }),
     ).toBeInTheDocument();
+  });
+
+  it("says how to get Audible's export and takes its zip", async () => {
+    const { served, user } = renderPage({
+      respond: ({ method }) =>
+        method === "POST"
+          ? Response.json(
+              { ...draftOf([audibleRow()]), service: "audible" },
+              { status: 201 },
+            )
+          : undefined,
+    });
+
+    await screen.findByRole("button", { name: "Upload export" });
+    expect(
+      screen.getByRole("link", { name: "data request page" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.amazon.com/hz/privacy-central/data-requests/preview.html",
+    );
+    expect(screen.getByText(/can take up to a month/)).toBeVisible();
+    expect(
+      screen.getByText(/Shisho reads only the listening history and library/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Export file")).toHaveAttribute(
+      "accept",
+      expect.stringContaining(".zip"),
+    );
+    await chooseFile(user, "Audible.zip");
+
+    expect(
+      await screen.findByRole("heading", { name: "Import from Audible" }),
+    ).toBeVisible();
+    expect(served.find((r) => r.method === "POST")?.path).toBe(
+      "/api/reading/imports",
+    );
+  });
+
+  it("says each Audible book's listening and how Shisho decided it finished", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([
+          audibleRow({
+            group: "confident",
+            listening: {
+              first_day: "2026-01-01",
+              last_day: "2026-05-03",
+              seconds: 23 * 3600,
+              sessions: 9,
+              new_sessions: 9,
+              passes: [
+                {
+                  seconds: 10 * 3600,
+                  sessions: 4,
+                  finish: "reset",
+                  outcome: "finished",
+                  asks: false,
+                  from_shisho: false,
+                },
+                {
+                  seconds: 10 * 3600,
+                  sessions: 3,
+                  finish: "end",
+                  outcome: "finished",
+                  asks: false,
+                  from_shisho: false,
+                },
+              ],
+              extra: { seconds: 3 * 3600, sessions: 2 },
+            },
+            data: {
+              ...audibleRow().data,
+              passes: [
+                {
+                  outcome: "finished",
+                  begin_day: "2026-01-01",
+                  end_day: "2026-01-12",
+                  paused: false,
+                },
+                {
+                  outcome: "finished",
+                  begin_day: "2026-05-01",
+                  end_day: "2026-05-03",
+                  paused: false,
+                },
+              ],
+            },
+          }),
+        ]),
+        service: "audible",
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      row.getByText(
+        "Listened Jan 1, 2026 to May 3, 2026, 23h 0m in 9 sessions",
+      ),
+    ).toBeVisible();
+    expect(
+      row.getByText(
+        "Finished, Jan 1, 2026 to Jan 12, 2026: 10h 0m in 4 sessions, listened to the end on an older Audible app",
+      ),
+    ).toBeVisible();
+    expect(
+      row.getByText(
+        "Finished, May 1, 2026 to May 3, 2026: 10h 0m in 3 sessions, listened to the end",
+      ),
+    ).toBeVisible();
+    expect(
+      row.getByText(
+        "Listened again after finishing: 3h 0m in 2 sessions, with no Read-through",
+      ),
+    ).toBeVisible();
+  });
+
+  it("asks how an Audible book that stopped partway ended before it can be confirmed", async () => {
+    const { served, user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      row.getByText(
+        "Stopped partway, Mar 1, 2026 to Mar 2, 2026: 3h 20m in 2 sessions",
+      ),
+    ).toBeVisible();
+    expect(
+      row.queryByRole("button", { name: "Confirm The Glass Orchard" }),
+    ).toBeNull();
+    expect(
+      row.getByRole("radio", { name: /Did Not Finish/ }),
+    ).not.toBeChecked();
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/1",
+      body: { pass: 0, outcome: "underway" },
+    });
   });
 
   it("calls StoryGraph's shelves tags", async () => {

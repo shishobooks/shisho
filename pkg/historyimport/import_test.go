@@ -211,7 +211,7 @@ func TestImport_RefusesAFileThatIsntAnExport(t *testing.T) {
 	} {
 		rec := api.upload(content)
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, name)
-		assert.Contains(t, rec.Body.String(), "isn't a Goodreads or StoryGraph export", name)
+		assert.Contains(t, rec.Body.String(), "isn't a Goodreads, StoryGraph, or Audible export", name)
 	}
 	rec := api.do(http.MethodGet, "/imports/draft?today="+today, nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "a refused file leaves no draft")

@@ -17,7 +17,8 @@ import (
 
 // maxUploadBytes is the largest upload accepted, the export and the form
 // around it. Goodreads and StoryGraph exports of thousands of books are a
-// few megabytes.
+// few megabytes, and so is Audible's zip, which holds more than the
+// listening history.
 const maxUploadBytes = 50 << 20
 
 type handler struct {
@@ -33,7 +34,13 @@ func refused(err error) error {
 	case errors.Is(err, ErrTooManyPasses):
 		return errcodes.ValidationError(fmt.Sprintf("This export stands for more than %d Read-throughs, more than Shisho imports at once.", maxPasses))
 	case errors.Is(err, ErrNotAnExport):
-		return errcodes.ValidationError("This file isn't a Goodreads or StoryGraph export. Upload the CSV from Goodreads' \"Import and export\" page, or from StoryGraph's \"Export StoryGraph Library\".")
+		return errcodes.ValidationError("This file isn't a Goodreads, StoryGraph, or Audible export. Upload the CSV from Goodreads' \"Import and export\" page or StoryGraph's \"Export StoryGraph Library\", or the Audible.zip Amazon sent you.")
+	case errors.Is(err, ErrNoListeningHistory):
+		return errcodes.ValidationError("This zip has no Audible listening history. Upload the Audible.zip Amazon sent you as it came, or the Listening History.csv inside it.")
+	case errors.Is(err, ErrTooManyStretches):
+		return errcodes.ValidationError(fmt.Sprintf("This listening history logs more than %d stretches of listening, more than Shisho imports at once.", maxStretches))
+	case errors.Is(err, ErrEntryTooLarge):
+		return errcodes.ValidationError("A file in this zip is too large to import. Upload the Audible.zip Amazon sent you as it came.")
 	case errors.Is(err, ErrDraftExists):
 		return errcodes.Conflict("You already have an import to review. Apply or discard it before uploading another.")
 	case errors.Is(err, ErrNoDraft):
@@ -46,6 +53,8 @@ func refused(err error) error {
 		return errcodes.InvalidState("This row needs a choice first: a book, or what to do about a Reference book.")
 	case errors.Is(err, ErrBookRequired):
 		return errcodes.ValidationError("Choose a book for the row.")
+	case errors.Is(err, ErrPassFinished):
+		return errcodes.InvalidState("This book's listening already shows how it ended.")
 	case errors.Is(err, ErrPassNotFound):
 		return errcodes.ValidationError("The row has no such Read-through.")
 	case errors.Is(err, ErrBookNotFound):
@@ -118,7 +127,7 @@ func uploadError(err error) error {
 	case errors.As(err, &tooLarge):
 		return errcodes.ValidationError("This file is too large to be an export. Exports are at most 50 MB.")
 	case errors.Is(err, http.ErrMissingFile), errors.Is(err, http.ErrNotMultipart), errors.Is(err, http.ErrMissingBoundary):
-		return errcodes.ValidationError("Choose a Goodreads or StoryGraph export to upload.")
+		return errcodes.ValidationError("Choose a Goodreads, StoryGraph, or Audible export to upload.")
 	case errors.Is(err, context.Canceled), errors.As(err, &pathErr):
 		return errors.WithStack(err)
 	}

@@ -7,9 +7,13 @@ import type { ReadThroughSession } from "@/types";
 import { formatDayTime, formatShortDay } from "@/utils/format";
 import { dayIn } from "@/utils/readingCalendar";
 
-// When a Session ran, from the day it started: "Jun 1, 7:00 AM to 8:00 AM".
+// When a Session ran, from the day it started: "Jun 1, 7:00 AM to 8:00 AM",
+// or "Jun 1" alone for one that knows only its day, as Audible's do.
 const sessionWhen = (session: ReadThroughSession, timeZone: string) => {
   const day = dayIn(session.started_at, timeZone);
+  if (session.day_only) {
+    return formatShortDay(day);
+  }
   return `${formatShortDay(day)}, ${formatDayTime(session.started_at, day, timeZone)} to ${formatDayTime(session.ended_at, day, timeZone)}`;
 };
 

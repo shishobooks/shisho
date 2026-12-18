@@ -1,7 +1,7 @@
 // Package historyimport brings a user's reading history in from a
-// Goodreads or StoryGraph export (ADR 0034). An upload is parsed, each
-// row matched to a Book the user can reach or left unlinked, and kept as a
-// draft History Import the user reviews row by row. Applying it writes
+// Goodreads or StoryGraph export or Audible's zip (ADR 0034, ADR 0039). An
+// upload is parsed, each row matched to a Book the user can reach or left
+// unlinked, and kept as a draft History Import the user reviews row by row. Applying it writes
 // through the reading service, whose pairing rule makes importing the same
 // history again add only what isn't there.
 package historyimport
@@ -38,6 +38,7 @@ var (
 	ErrRowNotReady   = errors.New("the row needs a choice")
 	ErrBookRequired  = errors.New("a book target needs a book")
 	ErrPassNotFound  = errors.New("the row has no such pass")
+	ErrPassFinished  = errors.New("the pass's listening says how it ended")
 	ErrBookNotFound  = errors.New("the book doesn't exist")
 	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
 	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
@@ -73,13 +74,19 @@ func (s *Service) Upload(ctx context.Context, user *models.User, r io.Reader) (*
 	if exists {
 		return nil, ErrDraftExists
 	}
-	parsed, err := parseExport(r)
+	parsed, err := readUpload(r)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.match(ctx, user, parsed.rows)
 	if err != nil {
 		return nil, err
+	}
+	for i, row := range rows {
+		row.Stretches = []models.HistoryImportStretch{}
+		if i < len(parsed.stretches) {
+			row.Stretches = parsed.stretches[i]
+		}
 	}
 	now := time.Now()
 	imp := &models.HistoryImport{
@@ -162,7 +169,7 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 	for i, data := range rows {
 		if found[i].ByIdentifier && data.Format != "" && !slices.ContainsFunc(found[i].BookIDs, func(id int) bool { return suits(id, data.Format, kinds) }) {
 			other = append(other, i)
-			otherKeys = append(otherKeys, rowKey(models.HistoryImportRowData{Title: data.Title, Authors: data.Authors}))
+			otherKeys = append(otherKeys, rowKey(models.HistoryImportRowData{Title: data.Title, Authors: data.Authors, Listening: data.Listening}))
 		}
 	}
 	if len(other) > 0 {
@@ -420,8 +427,13 @@ func hasUnderway(data models.HistoryImportRowData) bool {
 	})
 }
 
+// rowKey is data's identity as bookmatch compares it. A title with no
+// authors, as an Audible listening history without its library file has,
+// matches by title alone.
 func rowKey(data models.HistoryImportRowData) bookmatch.Key {
-	return bookmatch.Prepare(identity(data.Title, data.Authors, data.Identifiers))
+	id := identity(data.Title, data.Authors, data.Identifiers)
+	id.TitleOnly = data.Listening != nil && data.Listening.TitleOnly
+	return bookmatch.Prepare(id)
 }
 
 func identity(title string, authors []string, ids []models.ReadThroughIdentifier) bookmatch.Identity {
@@ -483,6 +495,9 @@ type view struct {
 	stale   map[int]bool
 	// shelves are the export's shelves as applying would bring them in.
 	shelves []shelf
+	// listenings are each Audible row's listening against what the user
+	// has, by the row's id.
+	listenings map[int]*rowListening
 }
 
 func (s *Service) view(ctx context.Context, user *models.User, today string) (*view, error) {
@@ -491,6 +506,9 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 		return nil, err
 	}
 	v := &view{imp: imp, rows: rows, plans: make([]*reading.ImportPlan, len(rows)), outcomeOf: make([]int, len(rows)), toReadPlaces: toReadPlaces(rows)}
+	if v.listenings, err = s.listenings(ctx, user.ID, rows); err != nil {
+		return nil, err
+	}
 	var bookIDs []int
 	for _, row := range rows {
 		bookIDs = append(bookIDs, row.CandidateBookIDs...)
@@ -554,15 +572,20 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	if row.Target == nil {
 		return reading.ImportItem{}, false
 	}
+	l := v.listenings[row.ID]
 	item := reading.ImportItem{
 		Title:       row.Data.Title,
 		Authors:     row.Data.Authors,
 		Identifiers: row.Data.Identifiers,
 		Format:      row.Data.Format,
-		Passes:      row.Data.Passes,
+		Passes:      importPasses(row, l),
 		RatingUnits: row.Data.RatingUnits,
 		Choices:     v.choicesOf(row),
 		ToReadPlace: v.toReadPlaces[row.ID],
+	}
+	if l != nil {
+		item.Listening = importListening(row, l)
+		item.Identified = l.identified[:len(item.Passes)]
 	}
 	if row.Reference != nil {
 		item.Reference = *row.Reference
@@ -633,6 +656,7 @@ func (v *view) setAsideStale() bool {
 				continue
 			}
 			choices[p] = defaultChoices(row.Data)[p]
+			choices[p].Outcome = choice.Outcome
 			v.stale[row.ID] = true
 			changed = true
 		}
@@ -644,7 +668,8 @@ func (v *view) setAsideStale() bool {
 // and any Reference choice it needs is made.
 func (v *view) ready(i int) bool {
 	plan := v.plans[i]
-	return plan != nil && (!plan.NeedsReferenceChoice || v.rows[i].Reference != nil)
+	return plan != nil && (!plan.NeedsReferenceChoice || v.rows[i].Reference != nil) &&
+		!v.listenings[v.rows[i].ID].needsOutcome()
 }
 
 // decided reports whether row i is skipped, or confirmed and still ready:
@@ -719,6 +744,7 @@ func (v *view) response() HistoryImportResponse {
 		if plan := v.plans[i]; plan != nil {
 			r.Plan = v.planResponse(plan)
 		}
+		r.Listening = listeningResponse(row, v.listenings[row.ID])
 		resp.Rows[i] = r
 	}
 	resp.Cards = make([]HistoryImportCard, len(v.cards))
@@ -846,7 +872,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		// The choices a plan asked for were about the passes it paired on
 		// the old target, so a new one starts from the defaults.
 		if !sameTarget(&before, row) {
-			row.PassChoices = defaultChoices(row.Data)
+			row.PassChoices = resetChoices(row)
 		}
 	}
 	if payload.KeepDays != nil || payload.Duplicate != nil {
@@ -880,6 +906,23 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 		confirm = row.Reference != nil || confirm
 	}
+	if payload.Outcome != nil {
+		choices := passChoices(row)
+		pass := len(choices) - 1
+		if payload.Pass != nil {
+			pass = *payload.Pass
+		}
+		if pass < 0 || pass >= len(choices) {
+			return ErrPassNotFound
+		}
+		if row.Data.Passes[pass].Outcome != "" {
+			return ErrPassFinished
+		}
+		choices[pass].Outcome = *payload.Outcome
+		row.PassChoices = choices
+		// Answering confirms the row when it then needs nothing else.
+		confirm = true
+	}
 	if payload.Confirmed != nil {
 		confirm = *payload.Confirmed
 	}
@@ -891,7 +934,11 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		if err != nil {
 			return err
 		}
-		if plan == nil || (plan.NeedsReferenceChoice && row.Reference == nil) {
+		listenings, err := s.listenings(ctx, user.ID, []*models.HistoryImportRow{row})
+		if err != nil {
+			return err
+		}
+		if plan == nil || (plan.NeedsReferenceChoice && row.Reference == nil) || listenings[row.ID].needsOutcome() {
 			if payload.Confirmed != nil && *payload.Confirmed {
 				return ErrRowNotReady
 			}
@@ -929,6 +976,17 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	return nil
 }
 
+// resetChoices are the default choices for row's passes, keeping how the
+// user said a pass that stopped partway went, which is about the listening
+// wherever the row goes.
+func resetChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoice {
+	choices := defaultChoices(row.Data)
+	for i := range min(len(choices), len(row.PassChoices)) {
+		choices[i].Outcome = row.PassChoices[i].Outcome
+	}
+	return choices
+}
+
 // defaultChoices are the choices for each pass of data before the user
 // makes any: Shisho's days, and separate.
 func defaultChoices(data models.HistoryImportRowData) []models.HistoryImportRowPassChoice {
@@ -951,6 +1009,7 @@ func passChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoi
 			choices[i].Duplicate = c.Duplicate
 		}
 		choices[i].About = row.PassChoices[i].About
+		choices[i].Outcome = row.PassChoices[i].Outcome
 	}
 	return choices
 }
@@ -978,6 +1037,11 @@ func sameTarget(a, b *models.HistoryImportRow) bool {
 // go.
 func (s *Service) planRow(ctx context.Context, user *models.User, row *models.HistoryImportRow, today string) (*reading.ImportPlan, error) {
 	v := &view{books: map[int]*reading.ReadThroughSuggestion{}, toReadPlaces: toReadPlaces([]*models.HistoryImportRow{row})}
+	listenings, err := s.listenings(ctx, user.ID, []*models.HistoryImportRow{row})
+	if err != nil {
+		return nil, err
+	}
+	v.listenings = listenings
 	if row.TargetBookID != nil {
 		books, err := s.reading.DescribeBooks(ctx, user, []int{*row.TargetBookID})
 		if err != nil {
@@ -1139,7 +1203,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				// The choices a plan asked for were about the target the row
 				// had before, so the one it goes back to starts from the
 				// defaults, as UpdateRow does.
-				defaults, err := choicesJSON(defaultChoices(row.Data))
+				defaults, err := choicesJSON(resetChoices(row))
 				if err != nil {
 					return err
 				}
@@ -1157,7 +1221,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if skipped(row) {
 					continue
 				}
-				defaults, err := choicesJSON(defaultChoices(row.Data))
+				defaults, err := choicesJSON(resetChoices(row))
 				if err != nil {
 					return err
 				}
@@ -1274,6 +1338,7 @@ func (s *Service) Apply(ctx context.Context, user *models.User, payload ApplyHis
 		imp.ToReadAdded = counts.ToReadAdded
 		imp.ListsCreated = listsCreated
 		imp.ListEntriesAdded = entriesAdded
+		imp.SessionsCreated = counts.Sessions
 		// An applied import keeps only what it did.
 		imp.ExcludedShelves = []string{}
 		// Only a draft is applied, so an Apply that raced a Discard or
@@ -1281,7 +1346,7 @@ func (s *Service) Apply(ctx context.Context, user *models.User, payload ApplyHis
 		res, err := tx.NewUpdate().Model(imp).
 			Column("status", "applied_at", "updated_at", "read_throughs_created", "unlinked_created",
 				"read_throughs_updated", "read_throughs_linked", "ratings_set", "rows_skipped",
-				"to_read_added", "lists_created", "list_entries_added", "excluded_shelves").
+				"to_read_added", "lists_created", "list_entries_added", "sessions_created", "excluded_shelves").
 			WherePK().
 			Where("status = ?", models.HistoryImportStatusDraft).
 			Exec(ctx)

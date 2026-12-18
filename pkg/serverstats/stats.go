@@ -393,8 +393,10 @@ func (h *handler) reading(ctx context.Context, year *int) (ServerReadingResponse
 	if year != nil {
 		start := time.Date(*year, time.January, 1, 0, 0, 0, 0, h.location)
 		end := start.AddDate(1, 0, 0)
+		// A Session that knows only its day counts in that day's year.
 		sessions = func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Where("started_at >= ? AND started_at < ?", start, end)
+			return q.Where("(session_day IS NULL AND started_at >= ? AND started_at < ?) OR (session_day >= ? AND session_day < ?)",
+				start, end, start.Format("2006-01-02"), end.Format("2006-01-02"))
 		}
 		ended = func(q *bun.SelectQuery) *bun.SelectQuery {
 			return q.Where("end_day >= ? AND end_day < ?", start.Format("2006-01-02"), end.Format("2006-01-02"))
@@ -471,12 +473,24 @@ func (h *handler) readingYears(ctx context.Context) ([]int, error) {
 
 	var firstSession []time.Time
 	err := h.db.NewSelect().Table("reading_sessions").ColumnExpr("MIN(started_at)").
-		Having("COUNT(*) > 0").Scan(ctx, &firstSession)
+		Where("session_day IS NULL").Having("COUNT(*) > 0").Scan(ctx, &firstSession)
 	if err != nil {
 		return nil, errors.Wrap(err, "first reading session")
 	}
 	if len(firstSession) > 0 {
 		first = min(first, firstSession[0].In(h.location).Year())
+	}
+	// A Session that knows only its day is in that day's year.
+	var firstDay []string
+	err = h.db.NewSelect().Table("reading_sessions").ColumnExpr("MIN(session_day)").
+		Where("session_day IS NOT NULL").Having("COUNT(*) > 0").Scan(ctx, &firstDay)
+	if err != nil {
+		return nil, errors.Wrap(err, "first day-only reading session")
+	}
+	if len(firstDay) > 0 {
+		if t, err := time.Parse("2006-01-02", firstDay[0]); err == nil {
+			first = min(first, t.Year())
+		}
 	}
 	var firstEnd []string
 	err = h.db.NewSelect().Table("read_throughs").ColumnExpr("MIN(end_day)").

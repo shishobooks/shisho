@@ -72,6 +72,7 @@ import type {
 import { formatCount, formatDate, titleWithSubtitle } from "@/utils/format";
 import {
   clipNames,
+  listeningLines,
   SERVICE_NAMES,
   SERVICE_POSSESSIVES,
   SHELF_NOUNS,
@@ -137,16 +138,18 @@ const GROUPS: {
   },
 ];
 
+// A pass whose listening stopped partway has no outcome until the reader
+// answers. Its days read like those of one underway: begun, not ended.
 const passLabel = (pass: HistoryImportPass) =>
-  `${readThroughOutcomeLabel(pass)}, ${readThroughDatesLabel({
-    outcome: pass.outcome,
-    begin_day: pass.begin_day ?? undefined,
-    end_day: pass.end_day ?? undefined,
-  })}`;
+  `${
+    pass.outcome === ""
+      ? "Stopped partway"
+      : readThroughOutcomeLabel({ outcome: pass.outcome, paused: pass.paused })
+  }, ${daysLabel(pass.outcome, pass)}`;
 
-const daysLabel = (outcome: ReadThroughOutcome, days: PassDays) =>
+const daysLabel = (outcome: ReadThroughOutcome | "", days: PassDays) =>
   readThroughDatesLabel({
-    outcome,
+    outcome: outcome === "" ? "underway" : outcome,
     begin_day: days.begin_day ?? undefined,
     end_day: days.end_day ?? undefined,
   });
@@ -488,7 +491,23 @@ type RowChange = Partial<{
   keep_days: KeepDays;
   duplicate: HistoryImportDuplicate;
   reference: ReferenceChoice;
+  outcome: ReadThroughOutcome;
 }>;
+
+// The answers to how an Audible pass that stopped partway ended, which its
+// export can't say.
+const STOPPED_CHOICES: Choice<ReadThroughOutcome>[] = [
+  {
+    value: "abandoned",
+    label: "Did Not Finish",
+    description: "You stopped listening to it.",
+  },
+  {
+    value: "underway",
+    label: "Still listening",
+    description: "It stays in progress.",
+  },
+];
 
 // The warning for a pass underway on a Book with a Read-through that
 // ended after it began, naming that Read-through and what to do.
@@ -565,9 +584,15 @@ const EntryChoices = ({
   );
   const duplicates = plan.duplicates.filter((c) => c.existing_row_id === null);
   const id = `import-row-${row.id}`;
+  // Audible passes that stopped partway, which wait for the user to say how
+  // they ended.
+  const stopped = (row.listening?.passes ?? []).flatMap((pass, i) =>
+    pass.asks ? [{ pass, i }] : [],
+  );
   if (
     conflicts.length === 0 &&
     duplicates.length === 0 &&
+    stopped.length === 0 &&
     !plan.needs_reference_choice &&
     !plan.ended
   ) {
@@ -575,6 +600,18 @@ const EntryChoices = ({
   }
   return (
     <div className="space-y-4 border-t p-3">
+      {stopped.map(({ pass, i }) => (
+        <ChoiceGroup
+          choices={STOPPED_CHOICES}
+          disabled={disabled}
+          id={`${id}-outcome-${i}`}
+          inline
+          key={`outcome-${i}`}
+          label={`${service} shows you stopped partway through. Did you give up, or are you still listening?`}
+          onChange={(value) => onChange(row, { pass: i, outcome: value })}
+          value={pass.outcome}
+        />
+      ))}
       {conflicts.map((conflict) => (
         <ChoiceGroup
           choices={[
@@ -853,9 +890,11 @@ const Entry = ({
             <p className="text-muted-foreground">{byLine(row.data.authors)}</p>
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
-            {row.data.passes.map((pass, i) => (
-              <li key={i}>{passLabel(pass)}</li>
-            ))}
+            {row.listening
+              ? listeningLines(row).map((line, i) => <li key={i}>{line}</li>)
+              : row.data.passes.map((pass, i) => (
+                  <li key={i}>{passLabel(pass)}</li>
+                ))}
             {row.to_read_place !== null && (
               <li>To Read, #{row.to_read_place.toLocaleString()}</li>
             )}
@@ -1878,18 +1917,18 @@ const UploadPanel = () => {
           />
           <div>
             <h2 className="text-lg font-semibold">
-              Upload a Goodreads or StoryGraph CSV
+              Upload a Goodreads or StoryGraph CSV, or your Audible.zip
             </h2>
             <p className="mt-1 max-w-prose text-sm text-muted-foreground">
               Review each book before adding Read-throughs, Ratings, To Read,
-              and shelves as Lists to Shisho. You can keep history for books
-              outside your libraries, too.
+              shelves as Lists, and Audible listening to Shisho. You can keep
+              history for books outside your libraries, too.
             </p>
           </div>
         </div>
         <div className="mt-5 flex flex-wrap items-center gap-3 sm:ml-12">
           <input
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.zip,application/zip"
             aria-label="Export file"
             className="hidden"
             onChange={handleFile}
@@ -1918,8 +1957,8 @@ const UploadPanel = () => {
         )}
       </div>
       <div>
-        <h2 className="text-lg font-semibold">How to get your CSV</h2>
-        <div className="mt-4 grid gap-6 sm:grid-cols-2">
+        <h2 className="text-lg font-semibold">How to get your export</h2>
+        <div className="mt-4 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <h3 className="font-medium">Goodreads</h3>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
@@ -1939,13 +1978,42 @@ const UploadPanel = () => {
               <li>Download the CSV when it's ready.</li>
             </ol>
           </div>
+          <div>
+            <h3 className="font-medium">Audible</h3>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>
+                Open Amazon's{" "}
+                <a
+                  className="underline underline-offset-2 hover:text-foreground"
+                  href="https://www.amazon.com/hz/privacy-central/data-requests/preview.html"
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  data request page
+                </a>{" "}
+                and request your Audible data.
+              </li>
+              <li>Confirm the request from the email Amazon sends.</li>
+              <li>
+                Download Audible.zip when it arrives, which can take up to a
+                month, and upload it as it is.
+              </li>
+            </ol>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Shisho reads only the listening history and library files in it.
+              Audible logs the day of each listening session but not the time.
+              If Safari unzipped the download, zip the folder again or upload
+              Listening History.csv from it.
+            </p>
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-// Imports Read-throughs and Ratings from a Goodreads or StoryGraph export:
+// Imports Read-throughs and Ratings from a Goodreads or StoryGraph export,
+// or Read-throughs and listening from Audible's:
 // the upload, then the review of the user's draft, which they can leave and
 // come back to until they apply or discard it.
 const HistoryImportPage = () => {

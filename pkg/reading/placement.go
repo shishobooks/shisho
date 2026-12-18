@@ -26,8 +26,23 @@ func readThroughAt(ctx context.Context, db bun.IDB, userID, bookID int, instant 
 	if err != nil {
 		return nil, err
 	}
+	return readThroughOn(ctx, db, userID, bookID, day)
+}
+
+// sessionReadThrough is the Read-through session belongs to by readThroughAt's
+// rule. A Session that knows only its day goes by that day, since its times
+// are placeholders.
+func sessionReadThrough(ctx context.Context, db bun.IDB, userID, bookID int, session *models.ReadingSession) (*models.ReadThrough, error) {
+	if session.Day != nil {
+		return readThroughOn(ctx, db, userID, bookID, *session.Day)
+	}
+	return readThroughAt(ctx, db, userID, bookID, session.StartedAt)
+}
+
+// readThroughOn is readThroughAt for a day in the user's time zone.
+func readThroughOn(ctx context.Context, db bun.IDB, userID, bookID int, day string) (*models.ReadThrough, error) {
 	rt := &models.ReadThrough{}
-	err = db.NewSelect().
+	err := db.NewSelect().
 		Model(rt).
 		Where("rt.user_id = ? AND rt.book_id = ?", userID, bookID).
 		Where("NOT rt.history_only").

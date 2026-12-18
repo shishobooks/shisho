@@ -76,7 +76,8 @@ const STEP_COPY: Record<GettingStartedStepKey, StepCopy> = {
   },
   import_history: {
     title: "Import your reading history",
-    description: "Bring in what you've read from Goodreads or StoryGraph.",
+    description:
+      "Bring in what you've read from Goodreads or StoryGraph, or listened to on Audible.",
     to: "/reading-history/import",
   },
 };

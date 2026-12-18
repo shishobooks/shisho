@@ -127,7 +127,8 @@ const useDraftMutation = <TVariables>(
   });
 };
 
-// Uploads a Goodreads or StoryGraph export, which becomes the user's draft.
+// Uploads a Goodreads or StoryGraph export or an Audible zip, which becomes
+// the user's draft.
 // The server doesn't keep the file.
 export const useUploadHistoryImport = () =>
   useDraftMutation<globalThis.File>(async (file, today) => {

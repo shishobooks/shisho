@@ -287,6 +287,7 @@ describe("dayLanes", () => {
     started_at,
     ended_at,
     seconds,
+    day_only: false,
     start_percentage: 0,
     end_percentage: 0,
     kind: "reading",

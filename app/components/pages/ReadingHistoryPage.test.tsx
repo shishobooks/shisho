@@ -574,7 +574,9 @@ describe("ReadingHistoryPage", () => {
 
     expect(await screen.findByText("No reading history yet")).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "Import from Goodreads or StoryGraph" }),
+      screen.getByRole("link", {
+        name: "Import from Goodreads, StoryGraph, or Audible",
+      }),
     ).toHaveAttribute("href", "/reading-history/import");
     expect(screen.getByRole("link", { name: "Import" })).toHaveAttribute(
       "href",
@@ -600,6 +602,7 @@ describe("ReadingHistoryPage", () => {
           to_read_added: 5,
           lists_created: 2,
           list_entries_added: 7,
+          sessions_created: 0,
         },
       ],
     });

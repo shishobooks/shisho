@@ -392,6 +392,11 @@ const importCounts = (imp: HistoryImport): string => {
   if (imp.read_throughs_linked > 0) {
     parts.push(`${imp.read_throughs_linked.toLocaleString()} linked`);
   }
+  if (imp.sessions_created > 0) {
+    parts.push(
+      `${formatCount(imp.sessions_created, "listening session")} added`,
+    );
+  }
   if (imp.ratings_set > 0) {
     parts.push(`${formatCount(imp.ratings_set, "Rating")} set`);
   }
@@ -583,7 +588,7 @@ const ReadingHistoryPage = () => {
               </Button>
               <Button asChild size="sm" variant="outline">
                 <Link to="/reading-history/import">
-                  Import from Goodreads or StoryGraph
+                  Import from Goodreads, StoryGraph, or Audible
                 </Link>
               </Button>
             </div>

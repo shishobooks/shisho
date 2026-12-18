@@ -338,9 +338,12 @@ type ReadThroughSessionsResponse struct {
 // ReadThroughSession is one Reading Session of a Read-through. Seconds is
 // the time it recorded, which can be less than its span.
 type ReadThroughSession struct {
-	ID              int       `json:"id"`
+	ID int `json:"id"`
+	// StartedAt and EndedAt are placeholders, on the Session's day in the
+	// user's zone, when DayOnly says it knows only its day (ADR 0039).
 	StartedAt       time.Time `json:"started_at"`
 	EndedAt         time.Time `json:"ended_at"`
+	DayOnly         bool      `json:"day_only"`
 	Seconds         int       `json:"seconds"`
 	StartPercentage float64   `json:"start_percentage"`
 	EndPercentage   float64   `json:"end_percentage"`
@@ -706,15 +709,18 @@ type ReadingStatsDayResponse struct {
 //
 //nolint:revive // named for the Reading Stats page, as generated TS types are global
 type ReadingStatsDaySession struct {
-	ID              int                 `json:"id"`
-	Book            ReadingStatsBookRef `json:"book"`
-	StartedAt       time.Time           `json:"started_at"`
-	EndedAt         time.Time           `json:"ended_at"`
-	Seconds         int                 `json:"seconds"`
-	StartPercentage float64             `json:"start_percentage"`
-	EndPercentage   float64             `json:"end_percentage"`
-	Kind            string              `json:"kind" tstype:"ReadingKind"`
-	Source          string              `json:"source" tstype:"ReadingSource"`
+	ID   int                 `json:"id"`
+	Book ReadingStatsBookRef `json:"book"`
+	// StartedAt and EndedAt are placeholders, on the day in the user's zone,
+	// when DayOnly says the Session knows only its day (ADR 0039).
+	StartedAt       time.Time `json:"started_at"`
+	EndedAt         time.Time `json:"ended_at"`
+	DayOnly         bool      `json:"day_only"`
+	Seconds         int       `json:"seconds"`
+	StartPercentage float64   `json:"start_percentage"`
+	EndPercentage   float64   `json:"end_percentage"`
+	Kind            string    `json:"kind" tstype:"ReadingKind"`
+	Source          string    `json:"source" tstype:"ReadingSource"`
 	// Measured is false for a Session its source estimated.
 	Measured bool `json:"measured"`
 	// DeviceID and DeviceName are the user's Device it came from, null for

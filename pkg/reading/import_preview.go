@@ -352,11 +352,21 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 		b.ub.Reference = false
 	}
 	var landed []int
+	linkedAs := map[int]int{}
 	for _, rt := range earlier {
 		landed = sim.link(b, *item.BookID, rt, item, landed)
+		linkedAs[rt.ID] = landed[len(landed)-1]
 	}
 	applied := plan
 	if len(earlier) > 0 {
+		// As apply does: a Read-through the item's listening identified that
+		// linking combined into the Book's is that one now.
+		item.Identified = slices.Clone(item.Identified)
+		for k, id := range item.Identified {
+			if to, ok := linkedAs[id]; ok {
+				item.Identified[k] = to
+			}
+		}
 		applied = planBook(b.rts, nil, item, b.ub, run.today)
 		// The identity's Read-throughs are on the Book now, and the items
 		// before this one with them, so an unlinked item after it starts the
@@ -488,6 +498,15 @@ func (sim *importSim) combine(c ImportCombine, keepImported bool, known []models
 	if c.changes(keepImported) {
 		days := c.days(keepImported)
 		rt.BeginDay, rt.EndDay = days.BeginDay, days.EndDay
+		if c.Outcome != "" {
+			rt.Outcome = c.Outcome
+			rt.Paused = false
+			// Reopening takes the Book off To Read, as starting it does.
+			if b := sim.bookFor(rt); b != nil && rt.Outcome == models.ReadThroughOutcomeUnderway {
+				b.ub.ToReadPosition = nil
+				b.ub.Reference = false
+			}
+		}
 		t.imported = t.imported || keepImported
 	}
 	if c.Conflict && !keepImported {
@@ -497,6 +516,15 @@ func (sim *importSim) combine(c ImportCombine, keepImported bool, known []models
 	rt.MergedPasses, _ = mergePass(rt.MergedPasses, c.Imported, after)
 	rt.MergedPasses, _ = mergePass(rt.MergedPasses, before, after)
 	rt.KnownAs, _ = withKnown(rt.KnownAs, known...)
+}
+
+// bookFor is rt's Book as the import leaves it, nil for an Unlinked
+// Read-through.
+func (sim *importSim) bookFor(rt *models.ReadThrough) *simBook {
+	if rt.BookID == nil {
+		return nil
+	}
+	return sim.books[*rt.BookID]
 }
 
 // make is a Read-through item i makes of pass, with a made-up ID.

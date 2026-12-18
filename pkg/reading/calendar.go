@@ -39,7 +39,7 @@ func (svc *Service) StatsHeatmap(ctx context.Context, user *models.User, year *i
 	type dayTime struct{ reading, listening float64 }
 	days := map[string]*dayTime{}
 	for _, s := range sessions {
-		for _, part := range splitByDay(s.StartedAt, s.EndedAt, s.Duration, loc) {
+		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
 			if !rng.contains(&part.Day) {
 				continue
 			}
@@ -89,10 +89,20 @@ func (svc *Service) firstReadingDay(ctx context.Context, userID int, loc *time.L
 	err = svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
 		ColumnExpr("rs.started_at").
-		Where("rs.user_id = ?", userID).
+		Where("rs.user_id = ? AND rs.session_day IS NULL", userID).
 		OrderExpr("rs.started_at").
 		Limit(1).
 		Scan(ctx, &started)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	var firstDay []string
+	err = svc.db.NewSelect().
+		TableExpr("reading_sessions AS rs").
+		ColumnExpr("MIN(rs.session_day)").
+		Where("rs.user_id = ? AND rs.session_day IS NOT NULL", userID).
+		Having("COUNT(*) > 0").
+		Scan(ctx, &firstDay)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -101,6 +111,9 @@ func (svc *Service) firstReadingDay(ctx context.Context, userID int, loc *time.L
 	if len(started) > 0 {
 		day := started[0].In(loc).Format(time.DateOnly)
 		candidates = append(candidates, &day)
+	}
+	if len(firstDay) > 0 {
+		candidates = append(candidates, &firstDay[0])
 	}
 	for _, day := range candidates {
 		if day != nil && (first == nil || *day < *first) {
@@ -147,7 +160,7 @@ func (svc *Service) StatsCalendar(ctx context.Context, user *models.User, year, 
 	refs := newBookRefs()
 	for _, s := range sessions {
 		key := refs.addSession(s)
-		for _, part := range splitByDay(s.StartedAt, s.EndedAt, s.Duration, loc) {
+		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
 			if rng.contains(&part.Day) {
 				at(part.Day, key).seconds += part.Seconds
 			}
@@ -220,7 +233,7 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 	}
 	var touched []onDay
 	for _, s := range sessions {
-		for _, part := range splitByDay(s.StartedAt, s.EndedAt, s.Duration, loc) {
+		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
 			if part.Day == day {
 				touched = append(touched, onDay{session: s, key: refs.addSession(s), seconds: part.Seconds})
 				break
@@ -253,11 +266,13 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 	}
 	for _, t := range touched {
 		s := t.session
+		started, ended := sessionTimes(s.StartedAt, s.EndedAt, s.Day, loc)
 		session := ReadingStatsDaySession{
 			ID:              s.ID,
 			Book:            resolved[t.key],
-			StartedAt:       s.StartedAt,
-			EndedAt:         s.EndedAt,
+			StartedAt:       started,
+			EndedAt:         ended,
+			DayOnly:         s.Day != nil,
 			Seconds:         roundSeconds(t.seconds),
 			StartPercentage: s.StartPercentage,
 			EndPercentage:   s.EndPercentage,
@@ -281,6 +296,7 @@ type calendarSession struct {
 	ID                int       `bun:"id"`
 	StartedAt         time.Time `bun:"started_at"`
 	EndedAt           time.Time `bun:"ended_at"`
+	Day               *string   `bun:"session_day"`
 	Duration          int       `bun:"duration"`
 	Kind              string    `bun:"kind"`
 	Source            string    `bun:"source"`
@@ -309,7 +325,7 @@ func (svc *Service) calendarSessions(ctx context.Context, userID int, rng dayRan
 	var sessions []calendarSession
 	err := svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
-		ColumnExpr("rs.id, rs.started_at, rs.ended_at, rs.duration, rs.kind, rs.source, rs.measured").
+		ColumnExpr("rs.id, rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage, rs.read_through_id, rs.source_device_id").
 		ColumnExpr("rt.book_id AS rt_book_id, rt.book_title AS rt_book_title, f.book_id AS file_book_id").
 		ColumnExpr("rs.koreader_document, crt.id AS copy_rt_id, crt.book_title AS copy_rt_title").
@@ -462,10 +478,12 @@ func (svc *Service) ReadThroughSessions(ctx context.Context, userID, readThrough
 	}
 	resp := &ReadThroughSessionsResponse{TimeZone: loc.String(), Items: make([]ReadThroughSession, 0, len(sessions))}
 	for _, s := range sessions {
+		started, ended := sessionTimes(s.StartedAt, s.EndedAt, s.Day, loc)
 		item := ReadThroughSession{
 			ID:              s.ID,
-			StartedAt:       s.StartedAt,
-			EndedAt:         s.EndedAt,
+			StartedAt:       started,
+			EndedAt:         ended,
+			DayOnly:         s.Day != nil,
 			Seconds:         s.Duration,
 			StartPercentage: s.StartPercentage,
 			EndPercentage:   s.EndPercentage,

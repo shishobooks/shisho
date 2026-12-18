@@ -1160,6 +1160,7 @@ enum StatsText {
             case .shishoApp: (reader, player) = (String(localized: "Shisho app reader"), String(localized: "Shisho app player"))
             case .kobo: (reader, player) = ("Kobo", nil)
             case .koreader: (reader, player) = ("KOReader", nil)
+            case .audible: (reader, player) = ("Audible", nil)
             case .unknown(let raw): (reader, player) = (raw, nil)
             }
             guard let player else {
