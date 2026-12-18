@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.core
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -12,7 +13,11 @@ import java.nio.file.StandardCopyOption
 data class Account(
     /** The account's id on this installation, which names its folder. */
     val id: String,
-    /** The server's address, with no slash at its end. */
+    /**
+     * The account's first Server Address, with no slash at its end, kept
+     * beside [addresses] so a build from before an account had several still
+     * finds it. Every write keeps it the first of them.
+     */
     val server: String,
     val username: String,
     val userId: Long,
@@ -31,7 +36,26 @@ data class Account(
      * up again from scratch at the same address.
      */
     val instanceId: String = "",
-)
+    /**
+     * The account's Server Addresses as saved, in order of preference, or
+     * empty for an account saved with only [server]. Read through
+     * [addresses].
+     */
+    @SerialName("addresses") private val savedAddresses: List<String> = emptyList(),
+) {
+    /**
+     * The addresses the account reaches its server at, in order of
+     * preference: at least one. An account saved before it could have
+     * several has its one.
+     */
+    val addresses: List<String> get() = savedAddresses.ifEmpty { listOf(server) }
+
+    /** The account with addresses in their place, the first kept as [server] too. */
+    fun withAddresses(addresses: List<String>): Account {
+        require(addresses.isNotEmpty()) { "an account needs an address" }
+        return copy(server = addresses.first(), savedAddresses = addresses)
+    }
+}
 
 /** How a sign-in relates to the accounts already on this installation. */
 sealed interface AccountMatch {
@@ -335,14 +359,45 @@ class AccountStore(
         private val json = Json { ignoreUnknownKeys = true }
 
         /**
-         * The account for a user on a server: the one with the same address
-         * and user id, unless it was made on another instance of the server.
+         * The account for a user on a server: the one with the address among
+         * its addresses and the same user id, unless it was made on another
+         * instance of the server.
          */
         fun match(accounts: List<Account>, server: String, userId: Long, instanceId: String): AccountMatch {
-            val candidates = accounts.filter { it.server == server && it.userId == userId }
+            val candidates = accounts.filter { server in it.addresses && it.userId == userId }
             // The account for this very instance wins over one it replaced.
-            val known = candidates.firstOrNull { it.instanceId == instanceId } ?: candidates.firstOrNull() ?: return AccountMatch.New
-            return if (known.instanceId == instanceId) AccountMatch.Same(known) else AccountMatch.Replaced(known)
+            candidates.firstOrNull { it.instanceId == instanceId }?.let { return AccountMatch.Same(it) }
+            // Another instance at a local address of an account with one on
+            // the internet is someone else's server on this network, as it is
+            // for a check, so the sign-in makes another account.
+            return candidates.firstOrNull { ServerAddresses.replacedAt(server, it.addresses) }?.let { AccountMatch.Replaced(it) } ?: AccountMatch.New
+        }
+
+        /**
+         * The account a sign-in at address is offered to, before it's made,
+         * as another of its Server Addresses rather than a second account: the
+         * one signed in on this device for the same user on the same server
+         * instance (which an account from before servers had one can't be
+         * told by), that doesn't have the address yet. A signed-out one is
+         * signed in to again instead, which finds it at any address. The
+         * username is told by its spelling, ignoring case, since the user id
+         * is only known once signed in.
+         */
+        fun addressOffer(accounts: List<Account>, address: String, instanceId: String, username: String, hasCredential: (String) -> Boolean): Account? {
+            if (instanceId.isEmpty()) return null
+            return offerable(accounts, address, username, hasCredential).firstOrNull { it.instanceId == instanceId }
+        }
+
+        /**
+         * The accounts signed in for username that could be offered address,
+         * which a sign-in asks the address about only when there are any, so
+         * a first sign-in doesn't wait on it. None when one for the user
+         * already has it, even signed out, since the sign-in is to that one.
+         */
+        fun offerable(accounts: List<Account>, address: String, username: String, hasCredential: (String) -> Boolean): List<Account> {
+            val users = accounts.filter { it.username.equals(username.trim(), ignoreCase = true) }
+            if (users.any { address in it.addresses }) return emptyList()
+            return users.filter { !AccountSwitching.isSignedOut(it, hasCredential) }
         }
     }
 }

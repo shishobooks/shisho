@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -254,16 +255,21 @@ fun SmallOutlineButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
     }
 }
 
-/** The small primary button, for a sheet's Done. */
+/**
+ * The small primary button, for a sheet's Done. busy turns its words into a
+ * spinner, the same size, while what it started runs.
+ */
 @Composable
-fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
     Compact {
         Surface(
-            onClick, modifier, enabled = enabled, shape = Theme.shape, color = Theme.primary.copy(alpha = if (enabled) 1f else 0.45f),
-            contentColor = Theme.primaryForeground,
+            onClick, modifier, enabled = enabled && !busy, shape = Theme.shape,
+            color = Theme.primary.copy(alpha = if (enabled || busy) 1f else 0.45f), contentColor = Theme.primaryForeground,
         ) {
             Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
-                Text(label, style = Type.footnote.semibold)
+                // Laid out and read still, so the button keeps its width and name.
+                Text(label, Modifier.alpha(if (busy) 0f else 1f), style = Type.footnote.semibold)
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Theme.primaryForeground, strokeWidth = 2.dp)
             }
         }
     }

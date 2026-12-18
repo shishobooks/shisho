@@ -1,0 +1,116 @@
+import XCTest
+@testable import Shisho
+
+/// Which of an account's Server Addresses the app uses, and how the account
+/// is named by them (#1127).
+final class ServerAddressesTests: XCTestCase {
+    private let home = URL(string: "http://192.168.1.20:8080")!
+    private let away = URL(string: "https://books.example.com")!
+    private let tailnet = URL(string: "http://100.64.0.7:5173")!
+
+    // MARK: - Choosing
+
+    func testTheMostPreferredAddressThatAnswersAsTheServerIsUsed() {
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .same, away: .same]), .use(home))
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .none, away: .same]), .use(away))
+        XCTAssertEqual(ServerAddresses.choose([home, tailnet, away], answers: [home: .other, tailnet: .none, away: .same]), .use(away))
+    }
+
+    func testNoAnswerIsNoneInUse() {
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .none, away: .none]), .none(replaced: false))
+        XCTAssertEqual(ServerAddresses.choose([home], answers: [:]), .none(replaced: false))
+    }
+
+    /// A local address can be someone else's Shisho on someone else's
+    /// network, so another server there is only skipped.
+    func testAnotherServerAtALocalAddressIsSkipped() {
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .other, away: .none]), .none(replaced: false))
+    }
+
+    func testAnotherServerAtAnInternetAddressWasSetUpAgain() {
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .none, away: .other]), .none(replaced: true))
+        XCTAssertEqual(ServerAddresses.choose([away], answers: [away: .other]), .none(replaced: true))
+    }
+
+    /// While the account's own server answers somewhere, it wasn't set up
+    /// again.
+    func testTheServerAnsweringElsewhereIsNotSetUpAgain() {
+        XCTAssertEqual(ServerAddresses.choose([home, away], answers: [home: .same, away: .other]), .use(home))
+    }
+
+    /// An account with only local addresses keeps the notice it had with
+    /// one address.
+    func testAnAccountWithOnlyLocalAddressesStillHearsItWasSetUpAgain() {
+        XCTAssertEqual(ServerAddresses.choose([home], answers: [home: .other]), .none(replaced: true))
+        XCTAssertEqual(ServerAddresses.choose([home, tailnet], answers: [home: .none, tailnet: .other]), .none(replaced: true))
+    }
+
+    func testAnotherServerMeansSetUpAgainOnlyWhereItCantBeSomeoneElses() {
+        XCTAssertTrue(ServerAddresses.replacedAt(away, addresses: [home, away]))
+        XCTAssertFalse(ServerAddresses.replacedAt(home, addresses: [home, away]))
+        XCTAssertTrue(ServerAddresses.replacedAt(home, addresses: [home, tailnet]))
+    }
+
+    func testTheChoiceIsSettledOnceNothingMorePreferredCanAnswer() {
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [:]))
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [away: .same]))
+        XCTAssertTrue(ServerAddresses.settled([home, away], answers: [home: .none, away: .same]))
+        XCTAssertTrue(ServerAddresses.settled([home, away], answers: [home: .same]))
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [home: .none]))
+        XCTAssertTrue(ServerAddresses.settled([home, away], answers: [home: .none, away: .none]))
+    }
+
+    func testAnAnswerIsTheSameServerByItsInstance() {
+        XCTAssertEqual(ServerAddresses.answer(instance: "one", account: "one"), .same)
+        XCTAssertEqual(ServerAddresses.answer(instance: "two", account: "one"), .other)
+        XCTAssertEqual(ServerAddresses.answer(instance: nil, account: "one"), .none)
+        XCTAssertEqual(ServerAddresses.answer(instance: "", account: "one"), .none)
+        // An account from before servers had an instance id takes any.
+        XCTAssertEqual(ServerAddresses.answer(instance: "two", account: ""), .same)
+    }
+
+    // MARK: - Adding and ordering
+
+    func testAddingAnAddressDependsOnHowItAnswers() {
+        XCTAssertEqual(ServerAddresses.adding(.same), .saved)
+        XCTAssertEqual(ServerAddresses.adding(.other), .refused)
+        XCTAssertEqual(ServerAddresses.adding(.none), .savedUnreachable)
+    }
+
+    func testMovingAnAddress() {
+        XCTAssertEqual(ServerAddresses.moved([home, away, tailnet], from: 2, by: -1), [home, tailnet, away])
+        XCTAssertEqual(ServerAddresses.moved([home, away, tailnet], from: 0, by: 1), [away, home, tailnet])
+        XCTAssertEqual(ServerAddresses.moved([home, away], from: 0, by: -1), [home, away])
+        XCTAssertEqual(ServerAddresses.moved([home, away], from: 1, by: 1), [home, away])
+    }
+
+    // MARK: - Naming
+
+    func testAnAccountIsNamedByItsFirstInternetAddress() {
+        XCTAssertEqual(ServerAddresses.name([home, away]), "books.example.com")
+        XCTAssertEqual(ServerAddresses.name([home, tailnet]), "192.168.1.20:8080")
+    }
+
+    func testThePortShowsWhenItIsNotTheSchemesDefault() {
+        XCTAssertEqual(ServerAddresses.name([URL(string: "https://books.example.com:8443")!]), "books.example.com:8443")
+        XCTAssertEqual(ServerAddresses.name([URL(string: "https://books.example.com:443")!]), "books.example.com")
+        XCTAssertEqual(ServerAddresses.name([URL(string: "http://nas:80")!]), "nas")
+        XCTAssertEqual(ServerAddresses.name([URL(string: "http://nas:5173/shisho")!]), "nas:5173")
+        XCTAssertEqual(ServerAddresses.name([URL(string: "http://[fd00::1]:8080")!]), "[fd00::1]:8080")
+        XCTAssertEqual(ServerAddresses.name([URL(string: "http://[fd00::1]")!]), "fd00::1")
+    }
+
+    // MARK: - Diagnostics
+
+    /// Diagnostics list every address of an account, and which is in use,
+    /// without naming any.
+    func testDiagnosticsListEveryAddressWithoutNamingIt() {
+        let line = Diagnostics.addressesLine(Diagnostics.AddressSummary(addresses: [home, away], showing: true, inUse: away))
+        XCTAssertEqual(line, "address 1 (local), address 2 (internet), in use: address 2")
+        XCTAssertFalse(line.contains("example.com"))
+        XCTAssertEqual(Diagnostics.addressesLine(Diagnostics.AddressSummary(addresses: [away], showing: false, inUse: nil)),
+                       "address 1 (internet)")
+        XCTAssertEqual(Diagnostics.addressesLine(Diagnostics.AddressSummary(addresses: [home], showing: true, inUse: nil)),
+                       "address 1 (local), in use: none answering")
+    }
+}

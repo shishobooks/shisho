@@ -15,9 +15,13 @@ import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsDaySession
 import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
-import kotlinx.coroutines.CancellationException
+import com.shishobooks.shisho.api.shishoapp.ServerInfo
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -33,7 +37,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,17 +59,47 @@ import kotlin.coroutines.resumeWithException
  * cached, so every response the app reads capabilities from came from the
  * server (ADR 0020). The device's trust store, including root certificates
  * the user installed, checks HTTPS (network_security_config.xml).
+ *
+ * An account reaches its server at one or more Server Addresses, in order of
+ * preference. Requests go to the address in use: the most preferred one that
+ * last answered `/mobile/server` as the account's server. Nothing carrying
+ * the credential goes to an address before it has.
  */
-class ApiClient(
-    val baseUrl: String,
+class ApiClient private constructor(
+    addresses: List<String>,
+    inUse: String?,
     private val credential: String?,
     private val installation: Installation,
-    instanceId: String = "",
+    instanceId: String,
     /** Called with each capability list a server response carries, from any thread. */
-    private val onCapabilities: ((List<String>) -> Unit)? = null,
+    private val onCapabilities: ((List<String>) -> Unit)?,
     /** Called once with the instance an account without one learns. */
-    private val onInstance: ((String) -> Unit)? = null,
+    private val onInstance: ((String) -> Unit)?,
+    /**
+     * Called when a check finds no address answering as the account's
+     * server, and another server answering where the account's must have
+     * been set up again, from any thread.
+     */
+    private val onServerReplaced: (() -> Unit)?,
 ) {
+    /**
+     * An account's client, which uses none of its addresses until a check
+     * finds the one that answers as its server.
+     */
+    constructor(
+        addresses: List<String>, credential: String?, installation: Installation, instanceId: String = "",
+        onCapabilities: ((List<String>) -> Unit)? = null, onInstance: ((String) -> Unit)? = null, onServerReplaced: (() -> Unit)? = null,
+    ) : this(addresses, null, credential, installation, instanceId, onCapabilities, onInstance, onServerReplaced)
+
+    /**
+     * A client for one address, in use from the start: a sign-in's, which is
+     * the server's answer there itself, or one for a Device just signed in.
+     */
+    constructor(
+        baseUrl: String, credential: String?, installation: Installation, instanceId: String = "",
+        onCapabilities: ((List<String>) -> Unit)? = null, onInstance: ((String) -> Unit)? = null,
+    ) : this(listOf(baseUrl), baseUrl, credential, installation, instanceId, onCapabilities, onInstance, null)
+
     /**
      * Whether the server can be reached, which every request reads and
      * updates.
@@ -78,6 +114,54 @@ class ApiClient(
      * account from before servers had one, until a response says.
      */
     private var instance = instanceId
+
+    private var addressList = addresses
+    private var inUse = inUse
+    private var addressObserver: ((String?) -> Unit)? = null
+
+    /** The check running, which a check asked for meanwhile joins. */
+    private var running: CheckRun? = null
+
+    /**
+     * Counts changes to the addresses and to the device's network, so a
+     * check of older addresses, or made on the network before, decides
+     * nothing.
+     */
+    private var generation = 0
+
+    /** Why the last check found no address, which a request that can't go fails with. */
+    private var lastProblem: ApiError? = null
+
+    /** Where checks run, apart from whoever asked for them, so one leaving doesn't stop it for the others. */
+    private val checks = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class CheckRun(val addresses: List<String>, val generation: Int, val result: CompletableDeferred<Boolean> = CompletableDeferred())
+
+    /** The account's addresses, in order of preference. */
+    val addresses: List<String> get() = synchronized(lock) { addressList }
+
+    /** The address requests go to now, or null with none answering as the account's server. */
+    val addressInUse: String? get() = synchronized(lock) { inUse }
+
+    /** Called with the address in use whenever it changes, from any thread. */
+    fun observeAddress(handler: (String?) -> Unit) {
+        synchronized(lock) { addressObserver = handler }
+    }
+
+    /**
+     * Puts addresses in place of the account's, keeping the one in use while
+     * it's still listed. The caller checks again after.
+     */
+    fun setAddresses(addresses: List<String>) {
+        val (changed, observer) = synchronized(lock) {
+            addressList = addresses
+            generation++
+            val before = inUse
+            if (inUse !in addresses) inUse = null
+            (before != inUse) to addressObserver
+        }
+        if (changed) observer?.invoke(null)
+    }
 
     // Requests
 
@@ -98,18 +182,225 @@ class ApiClient(
         }
     }
 
+    /** How an address answered a check of who's there. */
+    sealed interface Probe {
+        /** As a Shisho server, with its instance id. */
+        data class Answered(val instanceId: String) : Probe
+
+        /**
+         * Not as a Shisho server, with why. answered says the address gave
+         * an answer, such as from a proxy in front of the server, or a
+         * certificate the device doesn't trust, rather than none at all.
+         */
+        data class Failed(val error: ApiError, val answered: Boolean) : Probe
+    }
+
     /**
-     * Whether the server answers now, asked quickly: a few seconds at most,
-     * so finding the server again never keeps a screen waiting. It's how a
-     * server marked unreachable is found again.
+     * Asks who's at address, quickly, naming the app but not the account:
+     * no credential and no instance go with it, since it may not be the
+     * account's server at all.
      */
-    suspend fun checkServer(): Boolean = try {
-        data("mobile/server", readsCapabilities = false, timeoutSeconds = 5, check = true)
-        true
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: ApiError) {
-        reachability.allowsRequests
+    suspend fun probe(address: String, timeoutSeconds: Long = PROBE_TIMEOUT_SECONDS): Probe {
+        val url = address.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("mobile/server")?.build()
+            ?: return Probe.Failed(ApiError.Unreachable("not an address"), answered = false)
+        if (!url.isHttps && !ServerAddress.isLocal(url.host)) return Probe.Failed(ApiError.Unreachable("plain HTTP to ${url.host}"), answered = false)
+        val request = Request.Builder().url(url).headers(identityHeaders(account = false)).header("Accept", "application/json").build()
+        val call = http.newCall(request)
+        call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
+        val response = try {
+            call.answer()
+        } catch (error: IOException) {
+            coroutineContext.ensureActive()
+            return Probe.Failed(transportError(error), answered = !ConnectionRules.meansUnreachable(error))
+        }
+        if (!response.ok) return Probe.Failed(probeError(response.status, response.headers, response.body), answered = true)
+        val info = parse { ShishoJson.decodeFromString(ServerInfo.serializer(), response.body.decodeToString()) }
+        if (info == null || info.instanceId.isEmpty()) return Probe.Failed(ApiError.ServerPredatesApp, answered = true)
+        return Probe.Answered(info.instanceId)
+    }
+
+    /**
+     * Finds the address to use: asks every address at once, quickly, and
+     * uses the most preferred that answers as the account's server, or none.
+     * Whether one does. A check asked for while one runs joins it, unless
+     * the addresses changed meanwhile.
+     */
+    suspend fun checkServer(): Boolean {
+        val run = synchronized(lock) {
+            running?.takeIf { it.generation == generation } ?: CheckRun(addressList, generation).also { run ->
+                running = run
+                checks.launch {
+                    try {
+                        run.result.complete(check(run))
+                    } catch (error: Throwable) {
+                        synchronized(lock) { if (running === run) running = null }
+                        run.result.completeExceptionally(error)
+                    }
+                }
+            }
+        }
+        return run.result.await()
+    }
+
+    /**
+     * The device's network changed, to none when available is false. A plain
+     * HTTP local address in use answered on the network before, and on this
+     * one can be someone else's server, so it isn't used again until it
+     * answers again; the caller checks. An HTTPS address stays, its
+     * certificate saying whose it is, unless there's no network at all. A
+     * check running was made on the network before, so it decides nothing.
+     */
+    fun networkChanged(available: Boolean = true) {
+        val observer = synchronized(lock) {
+            generation++
+            val current = inUse ?: return
+            val trusted = !ServerAddresses.isLocal(current) || current.toHttpUrlOrNull()?.isHttps == true
+            if (available && trusted) return
+            inUse = null
+            addressObserver
+        }
+        observer?.invoke(null)
+    }
+
+    /** Starts a check, for whoever needs its answer next. */
+    private fun checkSoon() {
+        checks.launch { checkServer() }
+    }
+
+    private suspend fun check(run: CheckRun): Boolean {
+        val addresses = run.addresses
+        val distinct = addresses.distinct()
+        val instance = synchronized(lock) { instance }
+        val probes = mutableMapOf<String, Probe>()
+        val answers = mutableMapOf<String, ServerAddresses.Answer>()
+        coroutineScope {
+            val heard = Channel<Pair<String, Probe>>(Channel.UNLIMITED)
+            val timeout = if (distinct.size > 1) PROBE_TIMEOUT_SECONDS else ONLY_ADDRESS_TIMEOUT_SECONDS
+            val asking = distinct.map { address -> launch { heard.send(address to probe(address, timeout)) } }
+            // Done once nothing more preferred can still answer, rather than
+            // waiting out the timeout for addresses after the one to use.
+            while (probes.size < distinct.size && !ServerAddresses.settled(addresses, answers)) {
+                val (address, probe) = heard.receive()
+                probes[address] = probe
+                answers[address] = ServerAddresses.answer((probe as? Probe.Answered)?.instanceId, instance)
+            }
+            asking.forEach { it.cancel() }
+        }
+        // The address is the one that answers as the same server, rather than
+        // one picked by the Wi-Fi network's name, as some apps do. Reading
+        // that name on Android needs ACCESS_FINE_LOCATION with Location on
+        // for the whole phone and a precise-location declaration in the Play
+        // Console, and in the background "Allow all the time", which users
+        // can only grant in system settings and which has its own Play
+        // review. Asking every address needs no permission, works in the
+        // background, and treats a VPN's address as just another. What it
+        // costs: right after a network change, up to the timeout can pass
+        // before an address that doesn't answer is ruled out.
+        val choice = ServerAddresses.choose(addresses, answers)
+        val chosen = (choice as? ServerAddresses.Choice.Use)?.address
+        val replaced = choice is ServerAddresses.Choice.None && choice.replaced
+        var stale = false
+        val (changed, observer) = synchronized(lock) {
+            if (running === run) running = null
+            if (generation != run.generation) {
+                stale = true
+                return@synchronized false to null
+            }
+            val before = inUse
+            inUse = chosen
+            lastProblem = when {
+                chosen != null -> null
+                replaced -> ApiError.ServerReplaced
+                else -> problem(addresses, probes)
+            }
+            (before != chosen) to addressObserver
+        }
+        // The addresses changed while it ran: checked again with them.
+        if (stale) return checkServer()
+        if (changed) observer?.invoke(chosen)
+        when {
+            chosen != null -> reachability.answered()
+            // An answer that isn't the server's, as from a proxy in front of
+            // it, is said as a request would say it, not as no answer.
+            !replaced && addresses.any { (probes[it] as? Probe.Failed)?.answered == true } -> reachability.answered()
+            else -> reachability.notAnswering()
+        }
+        if (replaced) onServerReplaced?.invoke()
+        return chosen != null
+    }
+
+    /**
+     * Why no address answered as the server, as the most preferred one that
+     * gave an answer says it, or else the most preferred one's failure.
+     */
+    private fun problem(addresses: List<String>, probes: Map<String, Probe>): ApiError {
+        val failed = addresses.mapNotNull { probes[it] as? Probe.Failed }
+        return (failed.firstOrNull { it.answered } ?: failed.firstOrNull())?.error ?: ApiError.Unreachable("no address answers as this server")
+    }
+
+    /**
+     * The address a request goes to: the one in use, or, with none, the one a
+     * check finds. With none still, it fails with why, sending nothing.
+     */
+    private suspend fun address(): String {
+        synchronized(lock) { inUse }?.let { return it }
+        checkServer()
+        synchronized(lock) {
+            inUse?.let { return it }
+            throw lastProblem ?: ApiError.Unreachable("no address answers as this server")
+        }
+    }
+
+    private fun isInUse(address: String): Boolean = synchronized(lock) { inUse == address }
+
+    /**
+     * What a request made at address does about an answer from another
+     * server there. At a local address of an account that has one on the
+     * internet, that's someone else's server on this network: the address
+     * stops being used, and another is looked for. Elsewhere the account's
+     * server was set up again.
+     */
+    private fun anotherServerAt(address: String): ApiError {
+        // An answer from an address no longer in use, as one removed, or left
+        // for another while the request waited, says nothing of the account's
+        // server.
+        if (isInUse(address) && ServerAddresses.replacedAt(address, addresses)) return ApiError.ServerReplaced
+        val observer = synchronized(lock) {
+            if (inUse != address) return@synchronized null
+            inUse = null
+            // A check running may have heard it answer as the account's
+            // server, before this.
+            generation++
+            addressObserver
+        }
+        observer?.invoke(null)
+        checkSoon()
+        return ApiError.Unreachable("another server answers at this address")
+    }
+
+    /**
+     * A request's failure to get an answer at address, which says something
+     * of the server only while it's in use. With other addresses, the check
+     * says whether the server can be reached, so switching to another
+     * doesn't first say it can't.
+     */
+    private fun failedAt(address: String, error: IOException) {
+        val only = synchronized(lock) {
+            if (inUse != address) return
+            addressList.size == 1
+        }
+        if (only) reachability.failed(error)
+        // Another address may answer.
+        if (ConnectionRules.meansUnreachable(error)) checkSoon()
+    }
+
+    /**
+     * A stream from address failed. At the address in use, another address
+     * may answer, so a check looks; one at an address used before says
+     * nothing of the one in use now.
+     */
+    fun streamFailed(address: String) {
+        if (isInUse(address)) checkSoon()
     }
 
     /**
@@ -244,7 +535,11 @@ class ApiClient(
             // outlast the usual wait for a read.
             val http = if (timeoutSeconds != null) http.newBuilder().readTimeout(timeoutSeconds, TimeUnit.SECONDS).build() else http
             repeat(2) {
-                val base = request(path, "GET", emptyList(), null)
+                // Wherever the account's server is now, so a transfer started
+                // again after being cut off carries on from what's there at
+                // the address in use.
+                val address = address()
+                val base = request(address, path, "GET", emptyList(), null)
                 if (!base.url.isHttps && !ServerAddress.isLocal(base.url.host)) throw ApiError.Unreachable("plain HTTP to ${base.url.host}")
                 val copy = if (from > 0 && validator.exists()) validator.readText() else null
                 val request = base.newBuilder().header("Accept", "*/*").apply {
@@ -267,14 +562,14 @@ class ApiClient(
                             call.execute()
                         } catch (error: IOException) {
                             ensureActive()
-                            reachability.failed(error)
+                            failedAt(address, error)
                             throw transportError(error)
                         }
-                        reachability.answered()
+                        if (isInUse(address)) reachability.answered()
                         response.use {
                             val served = response.header("X-Shisho-Instance")
                             val instance = synchronized(lock) { instance }
-                            if (!served.isNullOrEmpty() && instance.isNotEmpty() && served != instance) throw ApiError.ServerReplaced
+                            if (!served.isNullOrEmpty() && instance.isNotEmpty() && served != instance) throw anotherServerAt(address)
                             // A part that doesn't start where what's there
                             // ends can't be appended to it.
                             val followsOn = response.code != 206 || rangeStart(response.header("Content-Range")) == from
@@ -286,7 +581,7 @@ class ApiClient(
                                     from = 0
                                     return@coroutineScope null
                                 }
-                                !response.isSuccessful -> throw errorFor(response.code, HEADERS.associateWith { response.header(it) }, response.body.bytes())
+                                !response.isSuccessful -> throw errorAt(address, errorFor(response.code, HEADERS.associateWith { response.header(it) }, response.body.bytes()))
                             }
                             val appending = response.code == 206 && from > 0
                             if (!appending) from = 0
@@ -321,7 +616,7 @@ class ApiClient(
                                 }
                             } catch (error: IOException) {
                                 ensureActive()
-                                reachability.failed(error)
+                                failedAt(address, error)
                                 throw transportError(error)
                             }
                             if (total != null && got != total) throw ApiError.Unreachable("ended after $got of $total bytes")
@@ -339,17 +634,22 @@ class ApiClient(
         }
 
     /**
-     * A File's address on the server for the player or a Download: its bytes
-     * as they are ("download"), for playing ("stream"), or as the server
-     * generates it to share ("share"). Requests to it carry [identity].
+     * A File's address on the server for the player or a Download, at the
+     * address in use: its bytes as they are ("download"), for playing
+     * ("stream"), or as the server generates it to share ("share"). Null
+     * with no address answering as the account's server; [checkServer]
+     * finds one. Requests to it carry [identity]. address names the one to
+     * use, as one read once with what's built from it.
      */
-    fun fileUrl(fileId: Long, kind: String): String = baseUrl.toHttpUrl().newBuilder().addPathSegments("mobile/files/$fileId/$kind").build().toString()
+    fun fileUrl(fileId: Long, kind: String, address: String? = addressInUse): String? =
+        address?.toHttpUrl()?.newBuilder()?.addPathSegments("mobile/files/$fileId/$kind")?.build()?.toString()
 
     /**
      * The headers every request names the app and the account with, for
-     * requests made outside this class, such as the player's.
+     * requests made outside this class, such as the player's, which go only
+     * to the address in use.
      */
-    fun identity(): Map<String, String> = request("mobile/server", "GET", emptyList(), null).headers.toMap() - "Accept"
+    fun identity(): Map<String, String> = identityHeaders(account = true).toMap()
 
     /**
      * Whether a request to url may go: plain HTTP only to the local network,
@@ -389,21 +689,30 @@ class ApiClient(
 
     // Plumbing
 
-    private fun request(path: String, method: String, query: List<Pair<String, String>>, body: String?): Request {
-        val url = baseUrl.toHttpUrl().newBuilder().addPathSegments(path)
+    private fun request(address: String, path: String, method: String, query: List<Pair<String, String>>, body: String?): Request {
+        val url = address.toHttpUrl().newBuilder().addPathSegments(path)
         for ((name, value) in query) url.addQueryParameter(name, value)
-        val request = Request.Builder().url(url.build())
+        return Request.Builder().url(url.build())
             .method(method, body?.toRequestBody(JSON_TYPE))
+            .headers(identityHeaders(account = true))
             .header("Accept", "application/json")
-            .header("X-Shisho-App-Protocol", Installation.APP_PROTOCOL.toString())
+            .build()
+    }
+
+    /** What names the app, and with account, the account: its credential and instance. */
+    private fun identityHeaders(account: Boolean): Headers {
+        val headers = Headers.Builder()
+            .add("X-Shisho-App-Protocol", Installation.APP_PROTOCOL.toString())
             // For the server's access log.
-            .header("X-Shisho-App-Version", installation.appVersion)
+            .add("X-Shisho-App-Version", installation.appVersion)
             // For the Device list, which names the app's platform.
-            .header("X-Shisho-App-Platform", Installation.PLATFORM)
-        credential?.let { request.header("Authorization", "Bearer $it") }
-        val instance = synchronized(lock) { instance }
-        if (instance.isNotEmpty()) request.header("X-Shisho-Instance", instance)
-        return request.build()
+            .add("X-Shisho-App-Platform", Installation.PLATFORM)
+        if (account) {
+            credential?.let { headers.add("Authorization", "Bearer $it") }
+            val instance = synchronized(lock) { instance }
+            if (instance.isNotEmpty()) headers.add("X-Shisho-Instance", instance)
+        }
+        return headers.build()
     }
 
     /** With flagsUnsent, a failure before any of the request reached the server comes as [RequestNotSent]. */
@@ -415,7 +724,12 @@ class ApiClient(
         // Known not to answer: fail at once rather than wait out a timeout.
         // A check is how it's found again.
         if (!check && !reachability.allowsRequests) throw unsent(ApiError.Unreachable("offline"))
-        val request = request(path, method, query, body)
+        val address = try {
+            address()
+        } catch (error: ApiError) {
+            throw unsent(error)
+        }
+        val request = request(address, path, method, query, body)
         // Plain HTTP goes to the local network only, whatever asked for it.
         if (!request.url.isHttps && !ServerAddress.isLocal(request.url.host)) {
             throw unsent(ApiError.Unreachable("plain HTTP to ${request.url.host}"))
@@ -426,10 +740,11 @@ class ApiClient(
             call.answer()
         } catch (error: IOException) {
             coroutineContext.ensureActive()
-            reachability.failed(error)
+            failedAt(address, error)
             throw if (ConnectionRules.neverSent(error)) unsent(transportError(error)) else transportError(error)
         }
-        reachability.answered()
+        // A request still on an address since left says nothing of the one in use.
+        if (isInUse(address)) reachability.answered()
         if (readsCapabilities) {
             response.headers["X-Shisho-Capabilities"]?.let { listed ->
                 onCapabilities?.invoke(listed.split(",").map { it.trim() }.filter { it.isNotEmpty() })
@@ -439,9 +754,13 @@ class ApiClient(
             // The server refuses a request naming another instance, but
             // something in front of it may drop the header, so an answer from
             // another instance is refused here too, before anything reads it.
+            var another = false
             val adopted = synchronized(lock) {
                 when {
-                    instance.isNotEmpty() && instance != served -> throw ApiError.ServerReplaced
+                    instance.isNotEmpty() && instance != served -> {
+                        another = true
+                        false
+                    }
                     // Only an answer that took the credential is from the
                     // account's server: one set up again refuses it.
                     instance.isEmpty() && response.ok -> {
@@ -451,11 +770,15 @@ class ApiClient(
                     else -> false
                 }
             }
+            if (another) throw anotherServerAt(address)
             if (adopted) onInstance?.invoke(served)
         }
         if (response.ok) return response.body
-        throw errorFor(response.status, response.headers, response.body)
+        throw errorAt(address, errorFor(response.status, response.headers, response.body))
     }
+
+    /** error as a request at address says it: a refusal for naming another instance is another server there. */
+    private fun errorAt(address: String, error: ApiError): ApiError = if (error is ApiError.ServerReplaced) anotherServerAt(address) else error
 
     /** A whole answer, read off the main thread. */
     private class Answer(val status: Int, val headers: Map<String, String?>, val body: ByteArray) {
@@ -542,6 +865,15 @@ class ApiClient(
 
         /** The whole File's size a Content-Range ("bytes 400-999/1000") names, or null. */
         internal fun rangeTotal(header: String?): Long? = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull()
+
+        /** How long a check of an address waits for it to answer. */
+        const val PROBE_TIMEOUT_SECONDS = 2L
+
+        /**
+         * How long a check waits for an account's only address, which has no
+         * other to give way to, so a slow connection isn't taken for none.
+         */
+        const val ONLY_ADDRESS_TIMEOUT_SECONDS = 5L
 
         /** The response headers the app reads. */
         private val HEADERS = listOf("X-Shisho-Capabilities", "X-Shisho-Instance", "X-Shisho-Server-Version", "Location")
@@ -652,6 +984,20 @@ class ApiClient(
         /** Why a request never got a response. */
         fun transportError(error: IOException): ApiError =
             if (ConnectionRules.isUntrusted(error)) ApiError.UntrustedCertificate else ApiError.Unreachable(error.message ?: error.javaClass.simpleName)
+
+        /**
+         * Why an address refused a check. Shisho answers it without a
+         * credential, so a refusal that would end the account's sign-in, or
+         * say it was set up again, came from whatever is at the address,
+         * which hasn't said it's the account's server: it says only that
+         * something is in the way.
+         */
+        fun probeError(status: Int, headers: Map<String, String?>, body: ByteArray): ApiError =
+            when (val error = errorFor(status, headers, body)) {
+                ApiError.SignedOut, ApiError.ServerReplaced, ApiError.NoAccess, ApiError.PasswordResetRequired, ApiError.WrongPassword ->
+                    ApiError.BlockedByProxy
+                else -> error
+            }
 
         fun errorFor(status: Int, headers: Map<String, String?>, body: ByteArray): ApiError {
             val parsed = parse { strict.decodeFromString(ErrorBody.serializer(), body.decodeToString()) }?.error

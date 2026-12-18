@@ -23,16 +23,20 @@ final class AccountSession {
 
     @MainActor
     init(account: Account, credential: String, onCapabilities: @escaping @Sendable ([String]) -> Void,
-         onFeedProgress: @escaping @MainActor @Sendable (FeedProgress?) -> Void = { _ in }) throws {
+         onFeedProgress: @escaping @MainActor @Sendable (FeedProgress?) -> Void = { _ in },
+         onServerReplaced: (@Sendable () -> Void)? = nil, protocolClasses: [AnyClass] = []) throws {
         self.account = account
         let capabilities = OSAllocatedUnfairLock(initialState: account.capabilities)
         self.capabilities = capabilities
+        // None of its addresses is used until a check finds which answers as
+        // its server.
         client = APIClient(
-            baseURL: account.serverURL, credential: credential, instanceID: account.instanceID,
+            addresses: account.addresses, credential: credential, instanceID: account.instanceID,
             onCapabilities: { listed in
                 capabilities.withLock { $0 = listed }
                 onCapabilities(listed)
-            }
+            },
+            onServerReplaced: onServerReplaced, protocolClasses: protocolClasses
         )
         try FileManager.default.createDirectory(at: account.folder, withIntermediateDirectories: true)
         store = try CatalogStore(path: AccountData(accountID: account.id).catalogPath)
@@ -251,6 +255,8 @@ final class AppModel {
         showingAccount = false
         stopPrefetching()
         stopChecking()
+        preferredAddressChecks?.cancel()
+        preferredAddressChecks = nil
         feedProgress = nil
         restoringLibrary = true
         libraryID = session.map { UserDefaults.standard.integer(forKey: AccountData(accountID: $0.account.id).libraryIDKey) } ?? 0
@@ -280,9 +286,139 @@ final class AppModel {
                 }
             }
             connection = session.client.reachability.connection
+            session.client.observeAddress { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let current = self.session, ObjectIdentifier(current) == opened else { return }
+                    // As it is now: changes from different threads can
+                    // arrive out of order.
+                    self.addressChanged(to: current.client.addressInUse, in: current)
+                }
+            }
+            addressInUse = session.client.addressInUse
+            // Which address answers is found at once, so the first requests
+            // don't wait on it.
+            if networkAvailable { checkServer() }
         } else {
             connection = networkAvailable ? .online : .offline
+            addressInUse = nil
         }
+        updatePreferredAddressChecks()
+    }
+
+    // MARK: - Server Addresses
+
+    /// The address the account showing uses now, or nil while none answers
+    /// as its server, as the Account sheet shows.
+    private(set) var addressInUse: URL?
+    /// Checks again now and then while a less preferred address is in use,
+    /// so a moment without the preferred one doesn't keep the app on another
+    /// until the network next changes.
+    @ObservationIgnored private var preferredAddressChecks: Task<Void, Never>?
+    static let preferredAddressCheckInterval: Duration = .seconds(3 * 60)
+
+    /// The account showing, as last saved, which a session's copy may not be.
+    var currentAccount: Account? {
+        _ = accountsChanged
+        return session.flatMap { stored($0.account.id) }
+    }
+
+    private func addressChanged(to address: URL?, in session: AccountSession) {
+        guard address != addressInUse else { return }
+        addressInUse = address
+        // A sync that failed at the address before goes again at this one.
+        if address != nil, syncStatus == .offline {
+            Task { await syncNow() }
+        }
+        if let address {
+            Task { await Diagnostics.shared.log(.app, "using address \(currentAccount?.addresses.firstIndex(of: address).map { $0 + 1 } ?? 0)") }
+        }
+        // What waited for an address starts at the one in use.
+        session.downloads.addressChanged()
+        player?.addressChanged(to: address)
+        updatePreferredAddressChecks()
+    }
+
+    private func updatePreferredAddressChecks() {
+        guard let session, let addressInUse, let first = currentAccount?.addresses.first, addressInUse != first else {
+            preferredAddressChecks?.cancel()
+            preferredAddressChecks = nil
+            return
+        }
+        guard preferredAddressChecks == nil else { return }
+        let client = session.client
+        preferredAddressChecks = Task {
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: AppModel.preferredAddressCheckInterval)
+                } catch {
+                    return
+                }
+                await client.checkServer()
+            }
+        }
+    }
+
+    /// What adding an address to the account showing did.
+    enum AddedAddress: Equatable {
+        case saved
+        /// Kept, though it didn't answer now.
+        case savedUnreachable
+        /// It's another Shisho server's address.
+        case refused
+        case alreadyListed
+        /// It isn't an address, as the message says.
+        case invalid(String)
+    }
+
+    /// Adds an address to the account showing, after asking it which server
+    /// it is: another server's is refused, and one that doesn't answer is
+    /// kept, to use whenever it does. Nil when it was canceled, or the
+    /// account closed, while the address was asked.
+    func addAddress(_ text: String) async -> AddedAddress? {
+        guard let session, let account = currentAccount else { return nil }
+        let address: URL
+        do {
+            address = try ServerAddress(text).url
+        } catch let problem as ServerAddress.Problem {
+            return .invalid(Messages.address(problem))
+        } catch {
+            return .invalid(error.localizedDescription)
+        }
+        guard !account.addresses.contains(address) else { return .alreadyListed }
+        let probe = await session.client.probe(address)
+        let adding = ServerAddresses.adding(ServerAddresses.answer(instance: probe.instance, account: account.instanceID))
+        if adding == .refused {
+            return .refused
+        }
+        // As saved now, which may have changed while it was asked.
+        guard !Task.isCancelled, self.session === session, let latest = currentAccount else { return nil }
+        guard !latest.addresses.contains(address) else { return .alreadyListed }
+        saveAddresses(latest.addresses + [address])
+        return adding == .saved ? .saved : .savedUnreachable
+    }
+
+    /// Removes one of the account showing's addresses, unless it's the last.
+    func removeAddress(_ address: URL) {
+        guard let account = currentAccount, account.addresses.count > 1 else { return }
+        saveAddresses(account.addresses.filter { $0 != address })
+    }
+
+    /// Moves one of the account showing's addresses up (-1) or down (1) the
+    /// order of preference.
+    func moveAddress(_ address: URL, by offset: Int) {
+        guard let account = currentAccount, let index = account.addresses.firstIndex(of: address) else { return }
+        saveAddresses(ServerAddresses.moved(account.addresses, from: index, by: offset))
+    }
+
+    private func saveAddresses(_ list: [URL]) {
+        guard let session, var account = currentAccount, !list.isEmpty, list != account.addresses else { return }
+        account.addresses = list
+        guard accounts.save(account, makeCurrent: false) else { return }
+        accountsChanged += 1
+        session.client.setAddresses(list)
+        addressInUse = session.client.addressInUse
+        updatePreferredAddressChecks()
+        checkServer()
     }
 
     // MARK: - Connection
@@ -411,8 +547,12 @@ final class AppModel {
         // Counted again from now: a place sent as the app came back may
         // still be on its way.
         startOpenBookSyncs()
-        // The network may have changed while the app was away.
         checkConnection()
+        // The network may have changed while the app was away, and with it
+        // which address answers.
+        if connection == .online, (currentAccount?.addresses.count ?? 0) > 1 {
+            checkServer()
+        }
         // Not over the reader, which was open as the audio played on.
         if playingInBackground, reader == nil, player?.isPlaying == true, player?.file != nil {
             showingPlayer = true
@@ -606,7 +746,9 @@ final class AppModel {
             summaries.append(Diagnostics.AccountSummary(
                 serverVersion: session.account.serverVersion,
                 capabilities: session.capabilities.withLock { $0 },
-                pendingEvents: pending
+                pendingEvents: pending,
+                addresses: Diagnostics.AddressSummary(addresses: currentAccount?.addresses ?? session.account.addresses,
+                                                      showing: true, inUse: session.client.addressInUse)
             ))
             if includeTitles {
                 let ids = await Diagnostics.shared.mentionedIDs()
@@ -616,7 +758,7 @@ final class AppModel {
             }
         }
         return await Diagnostics.shared.export(
-            accounts: summaries, servers: accounts.accounts.map(\.serverURL), titles: titles,
+            accounts: summaries, servers: accounts.accounts.flatMap(\.addresses), titles: titles,
             device: Installation.deviceName, system: "iOS \(UIDevice.current.systemVersion)"
         )
     }
@@ -664,8 +806,20 @@ final class AppModel {
 
     // MARK: - Signing in and out
 
-    /// Signs in, and downloads the catalog. Throws a message to show.
-    func signIn(server: String, username: String, password: String) async throws {
+    /// What signing in did.
+    enum SignInOutcome: Equatable {
+        case signedIn
+        /// The address is a new one of an account on this device, for the
+        /// same user, which is offered the address instead of signing in.
+        case offersAddress(AddressOffer)
+    }
+
+    /// Signs in, and downloads the catalog. Throws a message to show. At an
+    /// address an account on this device doesn't have, of that account's
+    /// server and for its username, it offers the address to that account
+    /// instead, unless offeringAddress is false.
+    @discardableResult
+    func signIn(server: String, username: String, password: String, offeringAddress: Bool = true) async throws -> SignInOutcome {
         let address: ServerAddress
         do {
             address = try ServerAddress(server)
@@ -676,6 +830,19 @@ final class AppModel {
         let startedAt = accountsOpened
         // Closing Add Server cancels a sign-in started there.
         let addServerClosingsAtStart = addingAccount ? addServerClosings : nil
+        // Asked only when an account here could take the address, so a
+        // first sign-in doesn't wait on it.
+        if offeringAddress, accounts.mayOfferAddress(address.url, username: username) {
+            let instance = await client.probe(address.url).instance
+            // Closing Add Server while the address was asked cancels the
+            // sign-in before the password goes.
+            if let start = addServerClosingsAtStart, start != addServerClosings {
+                throw SignInError(message: String(localized: "Signing in was canceled."))
+            }
+            if let instance, let account = accounts.addressOffer(address: address.url, instanceID: instance, username: username) {
+                return .offersAddress(AddressOffer(account: account, address: address.url))
+            }
+        }
         let response: Shishoapp.SignInResponse
         do {
             response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName)
@@ -694,6 +861,25 @@ final class AppModel {
         }
         endAccountChange()
         await syncNow()
+        return .signedIn
+    }
+
+    /// Adds the address a sign-in offered to its account, without signing
+    /// in, so the server makes no new Device, and opens that account.
+    func acceptAddressOffer(_ offer: AddressOffer) {
+        guard var account = stored(offer.account.id), !isSignedOut(account) else { return }
+        if !account.addresses.contains(offer.address) {
+            account.addresses.append(offer.address)
+            guard accounts.save(account, makeCurrent: false) else { return }
+            accountsChanged += 1
+        }
+        addingAccount = false
+        if let session, session.account.id == account.id {
+            session.client.setAddresses(account.addresses)
+            checkServer()
+        } else {
+            switchAccount(to: account.id)
+        }
     }
 
     /// How many times the Add Server sheet closed, so a sign-in started in it
@@ -734,7 +920,7 @@ final class AppModel {
         let instanceID = response.server.instanceId
         let known: Account?
         var replaced: Account?
-        switch accounts.match(serverURL: address.url, userID: response.user.id, instanceID: instanceID) {
+        switch accounts.match(address: address.url, userID: response.user.id, instanceID: instanceID) {
         case .new: known = nil
         case .same(let account): known = account
         case .replaced(let account):
@@ -748,7 +934,7 @@ final class AppModel {
             throw abandon(response, at: address, saying: String(localized: "Another sign-in to this server finished first. Sign in again to use this one."))
         }
         var account = known ?? Account(
-            id: UUID().uuidString.lowercased(), serverURL: address.url, username: response.user.username,
+            id: UUID().uuidString.lowercased(), addresses: [address.url], username: response.user.username,
             userID: response.user.id, deviceID: response.deviceId, serverVersion: response.serverVersion,
             thumbnailRenderKey: response.server.thumbnailRenderKey, capabilities: response.server.capabilities,
             signedOut: false, instanceID: instanceID
@@ -1281,6 +1467,14 @@ final class AppModel {
         }, onFeedProgress: { [weak self] progress in
             guard let self, session?.account.id == accountID, feedProgress != progress else { return }
             feedProgress = progress
+        }, onServerReplaced: { [weak self] in
+            // Another server answered where the account's was, as it does
+            // when it's set up again: nothing more goes to it.
+            Task { @MainActor in
+                guard let self, let session = self.session, session.account.id == accountID else { return }
+                await Diagnostics.shared.log(.app, "another server answered at the account's address")
+                self.handleSignedOut(session, serverReplaced: true)
+            }
         })
     }
 
@@ -1360,6 +1554,10 @@ final class AppModel {
     /// Coming back online syncs; going offline says so without waiting for
     /// a request to fail.
     private func networkChanged(available: Bool, wifi: Bool = false) {
+        // A home address that answered on the last network may be someone
+        // else's server on this one, and with no network none answers. This
+        // goes first, so a Download woken below doesn't start there.
+        session?.client.networkChanged(available: available)
         downloadNetwork = !available ? .offline : wifi ? .wifi : .cellular
         session?.downloads.networkChanged(to: downloadNetwork)
         let wasOnWiFi = onWiFi
@@ -1400,6 +1598,12 @@ final class AppModel {
     private func stored(_ accountID: String) -> Account? {
         accounts.accounts.first { $0.id == accountID }
     }
+}
+
+/// An address a sign-in found to be a new one of an account on this device.
+struct AddressOffer: Equatable {
+    let account: Account
+    let address: URL
 }
 
 /// An account removed at sign-in because its server was set up again from

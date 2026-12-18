@@ -25,7 +25,7 @@ private final class StallingServer: URLProtocol {
 final class FetchNowTests: XCTestCase {
     func testClosingTheReaderBeforeTheFileArrivesLeavesItDownloading() async throws {
         let accountID = UUID().uuidString
-        let account = Account(id: accountID, serverURL: URL(string: "https://shisho.test")!, username: "u", userID: 1, deviceID: "d",
+        let account = Account(id: accountID, addresses: [URL(string: "https://shisho.test")!], username: "u", userID: 1, deviceID: "d",
                               serverVersion: "0.10.0", thumbnailRenderKey: "", capabilities: [], signedOut: false, instanceID: "i")
         defer { AccountData(accountID: accountID).remove() }
         let store = try temporaryStore()
@@ -36,7 +36,7 @@ final class FetchNowTests: XCTestCase {
               "created_at":"2026-01-01T00:00:00Z","files":[{"id":10,"file_type":"cbz","file_role":"main","size_bytes":1000000,
               "display_name":"Big"}],"cover_version":"1"}}],"cursor":2}
             """.utf8)))
-        let client = APIClient(baseURL: account.serverURL, credential: "c", instanceID: "i", onCapabilities: { _ in },
+        let client = APIClient(baseURL: account.addresses[0], credential: "c", instanceID: "i", onCapabilities: { _ in },
                                protocolClasses: [StallingServer.self])
         let downloads = DownloadManager(account: account, client: client, store: store)
         defer { downloads.stop() }

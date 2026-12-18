@@ -22,7 +22,7 @@ import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.ProgressLeft
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.ServerAddress
-import java.net.URI
+import com.shishobooks.shisho.core.ServerAddresses
 
 // Core works out numbers and facts; these are the words around them, the
 // same as the web's and the iOS app's.
@@ -177,8 +177,12 @@ fun Resources.relatedMeta(meta: BookRelated.Meta): String = when (meta) {
 
 // Servers
 
-/** A server by its host, as notices and rows name it. */
-val Account.host: String get() = runCatching { URI(server).host }.getOrNull() ?: server
+/**
+ * The account as named by its server, everywhere notices and rows name it:
+ * its first Server Address on the internet, or its first, with the port
+ * unless it's the scheme's default.
+ */
+val Account.serverName: String get() = ServerAddresses.name(addresses)
 
 // Problems
 

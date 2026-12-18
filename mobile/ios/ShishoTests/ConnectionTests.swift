@@ -2,7 +2,8 @@ import os
 import XCTest
 @testable import Shisho
 
-/// Answers every request with an empty 204, and keeps what each asked.
+/// Answers every request with an empty 204, but the check of which server
+/// it is, which it answers as Shisho does, and keeps what each asked.
 private final class StubRecordingServer: URLProtocol {
     private static let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
 
@@ -15,6 +16,14 @@ private final class StubRecordingServer: URLProtocol {
     override func startLoading() {
         let asked = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
         Self.asked.withLock { $0.append(asked) }
+        if request.url?.path.hasSuffix("/mobile/server") == true {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"instance_id":"one"}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

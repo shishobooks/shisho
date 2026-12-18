@@ -44,6 +44,7 @@ class AccountSession(
     shared: SessionContext,
     onCapabilities: (List<String>) -> Unit,
     onInstance: (String) -> Unit,
+    onServerReplaced: () -> Unit,
     onFeedProgress: suspend (FeedProgress?) -> Unit,
     requestSync: () -> Unit,
 ) {
@@ -53,13 +54,18 @@ class AccountSession(
     @Volatile
     private var capabilities = account.capabilities
 
+    /**
+     * The account's HTTP layer, which uses none of its Server Addresses until
+     * a check finds the one that answers as its server.
+     */
     val client = ApiClient(
-        account.server, credential, installation, account.instanceId,
+        account.addresses, credential, installation, account.instanceId,
         onCapabilities = {
             capabilities = it
             onCapabilities(it)
         },
         onInstance = onInstance,
+        onServerReplaced = onServerReplaced,
     )
 
     // A debug build has no data worth keeping across a schema it changed

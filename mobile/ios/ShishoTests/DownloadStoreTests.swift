@@ -279,7 +279,7 @@ final class DownloadManagerTests: XCTestCase {
     override func setUp() async throws {
         removeWhenFinished = DownloadSettings.removeWhenFinished
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
-        let account = Account(id: "test-\(UUID().uuidString)", serverURL: missing, username: "u", userID: 1,
+        let account = Account(id: "test-\(UUID().uuidString)", addresses: [missing], username: "u", userID: 1,
                               deviceID: "me", serverVersion: "dev", thumbnailRenderKey: "", capabilities: [], signedOut: false,
                               instanceID: "")
         session = try AccountSession(account: account, credential: "credential") { _ in }
@@ -529,6 +529,24 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(try contents(11), "again")
     }
 
+    /// What a transfer carries on from holds the address it was made
+    /// against, so at another address the File starts over (#1127), and
+    /// what's left from before addresses were kept with it is not used.
+    func testATransferCarriesOnOnlyAtTheAddressItStartedAt() throws {
+        let folder = session.downloads.folder
+        let home = URL(string: "http://192.168.1.20:8080/mobile/files/11/download")!
+        let away = URL(string: "https://books.example.com/mobile/files/11/download")!
+        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: home, in: folder)
+        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: away))
+        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: home), "used once, even when it wasn't used")
+
+        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: home, in: folder)
+        XCTAssertEqual(DownloadResume.take(fileID: 11, in: folder, at: home), Data("resume".utf8))
+
+        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: nil, in: folder)
+        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: home))
+    }
+
     /// A replacement still on its way when the copy fails to open keeps
     /// going: only the copy that won't open goes, and the new one is kept
     /// when it arrives.
@@ -537,9 +555,10 @@ final class DownloadManagerTests: XCTestCase {
         try replaceTheEbook()
         // What the replacement's transfer carries on from, which stopping
         // the transfer drops.
-        DownloadResume.save(Data("resume".utf8), fileID: 11, in: session.downloads.folder)
+        let request = URL(string: "https://shisho.test/mobile/files/11/download")!
+        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: request, in: session.downloads.folder)
         session.downloads.discard(fileID: 11, copy: copy)
-        XCTAssertNotNil(DownloadResume.take(fileID: 11, in: session.downloads.folder), "its transfer isn't stopped")
+        XCTAssertNotNil(DownloadResume.take(fileID: 11, in: session.downloads.folder, at: request), "its transfer isn't stopped")
         XCTAssertNil(session.downloads.localFile(fileID: 11))
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.downloads.location(fileID: 11, fileType: "epub").path))
         let row = try XCTUnwrap(session.store.pool.read { try CatalogStore.download($0, fileID: 11) }, "still wanted")

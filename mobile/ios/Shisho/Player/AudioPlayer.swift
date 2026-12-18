@@ -124,6 +124,8 @@ final class AudioPlayer {
     @ObservationIgnored private let shake = ShakeDetector()
     /// The item playing is the File's Download, not a stream.
     @ObservationIgnored private var playingDownload = false
+    /// Where the stream playing goes, while one is.
+    @ObservationIgnored private var streamURL: URL?
     /// Playback stopped, or couldn't start, for want of a connection: the
     /// message goes when the connection comes back.
     @ObservationIgnored private var waitingForConnection = false
@@ -230,13 +232,20 @@ final class AudioPlayer {
         if let local = session.downloads.localFile(fileID: file.fileID) {
             asset = AVURLAsset(url: local)
             playingDownload = true
-        } else {
+            streamURL = nil
+        } else if let stream = session.client.stream(fileID: file.fileID) {
             // AVPlayer makes its own range requests rather than going through
             // APIClient, and takes cookies but no headers, so the credential
-            // goes as a cookie the stream route reads.
-            asset = AVURLAsset(url: session.client.streamURL(fileID: file.fileID),
-                               options: [AVURLAssetHTTPCookiesKey: session.client.streamCookies])
+            // goes as a cookie the stream route reads. It stays on the
+            // address in use now; a stream built again, as after it stops,
+            // goes to the one in use then.
+            asset = AVURLAsset(url: stream.url, options: [AVURLAssetHTTPCookiesKey: stream.cookies])
             playingDownload = false
+            streamURL = stream.url
+        } else {
+            // No address answers as the server just now.
+            showNeedsConnection(session.client.reachability.connection == .offline ? .offline : .unreachable)
+            return
         }
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain
@@ -297,6 +306,19 @@ final class AudioPlayer {
         }
     }
 
+    /// Another address is in use. A stream from one before that's waiting
+    /// for more, as it does once that address stops answering, loads again
+    /// from where it was at the one in use now. One still playing goes on
+    /// where it is.
+    func addressChanged(to address: URL?) {
+        guard let address, isPlaying, isBuffering || waitingSince != nil, player != nil, !playingDownload, let streamURL,
+              !APIClient.url(streamURL, isAt: address) else { return }
+        log("file \(file?.fileID ?? 0): the stream waits at an address no longer in use, loading it again")
+        pendingSeek = currentPosition()
+        teardownItem()
+        play()
+    }
+
     private func showNeedsConnection(_ connection: Connection) {
         isPlaying = false
         isBuffering = false
@@ -310,6 +332,7 @@ final class AudioPlayer {
     /// Shows that the stream failed. Playing again builds a new one from
     /// where it was.
     private func couldNotPlay(_ failure: String) {
+        streamFailed()
         isPlaying = false
         isBuffering = false
         error = String(localized: "This audiobook couldn't be played. Check your connection to the server and try again.")
@@ -347,8 +370,22 @@ final class AudioPlayer {
             showNeedsConnection(session.client.reachability.connection)
             return
         }
+        // No address checked yet, as just after launch: it plays once one
+        // answers.
+        if player == nil, session.downloads.localFile(fileID: file.fileID) == nil, session.client.addressInUse == nil {
+            let client = session.client
+            Task { [weak self] in
+                if await client.checkServer(), client.addressInUse != nil {
+                    self?.play()
+                } else {
+                    self?.showNeedsConnection(client.reachability.connection == .offline ? .offline : .unreachable)
+                }
+            }
+            return
+        }
         if player == nil {
             prepareItem()
+            guard player != nil else { return }
         }
         // Playing again at the end starts over.
         if ListeningRules.isAtEnd(currentPosition(), duration: file.duration) {
@@ -751,7 +788,12 @@ final class AudioPlayer {
             if !checkedWhileWaiting, !playingDownload, now.timeIntervalSince(since) >= 5 {
                 checkedWhileWaiting = true
                 let client = session.client
-                Task { await client.checkServer() }
+                Task { [weak self] in
+                    await client.checkServer()
+                    // It may have found the address in use changed earlier,
+                    // while the stream still played what it had.
+                    self?.addressChanged(to: client.addressInUse)
+                }
             }
             if !waitingLogged, now.timeIntervalSince(since) >= 3 {
                 waitingLogged = true
@@ -1158,6 +1200,15 @@ final class AudioPlayer {
         stoppedAt = now
         stoppedPosition = position
         stoppedSeek = seekCount
+        streamFailed()
+    }
+
+    /// The server may have stopped answering at the stream's address, and
+    /// another may answer for the stream built again.
+    private func streamFailed() {
+        if !playingDownload, let streamURL {
+            session.client.transferFailed(at: streamURL)
+        }
     }
 
     /// Plays again, once per failure, when the stream stopped with an error

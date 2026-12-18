@@ -2,9 +2,30 @@ import ShishoAPI
 import XCTest
 @testable import Shisho
 
+/// Answers the check of which server an address is, so the player streams,
+/// and nothing else.
+private final class StubServerCheck: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path.hasSuffix("/mobile/server") == true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"instance_id":"one"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 /// The player against a server that isn't there, so every stream fails. It's
 /// a missing folder rather than a closed port, which fails at once without
 /// depending on the network, where a firewall can leave a connection hanging.
+/// Only the check of which server it is answers, so the player tries.
 @MainActor
 final class AudioPlayerTests: XCTestCase {
     private var session: AccountSession!
@@ -12,10 +33,12 @@ final class AudioPlayerTests: XCTestCase {
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
-        let account = Account(id: "test-\(UUID().uuidString)", serverURL: missing, username: "u", userID: 1,
+        let account = Account(id: "test-\(UUID().uuidString)", addresses: [missing], username: "u", userID: 1,
                               deviceID: "me", serverVersion: "dev", thumbnailRenderKey: "", capabilities: [], signedOut: false,
                               instanceID: "")
-        session = try AccountSession(account: account, credential: "credential") { _ in }
+        session = try AccountSession(account: account, credential: "credential", onCapabilities: { _ in },
+                                     protocolClasses: [StubServerCheck.self])
+        await session.client.checkServer()
         try session.store.startOverIfNeeded()
         try session.store.apply(page("""
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},

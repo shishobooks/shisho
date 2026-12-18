@@ -13,14 +13,19 @@ struct AccountSheet: View {
     @State private var showingLook = false
     @State private var syncState: SyncState?
     @State private var removal: AccountRemoval?
+    @State private var addingAddress = false
+    /// An address just added that didn't answer, which the card says.
+    @State private var addedUnreachable = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                if let account = model.session?.account {
+                // As saved now, as with addresses added here.
+                if let account = model.currentAccount {
                     VStack(spacing: 20) {
                         identity(account)
                         accountsCard(account)
+                        addressesCard
                         detailsCard(account)
                         acknowledgementsCard
                         actions
@@ -108,8 +113,8 @@ struct AccountSheet: View {
                                     username(account)
                                 }
                                 Text(signedOut
-                                     ? String(localized: "\(account.serverURL.host() ?? account.serverURL.absoluteString) · Signed out")
-                                     : account.serverURL.host() ?? account.serverURL.absoluteString)
+                                     ? String(localized: "\(account.serverName) · Signed out")
+                                     : account.serverName)
                                     .font(.geist(.footnote))
                                     .foregroundStyle(Theme.mutedForeground)
                                     .lineLimit(1)
@@ -206,8 +211,8 @@ struct AccountSheet: View {
     /// Names the account as well as its server, since several accounts can
     /// be on one server.
     private var signOutTitle: String {
-        guard let account = model.session?.account else { return String(localized: "Sign out?") }
-        return String(localized: "Sign out \(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString)?")
+        guard let account = model.currentAccount else { return String(localized: "Sign out?") }
+        return String(localized: "Sign out \(account.username) on \(account.serverName)?")
     }
 
     private func identity(_ account: Account) -> some View {
@@ -229,7 +234,7 @@ struct AccountSheet: View {
             .accessibilityIdentifier("account.avatar")
             Text(account.username)
                 .font(.geist(.title3, weight: .bold))
-            Text(account.serverURL.host() ?? account.serverURL.absoluteString)
+            Text(account.serverName)
                 .font(.geist(.subheadline))
                 .foregroundStyle(Theme.mutedForeground)
         }
@@ -239,10 +244,119 @@ struct AccountSheet: View {
         }
     }
 
+    /// The account's Server Addresses, in order of preference, marking the
+    /// one in use, to add to, remove from, and reorder.
+    private var addressesCard: some View {
+        let addresses = model.currentAccount?.addresses ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Addresses")
+                .font(.geist(.subheadline, weight: .semibold))
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.horizontal, 16)
+                .accessibilityAddTraits(.isHeader)
+                // On the header, not the card: on a container it would
+                // replace its rows' own.
+                .accessibilityIdentifier("account.addresses")
+            VStack(spacing: 0) {
+                ForEach(Array(addresses.enumerated()), id: \.element) { index, address in
+                    addressRow(address, index: index, count: addresses.count)
+                    Divider().overlay(Theme.border)
+                }
+                if model.addressInUse == nil {
+                    Text("None answering")
+                        .font(.geist(.footnote))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .accessibilityIdentifier("account.addresses.none")
+                    Divider().overlay(Theme.border)
+                }
+                Button {
+                    addedUnreachable = false
+                    addingAddress = true
+                } label: {
+                    Label("Add Address", icon: .plus, size: 17)
+                        .font(.geist(.subheadline, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.primary)
+                .accessibilityIdentifier("account.address.add")
+            }
+            .cardStyle()
+            if addedUnreachable {
+                Text("Added, but it couldn't be reached just now. The app uses it whenever it answers.")
+                    .font(.geist(.footnote))
+                    .foregroundStyle(Theme.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("account.addresses.note")
+            }
+            Text("The app uses the first address in this list that answers. Put the one for your home network first.")
+                .font(.geist(.footnote))
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+        }
+        .sheet(isPresented: $addingAddress) {
+            AddAddressSheet { added in
+                addedUnreachable = added == .savedUnreachable
+            }
+        }
+    }
+
+    private func addressRow(_ address: URL, index: Int, count: Int) -> some View {
+        let inUse = model.addressInUse == address
+        return HStack(spacing: 10) {
+            Text(verbatim: address.absoluteString)
+                .font(.geist(.subheadline))
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityIdentifier("account.address.\(index)")
+            if inUse {
+                Badge(text: String(localized: "In use"))
+                    .accessibilityIdentifier("account.address.\(index).inUse")
+            }
+            Spacer(minLength: 0)
+            Menu {
+                if index > 0 {
+                    Button { model.moveAddress(address, by: -1) } label: {
+                        Label("Move Up", menuIcon: .arrowUp)
+                    }
+                    .accessibilityIdentifier("account.address.moveUp")
+                }
+                if index < count - 1 {
+                    Button { model.moveAddress(address, by: 1) } label: {
+                        Label("Move Down", menuIcon: .arrowDown)
+                    }
+                    .accessibilityIdentifier("account.address.moveDown")
+                }
+                Button(role: .destructive) { model.removeAddress(address) } label: {
+                    Label("Remove", menuIcon: .trash)
+                }
+                .disabled(count <= 1)
+                .accessibilityIdentifier("account.address.remove")
+            } label: {
+                Icon(.ellipsis, size: 18, relativeTo: .subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel(String(localized: "Address options"))
+            .accessibilityValue(inUse ? String(localized: "In use") : "")
+            .accessibilityIdentifier("account.address.\(index).menu")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .frame(minHeight: 48)
+    }
+
     private func detailsCard(_ account: Account) -> some View {
         VStack(spacing: 0) {
-            row("Server", value: account.serverURL.absoluteString)
-            Divider().overlay(Theme.border)
             row("Server version", value: account.serverVersion)
             Divider().overlay(Theme.border)
             row("App version", value: Installation.appVersion)
@@ -400,12 +514,111 @@ struct DiagnosticsSheet: View {
 /// Marks the account the app opens each time it starts.
 private struct PrimaryAccountBadge: View {
     var body: some View {
-        Text("Primary")
+        Badge(text: String(localized: "Primary"))
+    }
+}
+
+/// A small label in the primary color, beside what it marks.
+private struct Badge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
             .font(.geist(.caption2, weight: .semibold))
             .foregroundStyle(Theme.primary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Theme.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .fixedSize()
+    }
+}
+
+/// Adds an address to the account showing, once it has said which server it
+/// is: another server's is refused, and one that doesn't answer is kept.
+private struct AddAddressSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var busy = false
+    @State private var adding: Task<Void, Never>?
+    @State private var message: String?
+    @FocusState private var focused: Bool
+    let added: (AppModel.AddedAddress) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                LabeledInput(label: "Address", icon: .server, focused: focused) {
+                    TextField(text: $text, prompt: Text(verbatim: "https://shisho.example.com")) {
+                        Text("Address")
+                    }
+                    .textContentType(.URL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($focused)
+                    .onSubmit(add)
+                    .accessibilityIdentifier("address.field")
+                }
+                if let message {
+                    NoticeCard(text: message, icon: .triangleAlert, tint: Theme.destructive) { EmptyView() }
+                        .accessibilityIdentifier("address.message")
+                }
+                Button(action: add) {
+                    ZStack {
+                        Text("Add").opacity(busy ? 0 : 1)
+                        if busy {
+                            ProgressView()
+                                .tint(Theme.primaryForeground)
+                        }
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("address.save")
+                Spacer()
+            }
+            .padding(20)
+            .background(Theme.background)
+            .navigationTitle("Add Address")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .accessibilityIdentifier("address.cancel")
+                }
+            }
+            .onAppear { focused = true }
+            // Closing it cancels an address still being asked.
+            .onDisappear { adding?.cancel() }
+        }
+        .tint(Theme.primary)
+        // Full height, so the keyboard leaves the Add button in view.
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func add() {
+        guard !busy, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        busy = true
+        message = nil
+        adding = Task {
+            let result = await model.addAddress(text)
+            busy = false
+            switch result {
+            case nil:
+                dismiss()
+            case .saved?, .savedUnreachable?:
+                if let result { added(result) }
+                dismiss()
+            case .refused?:
+                message = String(localized: "That address is a different Shisho server, so it can't be added to this account.")
+            case .alreadyListed?:
+                message = String(localized: "This account already has that address.")
+            case .invalid(let problem)?:
+                message = problem
+            }
+        }
     }
 }

@@ -43,6 +43,7 @@ import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
+import com.shishobooks.shisho.core.ServerAddresses
 import com.shishobooks.shisho.core.SignOutRules
 import com.shishobooks.shisho.core.SyncRunner
 import com.shishobooks.shisho.core.TabNavigation
@@ -86,6 +87,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** What the last sync found, shown above the Library until the next one finishes. */
@@ -133,6 +135,30 @@ sealed class SignInProblem(cause: Throwable? = null) : Exception(cause) {
 
     /** The account's storage couldn't be opened. */
     class Storage(cause: Throwable) : SignInProblem(cause)
+}
+
+/**
+ * A Server Address the sign-in screen's sign-in could be added to an account
+ * already on this device as, rather than signing in to make another.
+ */
+data class AddressOffer(val account: Account, val address: String)
+
+/** What adding a Server Address to the account showing did. */
+sealed interface AddressAdded {
+    /** It answered as the account's server, and was saved. */
+    data object Saved : AddressAdded
+
+    /** It didn't answer, and was saved anyway, to use whenever it does. */
+    data object SavedUnreachable : AddressAdded
+
+    /** It's another Shisho server's, so it wasn't saved. */
+    data object Refused : AddressAdded
+
+    /** The account has it already. */
+    data object Duplicate : AddressAdded
+
+    /** What was typed isn't an address the app can use. */
+    data class Invalid(val problem: ServerAddress.Problem) : AddressAdded
 }
 
 /**
@@ -478,6 +504,21 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private var foreground = false
     private var checking: Job? = null
 
+    /** The Server Addresses of the account showing, in order of preference. */
+    var addresses: List<String> by mutableStateOf(emptyList())
+        private set
+
+    /** The address the account showing uses now, or null with none answering as its server. */
+    var addressInUse: String? by mutableStateOf(null)
+        private set
+
+    /**
+     * Checks again every so often while a less preferred address is in use,
+     * so a brief outage at home doesn't leave the app on the slower address
+     * until the network next changes.
+     */
+    private var preferring: Job? = null
+
     /**
      * Android Auto is showing the app, which, like the app being in front,
      * keeps checking a server that can't be reached.
@@ -525,12 +566,17 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         showingAccount = false
         stopPrefetching()
         stopChecking()
+        stopPreferring()
         feedProgress = null
         libraryId = session?.let { settings.long(accounts.data(it.account.id).libraryKey) } ?: 0
         filter = LibraryFilter()
         sortSpec = session?.let { settings.string(accounts.data(it.account.id).sortKey(libraryId)) }
+        // An offer from a sign-in screen that's gone with the account it was over.
+        addressOffer = null
         if (session == null) {
             connection = if (network.available) Connection.Online else Connection.Offline
+            addresses = emptyList()
+            addressInUse = null
             return
         }
         // The account's server: reachable until a request or a check says
@@ -545,6 +591,13 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             }
         }
         connection = session.client.reachability.connection
+        addresses = accounts[session.account.id]?.addresses ?: session.account.addresses
+        addressInUse = session.client.addressInUse
+        session.client.observeAddress {
+            scope.launch { if (this@AppModel.session === session) addressChanged(session.client.addressInUse) }
+        }
+        // Finds the address to use now, so the first requests don't wait for it.
+        checkServer()
     }
 
     // Navigation
@@ -642,6 +695,10 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private fun networkChanged(now: DeviceNetwork) {
         val before = network
         network = now
+        // A home address that answered on the last network may be someone
+        // else's server on this one, and with no network none answers. This
+        // goes first, so a Download woken below doesn't start there.
+        if (now != before) session?.client?.networkChanged(now.available)
         session?.downloads?.networkChanged(downloadNetwork(now))
         if (!now.unmetered) {
             stopPrefetching()
@@ -653,7 +710,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             if (session == null) connection = if (now.available) Connection.Online else Connection.Offline
         }
         // A quick check says at once whether this network reaches the server,
-        // rather than the first request finding out the slow way.
+        // rather than the first request finding out the slow way, and which
+        // of its addresses to use on it.
         if (now.available && now != before) checkServer()
     }
 
@@ -669,7 +727,11 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
      * server out of reach.
      */
     fun checkConnection() {
-        if (connection == Connection.Online) return
+        if (connection == Connection.Online) {
+            // A more preferred address may answer now, as at home again.
+            if (addresses.size > 1) checkServer()
+            return
+        }
         checkServer()
         if (connection == Connection.Unreachable) startChecking()
     }
@@ -691,6 +753,137 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private fun stopChecking() {
         checking?.cancel()
         checking = null
+    }
+
+    private fun addressChanged(now: String?) {
+        if (now != null && now != addressInUse) log(Diagnostics.Category.App, "using address ${addresses.indexOf(now) + 1} of ${addresses.size}")
+        addressInUse = now
+        // A sync that failed at the address before goes again at this one.
+        if (now != null && syncStatus == SyncStatus.Offline) scope.launch { syncNow() }
+        // With none, the checks while the server can't be reached take over.
+        if (now != null && now != addresses.firstOrNull()) startPreferring() else stopPreferring()
+    }
+
+    private fun startPreferring() {
+        val session = session
+        if (preferring != null || session == null) return
+        preferring = scope.launch {
+            while (isActive && this@AppModel.session === session) {
+                delay(PREFER_FIRST_EVERY)
+                session.client.checkServer()
+            }
+        }
+    }
+
+    private fun stopPreferring() {
+        preferring?.cancel()
+        preferring = null
+    }
+
+    // Server Addresses
+
+    /**
+     * Adds a Server Address to the account showing, after asking who's
+     * there: the account's server's is saved, another server's is refused,
+     * and one that doesn't answer now is saved to use whenever it does. Null
+     * when the account stopped showing meanwhile.
+     */
+    suspend fun addAddress(text: String): AddressAdded? {
+        val session = session ?: return null
+        val address = try {
+            ServerAddress.parse(text).url
+        } catch (error: ServerAddress.ProblemException) {
+            return AddressAdded.Invalid(error.problem)
+        }
+        val account = accounts[session.account.id] ?: return null
+        if (address in account.addresses) return AddressAdded.Duplicate
+        val answered = session.client.probe(address) as? ApiClient.Probe.Answered
+        val verdict = ServerAddresses.adding(ServerAddresses.answer(answered?.instanceId, account.instanceId))
+        if (verdict == ServerAddresses.Adding.Refused) return AddressAdded.Refused
+        if (this.session !== session) return null
+        if (address in addresses) return AddressAdded.Duplicate
+        if (!changeAddresses(session.account.id) { it + address }) return null
+        log(Diagnostics.Category.App, "added address ${addresses.size}, which ${if (verdict == ServerAddresses.Adding.Saved) "answered" else "didn't answer"}")
+        return if (verdict == ServerAddresses.Adding.Saved) AddressAdded.Saved else AddressAdded.SavedUnreachable
+    }
+
+    /** Moves the account showing's address at index by offset places, -1 up and 1 down, changing which it prefers. */
+    fun moveAddress(index: Int, offset: Int) {
+        val session = session ?: return
+        changeAddresses(session.account.id) { ServerAddresses.moved(it, index, offset) }
+    }
+
+    /** Removes the account showing's address at index, unless it's the last. */
+    fun removeAddress(index: Int) {
+        val session = session ?: return
+        changeAddresses(session.account.id) { list -> if (list.size > 1) list.filterIndexed { at, _ -> at != index } else list }
+    }
+
+    /**
+     * Saves an account's addresses changed, and, for the account showing,
+     * uses them at once, checking which answers. Whether they were saved.
+     */
+    private fun changeAddresses(accountId: String, change: (List<String>) -> List<String>): Boolean {
+        val stored = accounts[accountId] ?: return false
+        val next = change(stored.addresses)
+        if (next.isEmpty()) return false
+        if (next == stored.addresses) return true
+        if (!accounts.save(stored.withAddresses(next), makeCurrent = false)) {
+            log(Diagnostics.Category.App, "couldn't save an account's addresses")
+            return false
+        }
+        accountsChanged++
+        val session = session
+        if (session?.account?.id == accountId) {
+            addresses = next
+            session.client.setAddresses(next)
+            // Moved, the address in use may be the first now, or no longer.
+            addressChanged(session.client.addressInUse)
+            checkServer()
+        }
+        return true
+    }
+
+    /**
+     * The account the sign-in screen's address could be added to instead of
+     * signing in, which the screen asks about.
+     */
+    var addressOffer: AddressOffer? by mutableStateOf(null)
+        private set
+
+    /**
+     * The account on this device for username on the server at the typed
+     * address, which hasn't that address yet, found by asking who's there.
+     * It's asked only when an account has that username, so a first sign-in
+     * waits for nothing more.
+     */
+    private suspend fun addressOfferFor(server: String, username: String): AddressOffer? {
+        val address = try {
+            ServerAddress.parse(server).url
+        } catch (_: ServerAddress.ProblemException) {
+            return null
+        }
+        if (AccountStore.offerable(accounts.accounts, address, username, credentials::contains).isEmpty()) return null
+        val answered = ApiClient(address, credential = null, installation = installation).probe(address) as? ApiClient.Probe.Answered ?: return null
+        val account = AccountStore.addressOffer(accounts.accounts, address, answered.instanceId, username, credentials::contains) ?: return null
+        return AddressOffer(account, address)
+    }
+
+    /**
+     * Adds the offered address to its account rather than signing in, so no
+     * other Device is made on the server, and shows that account.
+     */
+    fun acceptAddressOffer() {
+        val offer = addressOffer ?: return
+        addressOffer = null
+        if (!changeAddresses(offer.account.id) { if (offer.address in it) it else it + offer.address }) return
+        log(Diagnostics.Category.App, "added an address to an account from the sign-in screen")
+        if (addingAccount) closeAddAccount()
+        if (session?.account?.id != offer.account.id) switchAccount(offer.account.id)
+    }
+
+    fun dismissAddressOffer() {
+        addressOffer = null
     }
 
     // Android Auto
@@ -744,6 +937,17 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             accountsChanged
             val current = accounts.current?.id
             return accounts.accounts.sortedBy { it.id != current }
+        }
+
+    /**
+     * The account showing as saved now, such as with addresses added since
+     * its session opened with its copy.
+     */
+    val currentAccount: Account?
+        get() {
+            accountsChanged
+            val showing = session ?: return null
+            return accounts[showing.account.id] ?: showing.account
         }
 
     /** The accounts the sign-in screen offers instead: signed in, to open, then signed out, to sign in to again or remove. */
@@ -865,6 +1069,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     /** Closes Add Server, canceling a sign-in started there. */
     fun closeAddAccount() {
         addingAccount = false
+        addressOffer = null
         addServerClosings++
         signInAttempts++
         signingIn = false
@@ -913,11 +1118,22 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
      * account or a problem even when the screen it was started on goes away
      * partway, as when the phone turns.
      */
-    fun signIn(server: String, username: String, password: String) {
+    fun signIn(server: String, username: String, password: String, offersAddress: Boolean = true) {
         val attempt = ++signInAttempts
         signingIn = true
         signInProblem = null
+        addressOffer = null
         scope.launch {
+            // An address of an account already here is offered to it first.
+            if (offersAddress) {
+                val offer = addressOfferFor(server, username)
+                if (attempt != signInAttempts) return@launch
+                if (offer != null) {
+                    signingIn = false
+                    addressOffer = offer
+                    return@launch
+                }
+            }
             val problem = openAccount(server, username, password)
             if (attempt != signInAttempts) return@launch
             signingIn = false
@@ -999,12 +1215,14 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         if (replaced != null && (openedAt[replaced.id] ?: 0) > startedAt) {
             throw abandon(response, address, SignInProblem.Overtaken())
         }
-        val account = Account(
+        val made = Account(
             id = known?.id ?: UUID.randomUUID().toString(), server = address.url, username = response.user.username,
             userId = response.user.id, deviceId = response.deviceId, serverVersion = response.serverVersion,
             thumbnailRenderKey = response.server.thumbnailRenderKey, capabilities = response.server.capabilities,
             signedOut = false, instanceId = response.server.instanceId,
         )
+        // Signed in again at one of its addresses, it keeps them all.
+        val account = known?.let { made.withAddresses(it.addresses) } ?: made
         // A new account that couldn't open leaves nothing behind. A known one,
         // and one it would replace, stay signed in or out as they were; at
         // most a known one's copy downloads again.
@@ -1224,6 +1442,14 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         account, accounts.data(account.id), credential, shared,
         onCapabilities = { listed -> scope.launch { updateAccount(account.id) { it.copy(capabilities = listed) } } },
         onInstance = { instance -> scope.launch { updateAccount(account.id) { it.copy(instanceId = instance) } } },
+        // No address answers as the account's server, and another server
+        // answers where it was: it was set up again.
+        onServerReplaced = {
+            scope.launch {
+                val showing = session
+                if (showing?.account?.id == account.id) handleSignedOut(showing, serverReplaced = true)
+            }
+        },
         onFeedProgress = { progress -> withContext(Dispatchers.Main) { if (session?.account?.id == account.id) feedProgress = progress } },
         requestSync = { scope.launch { if (session?.account?.id == account.id) requestSync() } },
     )
@@ -1485,27 +1711,26 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
      */
     suspend fun diagnosticsText(includeTitles: Boolean): String {
         val session = session
-        val account = session?.let { accounts[it.account.id] }
-        val servers = accounts.accounts.map { it.server }
+        // The account showing first, then every other on this device.
+        val all = allAccounts
+        val inUse = session?.client?.addressInUse
+        val servers = all.flatMap { it.addresses }
+        val summaries = all.map { account ->
+            val showing = account.id == session?.account?.id
+            // A journal that can't be read counts as empty here, as on iOS.
+            val pending = unsentChanges(account) ?: 0
+            Diagnostics.AccountSummary(
+                account.serverVersion, account.capabilities, pending, account.addresses, showing = showing, addressInUse = inUse.takeIf { showing },
+            )
+        }
         return withContext(Dispatchers.IO) {
             val titles = if (includeTitles && session != null) {
                 diagnostics.mentioned().let { named -> session.store.read { titles(it, named.books, named.files) } }
             } else {
                 null
             }
-            // A journal that can't be read counts as empty here, as on iOS.
-            val pending = session?.let {
-                try {
-                    it.store.read(::pendingCount)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    0
-                }
-            } ?: 0
             diagnostics.export(
-                listOfNotNull(account?.let { Diagnostics.AccountSummary(it.serverVersion, it.capabilities, pending) }), servers, titles,
-                installation.appVersion, installation.deviceName, "Android ${Build.VERSION.RELEASE}",
+                summaries, servers, titles, installation.appVersion, installation.deviceName, "Android ${Build.VERSION.RELEASE}",
             )
         }
     }
@@ -1564,6 +1789,10 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
 
     private companion object {
         const val PREFETCH_COVERS = "prefetchCovers"
+
+        /** How often the address in use is checked while a less preferred one is. */
+        val PREFER_FIRST_EVERY = 3.minutes
+
         /** A cover's width in a tablet's grid, the widest the grid shows. */
         const val GRID_COVER_DP = 140
 

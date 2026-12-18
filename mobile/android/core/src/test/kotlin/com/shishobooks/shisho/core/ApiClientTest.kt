@@ -1,9 +1,12 @@
 package com.shishobooks.shisho.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import java.net.ConnectException
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -164,5 +167,162 @@ class ApiClientTest {
     @Test
     fun plainHttpNeverLeavesTheLocalNetwork() = runTest {
         assertFailsWith<ApiError.Unreachable> { ApiClient("http://shisho.example.com", "c", testInstallation).changes(0, 0) }
+    }
+
+    // Server Addresses
+
+    private fun serverInfo(instance: String) = MockResponse.Builder().body("""{"protocol_min":1,"protocol_max":1,"instance_id":"$instance"}""").build()
+
+    /** An address no server listens at, which refuses a connection at once. */
+    private fun deadAddress(): String {
+        val dead = MockWebServer()
+        dead.start()
+        val address = dead.url("/").toString().trimEnd('/')
+        dead.close()
+        return address
+    }
+
+    /** A check asks who's there with nothing that names the account: no credential, and no instance. */
+    @Test
+    fun aCheckCarriesNoCredential() = runTest {
+        server.enqueue(serverInfo("one"))
+        val probe = client("one").probe(address)
+        assertEquals(ApiClient.Probe.Answered("one"), probe)
+        val request = server.takeRequest()
+        assertEquals("/mobile/server", request.target)
+        assertNull(request.headers["Authorization"])
+        assertNull(request.headers["X-Shisho-Instance"])
+        assertEquals("1", request.headers["X-Shisho-App-Protocol"])
+    }
+
+    /**
+     * The credential goes only to an address that has answered as the
+     * account's server: another server at the first address hears only the
+     * check, and the request goes to the next.
+     */
+    @Test
+    fun noCredentialGoesToAnAddressBeforeItAnswersAsTheServer() = runTest {
+        MockWebServer().use { other ->
+            other.start()
+            other.enqueue(serverInfo("two"))
+            server.enqueue(serverInfo("one"))
+            server.enqueue(page("one"))
+            val client = ApiClient(
+                listOf(other.url("/").toString().trimEnd('/'), address), "c", testInstallation, "one",
+            )
+            client.changes(0, 0)
+            assertEquals(1, other.requestCount)
+            val checked = other.takeRequest()
+            assertEquals("/mobile/server", checked.target)
+            assertNull(checked.headers["Authorization"])
+            val probe = server.takeRequest()
+            assertEquals("/mobile/server", probe.target)
+            assertNull(probe.headers["Authorization"])
+            val synced = server.takeRequest()
+            assertTrue(synced.target.startsWith("/mobile/changes"))
+            assertEquals("Bearer c", synced.headers["Authorization"])
+            assertEquals(address, client.addressInUse)
+        }
+    }
+
+    @Test
+    fun aLessPreferredAddressIsUsedWhenTheFirstDoesntAnswer() = runTest {
+        server.enqueue(serverInfo("one"))
+        server.enqueue(page("one"))
+        val heard = mutableListOf<String?>()
+        val client = ApiClient(listOf(deadAddress(), address), "c", testInstallation, "one")
+        client.observeAddress { heard += it }
+        assertTrue(client.checkServer())
+        assertEquals(address, client.addressInUse)
+        assertEquals(listOf<String?>(address), heard)
+        client.changes(0, 0)
+        assertEquals(Connection.Online, client.reachability.connection)
+    }
+
+    /** With no address answering as the account's server, nothing carrying the credential is sent anywhere. */
+    @Test
+    fun noAddressAnsweringSendsNoCredential() = runTest {
+        server.enqueue(serverInfo("two"))
+        var replaced = 0
+        val client = ApiClient(listOf(address), "c", testInstallation, "one", onServerReplaced = { replaced++ })
+        assertFailsWith<ApiError> { client.changes(0, 0) }
+        assertEquals(1, server.requestCount)
+        assertNull(server.takeRequest().headers["Authorization"])
+        assertNull(client.addressInUse)
+        // The only address is local, as an account with one home address
+        // has always been told its server was set up again.
+        assertEquals(1, replaced)
+    }
+
+    /**
+     * A local address that answered on one network can be someone else's
+     * server on the next, so after a network change the credential waits
+     * for it to answer again.
+     */
+    @Test
+    fun aLocalAddressAnswersAgainAfterTheNetworkChanges() = runTest {
+        server.enqueue(serverInfo("one"))
+        server.enqueue(serverInfo("one"))
+        server.enqueue(page("one"))
+        val client = ApiClient(listOf(address), "c", testInstallation, "one")
+        assertTrue(client.checkServer())
+        client.networkChanged()
+        assertNull(client.addressInUse)
+        client.changes(0, 0)
+        assertEquals("/mobile/server", server.takeRequest().target)
+        val again = server.takeRequest()
+        assertEquals("/mobile/server", again.target)
+        assertNull(again.headers["Authorization"])
+        assertTrue(server.takeRequest().target.startsWith("/mobile/changes"))
+    }
+
+    /** A File's address for the player follows the address in use, and there is none before one answers. */
+    @Test
+    fun aFilesAddressFollowsTheAddressInUse() = runTest {
+        server.enqueue(serverInfo("one"))
+        val client = ApiClient(listOf(deadAddress(), address), "c", testInstallation, "one")
+        assertNull(client.fileUrl(3, "stream"))
+        client.checkServer()
+        assertEquals("$address/mobile/files/3/stream", client.fileUrl(3, "stream"))
+    }
+
+    /**
+     * A check asks before the credential goes, so whatever is at an address
+     * answers it, and a refusal from there can't end the account's sign-in:
+     * it says only that something is in the way, as a proxy's does.
+     */
+    @Test
+    fun aRefusalOfACheckNeverEndsTheSignIn() = runTest {
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":{"code":"unauthorized","message":"no"}}""").build())
+        val client = ApiClient(listOf(address, deadAddress()), "c", testInstallation, "one")
+        assertFailsWith<ApiError.BlockedByProxy> { client.changes(0, 0) }
+        assertEquals(Connection.Online, client.reachability.connection)
+    }
+
+    /**
+     * A check made on the network before a change can't pick the address:
+     * what answered there may be someone else's server on this one, so it's
+     * asked again.
+     */
+    @Test
+    fun aCheckFromTheNetworkBeforeDecidesNothing() = runTest {
+        server.enqueue(MockResponse.Builder().headersDelay(500, TimeUnit.MILLISECONDS).body("""{"protocol_min":1,"protocol_max":1,"instance_id":"one"}""").build())
+        server.enqueue(serverInfo("one"))
+        val client = ApiClient(listOf(address), "c", testInstallation, "one")
+        val check = async(Dispatchers.IO) { client.checkServer() }
+        Thread.sleep(200)
+        client.networkChanged()
+        assertTrue(check.await())
+        assertEquals(2, server.requestCount)
+    }
+
+    /** With no network, no address answers, HTTPS or not. */
+    @Test
+    fun noAddressIsInUseWithoutANetwork() {
+        val client = ApiClient("https://books.example.com", "c", testInstallation)
+        client.networkChanged()
+        assertEquals("https://books.example.com", client.addressInUse)
+        client.networkChanged(available = false)
+        assertNull(client.addressInUse)
     }
 }

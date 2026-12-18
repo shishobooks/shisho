@@ -4,7 +4,9 @@ import Foundation
 struct Account: Codable, Identifiable, Hashable {
     /// The account's id on this installation, which names its folder.
     let id: String
-    var serverURL: URL
+    /// The account's Server Addresses, in order of preference: one or more,
+    /// of which the app uses the most preferred that answers as the server.
+    var addresses: [URL]
     var username: String
     var userID: Int
     var deviceID: String
@@ -22,6 +24,54 @@ struct Account: Codable, Identifiable, Hashable {
     /// The folder holding this account's database.
     var folder: URL {
         AccountData(accountID: id).folder
+    }
+
+    /// The account as named by its server (`ServerAddresses.name`).
+    var serverName: String {
+        ServerAddresses.name(addresses)
+    }
+}
+
+extension Account {
+    private enum CodingKeys: String, CodingKey {
+        case id, addresses, username, userID, deviceID, serverVersion, thumbnailRenderKey, capabilities, signedOut, instanceID
+        /// The one address an account had before it could have several. It's
+        /// still written, as the first address, so an older build reading the
+        /// list finds every account.
+        case serverURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        if let addresses = try container.decodeIfPresent([URL].self, forKey: .addresses), !addresses.isEmpty {
+            self.addresses = addresses
+        } else {
+            addresses = [try container.decode(URL.self, forKey: .serverURL)]
+        }
+        username = try container.decode(String.self, forKey: .username)
+        userID = try container.decode(Int.self, forKey: .userID)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        serverVersion = try container.decode(String.self, forKey: .serverVersion)
+        thumbnailRenderKey = try container.decode(String.self, forKey: .thumbnailRenderKey)
+        capabilities = try container.decode([String].self, forKey: .capabilities)
+        signedOut = try container.decode(Bool.self, forKey: .signedOut)
+        instanceID = try container.decode(String.self, forKey: .instanceID)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(addresses, forKey: .addresses)
+        try container.encodeIfPresent(addresses.first, forKey: .serverURL)
+        try container.encode(username, forKey: .username)
+        try container.encode(userID, forKey: .userID)
+        try container.encode(deviceID, forKey: .deviceID)
+        try container.encode(serverVersion, forKey: .serverVersion)
+        try container.encode(thumbnailRenderKey, forKey: .thumbnailRenderKey)
+        try container.encode(capabilities, forKey: .capabilities)
+        try container.encode(signedOut, forKey: .signedOut)
+        try container.encode(instanceID, forKey: .instanceID)
     }
 }
 
@@ -223,19 +273,58 @@ final class AccountStore {
 
     /// The account a sign-in to a user on a server is, so signing in again
     /// reuses its database.
-    func match(serverURL: URL, userID: Int, instanceID: String) -> AccountMatch {
-        AccountStore.match(index.accounts, serverURL: serverURL, userID: userID, instanceID: instanceID)
+    func match(address: URL, userID: Int, instanceID: String) -> AccountMatch {
+        AccountStore.match(index.accounts, address: address, userID: userID, instanceID: instanceID)
     }
 
-    /// The account for a user on a server: the one with the same address
-    /// and user id, unless it was made on another instance of the server.
-    static func match(_ accounts: [Account], serverURL: URL, userID: Int, instanceID: String) -> AccountMatch {
-        let candidates = accounts.filter { $0.serverURL == serverURL && $0.userID == userID }
+    /// The account for a user on a server: the one with the address among
+    /// its addresses and the same user id, unless it was made on another
+    /// instance of the server. Another instance at a local address of an
+    /// account with one on the internet is someone else's server on this
+    /// network, as it is for a check, so the sign-in makes another account.
+    static func match(_ accounts: [Account], address: URL, userID: Int, instanceID: String) -> AccountMatch {
+        let candidates = accounts.filter { $0.addresses.contains(address) && $0.userID == userID }
         // The account for this very instance wins over one it replaced.
-        guard let known = candidates.first(where: { $0.instanceID == instanceID }) ?? candidates.first else {
+        if let same = candidates.first(where: { $0.instanceID == instanceID }) {
+            return .same(same)
+        }
+        guard let replaced = candidates.first(where: { ServerAddresses.replacedAt(address, addresses: $0.addresses) }) else {
             return .new
         }
-        return known.instanceID == instanceID ? .same(known) : .replaced(known)
+        return .replaced(replaced)
+    }
+
+    /// The account a sign-in at address is offered the address for instead:
+    /// one signed in on the server that answered there with instanceID, for
+    /// the same username, that doesn't have the address yet.
+    func addressOffer(address: URL, instanceID: String, username: String) -> Account? {
+        AccountStore.addressOffer(index.accounts, address: address, instanceID: instanceID, username: username,
+                                  hasCredential: { Keychain.credential(for: $0) != nil })
+    }
+
+    /// Whether a sign-in at address could be offered to an account, before
+    /// asking the address which server it is, which a first sign-in skips.
+    func mayOfferAddress(_ address: URL, username: String) -> Bool {
+        !AccountStore.offerable(index.accounts, address: address, username: username,
+                                hasCredential: { Keychain.credential(for: $0) != nil }).isEmpty
+    }
+
+    static func addressOffer(_ accounts: [Account], address: URL, instanceID: String, username: String,
+                             hasCredential: (String) -> Bool) -> Account? {
+        guard !instanceID.isEmpty else { return nil }
+        return offerable(accounts, address: address, username: username, hasCredential: hasCredential)
+            .first { $0.instanceID == instanceID }
+    }
+
+    /// The accounts signed in for username, its spelling told apart ignoring
+    /// case, that could be offered address. None when one for the user
+    /// already has it, even signed out, since the sign-in is to that one.
+    static func offerable(_ accounts: [Account], address: URL, username: String, hasCredential: (String) -> Bool) -> [Account] {
+        let users = accounts.filter {
+            $0.username.caseInsensitiveCompare(username.trimmingCharacters(in: .whitespaces)) == .orderedSame
+        }
+        guard !users.contains(where: { $0.addresses.contains(address) }) else { return [] }
+        return users.filter { !AccountSwitching.isSignedOut($0, hasCredential: hasCredential) }
     }
 
     /// Saves account, and whether that reached the disk.

@@ -345,7 +345,7 @@ final class DownloadManager {
         for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] where name != "Resume" && !kept.contains(name) {
             try? fileManager.removeItem(at: folder.appendingPathComponent(name))
         }
-        let queued = Set(rows.filter { $0.state == .queued }.map { "\($0.fileID).resume" })
+        let queued = Set(rows.filter { $0.state == .queued }.flatMap { ["\($0.fileID).resume", "\($0.fileID).resume.request"] })
         let resume = folder.appendingPathComponent("Resume", isDirectory: true)
         for name in (try? fileManager.contentsOfDirectory(atPath: resume.path)) ?? [] where !queued.contains(name) {
             try? fileManager.removeItem(at: resume.appendingPathComponent(name))
@@ -726,6 +726,13 @@ final class DownloadManager {
         pump()
     }
 
+    /// Another of the account's addresses is in use, or one is again: what
+    /// waited for one starts there. Transfers running stay where they are
+    /// while that keeps working.
+    func addressChanged() {
+        pump()
+    }
+
     /// Tries the queue again, as when the app comes back to the front.
     func resume() {
         backgroundEventsArrived = []
@@ -818,12 +825,18 @@ final class DownloadManager {
         }
         for row in rows where !transfers.busy(fileID: row.fileID) && !awaitingResume.contains(row.fileID)
             && (notBefore[row.fileID].map { $0 <= now } ?? true) {
+            // Only to an address that answers as the server now: with none,
+            // the queue waits for one (`addressChanged`).
+            guard let fresh = client.downloadRequest(fileID: row.fileID) else { break }
             let task: URLSessionDownloadTask
-            if let resumeData = DownloadResume.take(fileID: row.fileID, in: folder) {
+            // What it carries on from holds the address it started at, so
+            // it's used only while that's the address in use; at another, the
+            // File starts over.
+            if let url = fresh.request.url, let resumeData = DownloadResume.take(fileID: row.fileID, in: folder, at: url) {
                 task = session.downloadTask(withResumeData: resumeData)
                 resumed.insert(TransferID(task, in: session))
             } else {
-                task = session.downloadTask(with: client.downloadRequest(fileID: row.fileID))
+                task = session.downloadTask(with: fresh.request)
             }
             task.taskDescription = String(row.fileID)
             task.countOfBytesClientExpectsToReceive = Int64(row.sizeBytes)
@@ -857,8 +870,9 @@ final class DownloadManager {
         progress[fileID] = nil
         awaitingResume.insert(fileID)
         let folder = folder
+        let made = task.originalRequest?.url
         task.cancel(byProducingResumeData: { [weak self] data in
-            if let data { DownloadResume.save(data, fileID: fileID, in: folder) }
+            if let data { DownloadResume.save(data, fileID: fileID, madeAt: made, in: folder) }
             Task { @MainActor in
                 self?.awaitingResume.remove(fileID)
                 self?.pump()
@@ -914,7 +928,7 @@ final class DownloadManager {
             }
             log("file \(fileID): the server refused the download: \(Diagnostics.describe(error))")
             try? store.markDownloadFailed(fileID: fileID, message: DownloadManager.refusal(error))
-        case .stopped(let fileID, let id, let error, let resumeData):
+        case .stopped(let fileID, let id, let error, let resumeData, let made):
             let ending = transfers.ended(fileID: fileID, id: id)
             settle(fileID: fileID, id: id, ending: ending)
             if ending == .stale {
@@ -927,18 +941,23 @@ final class DownloadManager {
                     _ = transfers.drop(fileID: fileID)
                     tasks.removeValue(forKey: current)?.cancel()
                     settle(fileID: fileID, id: current, ending: .current)
-                    DownloadResume.save(resumeData, fileID: fileID, in: folder)
+                    DownloadResume.save(resumeData, fileID: fileID, madeAt: made, in: folder)
                     pump()
                 }
                 return
             }
             if let resumeData {
-                DownloadResume.save(resumeData, fileID: fileID, in: folder)
+                DownloadResume.save(resumeData, fileID: fileID, madeAt: made, in: folder)
             }
             guard ending == .current else {
                 // Paused on purpose, or ended by iOS before this launch.
                 pump()
                 return
+            }
+            // The server may have stopped answering at the address the
+            // download went to, and another may answer.
+            if let made, ConnectionRules.meansUnreachable(error) {
+                client.transferFailed(at: made)
             }
             let count = (failures[fileID] ?? 0) + 1
             failures[fileID] = count
@@ -1034,8 +1053,9 @@ final class DownloadManager {
                         task.cancel()
                         continue
                     }
+                    let made = download.originalRequest?.url
                     download.cancel(byProducingResumeData: { data in
-                        if let data { DownloadResume.save(data, fileID: fileID, in: folder) }
+                        if let data { DownloadResume.save(data, fileID: fileID, madeAt: made, in: folder) }
                     })
                 }
             }
@@ -1185,29 +1205,50 @@ struct DownloadCopies: Sendable {
 }
 
 /// What an interrupted transfer carries on from, one file per File in the
-/// Downloads folder. It holds the request, sign-in included, so it stays
-/// out of the database and out of backups.
+/// Downloads folder, beside the request's URL it was made for. It holds the
+/// request, sign-in included, so it stays out of the database and out of
+/// backups.
 enum DownloadResume {
     private static func url(fileID: Int, in folder: URL) -> URL {
         folder.appendingPathComponent("Resume", isDirectory: true).appendingPathComponent("\(fileID).resume")
     }
 
-    static func save(_ data: Data, fileID: Int, in folder: URL) {
+    private static func requestURL(fileID: Int, in folder: URL) -> URL {
+        url(fileID: fileID, in: folder).appendingPathExtension("request")
+    }
+
+    /// Keeps data, made for a request to made.
+    static func save(_ data: Data, fileID: Int, madeAt made: URL?, in folder: URL) {
         let url = url(fileID: fileID, in: folder)
         try? DownloadSessionDelegate.prepare(folder)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: false)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let request = requestURL(fileID: fileID, in: folder)
+        if let made {
+            try? Data(made.absoluteString.utf8).write(to: request, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else {
+            try? FileManager.default.removeItem(at: request)
+        }
     }
 
     /// The File's, used once: if it's no good, the next try starts over.
-    static func take(fileID: Int, in folder: URL) -> Data? {
+    /// Only when it was made for a request to the same URL as request: iOS
+    /// carries a transfer on at the address it was made against, which may
+    /// not be the address in use, or may be another server now.
+    static func take(fileID: Int, in folder: URL, at request: URL) -> Data? {
         let url = url(fileID: fileID, in: folder)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let made = requestURL(fileID: fileID, in: folder)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: made)
+        }
+        guard let madeFor = try? String(contentsOf: made, encoding: .utf8), madeFor == request.absoluteString else { return nil }
         return try? Data(contentsOf: url)
     }
 
     static func drop(fileID: Int, in folder: URL) {
         try? FileManager.default.removeItem(at: url(fileID: fileID, in: folder))
+        try? FileManager.default.removeItem(at: requestURL(fileID: fileID, in: folder))
     }
 }
 
@@ -1257,8 +1298,8 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
         /// The server answered with an error that trying again won't fix.
         case refused(Int, TransferID, APIError)
         /// The transfer stopped before it finished, with what to carry on
-        /// from.
-        case stopped(Int, TransferID, Error, Data?)
+        /// from and the request's address, which it holds.
+        case stopped(Int, TransferID, Error, Data?, URL?)
         /// iOS handed over every event of a background launch for the
         /// session named.
         case backgroundEventsFinished(String)
@@ -1293,10 +1334,10 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
             try DownloadSessionDelegate.checkOrigin(downloadTask)
             try APIClient.checkDownloaded(location, response: downloadTask.response)
         } catch let error as APIError {
-            sink.send(DownloadRules.retries(error) ? .stopped(fileID, id, error, nil) : .refused(fileID, id, error))
+            sink.send(DownloadRules.retries(error) ? .stopped(fileID, id, error, nil, nil) : .refused(fileID, id, error))
             return
         } catch {
-            sink.send(.stopped(fileID, id, error, nil))
+            sink.send(.stopped(fileID, id, error, nil, nil))
             return
         }
         do {
@@ -1305,7 +1346,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
             let kept = try sink.copies.publish(fileID: fileID, from: location) != nil
             sink.send(.finished(fileID, id, kept: kept))
         } catch {
-            sink.send(.stopped(fileID, id, error, nil))
+            sink.send(.stopped(fileID, id, error, nil, nil))
         }
     }
 
@@ -1347,7 +1388,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let fileID = task.taskDescription.flatMap(Int.init) else { return }
         let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-        current.send(.stopped(fileID, TransferID(task, in: session), error, resumeData))
+        current.send(.stopped(fileID, TransferID(task, in: session), error, resumeData, task.originalRequest?.url))
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

@@ -11,7 +11,7 @@ final class ReaderModelTests: XCTestCase {
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
-        let account = Account(id: "test-\(UUID().uuidString)", serverURL: missing, username: "u", userID: 1,
+        let account = Account(id: "test-\(UUID().uuidString)", addresses: [missing], username: "u", userID: 1,
                               deviceID: "me", serverVersion: "dev", thumbnailRenderKey: "", capabilities: [], signedOut: false,
                               instanceID: "")
         session = try AccountSession(account: account, credential: "credential") { _ in }
