@@ -104,6 +104,16 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 	assert.Positive(t, launches)
 }
 
+// platformSelection selects the flows platform's runs take, leaving out
+// those its app can't run yet, as the runs do before sharding.
+func platformSelection(platform string) flowSelection {
+	sel := flowSelection{platform: platform}
+	if platform == "android" {
+		sel.waiting = waitingOnAndroid
+	}
+	return sel
+}
+
 // flowSeconds names every flow, and only flows that exist: a flow missing
 // from it, or renamed, counts as the median and unbalances the shards.
 func TestFlowSecondsNameEveryFlow(t *testing.T) {
@@ -115,7 +125,7 @@ func TestFlowSecondsNameEveryFlow(t *testing.T) {
 	}
 	for _, platform := range []string{"ios", "android"} {
 		seconds := platformSeconds(platform)
-		paths, _, err := selectFlows(flowsDir, flowSelection{platform: platform})
+		paths, _, err := selectFlows(flowsDir, platformSelection(platform))
 		require.NoError(t, err)
 		for _, path := range paths {
 			name := filepath.Base(path)
@@ -307,7 +317,7 @@ func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
 func TestSelectFlows_PlatformShards(t *testing.T) {
 	t.Parallel()
 	for _, platform := range []string{"android", "ios"} {
-		sel := flowSelection{platform: platform}
+		sel := platformSelection(platform)
 		all, _, err := selectFlows(flowsDir, sel)
 		require.NoError(t, err)
 		var combined []string
