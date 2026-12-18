@@ -207,9 +207,10 @@ func findByText(elements []opfElement, local, text string) (opfElement, bool) {
 	return opfElement{}, false
 }
 
-// assertValidXML checks the generated OPF with xmllint, which reports
+// assertValidXML checks generated XML with xmllint, which reports
 // namespace errors (unbound prefixes, attributes repeated under one
-// namespace) that encoding/xml tolerates.
+// namespace) that encoding/xml tolerates. xmllint exits 0 on namespace
+// errors, so any output fails.
 func assertValidXML(t *testing.T, raw []byte) {
 	t.Helper()
 
@@ -220,7 +221,8 @@ func assertValidXML(t *testing.T, raw []byte) {
 	cmd := exec.CommandContext(t.Context(), "xmllint", "--noout", "-")
 	cmd.Stdin = bytes.NewReader(raw)
 	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "xmllint rejected the generated OPF:\n%s\n%s", out, raw)
+	require.NoError(t, err, "xmllint rejected the generated XML:\n%s\n%s", out, raw)
+	require.Empty(t, string(out), "xmllint reported problems in the generated XML:\n%s", raw)
 }
 
 // assertNoDuplicateAttrs checks each start tag's raw attribute names, since
@@ -254,11 +256,11 @@ func assertNoDuplicateAttrs(t *testing.T, raw []byte) {
 func assertEPUBCheckClean(t *testing.T, path string) {
 	t.Helper()
 
-	if _, err := exec.LookPath("epubcheck"); err != nil {
+	out, ok := runEPUBCheck(t, path)
+	if !ok {
 		return
 	}
-	out, _ := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "ERROR") || strings.HasPrefix(line, "FATAL") {
 			t.Errorf("epubcheck output:\n%s", out)
 			return
@@ -281,19 +283,16 @@ func assertEPUBCheck(t *testing.T, path string) {
 func assertNoNewEPUBCheckErrors(t *testing.T, source, generated string) {
 	t.Helper()
 
-	if _, err := exec.LookPath("epubcheck"); err != nil {
+	out, ok := runEPUBCheck(t, generated)
+	if !ok {
 		return
 	}
-	out, err := exec.CommandContext(t.Context(), "epubcheck", generated).CombinedOutput()
-	if err == nil {
-		return
-	}
-	sourceOut, _ := exec.CommandContext(t.Context(), "epubcheck", source).CombinedOutput()
+	sourceOut, _ := runEPUBCheck(t, source)
 	inSource := map[string]int{}
-	for _, line := range strings.Split(string(sourceOut), "\n") {
+	for _, line := range strings.Split(sourceOut, "\n") {
 		inSource[epubcheckMessage(line)]++
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if !strings.HasPrefix(line, "ERROR") && !strings.HasPrefix(line, "FATAL") {
 			continue
 		}
@@ -303,6 +302,24 @@ func assertNoNewEPUBCheckErrors(t *testing.T, source, generated string) {
 		}
 		t.Errorf("epubcheck reports an error the source doesn't have: %s\n\nepubcheck output:\n%s\nfor the source:\n%s", line, out, sourceOut)
 	}
+}
+
+// runEPUBCheck runs epubcheck on path and returns its output, with ok false
+// when epubcheck isn't installed or failed before checking.
+func runEPUBCheck(t *testing.T, path string) (string, bool) {
+	t.Helper()
+
+	if _, err := exec.LookPath("epubcheck"); err != nil {
+		return "", false
+	}
+	out, err := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
+	// epubcheck ends a check with its message counts; without them it
+	// failed before checking, as when Java can't start.
+	if err != nil && !strings.Contains(string(out), "Messages:") {
+		t.Errorf("epubcheck failed without checking %s: %v\n%s", path, err, out)
+		return "", false
+	}
+	return string(out), true
 }
 
 // epubcheckMessage is an epubcheck output line without the file and

@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -159,11 +158,11 @@ func checkConvertedKindle(t *testing.T, output []byte) ([]mediafile.ParsedChapte
 // or not its media type are left out.
 func assertKindleEPUBCheckClean(t *testing.T, path string) {
 	t.Helper()
-	if _, err := exec.LookPath("epubcheck"); err != nil {
+	out, ok := filegen.RunEPUBCheck(t, path)
+	if !ok {
 		return
 	}
-	out, _ := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "ERROR(PKG-021)") || strings.HasPrefix(line, "ERROR(OPF-029)") {
 			continue
 		}
