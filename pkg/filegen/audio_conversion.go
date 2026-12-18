@@ -284,10 +284,12 @@ func mp3Bitrate(bitrate, sampleRate int) int {
 }
 
 // averageBitrate is the Tracks' average bitrate, each counting for its
-// length, or alike when their lengths aren't known; 0 when no bitrate is.
+// length, or alike when any of their lengths isn't known; 0 when no
+// bitrate is.
 func averageBitrate(tracks []*models.FileTrack) int {
 	var bits, seconds, sum float64
 	var count int
+	weighted := true
 	for _, t := range tracks {
 		b := trackBitrate(t)
 		if b <= 0 {
@@ -295,15 +297,14 @@ func averageBitrate(tracks []*models.FileTrack) int {
 		}
 		sum += float64(b)
 		count++
-		if t.DurationSeconds > 0 {
-			bits += float64(b) * t.DurationSeconds
-			seconds += t.DurationSeconds
-		}
+		bits += float64(b) * t.DurationSeconds
+		seconds += t.DurationSeconds
+		weighted = weighted && t.DurationSeconds > 0
 	}
 	switch {
 	case count == 0:
 		return 0
-	case seconds > 0:
+	case weighted:
 		return int(bits / seconds)
 	default:
 		return int(sum / float64(count))

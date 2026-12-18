@@ -87,8 +87,12 @@ func encodeInParts(parent context.Context, tracks []*models.FileTrack, out io.Wr
 	if err != nil {
 		return nil, err
 	}
-	defer release()
+	// A download whose client stops reading gives up the turn until it
+	// reads again, so stalled ones can't keep every other from starting.
+	turn := ffmpeg.NewYieldingWriter(parent, out, release, acquirePipeline)
+	defer turn.End()
 	sampleRate, channels, bitrate := transcodeTarget(tracks)
+	sampleRate = aacSampleRate(sampleRate)
 	encodeArgs := []string{
 		"-f", "s16le", "-ar", strconv.Itoa(sampleRate), "-ac", strconv.Itoa(channels), "-i", "pipe:0",
 		"-c:a", "aac", "-b:a", strconv.Itoa(bitrate), "-f", "adts", "pipe:1",
@@ -169,7 +173,7 @@ func encodeInParts(parent context.Context, tracks []*models.FileTrack, out io.Wr
 			// ffmpeg reads its input from frames until its own exit, which
 			// a part still to come mustn't hold up.
 			defer frames.CloseWithError(errJoinStopped)
-			audio, err = mp4.CopyFragments(ctx, out, r)
+			audio, err = mp4.CopyFragments(ctx, turn, r)
 			return err
 		}, args...)
 	})

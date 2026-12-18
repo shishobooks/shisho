@@ -267,7 +267,7 @@ func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Wri
 	sampleRate, _, _ := transcodeTarget(tracks)
 	// A part carries the audio at its edges, so it is no shorter than
 	// they are.
-	return encodeInParts(ctx, tracks, out, max(partSeconds*sampleRate/aacFrameSamples, partEdgeFrames))
+	return encodeInParts(ctx, tracks, out, max(partSeconds*aacSampleRate(sampleRate)/aacFrameSamples, partEdgeFrames))
 }
 
 // decodeTracksArgs are the ffmpeg arguments that decode tracks, in order, into
@@ -308,7 +308,6 @@ func transcodeTarget(tracks []*models.FileTrack) (sampleRate, channels, bitrate 
 	if sampleRate == 0 {
 		sampleRate = 44100
 	}
-	sampleRate = aacSampleRate(sampleRate)
 	channels = min(max(channels, 1), 2)
 	bitrate = defaultTranscodeBitrate
 	if average := averageBitrate(tracks); average > 0 {

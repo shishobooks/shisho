@@ -178,8 +178,8 @@ func AcquireTranscode(ctx context.Context) (release func(), err error) {
 	}
 }
 
-// yieldAfter is how long a transcode's output may wait to be taken before the
-// transcode gives up its slot.
+// yieldAfter is how long a write may wait to be taken before the writer
+// gives up its turn.
 const yieldAfter = 250 * time.Millisecond
 
 // Transcode runs ffmpeg as Pipe does, while holding the server's transcode
@@ -193,25 +193,35 @@ func Transcode(ctx context.Context, out io.Writer, move func(io.Writer, io.Reade
 	if err != nil {
 		return err
 	}
-	w := &yieldingWriter{ctx: ctx, w: out, release: release}
-	defer w.end()
+	w := NewYieldingWriter(ctx, out, release, AcquireTranscode)
+	defer w.End()
 	return Pipe(ctx, nil, func(r io.Reader) error { return move(w, r) }, args...)
 }
 
-// yieldingWriter gives up the transcode slot while a write to w waits.
-type yieldingWriter struct {
-	ctx context.Context
-	w   io.Writer
-	// release gives up the slot, and does nothing while another has it.
+// YieldingWriter writes to an output while holding a turn, such as a
+// transcode slot, that it gives up while a write waits longer than
+// yieldAfter and takes again once the write is done, so output nothing is
+// taking doesn't keep others from their turn.
+type YieldingWriter struct {
+	ctx     context.Context
+	w       io.Writer
+	acquire func(context.Context) (func(), error)
+	// release gives up the turn, and does nothing while another has it.
 	release func()
-	// ended is set once the transcode ends and its slot is given up.
+	// ended is set once the turn is given up for good.
 	ended bool
 }
 
-// write writes p to w, giving up the slot while it waits longer than
-// yieldAfter, and reports whether it did. Once it has, the slot is no
+// NewYieldingWriter returns a writer to w holding the turn release gives
+// up, which acquire takes again.
+func NewYieldingWriter(ctx context.Context, w io.Writer, release func(), acquire func(context.Context) (func(), error)) *YieldingWriter {
+	return &YieldingWriter{ctx: ctx, w: w, acquire: acquire, release: release}
+}
+
+// write writes p to w, giving up the turn while it waits longer than
+// yieldAfter, and reports whether it did. Once it has, the turn is no
 // longer the writer's to give up, even when w panics.
-func (y *yieldingWriter) write(p []byte) (n int, yielded bool, err error) {
+func (y *YieldingWriter) write(p []byte) (n int, yielded bool, err error) {
 	gaveUp := make(chan struct{})
 	timer := time.AfterFunc(yieldAfter, func() {
 		y.release()
@@ -228,14 +238,14 @@ func (y *yieldingWriter) write(p []byte) (n int, yielded bool, err error) {
 	return n, false, err
 }
 
-// end gives up the slot for good.
-func (y *yieldingWriter) end() {
+// End gives up the turn for good. Writes after it go straight to w.
+func (y *YieldingWriter) End() {
 	y.release()
 	y.release = func() {}
 	y.ended = true
 }
 
-func (y *yieldingWriter) Write(p []byte) (int, error) {
+func (y *YieldingWriter) Write(p []byte) (int, error) {
 	if y.ended {
 		return y.w.Write(p)
 	}
@@ -243,7 +253,7 @@ func (y *yieldingWriter) Write(p []byte) (int, error) {
 	if !yielded || err != nil {
 		return n, err
 	}
-	release, err := AcquireTranscode(y.ctx)
+	release, err := y.acquire(y.ctx)
 	if err != nil {
 		return n, err
 	}

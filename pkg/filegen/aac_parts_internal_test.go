@@ -2,6 +2,7 @@ package filegen
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"math"
 	"os"
@@ -118,11 +119,11 @@ func (f *failingWriter) Write(p []byte) (int, error) {
 func TestEncodeInParts_ReportsTheOutputsFailure(t *testing.T) {
 	t.Parallel()
 	testgen.SkipIfNoFFmpeg(t)
-	tracks := toneTracks(t, t.TempDir(), "sine=f=440:d=60")
+	tracks := toneTracks(t, t.TempDir(), "sine=f=440:d=20")
 	full := errors.New("the disk is full")
 	// Which stop comes first is a race, so it runs a few times.
 	for range 8 {
-		_, err := encodeInParts(t.Context(), tracks, &failingWriter{limit: 20 << 10, err: full}, 64)
+		_, err := encodeInParts(t.Context(), tracks, &failingWriter{limit: 20 << 10, err: full}, 128)
 		require.ErrorIs(t, err, full)
 	}
 }
@@ -135,15 +136,12 @@ func (c *sentWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Only so many transcodes in parts run at once. One waiting for its turn
-// holds no audio in memory and runs no ffmpeg, so a queue of downloads
-// can't take the server's memory. It takes every turn, so it doesn't run
-// in parallel.
-func TestEncodeInParts_WaitsItsTurnBeforeItStarts(t *testing.T) {
-	testgen.SkipIfNoFFmpeg(t)
-	tracks := toneTracks(t, t.TempDir(), "sine=f=440:d=3")
+// takePipelines takes n turns to transcode in parts, and gives them back
+// when the test ends.
+func takePipelines(t *testing.T, n int) []func() {
+	t.Helper()
 	var releases []func()
-	for range cap(pipelines) {
+	for range n {
 		release, err := acquirePipeline(t.Context())
 		require.NoError(t, err)
 		// A failed assertion mustn't keep the turn from the tests after.
@@ -151,22 +149,78 @@ func TestEncodeInParts_WaitsItsTurnBeforeItStarts(t *testing.T) {
 		t.Cleanup(release)
 		releases = append(releases, release)
 	}
+	return releases
+}
 
-	out := &sentWriter{}
+// Only so many transcodes in parts run at once. One waiting for its turn
+// runs no ffmpeg and holds no audio, so a queue of downloads can't take
+// the server's memory. Its Track is missing, so an ffmpeg started early
+// fails at once. It takes every turn, so it doesn't run in parallel.
+func TestEncodeInParts_WaitsItsTurnBeforeItStarts(t *testing.T) {
+	testgen.SkipIfNoFFmpeg(t)
+	tracks := toneTracks(t, t.TempDir(), "sine=f=440:d=3")
+	require.NoError(t, os.Remove(tracks[0].Filepath))
+	releases := takePipelines(t, cap(pipelines))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := encodeInParts(t.Context(), tracks, &sentWriter{}, 16)
+		done <- err
+	}()
+	require.Never(t, func() bool { return len(done) > 0 }, time.Second, 10*time.Millisecond, "ffmpeg ran before its turn")
+	releases[0]()
+	select {
+	case err := <-done:
+		require.Error(t, err, "it ran once a turn freed, and found the Track missing")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the transcode never ran once a turn freed")
+	}
+}
+
+// stalledWriter blocks every write until it is let go, as a download
+// whose client stops reading does.
+type stalledWriter struct {
+	stalled chan struct{}
+	letGo   chan struct{}
+	once    sync.Once
+}
+
+func (s *stalledWriter) Write(p []byte) (int, error) {
+	s.once.Do(func() { close(s.stalled) })
+	<-s.letGo
+	return len(p), nil
+}
+
+// A transcode whose output stops being taken gives up its turn until it
+// is taken again, so stalled downloads can't keep every other transcode
+// from starting. It takes every turn, so it doesn't run in parallel.
+func TestEncodeInParts_StalledOutputGivesUpItsTurn(t *testing.T) {
+	testgen.SkipIfNoFFmpeg(t)
+	tracks := toneTracks(t, t.TempDir(), "sine=f=440:d=3")
+	takePipelines(t, cap(pipelines)-1)
+
+	out := &stalledWriter{stalled: make(chan struct{}), letGo: make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
 		_, err := encodeInParts(t.Context(), tracks, out, 16)
 		done <- err
 	}()
-	// Three seconds of audio transcodes in well under the time it waits.
-	require.Never(t, func() bool { return len(done) > 0 }, 2*time.Second, 10*time.Millisecond, "the transcode ran before its turn")
-	assert.Zero(t, out.n.Load())
-	releases[0]()
+	select {
+	case <-out.stalled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the transcode never wrote")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	release, err := acquirePipeline(ctx)
+	require.NoError(t, err, "the stalled transcode gave up its turn")
+
+	close(out.letGo)
+	release()
 	select {
 	case err := <-done:
 		require.NoError(t, err)
 	case <-time.After(30 * time.Second):
-		t.Fatal("the transcode never ran once a turn freed")
+		t.Fatal("the transcode never finished once its output was taken")
 	}
-	assert.Positive(t, out.n.Load())
 }
