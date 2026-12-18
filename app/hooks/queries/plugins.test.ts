@@ -8,6 +8,7 @@ import { setAuth } from "@/testing/auth";
 
 import {
   QueryKey,
+  useAllPluginOrders,
   usePluginSearch,
   useReloadPlugin,
   useUninstallPlugin,
@@ -348,5 +349,46 @@ describe("usePluginSearch", () => {
     second.rerender({ p: { ...params } });
 
     await waitFor(() => expect(API.request).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("useAllPluginOrders", () => {
+  // A plugin's page shows its hook order to a Config Read role, which may
+  // have no books:read.
+  it.each([["config:read"], ["books:read"]])(
+    "loads the order with %s alone",
+    async (permission) => {
+      setAuth({ permissions: [permission] });
+      vi.mocked(API.request).mockResolvedValue([]);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      const { result } = renderHook(
+        () => useAllPluginOrders(["inputConverter"]),
+        { wrapper: makeWrapper(client) },
+      );
+
+      await waitFor(() => expect(result.current[0].isSuccess).toBe(true));
+      expect(API.request).toHaveBeenCalledWith(
+        "GET",
+        "/plugins/order/inputConverter",
+        null,
+        null,
+        expect.anything(),
+      );
+    },
+  );
+
+  it("doesn't ask without either", () => {
+    setAuth({ permissions: ["users:read"] });
+    vi.mocked(API.request).mockClear();
+    const client = new QueryClient();
+
+    renderHook(() => useAllPluginOrders(["inputConverter"]), {
+      wrapper: makeWrapper(client),
+    });
+
+    expect(API.request).not.toHaveBeenCalled();
   });
 });

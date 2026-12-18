@@ -120,6 +120,8 @@ describe("PluginDeleteOriginalsSection", () => {
     );
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(patches(spy)).toEqual([]);
+    // The switch was disabled while counting, but focus still comes back.
+    await vi.waitFor(() => expect(toggle()).toHaveFocus());
   });
 
   it("turns on once confirmed", async () => {
@@ -129,7 +131,9 @@ describe("PluginDeleteOriginalsSection", () => {
 
     await user.click(toggle());
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("deletes 1 original this plugin");
+    expect(dialog).toHaveTextContent(
+      "deletes 1 original this plugin converted earlier, whose copy is already in your library.",
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Delete originals" }),
     );

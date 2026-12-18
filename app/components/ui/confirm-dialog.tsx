@@ -23,6 +23,10 @@ interface ConfirmDialogProps {
   variant?: "destructive" | "default";
   // children go under the description, as for an option on the action.
   children?: React.ReactNode;
+  // Where focus goes when the dialog closes, for a dialog opened by
+  // something other than a focused trigger (Radix returns focus to whatever
+  // had it when the dialog opened, which can be the page itself).
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const ConfirmDialog = ({
@@ -36,10 +40,18 @@ export const ConfirmDialog = ({
   onConfirm,
   variant = "destructive",
   children,
+  returnFocusRef,
 }: ConfirmDialogProps) => {
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-md">
+      <DialogContent
+        className="max-w-md"
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return;
+          event.preventDefault();
+          returnFocusRef.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

@@ -59,7 +59,6 @@ const HOOK_TYPES: { label: string; value: PluginHookType }[] = [
 
 export const AdvancedOrderSection = () => {
   const canWrite = useCan("config:write");
-  const canReadBooks = useCan("books:read");
   const [selectedHookType, setSelectedHookType] =
     useState<PluginHookType>("metadataEnricher");
   const [hasAutoSelected, setHasAutoSelected] = useState(false);
@@ -143,15 +142,6 @@ export const AdvancedOrderSection = () => {
     return plugin?.name ?? `${scope}/${pluginId}`;
   };
 
-  // The order routes are the Books Read lookups the identify dialog uses, so a
-  // role that opens this page with Config Read alone cannot load them.
-  if (!canReadBooks) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Viewing the plugin order requires Books Read.
-      </p>
-    );
-  }
   if (isLoading) return <LoadingSpinner />;
   if (orderQuery.error && !order) {
     return (

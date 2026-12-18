@@ -296,6 +296,7 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		"/api/plugins/installed/community/example/image",
 		"/api/plugins/installed/community/example/skipped-files",
 		"/api/plugins/installed/community/example/deletable-originals",
+		"/api/plugins/order/" + models.PluginHookInputConverter,
 	}
 	for _, path := range reads {
 		adminRec := f.do(f.admin, http.MethodGet, path, "")

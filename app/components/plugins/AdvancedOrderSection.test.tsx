@@ -26,24 +26,8 @@ describe("AdvancedOrderSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("explains that the order needs Books Read for a role with only Config Read", async () => {
+  it("loads the order for a role with only Config Read", async () => {
     setAuth({ permissions: ["config:read"] });
-    const request = vi.spyOn(API, "request").mockResolvedValue([]);
-
-    renderSection();
-
-    expect(
-      await screen.findByText(/Viewing the plugin order requires Books Read/),
-    ).toBeInTheDocument();
-    expect(
-      request.mock.calls.filter((call) =>
-        String(call[1]).startsWith("/plugins/order/"),
-      ),
-    ).toHaveLength(0);
-  });
-
-  it("loads the order for a role with Books Read", async () => {
-    setAuth({ permissions: ["config:read", "books:read"] });
     const request = vi.spyOn(API, "request").mockResolvedValue([]);
 
     renderSection();

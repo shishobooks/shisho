@@ -15,8 +15,8 @@ import (
 // plugins.Manager.DeletableOriginals says may go, once their outputs are
 // imported (ADR 0038): every such source in the Library when batch is nil, as
 // a Scan does, or only those among batch, as the monitor does. Each deleted
-// source's supplement entries go with it. The conversion record stays, so
-// the output is never offered back to its converter.
+// source's sidecar and supplement entries go with it. The conversion record
+// stays, so the output is never offered back to its converter.
 //
 // A source that can't be deleted is a warning and stays, with its copy, so
 // the next Scan tries again.
@@ -82,6 +82,7 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			continue
 		}
 		log.info("deleted converted original", data)
+		removeFileSidecar(record.SourcePath, log.warn)
 		for _, path := range aliases {
 			w.removeSupplementEntries(ctx, path, log)
 		}

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import ReadOnlyNotice from "@/components/library/ReadOnlyNotice";
@@ -50,6 +50,9 @@ const DeleteOriginalsSetting = ({
   const [counting, setCounting] = useState(false);
   // How many originals turning it on deletes, while the admin confirms.
   const [pendingCount, setPendingCount] = useState<number | null>(null);
+  // The switch is disabled while the count loads, so it has lost focus by
+  // the time the dialog opens.
+  const switchRef = useRef<HTMLButtonElement>(null);
   const { scope, id } = installed;
   const on = installed.delete_originals;
   const declared = Boolean(
@@ -66,7 +69,7 @@ const DeleteOriginalsSetting = ({
       setPendingCount(null);
       toast.success(
         deleteOriginals
-          ? "Originals will be deleted after converting"
+          ? "Originals will be deleted once their copies are imported"
           : "Originals will be kept",
       );
     } catch (err) {
@@ -130,24 +133,31 @@ const DeleteOriginalsSetting = ({
             </p>
           )}
         </div>
+        {/* Only off is allowed while the plugin doesn't declare it. */}
         <Switch
           aria-describedby="plugin-delete-originals-description"
           aria-labelledby="plugin-delete-originals-label"
           checked={on}
-          // Only off is allowed while the plugin doesn't declare it.
           disabled={!canWrite || busy || (!declared && !on)}
           onCheckedChange={handleCheckedChange}
+          ref={switchRef}
         />
       </div>
       <ConfirmDialog
         confirmLabel="Delete originals"
-        description={`The next scan permanently deletes ${formatCount(pendingCount ?? 0, "original")} this plugin converted earlier, each with its copy already in your library. After that, each original is deleted once its copy is imported.`}
+        description={`The next scan permanently deletes ${
+          pendingCount === 1
+            ? "1 original this plugin converted earlier, whose copy is already in your library"
+            : `${formatCount(pendingCount ?? 0, "original")} this plugin converted earlier, each with its copy already in your library`
+        }. After that, each original is deleted once its copy is imported.`}
         isPending={updatePlugin.isPending}
         onConfirm={() => save(true)}
         onOpenChange={(open) => {
           if (!open) setPendingCount(null);
         }}
         open={pendingCount !== null}
+        returnFocusRef={switchRef}
+
         title="Delete originals after converting?"
       />
     </section>

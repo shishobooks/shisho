@@ -41,7 +41,7 @@ import type {
 } from "@/types";
 
 import { invalidateGettingStarted } from "./gettingStarted";
-import { useRequires, type Requirement } from "./permissions";
+import { anyOf, useRequires, type Requirement } from "./permissions";
 import { PluginSearchQueryKey } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
 import { invalidateSkippedFiles } from "./skippedFiles";
@@ -134,6 +134,10 @@ export const usePluginsAvailable = ({ retry }: { retry?: boolean } = {}) => {
   });
 };
 
+// The plugin lookups (hook order, identifier types) serve books:read, for
+// the identify dialog and book pages, and config:read, for a plugin's page.
+const PLUGIN_LOOKUP = anyOf("books:read", "config:read");
+
 const pluginOrderQuery = (hookType: string, enabled: boolean) => ({
   enabled,
   queryKey: [QueryKey.PluginOrder, hookType],
@@ -152,14 +156,14 @@ export const usePluginOrder = (
   hookType: string,
   options: { enabled?: boolean } = {},
 ) => {
-  const enabled = usePluginRouteEnabled("books:read", options.enabled ?? true);
+  const enabled = usePluginRouteEnabled(PLUGIN_LOOKUP, options.enabled ?? true);
   return useQuery<PluginHookConfig[], ShishoAPIError>(
     pluginOrderQuery(hookType, enabled),
   );
 };
 
 export const useAllPluginOrders = (hookTypes: string[]) => {
-  const enabled = usePluginRouteEnabled("books:read");
+  const enabled = usePluginRouteEnabled(PLUGIN_LOOKUP);
   return useQueries({
     queries: hookTypes.map((ht) => pluginOrderQuery(ht, enabled)),
   });
@@ -222,7 +226,7 @@ export const usePluginIdentifierTypes = (
 ) => {
   return useQuery<PluginIdentifierType[], ShishoAPIError>({
     ...options,
-    enabled: usePluginRouteEnabled("books:read", options.enabled ?? true),
+    enabled: usePluginRouteEnabled(PLUGIN_LOOKUP, options.enabled ?? true),
     queryKey: [QueryKey.PluginIdentifierTypes],
     queryFn: ({ signal }) => {
       return API.request(

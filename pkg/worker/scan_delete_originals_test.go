@@ -13,6 +13,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -534,4 +535,21 @@ func TestDeleteOriginals_RemovesTheSupplementEntryInEveryLibrary(t *testing.T) {
 	assertNotExists(t, source)
 	assert.False(t, e.hasFileAt(source))
 	assert.True(t, e.hasFileAt(output))
+}
+
+// The original's sidecar goes with it.
+func TestDeleteOriginals_DeletesTheOriginalsSidecar(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, _ := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	sidecarPath := sidecar.FileSidecarPath(source)
+	require.NoError(t, os.WriteFile(sidecarPath, []byte(`{"version":1}`), 0o644))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, source)
+	assertNotExists(t, sidecarPath)
 }

@@ -9,7 +9,7 @@ Go to **Administration > Plugins**. The page has two tabs:
 - **Installed** lists plugins already on this Shisho server, their versions, capabilities, status, source repository, and available updates.
 - **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-metadata-plugins).
 
-Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. The **Order** view under **Advanced plugin settings** also needs Books Read. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
+Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
 
 ## Install a Plugin
 

@@ -73,7 +73,8 @@ export const PluginHookOrderSection = ({
 
       <div className="divide-y divide-border">
         {activeHooks.map((ht, i) => {
-          const order = orderQueries[i]?.data ?? [];
+          const query = orderQueries[i];
+          const order = query?.data ?? [];
           const idx = order.findIndex(
             (o) => o.scope === installed.scope && o.plugin_id === installed.id,
           );
@@ -87,8 +88,19 @@ export const PluginHookOrderSection = ({
             >
               <div className="text-sm font-medium">{ht.label}</div>
               <div className="text-right text-xs text-muted-foreground">
-                {position && <span className="mr-2">{position}</span>}
-                <span>{modeLabel(entry?.mode as PluginMode | undefined)}</span>
+                {query?.data ? (
+                  <>
+                    {position && <span className="mr-2">{position}</span>}
+                    <span>
+                      {modeLabel(entry?.mode as PluginMode | undefined)}
+                    </span>
+                  </>
+                ) : query?.isError ? (
+                  <span>Couldn't load the order</span>
+                ) : (
+                  // Not "Not registered" before the order has loaded.
+                  <span>Loading...</span>
+                )}
               </div>
             </div>
           );

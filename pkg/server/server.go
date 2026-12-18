@@ -515,11 +515,15 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 
 	// Read-only plugin lookups (identifier types and hook order). Book and file
 	// pages read identifier types for every role and the identify dialog reads
-	// hook order, so they need only books:read. Keep them out of the
+	// hook order, so they need only books:read; a plugin's page shows its hook
+	// order too, so config:read is enough as well. Keep them out of the
 	// config:write management group below.
 	pluginLookupGroup := e.Group("/plugins")
 	pluginLookupGroup.Use(authMiddleware.Authenticate)
-	pluginLookupGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead))
+	pluginLookupGroup.Use(authMiddleware.RequireAnyPermission(
+		auth.Permission{Resource: models.ResourceBooks, Operation: models.OperationRead},
+		auth.Permission{Resource: models.ResourceConfig, Operation: models.OperationRead},
+	))
 	plugins.RegisterLookupRoutes(pluginLookupGroup, pluginService)
 
 	// Plugin management reads: the plugins page requires config:read, so

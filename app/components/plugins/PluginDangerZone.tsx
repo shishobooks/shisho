@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -19,6 +19,7 @@ export const PluginDangerZone = ({
   plugin,
 }: PluginDangerZoneProps) => {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const uninstallRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const uninstall = useUninstallPlugin();
 
@@ -52,7 +53,11 @@ export const PluginDangerZone = ({
             discarded.
           </div>
         </div>
-        <Button onClick={() => setConfirmOpen(true)} variant="destructive">
+        <Button
+          onClick={() => setConfirmOpen(true)}
+          ref={uninstallRef}
+          variant="destructive"
+        >
           Uninstall
         </Button>
       </div>
@@ -63,6 +68,7 @@ export const PluginDangerZone = ({
         onConfirm={handleUninstall}
         onOpenChange={setConfirmOpen}
         open={confirmOpen}
+        returnFocusRef={uninstallRef}
         title="Uninstall plugin"
         variant="destructive"
       />
