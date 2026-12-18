@@ -147,6 +147,7 @@ func (s *Service) SaveConversion(ctx context.Context, record *models.PluginConve
 		Set("code_hash = EXCLUDED.code_hash").
 		Set("outcome = EXCLUDED.outcome").
 		Set("output_path = EXCLUDED.output_path").
+		Set("output_placed = EXCLUDED.output_placed").
 		Set("reason = EXCLUDED.reason").
 		Set("duplicate_type = EXCLUDED.duplicate_type").
 		Set("timeouts = EXCLUDED.timeouts").

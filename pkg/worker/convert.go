@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/pkg/errors"
@@ -172,7 +171,9 @@ func (r *conversionRecords) put(record *models.PluginConversion) {
 }
 
 // producedBy reports whether the plugin key produced path, or any file path
-// was converted from, by following the records back to the first source.
+// was converted from, by following the records back to the first source. A
+// file that was already there under an output's name wasn't produced by the
+// record's plugin, so it's still offered as a source of its own.
 func (r *conversionRecords) producedBy(path, key string) bool {
 	seen := map[string]struct{}{}
 	pending := []string{path}
@@ -184,6 +185,9 @@ func (r *conversionRecords) producedBy(path, key string) bool {
 		}
 		seen[p] = struct{}{}
 		for _, record := range r.byOutput[p] {
+			if record.FoundOutput() {
+				continue
+			}
 			if conversionKey(record.Scope, record.PluginID) == key {
 				return true
 			}
@@ -222,9 +226,7 @@ func (c *inputConverter) remembered(record *models.PluginConversion, stat os.Fil
 // sameSource reports whether record is of a source with stat's size and
 // modification time.
 func sameSource(record *models.PluginConversion, stat os.FileInfo) bool {
-	// The database keeps times to the microsecond.
-	return record != nil && record.SourceSize == stat.Size() &&
-		record.SourceModifiedAt.Truncate(time.Microsecond).Equal(stat.ModTime().Truncate(time.Microsecond))
+	return record != nil && record.SourceUnchanged(stat)
 }
 
 // fileExtension returns path's extension, lowercased and without the dot.
@@ -559,6 +561,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 
 	if _, err := os.Stat(destPath); err == nil {
 		p.log.info("converter output already exists, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
+		record.OutputPlaced = new(false)
 		p.save(ctx, record)
 		p.claim(path, destPath)
 		return "", false
@@ -577,6 +580,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		return "", false
 	}
 
+	record.OutputPlaced = new(true)
 	p.save(ctx, record)
 	p.claim(path, destPath)
 	p.log.info("converter produced file", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
@@ -590,6 +594,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 func (p *conversionPass) saveUnconverted(ctx context.Context, record *models.PluginConversion) {
 	if previous := p.records.get(conversionKey(record.Scope, record.PluginID), record.SourcePath); previous != nil {
 		record.OutputPath = previous.OutputPath
+		record.OutputPlaced = previous.OutputPlaced
 	}
 	p.save(ctx, record)
 }

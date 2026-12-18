@@ -63,7 +63,9 @@ func RegisterRoutes(g *echo.Group, service *Service, manager *Manager, installer
 
 // RegisterReadRoutes registers the plugin management reads the plugins page
 // makes: the installed and available lists, repositories, and an installed
-// plugin's config (secrets masked), field settings, manifest, and image. The
+// plugin's config (secrets masked), field settings, manifest, image, and the
+// count of originals its "Delete originals after converting" setting would
+// delete. The
 // server mounts them on a group that requires config:read, the permission
 // the page itself needs; the mutations in RegisterRoutes stay on
 // config:write.
@@ -76,6 +78,7 @@ func RegisterReadRoutes(g *echo.Group, service *Service, manager *Manager, insta
 	g.GET("/installed/:scope/:id/image", h.getImage)
 	g.GET("/installed/:scope/:id/manifest", h.getManifest)
 	g.GET("/installed/:scope/:id/skipped-files", h.listPluginSkippedFiles)
+	g.GET("/installed/:scope/:id/deletable-originals", h.countDeletableOriginals)
 
 	g.GET("/repositories", h.listRepositories)
 

@@ -10,6 +10,7 @@ import { isMetadataEnricher } from "@/components/plugins/pluginCapabilities";
 import { PluginCapabilitiesSection } from "@/components/plugins/PluginCapabilitiesSection";
 import { PluginConfigForm } from "@/components/plugins/PluginConfigForm";
 import { PluginDangerZone } from "@/components/plugins/PluginDangerZone";
+import { PluginDeleteOriginalsSection } from "@/components/plugins/PluginDeleteOriginalsSection";
 import { PluginDetailHero } from "@/components/plugins/PluginDetailHero";
 import { PluginHookOrderSection } from "@/components/plugins/PluginHookOrderSection";
 import { PluginSkippedFilesSection } from "@/components/plugins/PluginSkippedFilesSection";
@@ -204,6 +205,13 @@ export const PluginDetail = () => {
       {installed && <PluginHookOrderSection installed={installed} />}
 
       {installed && <PluginSkippedFilesSection installed={installed} />}
+
+      {installed && (
+        <PluginDeleteOriginalsSection
+          canWrite={canWrite}
+          installed={installed}
+        />
+      )}
 
       {installed && scope && id && (
         <PluginConfigForm

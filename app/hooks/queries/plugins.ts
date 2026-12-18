@@ -20,6 +20,7 @@ import { API, type ShishoAPIError } from "@/libraries/api";
 import type {
   AddPluginRepositoryPayload,
   AvailablePlugin,
+  DeletableOriginalsResponse,
   InstallPluginPayload,
   LibraryPluginOrderResponse,
   PluginApplyPayload,
@@ -94,6 +95,7 @@ export enum QueryKey {
   PluginIdentifierTypes = "PluginIdentifierTypes",
   PluginManifest = "PluginManifest",
   LibraryPluginOrder = "LibraryPluginOrder",
+  PluginDeletableOriginals = "PluginDeletableOriginals",
 }
 
 // --- Queries ---
@@ -302,6 +304,28 @@ export const useUninstallPlugin = () => {
     },
   });
 };
+
+// Asks the server now, never from the cache, how many originals the next
+// Scans would delete if the plugin's "Delete originals after converting"
+// setting were on, for the admin to confirm before turning it on. Callers
+// sit behind Config Write, which covers the endpoint's Config Read.
+export const fetchDeletableOriginals = (
+  queryClient: QueryClient,
+  scope: string,
+  id: string,
+) =>
+  queryClient.fetchQuery<DeletableOriginalsResponse, ShishoAPIError>({
+    queryKey: [QueryKey.PluginDeletableOriginals, scope, id],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/plugins/installed/${scope}/${id}/deletable-originals`,
+        null,
+        null,
+        signal,
+      ),
+    staleTime: 0,
+  });
 
 export const useUpdatePlugin = () => {
   const queryClient = useQueryClient();

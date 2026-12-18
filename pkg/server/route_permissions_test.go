@@ -295,6 +295,7 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		"/api/plugins/installed/community/example/manifest",
 		"/api/plugins/installed/community/example/image",
 		"/api/plugins/installed/community/example/skipped-files",
+		"/api/plugins/installed/community/example/deletable-originals",
 	}
 	for _, path := range reads {
 		adminRec := f.do(f.admin, http.MethodGet, path, "")
@@ -310,6 +311,7 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		{http.MethodPost, "/api/plugins/scan", ""},
 		{http.MethodDelete, "/api/plugins/installed/community/example", ""},
 		{http.MethodPatch, "/api/plugins/installed/community/example", `{}`},
+		{http.MethodPatch, "/api/plugins/installed/community/example", `{"delete_originals":false}`},
 		{http.MethodPut, "/api/plugins/installed/community/example/fields", `{"fields":{}}`},
 		{http.MethodPost, "/api/plugins/installed/community/example/reload", ""},
 		{http.MethodPost, "/api/plugins/installed/community/example/update", ""},

@@ -782,6 +782,14 @@ func (m *Monitor) processPendingEvents() {
 				librariesWithNewFiles[libraryID] = struct{}{}
 			}
 		}
+		// The batch's originals whose copies are now imported, by the rule a
+		// Scan uses.
+		library, err := m.worker.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &libraryID})
+		if err != nil {
+			m.log.Err(err).Warn("failed to load library to delete converted originals", logger.Data{"library_id": libraryID})
+			continue
+		}
+		m.worker.deleteConvertedOriginals(ctx, library, paths, log, m.IgnorePath)
 	}
 
 	// ── Step 2: process REMOVE events second ────────────────────────────────

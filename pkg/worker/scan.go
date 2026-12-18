@@ -815,6 +815,14 @@ dispatchLoop:
 		}
 	}
 
+	// Now that the converters' outputs are imported, delete the originals
+	// the admin has Shisho delete, before orphan cleanup, which would
+	// otherwise take their supplement entries for missing files.
+	w.deleteConvertedOriginals(ctx, library, nil, jobConversionLog(jobLog), w.ignoreMonitorPath)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	// Cleanup orphaned files (in DB but not on disk) using batch operations.
 	// Uses the pre-loaded files from before the scan to avoid a second DB query.
 	// The cache is passed so that files already reconciled as moves are skipped.

@@ -16,6 +16,14 @@ export interface InputConverterCap {
    * `targetType` and `targetTypes`. Needs Shisho 0.13.0 or later.
    */
   targetTypes?: string[];
+  /**
+   * Whether the output holds everything the source does, so it can replace
+   * it. Declaring it deletes nothing: it lets an admin turn on "Delete
+   * originals after converting", and then Shisho deletes each source once
+   * its output is imported. Needs Shisho 0.15.0 or later; older versions
+   * ignore it.
+   */
+  replacesSource?: boolean;
 }
 
 /** File parser capability declaration. */

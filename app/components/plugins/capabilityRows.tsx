@@ -39,8 +39,15 @@ export interface CapabilityDef {
   icon: LucideIcon;
   label: string;
   description: string;
+  /**
+   * The description in the plugin's own words, when it gives them, in place
+   * of description.
+   */
+  ownDescription?: (cap: PluginCapabilities) => string | undefined;
   /** Lines naming what the capability covers, shown under the description. */
   detail: (cap: PluginCapabilities) => string | string[] | undefined;
+  /** A sentence about the capability for the admin, under the detail. */
+  note?: (cap: PluginCapabilities) => string | undefined;
   /** Whether the plugin has this capability. Defaults to its key being set. */
   present?: (cap: PluginCapabilities) => boolean;
 }
@@ -80,6 +87,11 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: ArrowRightLeft,
     label: "Format Conversion",
     description: "Converts files between formats",
+    // The converter's own description says what it does with each kind of
+    // file, such as a .cbz that is really a RAR, and whether it keeps the
+    // original.
+    ownDescription: (cap) =>
+      cap.inputConverter?.description?.trim() || undefined,
     detail: (cap) => {
       const converter = cap.inputConverter;
       const targets = converter?.targetTypes?.length
@@ -91,6 +103,10 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
         ? `${converter.sourceTypes.join(", ")} \u2192 ${targets.join(", ")}`
         : undefined;
     },
+    note: (cap) =>
+      cap.inputConverter?.replacesSource
+        ? 'Its copies can replace the originals. Originals are kept unless you turn on "Delete originals after converting" on the plugin\'s page.'
+        : undefined,
   },
   {
     key: "fileParser",
@@ -151,3 +167,14 @@ export function filterDefsByCapabilities(
     def.present ? def.present(capabilities) : capabilities[def.key] != null,
   );
 }
+
+/** What a CapabilityRow shows for def on a plugin with capabilities. */
+export const capabilityRowProps = (
+  def: CapabilityDef,
+  capabilities: PluginCapabilities | undefined,
+): { description: string; detail?: string | string[]; note?: string } => ({
+  description:
+    (capabilities && def.ownDescription?.(capabilities)) || def.description,
+  detail: capabilities ? def.detail(capabilities) : undefined,
+  note: capabilities ? def.note?.(capabilities) : undefined,
+});

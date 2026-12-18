@@ -45,6 +45,10 @@ type InputConverterCap struct {
 	MIMETypes   []string `json:"mimeTypes"`
 	TargetType  string   `json:"targetType"`
 	TargetTypes []string `json:"targetTypes,omitempty"`
+	// ReplacesSource promises that the output holds everything the source
+	// does, so an admin may have Shisho delete the source once the output
+	// is imported. It deletes nothing by itself (ADR 0038).
+	ReplacesSource bool `json:"replacesSource,omitempty"`
 }
 
 // Targets returns the extensions the converter may produce: TargetTypes, or

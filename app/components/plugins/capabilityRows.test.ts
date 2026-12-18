@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
 
-import { CAPABILITY_DEFS, filterDefsByCapabilities } from "./capabilityRows";
+import {
+  CAPABILITY_DEFS,
+  capabilityRowProps,
+  filterDefsByCapabilities,
+} from "./capabilityRows";
 
 const converterDetail = (
   inputConverter: PluginCapabilities["inputConverter"],
@@ -166,5 +170,36 @@ describe("identifier types capability", () => {
         identifierTypes: null as unknown as [],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("input converter capability row", () => {
+  const def = CAPABILITY_DEFS.find((d) => d.key === "inputConverter")!;
+  const props = (inputConverter: PluginCapabilities["inputConverter"]) =>
+    capabilityRowProps(def, { identifierTypes: [], inputConverter });
+
+  it("describes the converter in its own words", () => {
+    expect(
+      props({
+        ...converter,
+        description: "Converts each CBR into a CBZ.",
+        targetType: "cbz",
+      }).description,
+    ).toBe("Converts each CBR into a CBZ.");
+  });
+
+  it("falls back to the general description", () => {
+    expect(props({ ...converter, targetType: "epub" }).description).toBe(
+      "Converts files between formats",
+    );
+  });
+
+  it("says when its copies can replace the originals", () => {
+    expect(
+      props({ ...converter, replacesSource: true, targetType: "epub" }).note,
+    ).toBe(
+      'Its copies can replace the originals. Originals are kept unless you turn on "Delete originals after converting" on the plugin\'s page.',
+    );
+    expect(props({ ...converter, targetType: "epub" }).note).toBeUndefined();
   });
 });

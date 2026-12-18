@@ -4,7 +4,7 @@ Supplement files are additional files associated with a book, such as companion 
 
 ## Main Files and Supplements
 
-Shisho's native main-file formats are EPUB, KePub, AZW3, MOBI, CBZ, M4B (`.m4b` and `.m4a`), MP3, and PDF. CBR is not native, but the CBR Converter [plugin](./plugins/overview.md) converts each CBR to a CBZ that becomes a main file, and the CBR stays on disk (see [Supported Formats](./supported-formats.md#capability-matrix)). Files that are not recognized as main files can be linked to a nearby book as supplements.
+Shisho's native main-file formats are EPUB, KePub, AZW3, MOBI, CBZ, M4B (`.m4b` and `.m4a`), MP3, and PDF. CBR is not native, but the CBR Converter [plugin](./plugins/overview.md) converts each CBR to a CBZ that becomes a main file, and the CBR stays on disk unless you have Shisho [delete originals after converting](./plugins/overview.md#delete-originals-after-converting) (see [Supported Formats](./supported-formats.md#capability-matrix)). Files that are not recognized as main files can be linked to a nearby book as supplements.
 
 A supplement is labeled with its current filename, including the extension, unless you give it a display name in its edit dialog. Shisho does not extract embedded book or file metadata from supplements.
 

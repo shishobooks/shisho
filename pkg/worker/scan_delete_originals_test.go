@@ -1,0 +1,332 @@
+package worker
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// These tests cover "Delete originals after converting" (ADR 0038) through
+// the qa-comic plugin, which declares that its output can replace the
+// source, as the CBR Converter does.
+
+// turnOnDeleteOriginals turns on the plugin's "Delete originals after
+// converting" setting.
+func (e *convertEnv) turnOnDeleteOriginals(id string) {
+	e.t.Helper()
+	plugin, err := e.worker.pluginService.RetrievePlugin(e.ctx, convertTestScope, id)
+	require.NoError(e.t, err)
+	plugin.DeleteOriginals = true
+	require.NoError(e.t, e.worker.pluginService.UpdatePluginColumns(e.ctx, plugin, "delete_originals"))
+}
+
+// deletableOriginals returns the sources the plugin's setting would delete
+// if it were on, as the count an admin confirms reads them.
+func (e *convertEnv) deletableOriginals(id string) []string {
+	e.t.Helper()
+	count, err := e.worker.pluginManager.CountDeletableOriginals(e.ctx, convertTestScope, id)
+	require.NoError(e.t, err)
+	libraryID := e.listLibraryIDs()[0]
+	records, err := e.worker.pluginManager.DeletableOriginals(e.ctx, plugins.DeletableOriginalsQuery{
+		LibraryID: libraryID,
+		Roots:     []string{e.library},
+		Scope:     convertTestScope,
+		PluginID:  id,
+	})
+	require.NoError(e.t, err)
+	sources := []string{}
+	for _, r := range records {
+		sources = append(sources, r.SourcePath)
+	}
+	require.Len(e.t, sources, count, "the count is the number of sources")
+	return sources
+}
+
+// hasFileAt reports whether the library has a File, of any role, at path.
+func (e *convertEnv) hasFileAt(path string) bool {
+	e.t.Helper()
+	for _, f := range e.listFiles() {
+		if f.Filepath == path {
+			return true
+		}
+	}
+	return false
+}
+
+// convertedComic writes a CBR into a folder of its own and returns it with
+// the path of the CBZ the scan makes from it.
+func (e *convertEnv) convertedComic(folder string) (string, string) {
+	e.t.Helper()
+	source := e.writeRAR(testgen.RAR5Comic, filepath.Join(folder, "Comic.cbr"))
+	return source, filepath.Join(e.library, folder, "Comic.cbz")
+}
+
+const qaComicWithoutReplacesSource = `{
+  "manifestVersion": 1,
+  "id": "plain-comic",
+  "name": "Plain Comic",
+  "version": "1.0.0",
+  "capabilities": {
+    "inputConverter": {
+      "sourceTypes": ["cbr", "cbz"],
+      "mimeTypes": ["application/vnd.rar", "application/zip"],
+      "targetType": "cbz"
+    }
+  }
+}`
+
+func TestDeleteOriginals_OffKeepsOriginals(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+
+	require.NoError(t, e.runScan())
+
+	e.assertConvertedComic(output)
+	assertExists(t, source)
+	assert.Equal(t, models.FileRoleSupplement, e.fileAt(source).FileRole, "the original stays as a supplement")
+}
+
+func TestDeleteOriginals_DeletesOnceTheCopyIsImported(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	e.turnOnDeleteOriginals("qa-comic")
+	source, output := e.convertedComic("Saga")
+
+	logs := e.runScanWithJob()
+
+	e.assertConvertedComic(output)
+	assertNotExists(t, source)
+	assert.False(t, e.hasFileAt(source), "the original's supplement entry is gone")
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-comic", "deleted converted original", source, output), 1)
+
+	// The record stays, so the copy isn't offered back to the converter, and
+	// a later Scan does nothing more.
+	logs = e.runScanWithJob()
+	assert.Equal(t, 1, e.callCount("qa-comic", source))
+	assert.Zero(t, e.callCount("qa-comic", output))
+	assert.Empty(t, logsWith(logs, "", "qa-comic", "", source))
+	assert.Equal(t, models.PluginConversionConverted, e.conversionFor("qa-comic", source).Outcome)
+	e.assertConvertedComic(output)
+}
+
+func TestDeleteOriginals_TurningItOnCoversEarlierConversions(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	first, firstOutput := e.convertedComic("One")
+	second, secondOutput := e.convertedComic("Two")
+	// A different comic already has the name the third one's copy would
+	// get, so the third one's copy isn't the converter's.
+	taken := e.writeRAR(testgen.RAR5Comic, "Three/Comic.cbr")
+	other := e.writeZIPComic("Three/Comic.cbz", "Someone Else")
+	require.NoError(t, e.runScan())
+	assert.Equal(t, "Someone Else", e.bookOf(other).Title)
+
+	toDelete := e.deletableOriginals("qa-comic")
+	assert.ElementsMatch(t, []string{first, second}, toDelete)
+	for _, path := range []string{first, second, taken} {
+		assertExists(t, path)
+	}
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	for _, path := range toDelete {
+		assertNotExists(t, path)
+	}
+	assertExists(t, taken)
+	assertExists(t, other)
+	e.assertConvertedComic(firstOutput)
+	e.assertConvertedComic(secondOutput)
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+}
+
+func TestDeleteOriginals_KeepsAnOriginalWhoseOutputNameWasTaken(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	e.turnOnDeleteOriginals("qa-comic")
+	source := e.writeRAR(testgen.RAR5Comic, "Saga/Comic.cbr")
+	other := e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
+
+	require.NoError(t, e.runScan())
+
+	assertExists(t, source)
+	assertExists(t, other)
+	record := e.conversionFor("qa-comic", source)
+	require.NotNil(t, record.OutputPlaced)
+	assert.False(t, *record.OutputPlaced, "Shisho found the output rather than putting it there")
+}
+
+func TestDeleteOriginals_KeepsAChangedOriginal(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	require.Equal(t, []string{source}, e.deletableOriginals("qa-comic"))
+
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	// The Scan converts the changed original again, and its copy can't go
+	// where the earlier one is, so it's kept.
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+	assertExists(t, output)
+}
+
+func TestDeleteOriginals_KeepsAnOriginalWhoseCopyIsGone(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	require.NoError(t, os.Remove(output))
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+}
+
+func TestDeleteOriginals_KeepsAnOriginalWhoseCopyWasNotImported(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	// Its CBZ is a text file the Scan can't import.
+	e.installPlugin("broken", `{
+  "manifestVersion": 1,
+  "id": "broken",
+  "name": "broken",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qaw"], "targetType": "cbz", "replacesSource": true}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + ".cbz"`))
+	e.turnOnDeleteOriginals("broken")
+	source := e.writeFile("Saga/Comic.qaw", "not a comic")
+	output := filepath.Join(e.library, "Saga", "Comic.cbz")
+
+	require.NoError(t, e.runScan())
+
+	assertExists(t, output)
+	assert.False(t, e.hasFileAt(output))
+	assertExists(t, source)
+	assert.Empty(t, e.deletableOriginals("broken"))
+}
+
+func TestDeleteOriginals_KeepsAnOriginalFromBeforeShishoKeptTrack(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, _ := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	e.exec("UPDATE plugin_conversions SET output_placed = NULL")
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+}
+
+func TestDeleteOriginals_KeepsOriginalsWhileThePluginIsDisabledForTheLibrary(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, _ := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	e.turnOnDeleteOriginals("qa-comic")
+	libraryID := e.listLibraryIDs()[0]
+	require.NoError(t, e.worker.pluginService.SetLibraryOrder(e.ctx, libraryID, models.PluginHookInputConverter, []models.LibraryPluginHookConfig{
+		{Scope: convertTestScope, PluginID: "qa-comic", Mode: models.PluginModeDisabled},
+	}))
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+}
+
+func TestDeleteOriginals_KeepsOriginalsOfAConverterThatDoesNotReplaceItsSource(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	mainJS, err := os.ReadFile(filepath.Join("testdata", "plugins", "qa-comic", "main.js"))
+	require.NoError(t, err)
+	e.installPlugin("plain-comic", qaComicWithoutReplacesSource, string(mainJS))
+	// Set directly: the API refuses it for this plugin.
+	e.turnOnDeleteOriginals("plain-comic")
+	source, output := e.convertedComic("Saga")
+
+	require.NoError(t, e.runScan())
+
+	e.assertConvertedComic(output)
+	assertExists(t, source)
+	assert.Empty(t, e.deletableOriginals("plain-comic"))
+}
+
+// A file found under the name a copy would get isn't the converter's own
+// output, so it's still offered to the converter as a source.
+func TestScanConvert_AFileFoundUnderTheOutputNameIsStillASource(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	cbr := e.writeRAR(testgen.RAR5Comic, "Saga/Saga.cbr")
+	rarCBZ := e.writeRAR(testgen.RAR5Comic, "Saga/Saga.cbz")
+
+	require.NoError(t, e.runScan())
+
+	assert.Equal(t, 1, e.callCount("qa-comic", cbr))
+	assert.Equal(t, 1, e.callCount("qa-comic", rarCBZ))
+	e.assertConvertedComic(filepath.Join(e.library, "Saga", "Saga (converted).cbz"))
+}
+
+func TestMonitor_DeletesANewOriginalOnceItsCopyIsImported(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	e.turnOnDeleteOriginals("qa-comic")
+	libraryID := e.listLibraryIDs()[0]
+
+	m := newMonitor(e.worker)
+	m.pathToLibrary[e.library] = libraryID
+	source, output := e.convertedComic("Saga")
+
+	m.pending[source] = pendingEvent{Op: fsnotify.Create, LibraryID: libraryID}
+	m.processPendingEvents()
+
+	e.assertConvertedComic(output)
+	assertNotExists(t, source)
+	assert.False(t, e.hasFileAt(source))
+	assert.True(t, m.isIgnored(source), "the deletion doesn't set off another event")
+}
+
+func TestDeleteOriginals_MainFileOriginalIsKept(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	// A converter that makes a CBZ copy of a CBZ, which is a main File.
+	e.installPlugin("cbz-copier", `{
+  "manifestVersion": 1,
+  "id": "cbz-copier",
+  "name": "cbz-copier",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["cbz"], "targetType": "cbz", "replacesSource": true}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + " (copy).cbz"`))
+	e.turnOnDeleteOriginals("cbz-copier")
+	source := e.writeZIPComic("Saga/Comic.cbz", "Saga")
+
+	require.NoError(t, e.runScan())
+
+	assertExists(t, filepath.Join(e.library, "Saga", "Comic (copy).cbz"))
+	assertExists(t, source)
+	assert.Equal(t, models.FileRoleMain, e.fileAt(source).FileRole)
+}

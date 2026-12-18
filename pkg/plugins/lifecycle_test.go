@@ -26,8 +26,12 @@ type lifecycleSpec struct {
 	enricher        bool
 	parser          bool
 	identifierTypes bool
-	brokenScript    bool
-	extraFiles      map[string]string
+	// converter makes the plugin an input converter from .lcc to EPUB, and
+	// replacesSource has its manifest say the output can replace the
+	// source.
+	converter, replacesSource bool
+	brokenScript              bool
+	extraFiles                map[string]string
 	// configSchema, when set, is the manifest's configSchema.
 	configSchema map[string]any
 }
@@ -43,6 +47,10 @@ func (s lifecycleSpec) files() map[string]string {
 	if s.parser {
 		caps["fileParser"] = map[string]any{"types": []string{"lcx"}}
 		hooks = append(hooks, `fileParser:{parse:function(){return{title:"T"}}}`)
+	}
+	if s.converter {
+		caps["inputConverter"] = map[string]any{"sourceTypes": []string{"lcc"}, "targetType": "epub", "replacesSource": s.replacesSource}
+		hooks = append(hooks, `inputConverter:{convert:function(){return{success:false}}}`)
 	}
 	if s.identifierTypes {
 		caps["identifierTypes"] = []map[string]string{{"id": "shelfmark", "name": "Shelfmark"}}

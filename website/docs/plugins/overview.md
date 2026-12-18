@@ -44,8 +44,21 @@ Select an installed plugin to open its detail page. The page can show:
 - **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
 - **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch.
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
+- **Delete originals after converting**, for a converter whose copies can replace the files they are made from (see below)
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).
+
+### Delete Originals After Converting
+
+A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**.
+
+When it is on, Shisho deletes an original once its copy has been imported as a book's file, during the scan or as soon as the file watcher imports the copy, and the original no longer appears in that book's supplements. Turning it on also covers files converted earlier: Shisho shows how many originals the next scan will delete and asks you to confirm.
+
+Shisho keeps an original when a file with the copy's name was already in the folder, when the original has changed since it was converted, when the copy is gone or wasn't imported, or while the plugin is disabled or set to **Never** for that library. The scan's job log names each original it deletes. One Shisho can't delete, for example in a read-only folder, is a warning in the job log; both files stay, and the next scan tries again.
+
+:::danger[Deleting originals is permanent]
+Shisho deletes originals from disk. They don't go to a trash folder and can't be recovered, so back up any you may want again before turning this on.
+:::
 
 ## Set Global Order and Modes
 

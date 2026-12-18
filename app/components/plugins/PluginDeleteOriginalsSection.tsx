@@ -1,0 +1,136 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { toast } from "sonner";
+
+import ReadOnlyNotice from "@/components/library/ReadOnlyNotice";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Switch } from "@/components/ui/switch";
+import {
+  fetchDeletableOriginals,
+  useUpdatePlugin,
+} from "@/hooks/queries/plugins";
+import { toastRequestError } from "@/libraries/api";
+import type { PluginResponse } from "@/types";
+import { formatCount } from "@/utils/format";
+
+interface PluginDeleteOriginalsSectionProps {
+  canWrite: boolean;
+  installed: PluginResponse;
+}
+
+/**
+ * "Delete originals after converting", for an input converter whose
+ * manifest says its output can replace the source (ADR 0038). Turning it on
+ * first asks the server how many originals converted earlier the next Scan
+ * would delete, and asks the admin to confirm that number.
+ */
+export const PluginDeleteOriginalsSection = ({
+  canWrite,
+  installed,
+}: PluginDeleteOriginalsSectionProps) => {
+  if (!installed.capabilities?.inputConverter?.replacesSource) return null;
+  return <DeleteOriginalsSetting canWrite={canWrite} installed={installed} />;
+};
+
+const DeleteOriginalsSetting = ({
+  canWrite,
+  installed,
+}: PluginDeleteOriginalsSectionProps) => {
+  const queryClient = useQueryClient();
+  const updatePlugin = useUpdatePlugin();
+  const [counting, setCounting] = useState(false);
+  // How many originals turning it on deletes, while the admin confirms.
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const { scope, id } = installed;
+  const on = installed.delete_originals;
+
+  const save = async (deleteOriginals: boolean) => {
+    try {
+      await updatePlugin.mutateAsync({
+        id,
+        payload: { delete_originals: deleteOriginals },
+        scope,
+      });
+      setPendingCount(null);
+      toast.success(
+        deleteOriginals
+          ? "Originals will be deleted after converting"
+          : "Originals will be kept",
+      );
+    } catch (err) {
+      toastRequestError(err, "Failed to change the setting");
+    }
+  };
+
+  const handleCheckedChange = async (checked: boolean) => {
+    if (!checked) {
+      await save(false);
+      return;
+    }
+    setCounting(true);
+    let count: number;
+    try {
+      ({ count } = await fetchDeletableOriginals(queryClient, scope, id));
+    } catch (err) {
+      toastRequestError(err, "Failed to count the originals to delete");
+      return;
+    } finally {
+      setCounting(false);
+    }
+    if (count === 0) {
+      await save(true);
+    } else {
+      setPendingCount(count);
+    }
+  };
+
+  const busy = counting || updatePlugin.isPending;
+
+  return (
+    <section
+      aria-labelledby="plugin-delete-originals"
+      className="space-y-3 rounded-md border border-border p-4 md:p-6"
+    >
+      <h2 className="text-lg font-semibold" id="plugin-delete-originals">
+        Originals
+      </h2>
+      {!canWrite && <ReadOnlyNotice />}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div
+            className="text-sm font-medium"
+            id="plugin-delete-originals-label"
+          >
+            Delete originals after converting
+          </div>
+          <p
+            className="text-xs text-muted-foreground"
+            id="plugin-delete-originals-description"
+          >
+            Once a copy this plugin made is imported, Shisho deletes the
+            original it was made from. Turning this on also deletes originals
+            converted earlier. Deleted originals can't be recovered.
+          </p>
+        </div>
+        <Switch
+          aria-describedby="plugin-delete-originals-description"
+          aria-labelledby="plugin-delete-originals-label"
+          checked={on}
+          disabled={!canWrite || busy}
+          onCheckedChange={handleCheckedChange}
+        />
+      </div>
+      <ConfirmDialog
+        confirmLabel="Delete originals"
+        description={`The next scan permanently deletes ${formatCount(pendingCount ?? 0, "original")} this plugin converted earlier, each with its copy already in your library. After that, each original is deleted once its copy is imported.`}
+        isPending={updatePlugin.isPending}
+        onConfirm={() => save(true)}
+        onOpenChange={(open) => {
+          if (!open) setPendingCount(null);
+        }}
+        open={pendingCount !== null}
+        title="Delete originals after converting?"
+      />
+    </section>
+  );
+};
