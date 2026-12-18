@@ -168,7 +168,7 @@ description = "Run JS unit tests"
 run = "pnpm test:unit"
 
 [tasks."test:scripts"]
-description = "Run the script tests (changelog generation, em-dash check, Swift concurrency check, the app checks' and store uploads' path filters, CI's download retry, doc reference check, tool version check)"
+description = "Run the script and tooling tests"
 run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/ci-retry_test.sh", "./scripts/go-check_test.sh", "./scripts/check-swift-concurrency_test.sh", "./scripts/go-check.sh test ./tools/checkdocrefs ./tools/checkversions"]
 
 [tasks."test:e2e"]
