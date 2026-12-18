@@ -2164,14 +2164,11 @@ describe("HistoryImportPage", () => {
 
     await screen.findByRole("heading", { name: "Import from Audible" });
     const row = within(rowOf("The Glass Orchard"));
+    // The card's summary says the whole, so there's no line for it.
+    expect(row.queryByText(/^Listened Jan/)).toBeNull();
     expect(
       row.getByText(
-        "Listened Jan 1, 2026 to May 3, 2026, 23h 0m in 9 sessions",
-      ),
-    ).toBeVisible();
-    expect(
-      row.getByText(
-        "Finished, Jan 1, 2026 to Jan 12, 2026: 10h 0m in 4 sessions, listened to the end on an older Audible app",
+        "Finished, Jan 1, 2026 to Jan 12, 2026: 10h 0m in 4 sessions, listened to the end",
       ),
     ).toBeVisible();
     expect(
@@ -2184,6 +2181,32 @@ describe("HistoryImportPage", () => {
         "Listened again after finishing: 3h 0m in 2 sessions, with no Read-through",
       ),
     ).toBeVisible();
+  });
+
+  it("says a book's listening once, by its pass", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([
+          audibleRow({
+            listening: {
+              ...audibleRow().listening!,
+              new_sessions: 1,
+            },
+          }),
+        ]),
+        service: "audible",
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      row.getByText(
+        "Stopped partway, Mar 1, 2026 to Mar 2, 2026: 3h 20m in 2 sessions",
+      ),
+    ).toBeVisible();
+    expect(row.queryByText(/^Listened /)).toBeNull();
+    expect(row.queryByText(/1 new/)).toBeNull();
   });
 
   it("asks how an Audible book that stopped partway ended before it can be confirmed", async () => {

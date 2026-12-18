@@ -270,7 +270,7 @@ test.describe("History Import", () => {
     // Without authors, Saltwater Hymn is only a suggested match.
     const suggested = page.getByRole("region", { name: /^Suggested matches/ });
     await expect(suggested).toContainText(
-      "Listened Mar 1, 2026 to Mar 4, 2026, 10h 0m in 2 sessions",
+      "Finished, Mar 1, 2026 to Mar 4, 2026: 10h 0m in 2 sessions, listened to the end",
     );
     await suggested
       .getByRole("button", { name: "Confirm all Suggested matches" })

@@ -4,7 +4,7 @@ import type {
   HistoryImportRowResponse,
   HistoryImportService,
 } from "@/types";
-import { formatCount, formatDate, formatDuration } from "@/utils/format";
+import { formatCount, formatDuration } from "@/utils/format";
 import {
   readThroughDatesLabel,
   readThroughOutcomeLabel,
@@ -84,10 +84,11 @@ export const clipNames = (
   return text === full ? { text } : { text, title: full };
 };
 
-// How Shisho decided an Audible pass was finished, as a card says it.
+// How Shisho decided an Audible pass was finished, as a card says it. An
+// older Audible app's way of logging the end is still the end.
 const FINISH_LABELS: Record<HistoryImportFinish, string | null> = {
   end: "listened to the end",
-  reset: "listened to the end on an older Audible app",
+  reset: "listened to the end",
   library: "marked finished in Audible",
   none: null,
 };
@@ -98,26 +99,15 @@ const listeningTime = (seconds: number, sessions: number) =>
 
 /**
  * What an Audible entry of the review says of its listening: a line for
- * the whole of it, a line for each pass with how Shisho decided it ended,
- * and a line for listening after a finish that comes in with no
- * Read-through. Empty for an entry from another service.
+ * each pass with how Shisho decided it ended, and a line for listening
+ * after a finish that comes in with no Read-through. The card's summary
+ * says how many sessions come in, so no line totals them. Empty for an
+ * entry from another service.
  */
 export const listeningLines = (row: HistoryImportRowResponse): string[] => {
   const listening = row.listening;
   if (!listening) return [];
-  const days =
-    listening.first_day === listening.last_day
-      ? formatDate(listening.first_day)
-      : `${formatDate(listening.first_day)} to ${formatDate(listening.last_day)}`;
-  const fresh =
-    listening.new_sessions === listening.sessions
-      ? ""
-      : listening.new_sessions === 0
-        ? ", all in Shisho already"
-        : `, ${listening.new_sessions.toLocaleString()} new`;
-  const lines = [
-    `Listened ${days}, ${listeningTime(listening.seconds, listening.sessions)}${fresh}`,
-  ];
+  const lines: string[] = [];
   listening.passes.forEach((pass, i) => {
     const data = row.data.passes[i];
     const days = readThroughDatesLabel({
