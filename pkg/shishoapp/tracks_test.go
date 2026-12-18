@@ -44,6 +44,36 @@ func (f *fixture) trackLibrary() {
 	f.addTracks(11, 1, dir, "Part 1.m4b", "Part 2.m4b")
 	f.addTracks(12, 1, dir, "01.mp3", "02.mp3")
 	f.addTracks(13, 1, dir, "interview.mp3")
+	f.exec(`UPDATE file_tracks SET title = 'The Interview' WHERE file_id = 13`)
+}
+
+// A Track in a disc folder is named with it, as the web names it, so CD1's
+// "01" and CD2's "01" tell apart.
+func TestFeed_ATrackInADiscFolderIsNamedWithIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	dir := filepath.Join(f.t.TempDir(), "Emma")
+	for _, disc := range []string{"CD1", "CD2"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, disc), 0o755))
+	}
+	f.addLibrary(1, "Mine")
+	f.addBook(1, 1, "Emma")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (11, 1, 1, ?, 'mp3', 2)`,
+		filepath.Join(dir, "CD1", "01.mp3"))
+	f.exec(`INSERT INTO file_tracks (library_id, file_id, sort_order, filepath, filesize_bytes, duration_seconds) VALUES
+		(1, 11, 1, ?, 1, 1), (1, 11, 2, ?, 1, 1)`, filepath.Join(dir, "CD1", "01.mp3"), filepath.Join(dir, "CD2", "01.mp3"))
+	f.addUser()
+	credential := f.signIn()
+
+	entry := entryOf(f.changes(credential, 0, 0), FeedKindBook, 1)
+	require.NotNil(t, entry)
+	require.NotNil(t, entry.Book)
+	require.Len(t, entry.Book.Files, 1)
+	var paths []string
+	for _, track := range entry.Book.Files[0].Tracks {
+		paths = append(paths, track.RelativePath)
+	}
+	assert.Equal(t, []string{"CD1/01.mp3", "CD2/01.mp3"}, paths)
 }
 
 // Released apps speak protocol 1, which can't open a File of several
@@ -207,11 +237,12 @@ func TestFeed_Protocol2ListsTracksAndRequires(t *testing.T) {
 	dune := f.trackIDs(11)
 	require.Len(t, dune, 2)
 	assert.Equal(t, []FeedTrack{
-		{ID: dune[0], SortOrder: 1, DurationSeconds: 1, SizeBytes: int64(len("Part 1.m4b"))},
-		{ID: dune[1], SortOrder: 2, DurationSeconds: 1, SizeBytes: int64(len("Part 2.m4b"))},
+		{ID: dune[0], SortOrder: 1, DurationSeconds: 1, SizeBytes: int64(len("Part 1.m4b")), RelativePath: "Part 1.m4b"},
+		{ID: dune[1], SortOrder: 2, DurationSeconds: 1, SizeBytes: int64(len("Part 2.m4b")), RelativePath: "Part 2.m4b"},
 	}, files[11].Tracks)
 	assert.Len(t, files[12].Tracks, 2)
-	assert.Equal(t, []FeedTrack{{ID: f.trackIDs(13)[0], SortOrder: 1, DurationSeconds: 1, SizeBytes: 13}}, files[13].Tracks)
+	title := "The Interview"
+	assert.Equal(t, []FeedTrack{{ID: f.trackIDs(13)[0], SortOrder: 1, DurationSeconds: 1, SizeBytes: 13, RelativePath: "interview.mp3", Title: &title}}, files[13].Tracks)
 	assert.Empty(t, files[10].Tracks, "an EPUB has no Tracks")
 	for id, file := range files {
 		assert.Equal(t, []string{}, file.Requires, "file %d", id)
@@ -224,7 +255,8 @@ func TestFeed_Protocol2ListsTracksAndRequires(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"requires":[]`)
 	// Each Track's keys, as the apps decode them.
 	assert.Contains(t, rec.Body.String(),
-		fmt.Sprintf(`"tracks":[{"id":%d,"sort_order":1,"duration_seconds":1,"size_bytes":13}]`, f.trackIDs(13)[0]))
+		fmt.Sprintf(`"tracks":[{"id":%d,"sort_order":1,"duration_seconds":1,"size_bytes":13,"relative_path":"interview.mp3","title":"The Interview"}]`, f.trackIDs(13)[0]))
+	assert.Contains(t, rec.Body.String(), `"relative_path":"Part 1.m4b","title":null}`, "a Track without a title tag")
 }
 
 // Protocol 1's feed is #1100's: no Tracks and no requires on any File.
@@ -353,10 +385,9 @@ func TestJournal_Protocol2TakesInMultiTrackFiles(t *testing.T) {
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE file_id = 11 AND seconds = 1.5`))
 }
 
-// A Track's id, order, size, or duration reaches the app with its Book,
-// even when its File's row stays the same, as when a Scan finds a renamed
-// Track and gives it a new row. Its path alone doesn't: the app never sees
-// it, and a move keeps the row.
+// A Track's id, order, size, duration, path, or title reaches the app with
+// its Book, even when its File's row stays the same, as when a Scan finds a
+// renamed Track and gives it a new row, or Organize moves it.
 func TestFeed_ATrackChangeMovesItsBook(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -368,7 +399,17 @@ func TestFeed_ATrackChangeMovesItsBook(t *testing.T) {
 
 	f.exec(`UPDATE file_tracks SET filepath = filepath || '.moved' WHERE id = ?`, emma[0])
 	resp := f.changes(credential, cursor, 0)
-	assert.Empty(t, summary(resp), "a moved Track")
+	assert.Equal(t, []string{"book:2"}, summary(resp), "a moved Track")
+	cursor = resp.Cursor
+
+	f.exec(`UPDATE file_tracks SET title = 'Chapter One' WHERE id = ?`, emma[0])
+	resp = f.changes(credential, cursor, 0)
+	assert.Equal(t, []string{"book:2"}, summary(resp), "a Track's title")
+	cursor = resp.Cursor
+
+	f.exec(`UPDATE file_tracks SET codec = 'mp3' WHERE id = ?`, emma[0])
+	resp = f.changes(credential, cursor, 0)
+	assert.Empty(t, summary(resp), "what the app isn't sent")
 	cursor = resp.Cursor
 
 	f.exec(`UPDATE file_tracks SET filesize_bytes = 99 WHERE id = ?`, emma[0])

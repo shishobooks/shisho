@@ -15,23 +15,42 @@ struct AudioTrack: Codable, Hashable, Sendable {
     let sortOrder: Int
     let duration: Double
     let sizeBytes: Int
+    /// Where it sits in its Book folder, which the File's page lists: its
+    /// file name, after its disc folder when it's in one.
+    let relativePath: String
+    /// Its own title tag, nil when it has none.
+    let title: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case sortOrder = "sort_order"
         case duration
         case sizeBytes = "size_bytes"
+        case relativePath = "relative_path"
+        case title
     }
 
-    init(id: Int, sortOrder: Int, duration: Double, sizeBytes: Int) {
+    init(id: Int, sortOrder: Int, duration: Double, sizeBytes: Int, relativePath: String = "", title: String? = nil) {
         self.id = id
         self.sortOrder = sortOrder
         self.duration = duration
         self.sizeBytes = sizeBytes
+        self.relativePath = relativePath
+        self.title = title
     }
 
     init(_ track: Shishoapp.FeedTrack) {
-        self.init(id: track.id, sortOrder: track.sortOrder, duration: track.durationSeconds, sizeBytes: track.sizeBytes)
+        self.init(id: track.id, sortOrder: track.sortOrder, duration: track.durationSeconds, sizeBytes: track.sizeBytes,
+                  relativePath: track.relativePath, title: track.title)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(Int.self, forKey: .id), sortOrder: try c.decode(Int.self, forKey: .sortOrder),
+                  duration: try c.decode(Double.self, forKey: .duration), sizeBytes: try c.decode(Int.self, forKey: .sizeBytes),
+                  // A catalog kept before the feed sent them has neither.
+                  relativePath: try c.decodeIfPresent(String.self, forKey: .relativePath) ?? "",
+                  title: try c.decodeIfPresent(String.self, forKey: .title))
     }
 }
 
@@ -64,6 +83,31 @@ enum TrackList {
         let parts = name.split(separator: "-")
         guard parts.count == 3, let order = Int(parts[0]), let size = Int(parts[1]), let ms = Int(parts[2]) else { return nil }
         return AudioTrack(id: 0, sortOrder: order, duration: Double(ms) / 1000, sizeBytes: size)
+    }
+
+    /// Which Track, counted from 0, a time in the File falls in, as the
+    /// web's `locateTime`. Chapters are stored in whole milliseconds, so a
+    /// time within one of a Track's start is in that Track.
+    static func index(at seconds: Double, in tracks: [AudioTrack]) -> Int {
+        let ordered = tracks.sorted { $0.sortOrder < $1.sortOrder }
+        var end = 0.0
+        for (index, track) in ordered.enumerated().dropLast() {
+            end += track.duration
+            if seconds < end - 0.001 { return index }
+        }
+        return max(0, ordered.count - 1)
+    }
+
+    /// The folder a File is in, as the web's On disk section names it. A
+    /// File of Tracks is in its Book folder, above any disc folder: its
+    /// path is its first Track's, which sits at that Track's relative path.
+    static func folder(filepath: String, tracks: [AudioTrack]) -> String {
+        let ordered = tracks.sorted { $0.sortOrder < $1.sortOrder }
+        var folder = (filepath as NSString).deletingLastPathComponent
+        if let first = ordered.first, !first.relativePath.isEmpty, filepath.hasSuffix("/" + first.relativePath) {
+            folder = String(filepath.dropLast(first.relativePath.count + 1))
+        }
+        return folder.isEmpty ? "/" : folder
     }
 
     /// A Track's file name in its File's Download.

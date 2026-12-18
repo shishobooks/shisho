@@ -541,6 +541,8 @@ private struct FileCard: View {
     /// an audiobook's bitrate, year, and size, and whether it's a supplement.
     private var facts: String {
         var parts: [String] = []
+        // An audiobook's Tracks when it has several, as the web's row.
+        if let tracks = FileFacts.tracks(file.tracks.count) { parts.append(tracks) }
         if let seconds = file.durationSeconds, seconds > 0 { parts.append(FileFacts.duration(seconds)) }
         if let pages = file.pageCount, pages > 0 { parts.append(FileFacts.pages(pages)) }
         if let words = file.wordCount, words > 0 { parts.append(FileFacts.words(words)) }

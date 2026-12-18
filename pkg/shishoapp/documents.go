@@ -177,6 +177,7 @@ func trackDocuments(file *models.File) []FeedTrack {
 	for _, track := range tracks {
 		out = append(out, FeedTrack{
 			ID: track.ID, SortOrder: track.SortOrder, DurationSeconds: track.DurationSeconds, SizeBytes: track.FilesizeBytes,
+			RelativePath: track.PathInBook(), Title: track.Title,
 		})
 	}
 	return out

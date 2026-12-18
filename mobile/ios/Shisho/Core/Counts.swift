@@ -88,6 +88,13 @@ enum FileFacts {
         return String(calendar.component(.year, from: date))
     }
 
+    /// How many Tracks an audiobook File plays, as the web's
+    /// `fileTrackCount`: "12 Tracks", and nil for a File of one Track.
+    static func tracks(_ count: Int) -> String? {
+        guard count > 1 else { return nil }
+        return String(AttributedString(localized: "^[\(count) Track](inflect: true)").characters)
+    }
+
     static func pages(_ count: Int) -> String {
         String(AttributedString(localized: "^[\(count) page](inflect: true)").characters)
     }

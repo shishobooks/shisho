@@ -81,6 +81,9 @@ struct BookDetail: Hashable, Sendable {
         var progress: Double?
         /// What the File requires an app to understand (ADR 0037).
         var requires: [String] = []
+        /// Its Tracks in play order, when a server speaking app protocol 2
+        /// sent them (ADR 0037).
+        var tracks: [AudioTrack] = []
     }
 
     let summary: BookSummary
@@ -667,7 +670,7 @@ final class CatalogStore: Sendable {
         let files = try Row.fetchAll(db, sql: """
             SELECT id, file_type, file_role, size_bytes, display_name, cover_version, narrators, duration_seconds,
                 publisher_id, publisher, identifiers, page_count, word_count, release_date, codec, bitrate, language, abridged, url,
-                reading_direction, filepath, file_modified_at, created_at, requires,
+                reading_direction, filepath, file_modified_at, created_at, requires, tracks,
                 -- This device's place while it's where the File opens, as the
                 -- covers show it (`dropOutdatedProgress`), but exactly, not to
                 -- the whole percent, for the pages left.
@@ -691,7 +694,8 @@ final class CatalogStore: Sendable {
                                    url: $0["url"], readingDirection: $0["reading_direction"], filepath: $0["filepath"],
                                    modifiedAt: ($0["file_modified_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
                                    addedAt: ($0["created_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
-                                   progress: $0["progress"], requires: CatalogStore.names($0["requires"]))
+                                   progress: $0["progress"], requires: CatalogStore.names($0["requires"]),
+                                   tracks: CatalogStore.tracks($0["tracks"]))
         }
         let fileTypes = orderedUnique(files.filter { $0.fileRole != "supplement" }.map(\.fileType))
         let published = try Double.fetchOne(db, sql: """

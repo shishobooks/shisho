@@ -359,6 +359,12 @@ type FeedTrack struct {
 	SortOrder       int     `json:"sort_order"`
 	DurationSeconds float64 `json:"duration_seconds"`
 	SizeBytes       int64   `json:"size_bytes"`
+	// RelativePath is where the Track sits in its Book folder, which the
+	// File's page lists: its file name, after its disc folder when it is in
+	// one.
+	RelativePath string `json:"relative_path"`
+	// Title is the Track's own title tag, nil when it has none.
+	Title *string `json:"title"`
 }
 
 // FeedNarrator is one of a File's narrators.

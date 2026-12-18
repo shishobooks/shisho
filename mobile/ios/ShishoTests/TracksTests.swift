@@ -45,6 +45,40 @@ final class TrackListTests: XCTestCase {
         XCTAssertNil(TrackList.parse("cover"))
     }
 
+    /// A chapter names the Track it starts in, as the web's chapter rows
+    /// do. Chapters are stored in whole milliseconds, so one that starts a
+    /// hair before a Track's exact start is in that Track.
+    func testAChapterIsInTheTrackItStartsIn() {
+        XCTAssertEqual(TrackList.index(at: 0, in: tracks), 0)
+        XCTAssertEqual(TrackList.index(at: 9.5, in: tracks), 0)
+        XCTAssertEqual(TrackList.index(at: 10, in: tracks), 1, "the Tracks in play order, whatever order they came in")
+        XCTAssertEqual(TrackList.index(at: 9.9995, in: tracks), 1, "a millisecond before its start")
+        XCTAssertEqual(TrackList.index(at: 30, in: tracks), 2)
+        XCTAssertEqual(TrackList.index(at: 999, in: tracks), 2, "past the end, in the last")
+        XCTAssertEqual(TrackList.index(at: -1, in: tracks), 0)
+    }
+
+    /// A File of Tracks is in its Book folder, above any disc folder: its
+    /// path is its first Track's, as the web's On disk section reads it.
+    func testAFileOfTracksIsInItsBookFolder() {
+        let discs = [
+            AudioTrack(id: 1, sortOrder: 1, duration: 1, sizeBytes: 1, relativePath: "CD1/01.mp3"),
+            AudioTrack(id: 2, sortOrder: 2, duration: 1, sizeBytes: 1, relativePath: "CD2/01.mp3"),
+        ]
+        XCTAssertEqual(TrackList.folder(filepath: "/books/Emma/CD1/01.mp3", tracks: discs), "/books/Emma")
+        XCTAssertEqual(TrackList.folder(filepath: "/books/Emma/01.mp3", tracks: [discs[0]]), "/books/Emma", "a File of one Track")
+        XCTAssertEqual(TrackList.folder(filepath: "/books/Emma.m4b", tracks: []), "/books")
+        XCTAssertEqual(TrackList.folder(filepath: "/Emma.m4b", tracks: []), "/")
+    }
+
+    /// A File of several Tracks says how many, as the web's facts do; one
+    /// of a single Track says nothing.
+    func testAFileSaysHowManyTracksItHas() {
+        XCTAssertEqual(FileFacts.tracks(3), "3 Tracks")
+        XCTAssertNil(FileFacts.tracks(1))
+        XCTAssertNil(FileFacts.tracks(0))
+    }
+
     func testAFolderOfTracksIsReadBack() throws {
         let folder = try temporaryFolder()
         for track in tracks {
@@ -136,7 +170,8 @@ final class TrackCatalogTests: XCTestCase {
 
     private func tracks(ids: [Int], sizes: [Int] = [100, 200, 300]) -> String {
         zip(ids, sizes).enumerated().map { index, track in
-            #"{"id":\#(track.0),"sort_order":\#(index + 1),"duration_seconds":\#(Double(index + 1) * 10),"size_bytes":\#(track.1)}"#
+            let title = index == 0 ? #""Opening""# : "null"
+            return #"{"id":\#(track.0),"sort_order":\#(index + 1),"duration_seconds":\#(Double(index + 1) * 10),"size_bytes":\#(track.1),"relative_path":"CD1/0\#(index + 1).mp3","title":\#(title)}"#
         }.joined(separator: ",")
     }
 
@@ -156,6 +191,16 @@ final class TrackCatalogTests: XCTestCase {
         XCTAssertEqual(file.tracks.map(\.duration), [10, 20, 30])
         XCTAssertTrue(file.isMultiTrack)
         XCTAssertEqual(try store.pool.read { try CatalogStore.fileTracks($0, fileID: 11) }, [])
+    }
+
+    /// The Book's page lists each Track by its path in the Book folder and
+    /// its title tag.
+    func testTheBooksPageHasEachTracksPathAndTitle() throws {
+        let book = try XCTUnwrap(store.pool.read { try CatalogStore.book($0, id: 1) })
+        let file = try XCTUnwrap(book.files.first { $0.id == 10 })
+        XCTAssertEqual(file.tracks.map(\.relativePath), ["CD1/01.mp3", "CD1/02.mp3", "CD1/03.mp3"])
+        XCTAssertEqual(file.tracks.map(\.title), ["Opening", nil, nil])
+        XCTAssertEqual(book.files.first { $0.id == 11 }?.tracks, [])
     }
 
     /// The issue's case: a Scan after the Book's folder was renamed gives

@@ -14,7 +14,8 @@ func init() {
 	// the Shisho app's feed (ADR 0037), so a Track's change moves its Book's
 	// entry, as a chapter's does. A Scan can give a Track a new row without
 	// rewriting its File's, such as when a Track is renamed, and an app
-	// holding the old row's id would stream a Track that's gone. A File's
+	// holding the old row's id would stream a Track that's gone. Organize
+	// moves a Track without a new row, and the app lists its path. A File's
 	// delete cascades to its Tracks after the File's row is gone, so they
 	// find no Book to move; the File's own trigger moved it.
 	moveBook := func(row string) string {
@@ -28,7 +29,7 @@ func init() {
 			SELECT 'book', id, library_id, FALSE, CURRENT_TIMESTAMP FROM books WHERE id IN (SELECT book_id FROM files WHERE id IN (OLD.file_id, NEW.file_id));`
 	}
 	var terms []string
-	for _, column := range []string{"file_id", "sort_order", "filesize_bytes", "duration_seconds"} {
+	for _, column := range []string{"file_id", "sort_order", "filesize_bytes", "duration_seconds", "filepath", "title"} {
 		terms = append(terms, fmt.Sprintf("OLD.%[1]s IS NOT NEW.%[1]s", column))
 	}
 	compared := strings.Join(terms, " OR ")
