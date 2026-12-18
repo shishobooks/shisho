@@ -30,6 +30,11 @@ struct Account: Codable, Identifiable, Hashable {
     var serverName: String {
         ServerAddresses.name(addresses)
     }
+
+    /// serverName for text that wraps, as in a dialog's title.
+    var serverNameInText: String {
+        ServerAddresses.wrapping(serverName)
+    }
 }
 
 extension Account {

@@ -49,14 +49,14 @@ struct SignInView: View {
                             // account can still be removed when signing in
                             // to it fails.
                             NoticeCard(
-                                text: String(localized: "The server at \(account.serverName) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
+                                text: String(localized: "The server at \(account.serverNameInText) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
                                 icon: .server,
                                 tint: Theme.primary
                             ) { removeLink(account) }
                             .accessibilityIdentifier("signin.serverReplaced")
                         } else if let account = model.signedOutAccount {
                             NoticeCard(
-                                text: String(localized: "This device was signed out of \(account.username) on \(account.serverName). Sign in again to keep syncing. Everything on this device is still here."),
+                                text: String(localized: "This device was signed out of \(account.username) on \(account.serverNameInText). Sign in again to keep syncing. Everything on this device is still here."),
                                 icon: .userX,
                                 tint: Theme.primary
                             ) { removeLink(account) }
@@ -239,7 +239,7 @@ struct SignInView: View {
 
     private var addressOfferTitle: String {
         guard let offer = addressOffer else { return "" }
-        return String(localized: "Add this address to \(offer.account.username) on \(offer.account.serverName)?")
+        return String(localized: "Add this address to \(offer.account.username) on \(offer.account.serverNameInText)?")
     }
 
     /// Asks before removing a signed-out account from this device, with how

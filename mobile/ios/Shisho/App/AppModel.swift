@@ -1397,6 +1397,7 @@ final class AppModel {
         }
         // A pull that failed partway leaves no progress showing.
         defer { if isCurrent() { feedProgress = nil } }
+        let startedAt = addressInUse
         do {
             try await session.sync.run()
             guard isCurrent() else { return }
@@ -1410,6 +1411,10 @@ final class AppModel {
         } catch {
             await Diagnostics.shared.log(.sync, "sync failed: \(Diagnostics.describe(error))")
             guard isCurrent() else { return }
+            if case .unreachable? = error as? APIError,
+               ServerAddresses.syncAgain(failedAt: startedAt, inUse: addressInUse) {
+                return await sync(session, isCurrent: isCurrent)
+            }
             record(error, for: session)
         }
     }

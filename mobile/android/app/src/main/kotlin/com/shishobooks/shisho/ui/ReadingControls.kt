@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
@@ -67,7 +66,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -356,9 +354,7 @@ private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close
     val words = if (value == 0) text(R.string.not_rated) else text(R.string.rating_value, Format.rating(value))
     val changed = RatingRules.changed(value, opened.takeIf { it > 0 })
     Sheet(close, unsaved = changed) { hide ->
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            TextButton(hide, Modifier.testTag("rating.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) }
-            Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.headline.semibold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        SheetBar(title, hide, "rating.cancel") {
             SmallPrimaryButton(
                 text(if (changed) R.string.save else R.string.done),
                 {
@@ -541,9 +537,7 @@ fun ListFormSheet(title: String, name: String = "", asksOrdered: Boolean = true,
                 hide()
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            TextButton(hide, Modifier.testTag("listForm.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) }
-            Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.headline.semibold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        SheetBar(title, hide, "listForm.cancel") {
             SmallPrimaryButton(text(R.string.save), { submit() }, Modifier.testTag("listForm.save"), enabled = ListNames.clean(entered) != null)
         }
         Column(

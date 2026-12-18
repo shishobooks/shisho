@@ -247,6 +247,8 @@ struct LabeledInput<Field: View>: View {
     let icon: Lucide
     var focused = false
     @ViewBuilder let field: () -> Field
+    /// The icon's column, which grows with the icon at large text sizes.
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -256,7 +258,7 @@ struct LabeledInput<Field: View>: View {
             HStack(spacing: 10) {
                 Icon(icon, size: 18)
                     .foregroundStyle(focused ? Theme.primary : Theme.mutedForeground)
-                    .frame(width: 20)
+                    .frame(width: iconWidth)
                 field()
                     .font(.geist(.body))
             }

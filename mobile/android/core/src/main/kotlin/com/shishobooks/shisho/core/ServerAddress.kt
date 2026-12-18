@@ -130,6 +130,14 @@ object ServerAddresses {
     }
 
     /**
+     * Whether a sync that couldn't reach the address in use as it started
+     * goes again at once: another address took over while it failed, which
+     * the check after an unreachable failure can finish before the failure is
+     * recorded.
+     */
+    fun syncAgain(failedAt: String?, inUse: String?): Boolean = inUse != null && inUse != failedAt
+
+    /**
      * The most preferred address that answered as the account's server. With
      * none, another server at an address on the internet means the account's
      * was set up again from scratch.
@@ -181,6 +189,12 @@ object ServerAddresses {
         val address = addresses.firstOrNull { !isLocal(it) } ?: addresses.firstOrNull() ?: return ""
         return display(address)
     }
+
+    /**
+     * A name for text that wraps: it can break after a dot and before its
+     * port, rather than partway through a word when it doesn't fit a line.
+     */
+    fun wrapping(name: String): String = name.replace(".", ".\u200B").replace(":", "\u200B:")
 
     /** An address's host, and its port unless it's the scheme's default. */
     fun display(address: String): String {

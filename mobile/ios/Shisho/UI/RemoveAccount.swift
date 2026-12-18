@@ -39,7 +39,7 @@ private struct ConfirmAccountRemoval: ViewModifier {
 
     private var title: String {
         guard let account = removal?.account else { return String(localized: "Remove from This Device") }
-        return String(localized: "Remove \(account.username) on \(account.serverName)?")
+        return String(localized: "Remove \(account.username) on \(account.serverNameInText)?")
     }
 
     private func message(_ removal: AccountRemoval) -> String {

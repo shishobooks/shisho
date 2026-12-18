@@ -207,12 +207,12 @@ fun SignInScreen(adding: Boolean = false) {
                                 }
                                 if (model.serverReplacedAccountId == signedOut.id) {
                                     NoticeCard(
-                                        text(R.string.server_replaced_notice, signedOut.serverName, signedOut.username), Lucide.Server,
+                                        text(R.string.server_replaced_notice, signedOut.serverNameInText, signedOut.username), Lucide.Server,
                                         Modifier.testTag("signin.serverReplaced"), Theme.primary, remove,
                                     )
                                 } else {
                                     NoticeCard(
-                                        text(R.string.signed_out_notice, signedOut.username, signedOut.serverName), Lucide.UserX,
+                                        text(R.string.signed_out_notice, signedOut.username, signedOut.serverNameInText), Lucide.UserX,
                                         Modifier.testTag("signin.signedOut"), Theme.primary, remove,
                                     )
                                 }
@@ -306,7 +306,7 @@ private fun AddressOfferDialog(offer: AddressOffer, separately: () -> Unit) {
     AlertDialog(
         model::dismissAddressOffer,
         modifier = Modifier.testIds(),
-        title = { Text(text(R.string.add_address_offer_title, account.username, account.serverName), style = Type.title3.semibold) },
+        title = { Text(text(R.string.add_address_offer_title, account.username, account.serverNameInText), style = Type.title3.semibold) },
         text = { Text(text(R.string.add_address_offer_message, account.username), style = Type.subheadline, color = Theme.mutedForeground) },
         confirmButton = {
             TextButton(model::acceptAddressOffer, Modifier.testTag("signin.addAddress.confirm")) {

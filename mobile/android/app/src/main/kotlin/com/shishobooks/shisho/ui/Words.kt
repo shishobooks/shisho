@@ -184,6 +184,9 @@ fun Resources.relatedMeta(meta: BookRelated.Meta): String = when (meta) {
  */
 val Account.serverName: String get() = ServerAddresses.name(addresses)
 
+/** serverName for text that wraps, as in a dialog's title. */
+val Account.serverNameInText: String get() = ServerAddresses.wrapping(serverName)
+
 // Problems
 
 /** The words for each problem, in one place. */

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,7 +30,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,7 +116,7 @@ fun AccountSheet() {
     if (signingOut) {
         // Names the account as well as its server, since several accounts can
         // be on one server.
-        ConfirmDialog(text(R.string.sign_out_title, account.username, account.serverName), text(R.string.sign_out), "account.signOut.confirm", { signingOut = false }) {
+        ConfirmDialog(text(R.string.sign_out_title, account.username, account.serverNameInText), text(R.string.sign_out), "account.signOut.confirm", { signingOut = false }) {
             signingOut = false
             model.showingAccount = false
             model.signOut()
@@ -150,7 +150,7 @@ private fun Identity(account: Account, pickLook: () -> Unit) {
             ) { FixedIcon(Lucide.Pencil, 13.dp) }
         }
         Text(account.username, style = Type.title3.bold)
-        Text(account.serverName, color = Theme.mutedForeground, style = Type.subheadline)
+        Text(account.serverNameInText, color = Theme.mutedForeground, style = Type.subheadline)
     }
 }
 
@@ -292,7 +292,7 @@ fun RemoveAccountDialog(removal: AccountRemoval, dismiss: () -> Unit) {
         else -> pluralStringResource(R.plurals.remove_account_unsent, count, count)
     }
     ConfirmDialog(
-        text(R.string.remove_account_title, account.username, account.serverName), text(R.string.remove_account), "account.remove.confirm", dismiss,
+        text(R.string.remove_account_title, account.username, account.serverNameInText), text(R.string.remove_account), "account.remove.confirm", dismiss,
         message = listOfNotNull(text(R.string.remove_account_message), unsent).joinToString(" "),
     ) {
         dismiss()
@@ -443,17 +443,10 @@ private fun AddAddressSheet(close: () -> Unit, unreachable: () -> Unit) {
         }
         // Laid out as sign-in is, and as iOS's is: the labeled field, any
         // problem under it, and Add below them.
-        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), Alignment.Center) {
-            TextButton(hide, Modifier.testTag("address.cancel").align(Alignment.CenterStart)) {
-                Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium)
-            }
-            Text(
-                text(R.string.add_address), Modifier.padding(horizontal = 96.dp).semantics { heading() }, style = Type.headline.semibold,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
+        SheetBar(text(R.string.add_address), hide, "address.cancel")
+        // Full height, as iOS's is, so the keyboard leaves Add in view.
         Column(
-            Modifier.verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             Arrangement.spacedBy(18.dp),
         ) {
             LabeledInput(fieldLabel, Lucide.Server, focused) {

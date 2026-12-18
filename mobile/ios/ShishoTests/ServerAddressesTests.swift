@@ -32,6 +32,16 @@ final class ServerAddressesTests: XCTestCase {
         XCTAssertEqual(ServerAddresses.choose([away], answers: [away: .other]), .none(replaced: true))
     }
 
+    /// A sync that couldn't reach its address goes again at once when
+    /// another address took over while it failed, which the check after an
+    /// unreachable failure can finish before the failure is recorded.
+    func testASyncThatFailedGoesAgainAtAnotherAddressInUse() {
+        XCTAssertTrue(ServerAddresses.syncAgain(failedAt: home, inUse: away))
+        XCTAssertFalse(ServerAddresses.syncAgain(failedAt: home, inUse: home))
+        XCTAssertFalse(ServerAddresses.syncAgain(failedAt: home, inUse: nil))
+        XCTAssertTrue(ServerAddresses.syncAgain(failedAt: nil, inUse: away))
+    }
+
     /// While the account's own server answers somewhere, it wasn't set up
     /// again.
     func testTheServerAnsweringElsewhereIsNotSetUpAgain() {
@@ -85,6 +95,13 @@ final class ServerAddressesTests: XCTestCase {
     }
 
     // MARK: - Naming
+
+    /// In text that wraps, a long name breaks after a dot or before its
+    /// port, not partway through a word.
+    func testANameInTextBreaksAtItsDotsAndPort() {
+        XCTAssertEqual(ServerAddresses.wrapping("192-168-2-140.nip.io:8443"), "192-168-2-140.\u{200B}nip.\u{200B}io\u{200B}:8443")
+        XCTAssertEqual(ServerAddresses.wrapping("nas"), "nas")
+    }
 
     func testAnAccountIsNamedByItsFirstInternetAddress() {
         XCTAssertEqual(ServerAddresses.name([home, away]), "books.example.com")

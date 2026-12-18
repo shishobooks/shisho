@@ -1580,6 +1580,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // Last heard not to answer: asked once first, with nothing else
         // checking while the app is in the background.
         if (!session.client.reachability.allowsRequests) session.client.checkServer()
+        val startedAt = addressInUse
         try {
             session.sync.run()
             if (!isCurrent()) return
@@ -1594,7 +1595,11 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             throw error
         } catch (error: Exception) {
             log(Diagnostics.Category.Sync, "sync failed: ${describe(error)}")
-            if (isCurrent()) record(error, session)
+            if (!isCurrent()) return
+            if (error is ApiError.Unreachable && ServerAddresses.syncAgain(failedAt = startedAt, inUse = addressInUse)) {
+                return sync(session, isCurrent)
+            }
+            record(error, session)
         } finally {
             // A pull that failed partway leaves no progress showing.
             if (isCurrent()) feedProgress = null

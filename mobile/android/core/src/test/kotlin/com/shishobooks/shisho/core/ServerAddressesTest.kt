@@ -36,6 +36,19 @@ class ServerAddressesTest {
         assertEquals(ServerAddresses.Choice.None(replaced = false), ServerAddresses.choose(listOf(home, away), mapOf(home to Answer.Other, away to Answer.None)))
     }
 
+    /**
+     * A sync that couldn't reach its address goes again at once when another
+     * address took over while it failed, which the check after an unreachable
+     * failure can finish before the failure is recorded.
+     */
+    @Test
+    fun aSyncThatFailedGoesAgainAtAnotherAddressInUse() {
+        assertTrue(ServerAddresses.syncAgain(failedAt = home, inUse = away))
+        assertFalse(ServerAddresses.syncAgain(failedAt = home, inUse = home))
+        assertFalse(ServerAddresses.syncAgain(failedAt = home, inUse = null))
+        assertTrue(ServerAddresses.syncAgain(failedAt = null, inUse = away))
+    }
+
     @Test
     fun anotherServerAtAnInternetAddressWasSetUpAgain() {
         assertEquals(ServerAddresses.Choice.None(replaced = true), ServerAddresses.choose(listOf(home, away), mapOf(home to Answer.None, away to Answer.Other)))
@@ -102,6 +115,13 @@ class ServerAddressesTest {
     }
 
     // Naming
+
+    /** In text that wraps, a long name breaks after a dot or before its port, not partway through a word. */
+    @Test
+    fun aNameInTextBreaksAtItsDotsAndPort() {
+        assertEquals("192-168-2-140.\u200Bnip.\u200Bio\u200B:8443", ServerAddresses.wrapping("192-168-2-140.nip.io:8443"))
+        assertEquals("nas", ServerAddresses.wrapping("nas"))
+    }
 
     @Test
     fun anAccountIsNamedByItsFirstInternetAddress() {

@@ -51,7 +51,7 @@ fun AppNotices(modifier: Modifier = Modifier) {
         // The server ended this device's sign-in to another account, and one
         // still signed in took over.
         if (ended != null) {
-            val text = if (model.serverReplacedAccountId == ended.id) text(R.string.ended_sign_in_replaced, ended.serverName, ended.username) else text(R.string.ended_sign_in, ended.username, ended.serverName)
+            val text = if (model.serverReplacedAccountId == ended.id) text(R.string.ended_sign_in_replaced, ended.serverNameInText, ended.username) else text(R.string.ended_sign_in, ended.username, ended.serverNameInText)
             NoticeCard(text, Lucide.UserX, Modifier.testTag("signedOut.notice"), Theme.primary) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextLink(text(R.string.sign_in), { model.switchAccount(ended.id) }, Modifier.testTag("signedOut.signIn"))

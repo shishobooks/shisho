@@ -128,6 +128,14 @@ enum ServerAddresses {
         return .none(replaced: replaced)
     }
 
+    /// Whether a sync that couldn't reach the address in use as it started
+    /// goes again at once: another address took over while it failed, which
+    /// the check after an unreachable failure can finish before the failure
+    /// is recorded.
+    static func syncAgain(failedAt startedAt: URL?, inUse: URL?) -> Bool {
+        inUse != nil && inUse != startedAt
+    }
+
     /// Whether another server answering at address means the account's
     /// server was set up again, rather than that address being someone
     /// else's server on another network.
@@ -169,6 +177,12 @@ enum ServerAddresses {
     static func name(_ addresses: [URL]) -> String {
         guard let address = addresses.first(where: { !isLocal($0) }) ?? addresses.first else { return "" }
         return display(address)
+    }
+
+    /// A name for text that wraps: it can break after a dot and before its
+    /// port, rather than partway through a word when it doesn't fit a line.
+    static func wrapping(_ name: String) -> String {
+        name.replacingOccurrences(of: ".", with: ".\u{200B}").replacingOccurrences(of: ":", with: "\u{200B}:")
     }
 
     /// An address's host, and its port unless it's the scheme's default.

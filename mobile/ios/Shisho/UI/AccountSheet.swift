@@ -212,7 +212,7 @@ struct AccountSheet: View {
     /// be on one server.
     private var signOutTitle: String {
         guard let account = model.currentAccount else { return String(localized: "Sign out?") }
-        return String(localized: "Sign out \(account.username) on \(account.serverName)?")
+        return String(localized: "Sign out \(account.username) on \(account.serverNameInText)?")
     }
 
     private func identity(_ account: Account) -> some View {
@@ -234,7 +234,7 @@ struct AccountSheet: View {
             .accessibilityIdentifier("account.avatar")
             Text(account.username)
                 .font(.geist(.title3, weight: .bold))
-            Text(account.serverName)
+            Text(account.serverNameInText)
                 .font(.geist(.subheadline))
                 .foregroundStyle(Theme.mutedForeground)
         }
@@ -558,40 +558,44 @@ private struct AddAddressSheet: View {
         // Laid out as sign-in is, and as Android's is: the labeled field, any
         // problem under it, and Add below them.
         NavigationStack {
-            VStack(spacing: 18) {
-                LabeledInput(label: "Address", icon: .server, focused: focused) {
-                    TextField(text: $text, prompt: Text(verbatim: "https://shisho.example.com")) {
-                        Text("Address")
+            // Scrolls at large text sizes, where a problem shown pushes the
+            // rest past the keyboard.
+            ScrollView {
+                VStack(spacing: 18) {
+                    LabeledInput(label: "Address", icon: .server, focused: focused) {
+                        TextField(text: $text, prompt: Text(verbatim: "https://shisho.example.com")) {
+                            Text("Address")
+                        }
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($focused)
+                        .onSubmit(add)
+                        .onChange(of: text) { message = nil }
+                        .accessibilityIdentifier("address.field")
                     }
-                    .textContentType(.URL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($focused)
-                    .onSubmit(add)
-                    .onChange(of: text) { message = nil }
-                    .accessibilityIdentifier("address.field")
-                }
-                if let message {
-                    NoticeCard(text: message, icon: .triangleAlert, tint: Theme.destructive) { EmptyView() }
-                        .accessibilityIdentifier("address.message")
-                }
-                Button(action: add) {
-                    ZStack {
-                        Text("Add").opacity(busy ? 0 : 1)
-                        if busy {
-                            ProgressView()
-                                .tint(Theme.primaryForeground)
+                    if let message {
+                        NoticeCard(text: message, icon: .triangleAlert, tint: Theme.destructive) { EmptyView() }
+                            .accessibilityIdentifier("address.message")
+                    }
+                    Button(action: add) {
+                        ZStack {
+                            Text("Add").opacity(busy ? 0 : 1)
+                            if busy {
+                                ProgressView()
+                                    .tint(Theme.primaryForeground)
+                            }
                         }
                     }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityIdentifier("address.save")
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .accessibilityIdentifier("address.save")
-                Spacer()
+                .padding(20)
             }
-            .padding(20)
+            .scrollBounceBehavior(.basedOnSize)
             .background(Theme.background)
             .navigationTitle("Add Address")
             .navigationBarTitleDisplayMode(.inline)
