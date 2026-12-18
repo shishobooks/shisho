@@ -270,31 +270,38 @@ func assertEPUBCheckClean(t *testing.T, path string) {
 // path is generateVersioned's output, whose source sits beside it.
 func assertEPUBCheck(t *testing.T, path string) {
 	t.Helper()
+	assertNoNewEPUBCheckErrors(t, filepath.Join(filepath.Dir(path), "source.epub"), path)
+}
+
+// assertNoNewEPUBCheckErrors runs epubcheck on the EPUB generated from
+// source, when it is installed, and fails on any error it doesn't also
+// report for source. Test fixtures are minimal packages, some with problems
+// of their own, such as opf:file-as on an EPUB 2 title; the generator
+// carries those over but must not add any. mise test:epubcheck runs these.
+func assertNoNewEPUBCheckErrors(t *testing.T, source, generated string) {
+	t.Helper()
 
 	if _, err := exec.LookPath("epubcheck"); err != nil {
 		return
 	}
-	out, err := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "epubcheck", generated).CombinedOutput()
 	if err == nil {
 		return
 	}
-	// The fixtures are minimal packages, some with attributes their own
-	// version doesn't allow, such as opf:file-as on an EPUB 2 title, so only
-	// check that epubcheck does not flag the attributes this generator
-	// writes: ones it flags in the source too were carried over.
-	sourceOut, _ := exec.CommandContext(t.Context(), "epubcheck", filepath.Join(filepath.Dir(path), "source.epub")).CombinedOutput()
+	sourceOut, _ := exec.CommandContext(t.Context(), "epubcheck", source).CombinedOutput()
 	inSource := map[string]int{}
 	for _, line := range strings.Split(string(sourceOut), "\n") {
 		inSource[epubcheckMessage(line)]++
 	}
 	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.HasPrefix(line, "ERROR") && !strings.HasPrefix(line, "FATAL") {
+			continue
+		}
 		if msg := epubcheckMessage(line); inSource[msg] > 0 {
 			inSource[msg]--
 			continue
 		}
-		for _, needle := range []string{"opf:role", "opf:file-as", "opf:scheme", "\"role\"", "\"file-as\"", "\"scheme\"", "cover-image"} {
-			assert.NotContains(t, line, needle, "epubcheck output:\n%s", out)
-		}
+		t.Errorf("epubcheck reports an error the source doesn't have: %s\n\nepubcheck output:\n%s\nfor the source:\n%s", line, out, sourceOut)
 	}
 }
 

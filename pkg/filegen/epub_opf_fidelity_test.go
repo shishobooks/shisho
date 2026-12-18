@@ -313,6 +313,7 @@ func TestEPUBGenerator_ClearedIdentifiersAndLanguage(t *testing.T) {
 		return &models.File{FileType: models.FileTypeEPUB, IdentifierSource: &manual, LanguageSource: &manual}
 	}
 	destPath, pkg := generateFromOPF(t, isbnUniqueOPF, cleared())
+	assertNoNewEPUBCheckErrors(t, filepath.Join(filepath.Dir(destPath), "source.epub"), destPath)
 	require.Len(t, pkg.Identifiers, 1)
 	assert.Equal(t, "pub-id", pkg.Identifiers[0].ID)
 	assert.Equal(t, "und", pkg.Lang)
@@ -417,6 +418,7 @@ func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
 			})
 			destPath := filepath.Join(tmpDir, "dest.epub")
 			require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, c.book, &models.File{FileType: models.FileTypeEPUB}))
+			assertNoNewEPUBCheckErrors(t, srcPath, destPath)
 
 			meta, err := epub.Parse(destPath)
 			require.NoError(t, err)
@@ -469,6 +471,7 @@ func TestEPUBGenerator_NCXFollowsUniqueIdentifier(t *testing.T) {
 		})
 		destPath := filepath.Join(tmpDir, "dest.epub")
 		require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "T"}, file))
+		assertNoNewEPUBCheckErrors(t, srcPath, destPath)
 		var pkg fidelityPackage
 		require.NoError(t, xml.Unmarshal(readFileFromEPUB(t, destPath, "content.opf"), &pkg))
 		unique := ""
