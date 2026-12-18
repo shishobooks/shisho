@@ -783,11 +783,18 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     }
 
     private fun addressChanged(now: String?) {
-        if (now != null && now != addressInUse) log(Diagnostics.Category.App, "using address ${addresses.indexOf(now) + 1} of ${addresses.size}")
+        val moved = now != null && now != addressInUse
+        if (moved) log(Diagnostics.Category.App, "using address ${addresses.indexOf(now) + 1} of ${addresses.size}")
         addressInUse = now
         showAddress { inUse(now) }
         // A sync that failed at the address before goes again at this one.
         if (now != null && syncStatus == SyncStatus.Offline) scope.launch { syncNow() }
+        if (moved && now != null) {
+            // What waited for an address goes on at this one now, rather than
+            // after the download worker's retry wait.
+            session?.downloads?.resume()
+            session?.player?.addressChanged(now)
+        }
         // With none, the checks while the server can't be reached take over.
         if (now != null && now != addresses.firstOrNull()) startPreferring() else stopPreferring()
     }

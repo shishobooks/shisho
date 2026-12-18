@@ -50,6 +50,19 @@ class ServerAddressesTest {
         assertTrue(ServerAddresses.syncAgain(failedAt = null, inUse = away))
     }
 
+    /**
+     * A stream that failed while playing plays on once another address takes
+     * over, as iOS's does, rather than waiting for a tap of Play. One that
+     * wasn't playing, or with the same address or none in use, stays.
+     */
+    @Test
+    fun aStreamThatFailedWhilePlayingPlaysOnAtAnotherAddress() {
+        assertTrue(ServerAddresses.playAgain(failedPlayingAt = home, inUse = away))
+        assertFalse(ServerAddresses.playAgain(failedPlayingAt = home, inUse = home))
+        assertFalse(ServerAddresses.playAgain(failedPlayingAt = home, inUse = null))
+        assertFalse(ServerAddresses.playAgain(failedPlayingAt = null, inUse = away))
+    }
+
     @Test
     fun anotherServerAtAnInternetAddressWasSetUpAgain() {
         assertEquals(ServerAddresses.Choice.None(replaced = true), ServerAddresses.choose(listOf(home, away), mapOf(home to Answer.None, away to Answer.Other)))

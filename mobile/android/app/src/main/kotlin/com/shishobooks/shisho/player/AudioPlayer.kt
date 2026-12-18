@@ -34,6 +34,7 @@ import com.shishobooks.shisho.core.ListeningRules
 import com.shishobooks.shisho.core.ListeningSitting
 import com.shishobooks.shisho.core.PlaceRules
 import com.shishobooks.shisho.core.PlaybackSpeed
+import com.shishobooks.shisho.core.ServerAddresses
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.SleepTimer
@@ -223,6 +224,9 @@ class AudioPlayer(
      * use, it loads again from that one.
      */
     private var streamAddress: String? = null
+
+    /** The address a stream failed at while playing, which plays on once another takes over ([addressChanged]). */
+    private var failedPlayingAt: String? = null
     private var sitting: ListeningSitting? = null
     private var lastSave = 0.0
 
@@ -352,7 +356,10 @@ class AudioPlayer(
             } else {
                 // The server may have stopped answering there, and another
                 // address may answer for the stream loaded again.
-                if (!playingDownload) streamAddress?.let(client::streamFailed)
+                if (!playingDownload) {
+                    if (isPlaying) failedPlayingAt = streamAddress
+                    streamAddress?.let(client::streamFailed)
+                }
                 couldNotPlay(described)
             }
         }
@@ -591,6 +598,24 @@ class AudioPlayer(
      * stream from there stops before asking it for more, and loads again from
      * where it was at the address in use once one answers.
      */
+    /**
+     * Another address is in use: a stream still waiting at the one before
+     * loads again from there, and one that failed while playing from it
+     * plays on, from where it was, as iOS's does.
+     */
+    fun addressChanged(address: String) {
+        if (!owns || playingDownload) return
+        if (loaded && isPlaying && (isBuffering || waitingSince != null) && streamAddress != null && streamAddress != address) {
+            log("file ${file?.fileId ?: 0}: the stream waits at an address no longer in use, loading it again")
+            placeAt(currentPosition())
+            teardownItem()
+            play()
+        } else if (problem == PlayerProblem.CouldNotPlay && ServerAddresses.playAgain(failedPlayingAt, address)) {
+            log("file ${file?.fileId ?: 0}: the stream failed at an address no longer in use, playing on at the one in use")
+            play()
+        }
+    }
+
     fun addressDropped(address: String) {
         if (!loaded || !owns || playingDownload || streamAddress != address) return
         log("file ${file?.fileId ?: 0}: the network changed under the stream's address, loading it again")
@@ -1273,6 +1298,7 @@ class AudioPlayer(
 
     private fun teardownItem() {
         loaded = false
+        failedPlayingAt = null
         interruption.forget()
         waitingSince = null
         waitingLogged = false

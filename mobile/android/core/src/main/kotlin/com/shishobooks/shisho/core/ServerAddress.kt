@@ -138,6 +138,13 @@ object ServerAddresses {
     fun syncAgain(failedAt: String?, inUse: String?): Boolean = inUse != null && inUse != failedAt
 
     /**
+     * Whether a stream that failed while playing from failedPlayingAt plays
+     * on, from where it was: another address took over since.
+     */
+    fun playAgain(failedPlayingAt: String?, inUse: String?): Boolean =
+        failedPlayingAt != null && inUse != null && inUse != failedPlayingAt
+
+    /**
      * The most preferred address that answered as the account's server. With
      * none, another server at an address on the internet means the account's
      * was set up again from scratch.
