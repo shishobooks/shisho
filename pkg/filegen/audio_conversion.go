@@ -261,12 +261,18 @@ var (
 	mpeg25Bitrates = []int{8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000}
 )
 
+// maxMP3Bitrate bounds an MP3's bitrate, as maxTranscodeBitrate does
+// AAC's: an MP3 needs about this much to sound as AAC does at that, and a
+// lossless source, which no MP3 matches, gets no more.
+const maxMP3Bitrate = 192000
+
 // mp3Bitrate is the standard bitrate, for an MP3 at sampleRate, nearest
-// bitrate, or 64 kbps when it isn't known.
+// bitrate within maxMP3Bitrate, or 64 kbps when it isn't known.
 func mp3Bitrate(bitrate, sampleRate int) int {
 	if bitrate <= 0 {
 		bitrate = defaultTranscodeBitrate
 	}
+	bitrate = min(bitrate, maxMP3Bitrate)
 	switch {
 	case sampleRate >= 32000:
 		return nearest(mpeg1Bitrates, bitrate)
@@ -277,19 +283,31 @@ func mp3Bitrate(bitrate, sampleRate int) int {
 	}
 }
 
-// averageBitrate is the Tracks' average bitrate, 0 when none is known.
+// averageBitrate is the Tracks' average bitrate, each counting for its
+// length, or alike when their lengths aren't known; 0 when no bitrate is.
 func averageBitrate(tracks []*models.FileTrack) int {
-	var sum, count int
+	var bits, seconds, sum float64
+	var count int
 	for _, t := range tracks {
-		if b := trackBitrate(t); b > 0 {
-			sum += b
-			count++
+		b := trackBitrate(t)
+		if b <= 0 {
+			continue
+		}
+		sum += float64(b)
+		count++
+		if t.DurationSeconds > 0 {
+			bits += float64(b) * t.DurationSeconds
+			seconds += t.DurationSeconds
 		}
 	}
-	if count == 0 {
+	switch {
+	case count == 0:
 		return 0
+	case seconds > 0:
+		return int(bits / seconds)
+	default:
+		return int(sum / float64(count))
 	}
-	return sum / count
 }
 
 // trackBitrate is a Track's bitrate in bits per second: what its file says,

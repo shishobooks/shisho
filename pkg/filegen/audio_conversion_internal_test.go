@@ -24,7 +24,10 @@ func TestMP3Bitrate(t *testing.T) {
 	for _, tt := range []struct{ bitrate, sampleRate, want int }{
 		{70000, 44100, 64000},
 		{100000, 44100, 96000},
-		{500000, 48000, 320000},
+		// A lossless source, which an MP3 can't match, gets the most an
+		// MP3 is given.
+		{500000, 48000, 192000},
+		{256000, 44100, 192000},
 		{1000, 44100, 32000},
 		{0, 44100, 64000},
 		{150000, 22050, 144000},
@@ -68,15 +71,19 @@ func TestTranscodeTarget(t *testing.T) {
 // counts at its size over its length, so its Conversion keeps its quality.
 func TestAverageBitrate(t *testing.T) {
 	t.Parallel()
-	bitrate := 96000
+	bitrate, low := 96000, 64000
 	for name, tt := range map[string]struct {
 		tracks []*models.FileTrack
 		want   int
 	}{
 		"the file's own":      {[]*models.FileTrack{{BitrateBps: &bitrate, FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 96000},
 		"estimated from size": {[]*models.FileTrack{{FilesizeBytes: 16000 * 600, DurationSeconds: 600}}, 128000},
-		"averaged":            {[]*models.FileTrack{{BitrateBps: &bitrate}, {FilesizeBytes: 20000 * 60, DurationSeconds: 60}}, 128000},
-		"nothing known":       {[]*models.FileTrack{{FilesizeBytes: 1000}}, 0},
+		"averaged":            {[]*models.FileTrack{{BitrateBps: &bitrate, DurationSeconds: 60}, {FilesizeBytes: 20000 * 60, DurationSeconds: 60}}, 128000},
+		// A short intro whose size is mostly its cover art counts for its
+		// length, not as much as the hour after it.
+		"weighted by length": {[]*models.FileTrack{{FilesizeBytes: 1000000, DurationSeconds: 20}, {BitrateBps: &low, DurationSeconds: 3600}}, 65856},
+		"lengths unknown":    {[]*models.FileTrack{{BitrateBps: &bitrate}, {BitrateBps: &low}}, 80000},
+		"nothing known":      {[]*models.FileTrack{{FilesizeBytes: 1000}}, 0},
 	} {
 		assert.Equal(t, tt.want, averageBitrate(tt.tracks), name)
 	}

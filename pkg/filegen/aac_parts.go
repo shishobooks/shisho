@@ -40,11 +40,13 @@ const (
 )
 
 // pipelines holds a turn for each transcode in parts that may be under
-// way at once across the server, as many as there are transcode slots. One
-// waiting for its turn holds no audio in memory and runs no ffmpeg, so a
-// queue of downloads can't take the server's memory, and those under way
-// share the slots part by part.
-var pipelines = make(chan struct{}, ffmpeg.TranscodeSlots())
+// way at once across the server: twice as many as there are transcode
+// slots, which those under way share part by part. One under way and
+// waiting for a slot holds a part's audio and two ffmpeg, so a download
+// behind others waits only for a part unless that many are under way. One
+// waiting for its turn holds no audio and runs no ffmpeg, so a queue of
+// downloads can't take the server's memory.
+var pipelines = make(chan struct{}, 2*ffmpeg.TranscodeSlots())
 
 // acquirePipeline waits for a turn to transcode in parts, or for ctx to
 // end, and returns what gives it back.
