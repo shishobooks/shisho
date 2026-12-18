@@ -17,6 +17,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/identifiers"
+	"github.com/shishobooks/shisho/pkg/models"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // see image/png
 	"golang.org/x/text/encoding/charmap"
@@ -37,6 +38,10 @@ type Metadata struct {
 	// keeps them.
 	Identifiers *Identifiers
 	Genres      []string
+	// Cleared takes out the file's own records for each field the user
+	// cleared, where an empty field above otherwise keeps them. The file's
+	// identifiers go with Identifiers set but empty.
+	Cleared models.ClearedFields
 	// Cover is the new cover image. A JPEG or GIF is written as is; any
 	// other image is re-encoded as JPEG, since a MOBI6 reader shows no PNG
 	// and a combo file's images belong to its MOBI6 book.
@@ -422,6 +427,14 @@ func normalizeCover(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// nonEmpty is value as the values of a record, none when it is empty.
+func nonEmpty(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return []string{value}
+}
+
 // headerEdits are the changes to one header record beyond the metadata.
 type headerEdits struct {
 	// cover, when set, is a cover Rewrite added, whose offset the cover
@@ -480,25 +493,28 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 	if meta.Title != "" {
 		addText(exthUpdatedTitle, meta.Title)
 	}
-	if len(meta.Authors) > 0 {
+	cleared := meta.Cleared
+	if len(meta.Authors) > 0 || cleared.Authors {
 		addText(exthAuthor, meta.Authors...)
 	}
-	if meta.Description != "" {
-		addText(exthDescription, meta.Description)
+	if meta.Description != "" || cleared.Description {
+		addText(exthDescription, nonEmpty(meta.Description)...)
 	}
-	if meta.Publisher != "" {
+	if meta.Publisher != "" || cleared.Publisher {
 		// The parser prefers the imprint, so an old one would hide the
 		// publisher Shisho wrote.
 		replaced[exthImprint] = true
-		addText(exthPublisher, meta.Publisher)
+		addText(exthPublisher, nonEmpty(meta.Publisher)...)
 	}
 	if meta.ReleaseDate != nil {
 		addText(exthPublishingDate, meta.ReleaseDate.UTC().Format("2006-01-02T15:04:05-07:00"))
+	} else if cleared.ReleaseDate {
+		addText(exthPublishingDate)
 	}
-	if meta.Language != "" {
-		addText(exthLanguage, meta.Language)
+	if meta.Language != "" || cleared.Language {
+		addText(exthLanguage, nonEmpty(meta.Language)...)
 	}
-	if len(meta.Genres) > 0 {
+	if len(meta.Genres) > 0 || cleared.Genres {
 		addText(exthSubject, meta.Genres...)
 	}
 

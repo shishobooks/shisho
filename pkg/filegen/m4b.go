@@ -3,6 +3,7 @@ package filegen
 import (
 	"context"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,6 +80,7 @@ func (p *m4bPrepared) Write(ctx context.Context, w io.Writer) error {
 // buildMetadata constructs new Metadata from book/file models while preserving source metadata.
 func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *mp4.Metadata) *mp4.Metadata {
 	title := file.ResolveTitle(book.Title)
+	cleared := models.ClearedFieldsOf(book, file)
 
 	meta := &mp4.Metadata{
 		// From book/file model
@@ -98,7 +100,7 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		Duration:    src.Duration,
 		Bitrate:     src.Bitrate,
 		Chapters:    src.Chapters,
-		Freeform:    src.Freeform,
+		Freeform:    maps.Clone(src.Freeform),
 
 		// From Shisho alone, so one the user removed doesn't come back
 		ReleaseDate: file.ReleaseDate,
@@ -119,7 +121,7 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 	// unless the user deleted them
 	if len(file.Chapters) > 0 {
 		meta.Chapters = convertModelChaptersToMP4(file.Chapters, src.Duration)
-	} else if file.ChaptersCleared() {
+	} else if cleared.Chapters {
 		meta.Chapters = nil
 	}
 
@@ -128,6 +130,9 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 	if book.Description != nil && *book.Description != "" {
 		meta.Description = *book.Description
 		meta.Comment = *book.Description
+	} else if cleared.Description {
+		meta.Description = ""
+		meta.Comment = ""
 	}
 
 	// The source's date, when Shisho has none, is one the user removed.
@@ -140,13 +145,27 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 	// removed it: Shisho used not to read every tag that holds one.
 	if file.Publisher != nil {
 		meta.Publisher = file.Publisher.Name
-	} else if !file.PublisherCleared() {
+	} else if !cleared.Publisher {
 		meta.Publisher = src.Publisher
 	}
 
 	// URL comes from Shisho alone, as the release date does
 	if file.URL != nil {
 		meta.URL = *file.URL
+	}
+
+	// A cleared language, abridged flag, or series goes from every freeform
+	// atom a scan reads it from. ©grp is never carried over.
+	if cleared.Language {
+		delete(meta.Freeform, "com.pilabor.tone:LANGUAGE")
+		delete(meta.Freeform, "com.apple.iTunes:LANGUAGE")
+	}
+	if cleared.Abridged {
+		delete(meta.Freeform, "com.pilabor.tone:ABRIDGED")
+	}
+	if cleared.Series {
+		delete(meta.Freeform, "com.apple.iTunes:SERIES")
+		delete(meta.Freeform, "com.apple.iTunes:SERIES-PART")
 	}
 
 	// Set language from file if available
@@ -178,7 +197,7 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		}
 		// Set Genre field as comma-separated for compatibility
 		meta.Genre = strings.Join(meta.Genres, ", ")
-	} else {
+	} else if !cleared.Genres {
 		// Preserve source genres
 		meta.Genre = src.Genre
 		meta.Genres = src.Genres
@@ -191,7 +210,7 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 				meta.Tags = append(meta.Tags, bt.Tag.Name)
 			}
 		}
-	} else {
+	} else if !cleared.Tags {
 		// Preserve source tags
 		meta.Tags = src.Tags
 	}

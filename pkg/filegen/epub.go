@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -474,6 +475,11 @@ func addCoverImage(pkg *opfPackage, opfPath string, srcNames map[string]bool, co
 // the marshaled document.
 func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo *coverImageInfo, newCoverMimeType string) ([]byte, error) {
 	title := file.ResolveTitle(book.Title)
+	cleared := models.ClearedFieldsOf(book, file)
+
+	// Elements Shisho removed take their refinements with them, or the
+	// package is left with metas refining ids that no longer exist.
+	removedIDs := map[string]bool{}
 
 	// Update title. A retitled element drops its unmodeled attributes
 	// (xml:lang, dir, opf:file-as): they described the old text.
@@ -488,14 +494,30 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 
 	// Update subtitle if present (using a refinement meta tag)
 	// First, remove existing subtitle refinements
+	subtitleIDs := map[string]bool{"subtitle": true}
 	var newMetas []opfMeta
 	for _, meta := range pkg.Metadata.Meta {
 		// Keep meta tags that aren't subtitle refinements
 		if meta.Property != "title-type" || meta.Text != "subtitle" {
 			newMetas = append(newMetas, meta)
+		} else if id := strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#"); id != "" {
+			subtitleIDs[id] = true
 		}
 	}
 	pkg.Metadata.Meta = newMetas
+
+	// A cleared subtitle goes with every title the source marked as one.
+	if cleared.Subtitle && len(pkg.Metadata.Titles) > 1 {
+		titles := pkg.Metadata.Titles[:1]
+		for _, t := range pkg.Metadata.Titles[1:] {
+			if subtitleIDs[t.ID] {
+				removedIDs[t.ID] = true
+				continue
+			}
+			titles = append(titles, t)
+		}
+		pkg.Metadata.Titles = titles
+	}
 
 	// Add subtitle as a second title if book has a subtitle
 	if book.Subtitle != nil && *book.Subtitle != "" {
@@ -514,16 +536,26 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	// Update description if book has one
 	if book.Description != nil && *book.Description != "" {
 		pkg.Metadata.Description = *book.Description
+	} else if cleared.Description {
+		pkg.Metadata.Description = ""
 	}
 
-	// Update publisher from file if available
+	// Update publisher from file if available. The parser reads an imprint
+	// meta over dc:publisher, so a cleared publisher takes it too.
 	if file != nil && file.Publisher != nil {
 		pkg.Metadata.Publisher = file.Publisher.Name
+	} else if cleared.Publisher {
+		pkg.Metadata.Publisher = ""
+		pkg.Metadata.Meta = slices.DeleteFunc(pkg.Metadata.Meta, func(m opfMeta) bool {
+			return m.Property == "ibooks:imprint" || m.Name == "imprint"
+		})
 	}
 
 	// Update release date from file if available
 	if file != nil && file.ReleaseDate != nil {
 		pkg.Metadata.Date = file.ReleaseDate.Format("2006-01-02")
+	} else if cleared.ReleaseDate {
+		pkg.Metadata.Date = ""
 	}
 
 	// Update language from file if available
@@ -536,6 +568,10 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 				pkg.Attrs[i].Value = *file.Language
 			}
 		}
+	} else if cleared.Language {
+		// An EPUB must state a language, so a cleared one is undetermined,
+		// which scans read as none.
+		pkg.Metadata.Language = "und"
 	}
 
 	// Update authors: keep non-author creators and replace the authors with
@@ -594,9 +630,6 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	}
 	pkg.Metadata.Creators = newCreators
 
-	// Elements Shisho removed take their refinements with them, or the
-	// package is left with metas refining ids that no longer exist.
-	removedIDs := map[string]bool{}
 	for i, src := range sourceAuthors {
 		if !reused[i] && src.ID != "" {
 			removedIDs[src.ID] = true
@@ -672,6 +705,8 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 			}
 		}
 		pkg.Metadata.Subjects = newSubjects
+	} else if cleared.Genres {
+		pkg.Metadata.Subjects = nil
 	}
 	// If no book genres, preserve existing Subjects (already in pkg.Metadata)
 
@@ -701,7 +736,7 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 				Content: strings.Join(tagNames, ", "),
 			})
 		}
-	} else if existingCalibreTags != "" {
+	} else if existingCalibreTags != "" && !cleared.Tags {
 		// Preserve existing tags if book has no tags
 		finalMetas = append(finalMetas, opfMeta{
 			Name:    "calibre:tags",
@@ -726,8 +761,9 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 
 	pkg.Metadata.Meta = finalMetas
 
-	// Update identifiers from file
-	if file != nil && len(file.Identifiers) > 0 {
+	// Update identifiers from file. Cleared ones leave only the package's
+	// unique identifier, which an EPUB must have.
+	if file != nil && (len(file.Identifiers) > 0 || cleared.Identifiers) {
 		replaced := replaceIdentifiers(pkg.Metadata.Identifiers, pkg.UniqueIdentifier, file.Identifiers)
 		kept := map[string]bool{}
 		for _, id := range replaced {

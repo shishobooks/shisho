@@ -53,7 +53,7 @@ func (g *MP3Generator) Prepare(ctx context.Context, src Source, book *models.Boo
 	duration := fileDuration(file)
 	if chapters := sortedChapters(file.Chapters); len(chapters) > 0 {
 		tag.Chapters = trackChapters(chapters, 0, math.Inf(1), duration)
-	} else if !file.ChaptersCleared() {
+	} else if !models.ClearedFieldsOf(book, file).Chapters {
 		tag.Chapters = sourceChapters(layout.Metadata.Chapters, duration)
 	}
 	return &mp3Prepared{
@@ -303,6 +303,9 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 	if src == nil {
 		src = &mediafile.ParsedMetadata{}
 	}
+	// The source's values stay where Shisho has none, unless the user
+	// cleared them.
+	src = withoutCleared(src, models.ClearedFieldsOf(book, file))
 	tag := &mp3.Tag{
 		Album:           file.ResolveTitle(book.Title),
 		Genres:          src.Genres,
@@ -374,6 +377,28 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 		tag.Cover, tag.CoverMimeType = cover, mimeType
 	}
 	return tag, nil
+}
+
+// withoutCleared returns a copy of the metadata a scan read from a source
+// without the fields the user cleared, for a generator that keeps the rest.
+func withoutCleared(src *mediafile.ParsedMetadata, cleared models.ClearedFields) *mediafile.ParsedMetadata {
+	out := *src
+	if cleared.Description {
+		out.Description = ""
+	}
+	if cleared.Series {
+		out.Series, out.SeriesNumber, out.SeriesNumberEnd = "", nil, nil
+	}
+	if cleared.Genres {
+		out.Genres = nil
+	}
+	if cleared.Tags {
+		out.Tags = nil
+	}
+	if cleared.Language {
+		out.Language = nil
+	}
+	return &out
 }
 
 // setIdentifier puts an identifier the tag has a frame for in it.

@@ -106,7 +106,7 @@ func (g *CBZGenerator) Prepare(_ context.Context, src Source, book *models.Book,
 	}
 
 	p.imageFiles = cbz.PageImages(srcZip)
-	p.pagePaths = cbzChapterPagePaths(p.imageFiles, file)
+	p.pagePaths = cbzChapterPagePaths(p.imageFiles, book, file)
 	if p.pagePaths != nil {
 		// Folder entries would be left empty, and KOReader would count macOS
 		// metadata such as "._page1.jpg" as a page in the old folder's
@@ -138,10 +138,21 @@ type cbzPrepared struct {
 }
 
 // cbzChapterPagePaths returns the paths that write the file's top-level
-// chapters as folders, or nil to keep the pages' names.
-func cbzChapterPagePaths(pages []*zip.File, file *models.File) []string {
-	if file == nil || len(file.Chapters) == 0 {
+// chapters as folders, or nil to keep the pages' names. Chapters the user
+// deleted take the source's folders with them.
+func cbzChapterPagePaths(pages []*zip.File, book *models.Book, file *models.File) []string {
+	if file == nil {
 		return nil
+	}
+	if len(file.Chapters) == 0 {
+		if !models.ClearedFieldsOf(book, file).Chapters {
+			return nil
+		}
+		names := make([]string, len(pages))
+		for i, f := range pages {
+			names[i] = f.Name
+		}
+		return cbz.FlatPagePaths(names)
 	}
 	topLevel := slices.Clone(models.ChapterTree(file.Chapters))
 	slices.SortStableFunc(topLevel, func(a, b *models.Chapter) int {
@@ -391,6 +402,7 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 	}
 
 	comicInfo.Title = file.ResolveTitle(book.Title)
+	cleared := models.ClearedFieldsOf(book, file)
 
 	// Update series
 	if len(book.BookSeries) > 0 {
@@ -461,6 +473,8 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 			}
 		}
 		comicInfo.Genre = strings.Join(genreNames, ", ")
+	} else if cleared.Genres {
+		comicInfo.Genre = ""
 	}
 	// If no book genres, preserve existing Genre from comicInfo (already copied from existing)
 
@@ -473,22 +487,31 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 			}
 		}
 		comicInfo.Tags = strings.Join(tagNames, ", ")
+	} else if cleared.Tags {
+		comicInfo.Tags = ""
 	}
 	// If no book tags, preserve existing Tags from comicInfo (already copied from existing)
 
 	// Update description (Summary in ComicInfo.xml)
 	if book.Description != nil && *book.Description != "" {
 		comicInfo.Summary = *book.Description
+	} else if cleared.Description {
+		comicInfo.Summary = ""
 	}
 
 	// Update URL (Web in ComicInfo.xml)
 	if file.URL != nil && *file.URL != "" {
 		comicInfo.Web = *file.URL
+	} else if cleared.URL {
+		comicInfo.Web = ""
 	}
 
 	// Update publisher
 	if file.Publisher != nil {
 		comicInfo.Publisher = file.Publisher.Name
+	} else if cleared.Publisher {
+		// A scan reads the imprint as the publisher too.
+		comicInfo.Publisher, comicInfo.Imprint = "", ""
 	}
 
 	// Update release date (Year, Month, Day)
@@ -496,11 +519,15 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 		comicInfo.Year = strconv.Itoa(file.ReleaseDate.Year())
 		comicInfo.Month = strconv.Itoa(int(file.ReleaseDate.Month()))
 		comicInfo.Day = strconv.Itoa(file.ReleaseDate.Day())
+	} else if cleared.ReleaseDate {
+		comicInfo.Year, comicInfo.Month, comicInfo.Day = "", "", ""
 	}
 
 	// Update language (LanguageISO in ComicInfo.xml)
 	if file.Language != nil && *file.Language != "" {
 		comicInfo.LanguageISO = *file.Language
+	} else if cleared.Language {
+		comicInfo.LanguageISO = ""
 	}
 
 	// Update Reading Direction (Manga in ComicInfo.xml). Left to right only
@@ -515,6 +542,9 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 				comicInfo.Manga = cbz.MangaYes
 			}
 		}
+	} else if cleared.ReadingDirection {
+		// Every Manga value a scan knows states a direction.
+		comicInfo.Manga = ""
 	}
 
 	// Update cover page in Pages section
@@ -527,6 +557,8 @@ func modifyCBZComicInfo(existing *cbzComicInfo, book *models.Book, file *models.
 		if gtin := selectGTIN(file.Identifiers); gtin != "" {
 			comicInfo.GTIN = gtin
 		}
+	} else if cleared.Identifiers {
+		comicInfo.GTIN = ""
 	}
 
 	return &comicInfo

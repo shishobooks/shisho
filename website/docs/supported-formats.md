@@ -106,7 +106,7 @@ A scan reads these fields from the file:
 
 Series, tags, and author roles have no place in these formats. Set them through [sidecar files](./sidecar-files.md), [metadata plugins](./plugins/overview.md), or your own edits.
 
-Downloads write the same fields back with Shisho's current values: title, authors, description, publisher, release date, language, ISBN and ASIN, genres, and the cover, along with [chapter edits](./metadata.md#chapters). A field Shisho has no value for keeps the value already in the file. Series, tags, author roles, and narrators are not written. Every download is marked as a personal document, so a Kindle shows its cover but lists it under **Docs**, not **Books**. Some older files store text in an encoding that has no room for non-Latin scripts, and those characters are written as `?`.
+Downloads write the same fields back with Shisho's current values: title, authors, description, publisher, release date, language, ISBN and ASIN, genres, and the cover, along with [chapter edits](./metadata.md#chapters). A field Shisho has no value for keeps the value already in the file, unless you [cleared it](./metadata.md#editing-and-identify). Series, tags, author roles, and narrators are not written. Every download is marked as a personal document, so a Kindle shows its cover but lists it under **Docs**, not **Books**. Some older files store text in an encoding that has no room for non-Latin scripts, and those characters are written as `?`.
 
 [DRM-protected files](#drm-protected-files) are never imported. KFX, Topaz, and other Kindle formats that are not MOBI or AZW3 are skipped, even when they use the `.azw` extension.
 
@@ -124,7 +124,7 @@ Pages are read in file name order, folder names included, with numbers compared 
 
 ## CBZ Downloads
 
-A downloaded CBZ holds the file's top-level chapters as folders named after them, with the pages before the first chapter at the top level. KOReader lists these folders as the comic's chapters, and scanning the download into Shisho finds the same chapters when there are two or more. When the chapter names would not sort in reading order, the folders are numbered, as in `1. Prologue`, and a scan leaves the numbers out of the chapter names. A comic with no chapters, or whose folders already match its chapters, keeps its own folder and page names.
+A downloaded CBZ holds the file's top-level chapters as folders named after them, with the pages before the first chapter at the top level. KOReader lists these folders as the comic's chapters, and scanning the download into Shisho finds the same chapters when there are two or more. When the chapter names would not sort in reading order, the folders are numbered, as in `1. Prologue`, and a scan leaves the numbers out of the chapter names. A comic with no chapters, or whose folders already match its chapters, keeps its own folder and page names. When you delete every chapter, the pages are written at the top level, named by page number, so no chapters are found in them.
 
 A downloaded CBZ also carries the file's [Reading Direction](./metadata.md#reading-direction) in `ComicInfo.xml` (right to left as `Manga` set to `YesAndRightToLeft`), so a copy scanned into another library keeps it.
 

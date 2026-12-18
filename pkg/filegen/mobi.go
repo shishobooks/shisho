@@ -75,9 +75,11 @@ func (p *mobiPrepared) Write(ctx context.Context, w io.Writer) error {
 }
 
 // mobiMetadata collects what a MOBI file can hold. Like the EPUB generator,
-// it leaves the file's own value where Shisho has none.
+// it leaves the file's own value where Shisho has none, unless the user
+// cleared it.
 func mobiMetadata(book *models.Book, file *models.File) (*mobi.Metadata, error) {
-	meta := &mobi.Metadata{Title: file.ResolveTitle(book.Title)}
+	cleared := models.ClearedFieldsOf(book, file)
+	meta := &mobi.Metadata{Title: file.ResolveTitle(book.Title), Cleared: cleared}
 
 	authors := make([]*models.Author, len(book.Authors))
 	copy(authors, book.Authors)
@@ -104,7 +106,7 @@ func mobiMetadata(book *models.Book, file *models.File) (*mobi.Metadata, error) 
 		}
 	}
 
-	if len(file.Identifiers) > 0 {
+	if len(file.Identifiers) > 0 || cleared.Identifiers {
 		ids := &mobi.Identifiers{}
 		for _, id := range file.Identifiers {
 			switch identifiers.Type(id.Type) {

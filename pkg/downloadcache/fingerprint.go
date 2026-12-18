@@ -86,12 +86,13 @@ type Fingerprint struct {
 	Cover            *FingerprintCover       `json:"cover,omitempty"`
 	CoverPage        *int                    `json:"cover_page,omitempty"` // For page-based files (CBZ, PDF): page index of cover
 	Chapters         []FingerprintChapter    `json:"chapters,omitempty"`
-	// ChaptersCleared sets a File whose chapters the user deleted apart from
-	// one that never had any, whose download keeps its source's own.
-	ChaptersCleared bool `json:"chapters_cleared,omitempty"`
-	// PublisherCleared and IdentifiersReplaced do the same for a publisher
-	// and identifiers an M4B holds and Shisho doesn't.
-	PublisherCleared    bool      `json:"publisher_cleared,omitempty"`
+	// Cleared names the fields the user cleared (models.ClearedFieldsOf),
+	// setting them apart from fields that were never found, whose download
+	// keeps the source's own value. It is left out when nothing is cleared,
+	// so those Files keep the fingerprint they had before clears counted.
+	Cleared []string `json:"cleared,omitempty"`
+	// IdentifiersReplaced does the same for identifiers an M4B holds and
+	// Shisho doesn't, once a user, sidecar, or plugin set the File's.
 	IdentifiersReplaced bool      `json:"identifiers_replaced,omitempty"`
 	Format              string    `json:"format,omitempty"` // Delivered File Type
 	SourceFileType      string    `json:"source_file_type"` // The File's own File Type
@@ -424,8 +425,7 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 	} else {
 		fp.Chapters = []FingerprintChapter{}
 	}
-	fp.ChaptersCleared = file.ChaptersCleared()
-	fp.PublisherCleared = file.PublisherCleared()
+	fp.Cleared = models.ClearedFieldsOf(book, file).Names()
 	fp.IdentifiersReplaced = file.IdentifiersReplaced()
 
 	return fp, nil

@@ -17,6 +17,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/mediafile"
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -331,6 +332,32 @@ func TestRewrite_EmptyFieldsKeepFileValues(t *testing.T) {
 	after := parseBytes(t, out)
 	before := parseBytes(t, testgen.BuildMOBI(t, calibreOptions(testgen.MOBIKindKF8)))
 	assert.Equal(t, before, after)
+}
+
+func TestRewrite_ClearedFieldsRemoveFileValues(t *testing.T) {
+	t.Parallel()
+
+	opts := calibreOptions(testgen.MOBIKindCombo)
+	opts.Imprint = "Old Imprint"
+	before := parseBytes(t, testgen.BuildMOBI(t, opts))
+	require.NotEmpty(t, before.Authors)
+	require.NotEmpty(t, before.Description)
+	require.NotEmpty(t, before.Publisher)
+	require.NotNil(t, before.ReleaseDate)
+	require.NotNil(t, before.Language)
+	require.NotEmpty(t, before.Genres)
+
+	_, out := rewriteBuilt(t, opts, &Metadata{Cleared: models.ClearedFields{
+		Authors: true, Description: true, Publisher: true, ReleaseDate: true, Language: true, Genres: true,
+	}})
+	after := parseBytes(t, out)
+	assert.Empty(t, after.Authors)
+	assert.Empty(t, after.Description)
+	assert.Empty(t, after.Publisher)
+	assert.Nil(t, after.ReleaseDate)
+	assert.Nil(t, after.Language)
+	assert.Empty(t, after.Genres)
+	assert.Equal(t, before.Title, after.Title)
 }
 
 func TestRewrite_PublisherReplacesImprint(t *testing.T) {

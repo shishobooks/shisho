@@ -64,6 +64,17 @@ func ChapterPagePaths(pageNames []string, chapters []mediafile.ParsedChapter) []
 	return layoutPages(pageNames, chapters, folders, "0-")
 }
 
+// FlatPagePaths returns the paths that put every page at the archive's root,
+// named after its page number, so a scan finds no chapters in them: for a
+// file whose chapters a user deleted. It returns nil when a scan already
+// finds none in pageNames, so the archive keeps its names.
+func FlatPagePaths(pageNames []string) []string {
+	if len(DetectChapters(pageNames)) == 0 {
+		return nil
+	}
+	return layoutPages(pageNames, nil, nil, "")
+}
+
 // numberedFolder is the name of the nth folder when folders are numbered.
 func numberedFolder(n int, name string) string {
 	if name == "" {
