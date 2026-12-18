@@ -410,44 +410,52 @@ func parseComicInfoFromZip(f *zip.File) (*cbzComicInfo, error) {
 		return nil, err
 	}
 
+	// The kept elements are left out of what encoding/xml binds, which
+	// would otherwise put an extension's <x:Summary> in Summary.
+	extra, rest := undeclaredComicInfoElements(data)
 	var comicInfo cbzComicInfo
-	if err := xml.Unmarshal(data, &comicInfo); err != nil {
+	if err := xml.Unmarshal(rest, &comicInfo); err != nil {
 		return nil, err
 	}
 	comicInfo.rootAttrs = rootStartTagAttrs(data)
-	comicInfo.extra = undeclaredComicInfoElements(data)
+	comicInfo.extra = extra
 
 	return &comicInfo, nil
 }
 
-// undeclaredComicInfoElements returns the root's child elements that
-// cbzComicInfo has no field for, each as the source wrote it.
-func undeclaredComicInfoElements(data []byte) []string {
-	var extra []string
+// undeclaredComicInfoElements splits out the root's child elements that
+// cbzComicInfo has no field for, each as the source wrote it, and returns
+// data without them. An element with a namespace prefix is an extension's
+// even when its local name is a ComicInfo field's.
+func undeclaredComicInfoElements(data []byte) (extra []string, rest []byte) {
 	d := xml.NewDecoder(bytes.NewReader(data))
 	depth := 0
-	var start int64
+	var start, from int64
 	var keep bool
 	for {
 		offset := d.InputOffset()
-		tok, err := d.Token()
+		tok, err := d.RawToken()
 		if err != nil {
-			return extra
+			break
 		}
 		switch el := tok.(type) {
 		case xml.StartElement:
 			depth++
 			if depth == 2 {
 				start = offset
-				keep = !cbzComicInfoFields[el.Name.Local]
+				keep = el.Name.Space != "" || !cbzComicInfoFields[el.Name.Local]
 			}
 		case xml.EndElement:
 			if depth == 2 && keep {
-				extra = append(extra, string(data[start:d.InputOffset()]))
+				end := d.InputOffset()
+				extra = append(extra, string(data[start:end]))
+				rest = append(rest, data[from:start]...)
+				from = end
 			}
 			depth--
 		}
 	}
+	return extra, append(rest, data[from:]...)
 }
 
 // rootStartTagAttrs returns the attributes of data's root start tag as
@@ -460,14 +468,13 @@ func rootStartTagAttrs(data []byte) string {
 		if err != nil {
 			return ""
 		}
-		el, ok := tok.(xml.StartElement)
-		if !ok {
+		if _, ok := tok.(xml.StartElement); !ok {
 			continue
 		}
 		tag := strings.TrimSuffix(strings.TrimSuffix(string(data[start:d.InputOffset()]), ">"), "/")
-		name := el.Name.Local
-		if i := strings.Index(tag, name); i >= 0 {
-			return strings.TrimRight(tag[i+len(name):], " \t\r\n")
+		// The attributes follow the root's name, prefix and all.
+		if i := strings.IndexAny(tag, " \t\r\n"); i >= 0 {
+			return strings.TrimRight(tag[i:], " \t\r\n")
 		}
 		return ""
 	}

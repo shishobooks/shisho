@@ -507,7 +507,7 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	titleType := map[string]string{}
 	for _, meta := range pkg.Metadata.Meta {
 		if meta.Refines != "" && meta.Property == "title-type" {
-			titleType[strings.ReplaceAll(meta.Refines, "#", "")] = meta.Text
+			titleType[refinedID(meta)] = strings.TrimSpace(meta.Text)
 		}
 	}
 	isSubtitle := func(t opfTitle) bool {
@@ -545,6 +545,11 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 			titles = append(titles, t)
 		}
 		pkg.Metadata.Titles = titles
+		// The first title, read as the main title for want of one marked
+		// as it, is also read as the subtitle while it is marked as one.
+		if len(titles) > 1 && isSubtitle(titles[main]) {
+			unmarkSubtitle(pkg, main)
+		}
 	}
 
 	// Shisho's subtitle replaces the one the parser reads, or is added after
@@ -825,9 +830,19 @@ func modifyOPF(pkg *opfPackage, book *models.Book, file *models.File, coverInfo 
 	}
 
 	if len(removedIDs) > 0 {
+		// A refinement can itself be refined, in any order.
+		for grew := true; grew; {
+			grew = false
+			for _, meta := range pkg.Metadata.Meta {
+				if meta.ID != "" && !removedIDs[meta.ID] && removedIDs[refinedID(meta)] {
+					removedIDs[meta.ID] = true
+					grew = true
+				}
+			}
+		}
 		var metas []opfMeta
 		for _, meta := range pkg.Metadata.Meta {
-			if !removedIDs[strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#")] {
+			if !removedIDs[refinedID(meta)] {
 				metas = append(metas, meta)
 			}
 		}
@@ -1246,6 +1261,34 @@ type opfGuideReference struct {
 	Type  string `xml:"type,attr"`
 	Href  string `xml:"href,attr"`
 	Title string `xml:"title,attr,omitempty"`
+}
+
+// refinedID is the id a meta's refines attribute points at, or "" for a
+// meta that refines nothing.
+func refinedID(meta opfMeta) string {
+	return strings.TrimPrefix(strings.TrimSpace(meta.Refines), "#")
+}
+
+// unmarkSubtitle stops the parser reading the title at i as a subtitle: a
+// title-type refinement of it says "main" instead, and the id "subtitle"
+// becomes "title-main", which marks a main title the same way.
+func unmarkSubtitle(pkg *opfPackage, i int) {
+	t := &pkg.Metadata.Titles[i]
+	for j, meta := range pkg.Metadata.Meta {
+		if meta.Property == "title-type" && refinedID(meta) == t.ID && strings.TrimSpace(meta.Text) == "subtitle" {
+			pkg.Metadata.Meta[j].Text = "main"
+		}
+	}
+	if t.ID != "subtitle" {
+		return
+	}
+	id := uniqueID(usedIDs(pkg), "title-main")
+	for j, meta := range pkg.Metadata.Meta {
+		if refinedID(meta) == "subtitle" {
+			pkg.Metadata.Meta[j].Refines = "#" + id
+		}
+	}
+	t.ID = id
 }
 
 // xmlNamespace is the namespace encoding/xml gives the xml: prefix.

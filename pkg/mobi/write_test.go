@@ -402,6 +402,15 @@ func TestRewrite_SecondASINRecord(t *testing.T) {
 	h := headerAt(t, openPDB(t, out), 0)
 	assert.Empty(t, h.texts(exthASIN))
 	assert.Empty(t, h.texts(exthASINAlt))
+
+	// So does a copy of the ASIN Shisho's replaces.
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ASIN: "B00ABCDEFG"}})
+	h = headerAt(t, openPDB(t, out), 0)
+	assert.Equal(t, []string{"B00ABCDEFG"}, h.texts(exthASIN))
+	assert.Empty(t, h.texts(exthASINAlt))
+	// A copy of the ASIN Shisho writes stays.
+	_, out = rewriteBuilt(t, opts, &Metadata{Identifiers: &Identifiers{ASIN: "b00sameasn"}})
+	assert.Equal(t, []string{"B00SAMEASN"}, headerAt(t, openPDB(t, out), 0).texts(exthASINAlt))
 }
 
 func TestRewrite_PublisherReplacesImprint(t *testing.T) {

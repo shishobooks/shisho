@@ -1048,6 +1048,32 @@ func writeCatalogTestPDF(t *testing.T, path, catalogExtra string, extra ...strin
 	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 }
 
+// The page mode can sit in an object of its own.
+func TestPDFGenerator_ClearedChaptersDropIndirectOutlinePageMode(t *testing.T) {
+	t.Parallel()
+
+	srcPath := filepath.Join(t.TempDir(), "source.pdf")
+	writeCatalogTestPDF(t, srcPath, "/Outlines 4 0 R /PageMode 5 0 R", "<< /Type /Outlines /Count 0 >>", "/UseOutlines")
+	manual := models.DataSourceManual
+	destPath := filepath.Join(t.TempDir(), "dest.pdf")
+	require.NoError(t, (&PDFGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "Test Book"}, &models.File{
+		FileType:      models.FileTypePDF,
+		ChapterSource: &manual,
+	}))
+
+	f, err := os.Open(destPath)
+	require.NoError(t, err)
+	defer f.Close()
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	pdfCtx, err := api.ReadAndValidate(context.Background(), f, conf)
+	require.NoError(t, err)
+	catalog, err := pdfCtx.Catalog()
+	require.NoError(t, err)
+	assert.NotContains(t, catalog, "Outlines")
+	assert.NotContains(t, catalog, "PageMode")
+}
+
 // A PDF whose chapters were all deleted has no outline, so it no longer
 // opens on the outline panel.
 func TestPDFGenerator_ClearedChaptersDropOutlinePageMode(t *testing.T) {

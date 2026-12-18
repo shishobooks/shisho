@@ -312,10 +312,11 @@ func runEPUBCheck(t *testing.T, path string) (string, bool) {
 	if _, err := exec.LookPath("epubcheck"); err != nil {
 		return "", false
 	}
-	out, err := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	// epubcheck ends a check with its message counts; without them it
+	// The output is read for its English wording.
+	out, err := exec.CommandContext(t.Context(), "epubcheck", "--locale", "en", path).CombinedOutput()
+	// epubcheck ends every check with its message counts; without them it
 	// failed before checking, as when Java can't start.
-	if err != nil && !strings.Contains(string(out), "Messages:") {
+	if !strings.Contains(string(out), "Messages:") {
 		t.Errorf("epubcheck failed without checking %s: %v\n%s", path, err, out)
 		return "", false
 	}

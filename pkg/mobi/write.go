@@ -553,13 +553,14 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 		addNumber(exthKF8Boundary, uint32(edits.kf8Index)) //nolint:gosec // a record index
 	}
 
-	// ASINs leaving the ASIN record, so a copy of one in the second ASIN
-	// record goes too.
+	// ASINs leaving the ASIN record, dropped or replaced, so a copy of one
+	// in the second ASIN record goes too.
+	normalASIN := func(v string) string { return strings.ToUpper(strings.TrimSpace(v)) }
 	droppedASINs := map[string]bool{}
-	if dropASIN {
+	if ids != nil {
 		for _, r := range kept {
-			if v := h.decode(r.data); r.typ == exthASIN && identifiers.DetectType(v, "") == identifiers.TypeASIN {
-				droppedASINs[strings.ToUpper(strings.TrimSpace(v))] = true
+			if v := h.decode(r.data); r.typ == exthASIN && identifiers.DetectType(v, "") == identifiers.TypeASIN && normalASIN(v) != normalASIN(ids.ASIN) {
+				droppedASINs[normalASIN(v)] = true
 			}
 		}
 	}
@@ -574,7 +575,7 @@ func rebuildHeaderRecord(rec []byte, h *header, meta *Metadata, edits headerEdit
 		// A scan doesn't read the second ASIN record, so only a clear or a
 		// dropped copy of the first says anything about it.
 		case r.typ == exthASINAlt && identifiers.DetectType(h.decode(r.data), "") == identifiers.TypeASIN &&
-			(cleared.Identifiers || droppedASINs[strings.ToUpper(strings.TrimSpace(h.decode(r.data)))]):
+			(cleared.Identifiers || droppedASINs[normalASIN(h.decode(r.data))]):
 			continue
 		case dropSourceISBN && r.typ == exthSource && strings.HasPrefix(strings.ToLower(h.decode(r.data)), "urn:isbn:"):
 			continue

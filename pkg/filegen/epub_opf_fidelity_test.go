@@ -433,6 +433,13 @@ func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
 			subtitle: "Source Subtitle Two",
 		},
 		{
+			name: "refinement with spaces around its id and value",
+			opf: subtitleOPF(`<dc:title id="main-title">Source Title</dc:title>
+    <dc:title id="sub-title">Source Subtitle</dc:title>
+    <meta refines=" #sub-title " property="title-type"> subtitle </meta>`, ""),
+			subtitle: "Source Subtitle",
+		},
+		{
 			name:     "one title and an item with the subtitle id",
 			opf:      subtitleOPF(`<dc:title>Source Title</dc:title>`, "subtitle"),
 			subtitle: "",
@@ -467,16 +474,66 @@ func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "Title", meta.Title)
 				assert.Equal(t, c.subtitle(src.subtitle), meta.Subtitle)
+				opf := string(readFileFromEPUB(t, destPath, "content.opf"))
 				if src.keeps != "" {
-					assert.Contains(t, string(readFileFromEPUB(t, destPath, "content.opf")), src.keeps)
+					assert.Contains(t, opf, src.keeps)
+				}
+				if c.name == "cleared" && src.subtitle != "" {
+					assert.NotContains(t, opf, src.subtitle)
 				}
 			})
 		}
 	}
 }
 
+// The parser reads the first of several titles as the main title when none
+// is marked as it, and also as the subtitle when it is marked as one. A
+// cleared subtitle unmarks it rather than coming back as a copy of the title.
+func TestEPUBGenerator_SubtitleThatIsAlsoTheMainTitle(t *testing.T) {
+	t.Parallel()
+
+	sources := map[string]string{
+		"by id": `<dc:title id="subtitle">Source Title</dc:title>
+    <dc:title id="other">Other Title</dc:title>
+    <meta refines="#subtitle" property="file-as">Title, Source</meta>`,
+		"by refinement": `<dc:title id="first">Source Title</dc:title>
+    <meta refines="#first" property="title-type">subtitle</meta>
+    <dc:title id="other">Other Title</dc:title>`,
+	}
+	manual := models.DataSourceManual
+	newSubtitle := "New Subtitle"
+	cases := []struct {
+		name     string
+		book     *models.Book
+		subtitle string
+	}{
+		{"changed", &models.Book{Title: "Title", Subtitle: &newSubtitle}, "New Subtitle"},
+		{"cleared", &models.Book{Title: "Title", SubtitleSource: &manual}, ""},
+	}
+	for name, titles := range sources {
+		for _, c := range cases {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				tmpDir := t.TempDir()
+				srcPath := filepath.Join(tmpDir, "source.epub")
+				createEPUBWithOPF(t, srcPath, subtitleOPF(titles, ""), map[string]string{
+					"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>One</p></body></html>`,
+				})
+				destPath := filepath.Join(tmpDir, "dest.epub")
+				require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, c.book, &models.File{FileType: models.FileTypeEPUB}))
+				assertNoNewEPUBCheckErrors(t, srcPath, destPath)
+
+				meta, err := epub.Parse(destPath)
+				require.NoError(t, err)
+				assert.Equal(t, "Title", meta.Title)
+				assert.Equal(t, c.subtitle, meta.Subtitle)
+			})
+		}
+	}
+}
+
 // The imprint goes with a replaced publisher, and so do the refinements of
-// it, which would otherwise point at nothing.
+// it and of those, which would otherwise point at nothing.
 func TestEPUBGenerator_ReplacedImprintTakesItsRefinements(t *testing.T) {
 	t.Parallel()
 
@@ -484,8 +541,10 @@ func TestEPUBGenerator_ReplacedImprintTakesItsRefinements(t *testing.T) {
 	srcPath := filepath.Join(tmpDir, "source.epub")
 	createEPUBWithOPF(t, srcPath, subtitleOPF(`<dc:title>Source Title</dc:title>
     <dc:publisher>Old Press</dc:publisher>
+    <meta refines="#alt" property="file-as">Imprint, Old Alternate</meta>
     <meta property="ibooks:imprint" id="imprint">Old Imprint</meta>
-    <meta refines="#imprint" property="file-as">Imprint, Old</meta>`, ""), map[string]string{
+    <meta refines="#imprint" property="file-as">Imprint, Old</meta>
+    <meta refines=" #imprint" property="alternate-script" id="alt">Old Imprint Alternate</meta>`, ""), map[string]string{
 		"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>One</p></body></html>`,
 	})
 	destPath := filepath.Join(tmpDir, "dest.epub")
@@ -495,7 +554,7 @@ func TestEPUBGenerator_ReplacedImprintTakesItsRefinements(t *testing.T) {
 
 	opf := string(readFileFromEPUB(t, destPath, "content.opf"))
 	assert.NotContains(t, opf, "Old Imprint")
-	assert.NotContains(t, opf, `refines="#imprint"`)
+	assert.NotContains(t, opf, "refines")
 }
 
 // ncxUniqueOPF points unique-identifier at an ISBN and has an NCX that

@@ -281,11 +281,11 @@ func ParseOPF(filename string, r io.ReadCloser) (*ParseOPFResult, error) {
 	metaContent := map[string]string{}
 	for _, m := range pkg.Metadata.Meta {
 		if m.Refines != "" {
-			key := strings.ReplaceAll(m.Refines, "#", "")
+			key := strings.ReplaceAll(strings.TrimSpace(m.Refines), "#", "")
 			if _, ok := metaProperties[key]; !ok {
 				metaProperties[key] = map[string]string{}
 			}
-			metaProperties[key][m.Property] = m.Text
+			metaProperties[key][m.Property] = strings.TrimSpace(m.Text)
 		} else if m.Content != "" {
 			metaContent[m.Name] = m.Content
 		}

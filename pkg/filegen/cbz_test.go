@@ -1191,6 +1191,50 @@ func TestCBZGenerator_KeepsComicInfoElementNamespaces(t *testing.T) {
 	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
 }
 
+// An extension element named like a ComicInfo field is the extension's, not
+// the field's: it is kept as written, and doesn't take the field's value.
+func TestCBZGenerator_KeepsExtensionsNamedLikeFields(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo>
+  <Title>Source</Title>
+  <Summary>Real</Summary>
+  <x:Summary xmlns:x="urn:test">Extension</x:Summary>
+</ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	manual := models.DataSourceManual
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title", DescriptionSource: &manual}, file))
+
+	out := string(readFileFromCBZ(t, destPath, "ComicInfo.xml"))
+	assert.NotContains(t, out, "Real")
+	assert.Contains(t, out, `<x:Summary xmlns:x="urn:test">Extension</x:Summary>`)
+}
+
+// A root written with a prefix comes back as a plain ComicInfo element that
+// keeps the prefix's declaration.
+func TestCBZGenerator_PrefixedComicInfoRoot(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "source.cbz")
+	createTestCBZ(t, srcPath, testCBZOptions{rawComicInfo: `<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfoExt:ComicInfo xmlns:ComicInfoExt="urn:test">
+  <Title>Source</Title>
+</ComicInfoExt:ComicInfo>`})
+	destPath := filepath.Join(tmpDir, "dest.cbz")
+	file := &models.File{FileType: models.FileTypeCBZ, Filepath: srcPath}
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "New Title"}, file))
+
+	raw := readFileFromCBZ(t, destPath, "ComicInfo.xml")
+	assertValidXML(t, raw)
+	assert.Contains(t, string(raw), `<ComicInfo xmlns:ComicInfoExt="urn:test">`)
+	assert.Equal(t, "New Title", readComicInfoFromCBZ(t, destPath).Title)
+}
+
 func TestCBZGenerator_KeepsComicInfoRootNamespaces(t *testing.T) {
 	t.Parallel()
 
