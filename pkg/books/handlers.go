@@ -1789,7 +1789,11 @@ func (h *handler) serveDownloadAs(c echo.Context, deliveredType string) error {
 // NoConversionMessage is the answer to a download as a File Type no
 // Conversion reaches, which neither the UI nor a feed ever offers.
 func NoConversionMessage(fileType, deliveredType string) string {
-	return fmt.Sprintf("%s files can't be downloaded as %s", models.FileTypeLabel(fileType), models.FileTypeLabel(deliveredType))
+	message := fmt.Sprintf("%s files can't be downloaded as %s", models.FileTypeLabel(fileType), models.FileTypeLabel(deliveredType))
+	if models.NeedsMissingFFmpeg(fileType, deliveredType) {
+		message += " on this server: " + models.NeedsFFmpegReason
+	}
+	return message
 }
 
 // downloadOriginalFile handles downloading the original file without any modifications.

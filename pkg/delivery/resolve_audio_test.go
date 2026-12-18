@@ -75,3 +75,16 @@ func TestValidate_AudioConversionsNeedFFmpeg(t *testing.T) {
 		}
 	})
 }
+
+// Without ffmpeg the rules editor still learns which File Types a
+// Conversion would reach with it, so it can say why a saved rule naming
+// one delivers nothing.
+func TestRuleOptions_NameConversionsNeedingFFmpeg(t *testing.T) {
+	ffmpegtest.Use(t, false)
+	options := buildDefaultRulesResponse(&UserRules{Rules: BuiltInRules()}).Options
+	assert.Contains(t, options, RuleOption{
+		SourceFileType:       models.FileTypeM4B,
+		DeliveredFileTypes:   []string{models.FileTypeM4B},
+		NeedsFFmpegFileTypes: []string{models.FileTypeMP3},
+	})
+}

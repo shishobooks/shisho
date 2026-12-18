@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useBookDevices } from "@/hooks/queries/devices";
 import { cn } from "@/libraries/utils";
 import {
+  NotDeliveredNeedsFFmpeg,
   NotDeliveredOutsideScope,
   NotDeliveredTrackZip,
   type Book,
@@ -51,6 +52,9 @@ const whyNot = (line: BookDevice, mainFiles: File[]): string => {
   }
   if (line.not_delivered_reason === NotDeliveredTrackZip) {
     return "Its audiobook is in several files, which download only from the web app";
+  }
+  if (line.not_delivered_reason === NotDeliveredNeedsFFmpeg) {
+    return "Its rule converts audio, which needs ffmpeg on the server";
   }
   const types = [...new Set(mainFiles.map((f) => fileTypeLabel(f.file_type)))];
   return types.length > 0

@@ -84,6 +84,20 @@ func TestConversionChain_AudioWithoutFFmpeg(t *testing.T) {
 	_, ok = ConversionChain(FileTypeM4B, FileTypeM4B)
 	assert.True(t, ok, "a File Type still reaches itself")
 	assert.Equal(t, []string{FileTypeEPUB, FileTypeKePub, FileTypeAZW3}, ReachableFileTypes(FileTypeEPUB), "ebook Conversions don't need ffmpeg")
+
+	assert.Equal(t, []string{FileTypeM4B}, FileTypesNeedingFFmpeg(FileTypeMP3))
+	assert.Equal(t, []string{FileTypeMP3}, FileTypesNeedingFFmpeg(FileTypeM4B))
+	assert.Empty(t, FileTypesNeedingFFmpeg(FileTypeEPUB))
+	assert.True(t, NeedsMissingFFmpeg(FileTypeMP3, FileTypeM4B))
+	assert.False(t, NeedsMissingFFmpeg(FileTypeMP3, FileTypeMP3), "a File Type reaches itself without ffmpeg")
+	assert.False(t, NeedsMissingFFmpeg(FileTypeMP3, FileTypeEPUB), "nothing reaches it, ffmpeg or not")
+}
+
+// With ffmpeg installed, no Conversion waits on it.
+func TestFileTypesNeedingFFmpeg_Installed(t *testing.T) {
+	ffmpegtest.Use(t, true)
+	assert.Empty(t, FileTypesNeedingFFmpeg(FileTypeMP3))
+	assert.False(t, NeedsMissingFFmpeg(FileTypeMP3, FileTypeM4B))
 }
 
 func TestConversionGraph_ChainsStepsAutomatically(t *testing.T) {

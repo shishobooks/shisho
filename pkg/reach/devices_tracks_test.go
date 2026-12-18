@@ -87,6 +87,23 @@ func TestBookDevices_TrackZipIsNotDelivered(t *testing.T) {
 	assert.Len(t, lineFor(t, lines, reader.ID).Deliveries, 1)
 }
 
+// A Device whose rule names an audio Conversion gets nothing while ffmpeg
+// is missing, and its line says so rather than blaming its rules. It
+// overrides ffmpeg for the whole process, so it doesn't run in parallel.
+func TestBookDevices_ConversionNeedingFFmpegIsNotDelivered(t *testing.T) {
+	ffmpegtest.Use(t, true)
+	f := newFixture(t)
+	lib := f.library("Audio")
+	reader := f.device([]delivery.Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B}}, nil)
+	book := f.loadBook(f.mp3Book(lib, "Whole", 1))
+
+	ffmpegtest.Use(t, false)
+	lines, err := f.svc.BookDevices(context.Background(), f.user, book)
+	require.NoError(t, err)
+	assert.Empty(t, lineFor(t, lines, reader.ID).Deliveries)
+	assert.Equal(t, NotDeliveredNeedsFFmpeg, lineFor(t, lines, reader.ID).NotDeliveredReason)
+}
+
 // The preview counts a book whose only File would go as a zip of its
 // Tracks as one the Device doesn't receive.
 func TestPreview_TrackZipIsNotReceived(t *testing.T) {

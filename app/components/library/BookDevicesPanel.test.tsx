@@ -107,6 +107,12 @@ describe("BookDevicesPanel", () => {
         device_type: "opds",
         not_delivered_reason: "track_zip",
       }),
+      line({
+        device_id: "player",
+        device_name: "Player",
+        device_type: "opds",
+        not_delivered_reason: "needs_ffmpeg",
+      }),
     ]);
 
     const kobo = await row("Kobo");
@@ -125,6 +131,9 @@ describe("BookDevicesPanel", () => {
     );
     expect((await row("Phone")).getByText(/Not delivered/)).toHaveTextContent(
       "Not delivered · Its audiobook is in several files, which download only from the web app",
+    );
+    expect((await row("Player")).getByText(/Not delivered/)).toHaveTextContent(
+      "Not delivered · Its rule converts audio, which needs ffmpeg on the server",
     );
     expect(
       screen.getByRole("link", { name: "Manage Devices" }),

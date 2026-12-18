@@ -12,6 +12,10 @@ type Rule struct {
 type RuleOption struct {
 	SourceFileType     string   `json:"source_file_type" tstype:"FileType"`
 	DeliveredFileTypes []string `json:"delivered_file_types" tstype:"DeliveredFileType[]"`
+	// NeedsFFmpegFileTypes are the File Types it would also be delivered as
+	// if ffmpeg were installed (models.FileTypesNeedingFFmpeg), so the
+	// editor can say why a saved rule naming one delivers nothing.
+	NeedsFFmpegFileTypes []string `json:"needs_ffmpeg_file_types,omitempty" tstype:"DeliveredFileType[]"`
 }
 
 // DefaultRulesResponse is the current user's default Delivery Rules, with

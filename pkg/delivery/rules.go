@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
@@ -71,9 +70,9 @@ func Validate(rules []Rule) error {
 		}
 		seen[rule.SourceFileType] = true
 		if _, ok := models.ConversionChain(rule.SourceFileType, rule.DeliveredFileType); !ok {
-			if (models.ConversionStep{From: rule.SourceFileType, To: rule.DeliveredFileType}).NeedsFFmpeg() && !ffmpeg.Available() {
-				return &RulesError{Reason: fmt.Sprintf("%s can't be delivered as %s on this server: converting audio needs ffmpeg, which isn't installed.",
-					models.FileTypeLabel(rule.SourceFileType), models.FileTypeLabel(rule.DeliveredFileType))}
+			if models.NeedsMissingFFmpeg(rule.SourceFileType, rule.DeliveredFileType) {
+				return &RulesError{Reason: fmt.Sprintf("%s can't be delivered as %s on this server: %s",
+					models.FileTypeLabel(rule.SourceFileType), models.FileTypeLabel(rule.DeliveredFileType), models.NeedsFFmpegReason)}
 			}
 			return &RulesError{Reason: fmt.Sprintf("%s can't be delivered as %q.", models.FileTypeLabel(rule.SourceFileType), rule.DeliveredFileType)}
 		}

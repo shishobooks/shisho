@@ -1,7 +1,7 @@
 package reach
 
 const (
-	//tygo:emit export type NotDeliveredReason = typeof NotDeliveredOutsideScope | typeof NotDeliveredNoRule | typeof NotDeliveredTrackZip;
+	//tygo:emit export type NotDeliveredReason = typeof NotDeliveredOutsideScope | typeof NotDeliveredNoRule | typeof NotDeliveredTrackZip | typeof NotDeliveredNeedsFFmpeg;
 	// NotDeliveredOutsideScope is a book outside the Device's scope.
 	NotDeliveredOutsideScope = "outside_scope"
 	// NotDeliveredNoRule is a book in scope none of whose main Files the
@@ -10,6 +10,10 @@ const (
 	// NotDeliveredTrackZip is a book in scope whose rules match only Files
 	// that would go as a zip of their Tracks, which no Device opens.
 	NotDeliveredTrackZip = "track_zip"
+	// NotDeliveredNeedsFFmpeg is a book in scope whose rules would deliver
+	// a main File through a Conversion that needs ffmpeg, which isn't
+	// installed (ADR 0036).
+	NotDeliveredNeedsFFmpeg = "needs_ffmpeg"
 )
 
 // BookDevice is what one of the current user's Devices gets of a book, for

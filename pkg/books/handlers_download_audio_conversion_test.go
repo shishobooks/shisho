@@ -89,6 +89,7 @@ func TestDownloadFileAs_AudioConversionsWithoutFFmpeg(t *testing.T) {
 	assert.NotContains(t, models.ReachableFileTypes(models.FileTypeMP3), models.FileTypeM4B)
 	rr := executeRequestWithUser(t, server, httptest.NewRequest(http.MethodGet, "/books/files/"+strconv.Itoa(file.ID)+"/download/m4b", nil), user)
 	assert.Equal(t, http.StatusUnprocessableEntity, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), "MP3 files can't be downloaded as M4B on this server: converting audio needs ffmpeg, which isn't installed.")
 }
 
 // A download waiting for a transcode slot holds no database connection:
