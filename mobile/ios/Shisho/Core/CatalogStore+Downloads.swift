@@ -51,6 +51,9 @@ struct StoredDownload: Equatable, Identifiable, Sendable {
     /// Queued again because the server replaced its File, with the old copy
     /// still on the device (DownloadRow.replacing).
     var replacing = false
+    /// The File's size in the catalog, which a queued Download counts
+    /// against, though sizeBytes was taken when it was queued.
+    var fileSizeBytes = 0
 }
 
 extension CatalogStore {
@@ -94,10 +97,10 @@ extension CatalogStore {
 
     // MARK: - Reading
 
-    /// Whether fileID is a File in the catalog of a type a Download can be
-    /// made of.
+    /// Whether fileID is a File in the catalog that a Download can be made
+    /// of (`openableFile`).
     static func isDownloadable(_ db: Database, fileID: Int) throws -> Bool {
-        try Bool.fetchOne(db, sql: "SELECT 1 FROM book_files WHERE id = ? AND file_type IN (\(downloadableTypes))",
+        try Bool.fetchOne(db, sql: "SELECT 1 FROM book_files WHERE id = ? AND \(openableFile(""))",
                           arguments: [fileID]) ?? false
     }
 
@@ -120,11 +123,14 @@ extension CatalogStore {
     }
 
     /// Finished Downloads whose File was replaced on the server, which the
-    /// catalog shows as a size other than the one they were queued at.
+    /// catalog shows as a size other than the one they were queued at, or
+    /// as Tracks that differ in order, size, or duration (`TrackList.key`).
+    /// Tracks whose ids alone changed, as after their Book's folder was
+    /// renamed, hold the same audio, so their Download stays.
     static func replacedDownloads(_ db: Database) throws -> [Int] {
         try Int.fetchAll(db, sql: """
             SELECT d.file_id FROM downloads d JOIN book_files f ON f.id = d.file_id
-            WHERE d.state = 'done' AND f.size_bytes != d.catalog_size
+            WHERE d.state = 'done' AND (f.size_bytes != d.catalog_size OR f.track_key != d.catalog_tracks)
             ORDER BY d.file_id
             """)
     }
@@ -143,9 +149,13 @@ extension CatalogStore {
     }
 
     /// Downloads whose File isn't in the catalog copy anymore: deleted on
-    /// the server, or in a Library the user lost.
+    /// the server, or in a Library the user lost. So is one whose File now
+    /// requires something this version doesn't know (ADR 0037), which it
+    /// can't open.
     static func orphanedDownloads(_ db: Database) throws -> [Int] {
-        try Int.fetchAll(db, sql: "SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files)")
+        try Int.fetchAll(db, sql: """
+            SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE \(FileRequirements.sql("")))
+            """)
     }
 
     /// Every Download with its Book, the newest first, for the Downloads
@@ -153,6 +163,7 @@ extension CatalogStore {
     static func storedDownloads(_ db: Database) throws -> [StoredDownload] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, f.display_name, f.book_id, f.cover_version,
+                f.size_bytes AS file_size,
                 COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                     (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
             FROM downloads d JOIN book_files f ON f.id = d.file_id
@@ -170,7 +181,7 @@ extension CatalogStore {
                                   label: name.isEmpty ? FileTypes.label(type) : name,
                                   state: DownloadState(rawValue: row["state"]) ?? .failed, sizeBytes: row["size_bytes"],
                                   error: row["error"], coverVersion: row["cover_version"], progress: row["progress"],
-                                  replacing: row["replacing"])
+                                  replacing: row["replacing"], fileSizeBytes: row["file_size"])
         }
     }
 
@@ -188,7 +199,7 @@ extension CatalogStore {
             return []
         }
         return try Int.fetchAll(db, sql: """
-            SELECT id FROM book_files WHERE book_id IN (\(books)) AND file_type IN (\(downloadableTypes))
+            SELECT id FROM book_files WHERE book_id IN (\(books)) AND \(openableFile(""))
             ORDER BY book_id, file_role = 'supplement', position
             """)
     }
@@ -218,19 +229,19 @@ extension CatalogStore {
         var queued: [Int] = []
         for (offset, fileID) in fileIDs.enumerated() {
             guard let row = try Row.fetchOne(db, sql: """
-                SELECT file_type, size_bytes FROM book_files WHERE id = ? AND file_type IN (\(CatalogStore.downloadableTypes))
+                SELECT file_type, size_bytes, track_key FROM book_files WHERE id = ? AND \(CatalogStore.openableFile(""))
                 """, arguments: [fileID])
             else { continue }
             let existing = try String.fetchOne(db, sql: "SELECT state FROM downloads WHERE file_id = ?", arguments: [fileID])
             guard existing == nil || existing == DownloadState.failed.rawValue else { continue }
             // In the order asked for, so a Series downloads in order.
             try db.execute(sql: """
-                INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, error, requested_at)
-                VALUES (?, ?, 'queued', ?, ?, NULL, ?)
+                INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, catalog_tracks, error, requested_at)
+                VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued',
-                    size_bytes = excluded.size_bytes, catalog_size = excluded.catalog_size, error = NULL, remove_pending = 0,
-                    requested_at = excluded.requested_at
-                """, arguments: [fileID, row["file_type"], row["size_bytes"], row["size_bytes"],
+                    size_bytes = excluded.size_bytes, catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks,
+                    error = NULL, remove_pending = 0, requested_at = excluded.requested_at
+                """, arguments: [fileID, row["file_type"], row["size_bytes"], row["size_bytes"], row["track_key"],
                                  at.timeIntervalSince1970 + Double(offset) / 1000])
             queued.append(fileID)
         }
@@ -280,8 +291,8 @@ extension CatalogStore {
         }
     }
 
-    /// Queues every replaced Download again at its File's new size, and
-    /// returns them. Each keeps its file until the new one arrives.
+    /// Queues every replaced Download again at its File's new size and
+    /// Tracks, and returns them. Each keeps its file until the new one arrives.
     func requeueReplaced() throws -> [Int] {
         try pool.write { db in
             let replaced = try CatalogStore.replacedDownloads(db)
@@ -289,7 +300,8 @@ extension CatalogStore {
                 try db.execute(sql: """
                     UPDATE downloads SET state = 'queued', error = NULL, remove_pending = 0, replacing = 1,
                         size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
-                        catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id)
+                        catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
+                        catalog_tracks = (SELECT track_key FROM book_files WHERE id = downloads.file_id)
                     WHERE file_id = ?
                     """, arguments: [fileID])
             }

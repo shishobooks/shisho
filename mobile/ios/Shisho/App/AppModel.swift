@@ -28,7 +28,7 @@ final class AccountSession {
         let capabilities = OSAllocatedUnfairLock(initialState: account.capabilities)
         self.capabilities = capabilities
         client = APIClient(
-            baseURL: account.serverURL, credential: credential, instanceID: account.instanceID,
+            baseURL: account.serverURL, credential: credential, instanceID: account.instanceID, appProtocol: account.appProtocol,
             onCapabilities: { listed in
                 capabilities.withLock { $0 = listed }
                 onCapabilities(listed)
@@ -266,6 +266,11 @@ final class AppModel {
             player.restore()
             session.downloads.onChange = { [weak self] fileID in
                 self?.player?.downloadChanged(fileID: fileID)
+            }
+            let accountID = session.account.id
+            session.downloads.onNeedsSync = { [weak self] recheckProtocol in
+                if recheckProtocol { self?.protocolCheckedAt[accountID] = nil }
+                Task { await self?.syncNow() }
             }
             session.downloads.networkChanged(to: downloadNetwork)
             // The account's server: reachable until a request or a check
@@ -605,6 +610,7 @@ final class AppModel {
             let pending = (try? await session.store.pool.read(CatalogStore.pendingCount)) ?? 0
             summaries.append(Diagnostics.AccountSummary(
                 serverVersion: session.account.serverVersion,
+                appProtocol: session.client.speaks,
                 capabilities: session.capabilities.withLock { $0 },
                 pendingEvents: pending
             ))
@@ -678,6 +684,13 @@ final class AppModel {
         let addServerClosingsAtStart = addingAccount ? addServerClosings : nil
         let response: Shishoapp.SignInResponse
         do {
+            // Signs in with the newest protocol both sides accept, from the
+            // server info (ADR 0037). One that can't be read signs in with
+            // protocol 1, as released apps do, and the sign-in itself says
+            // what's wrong.
+            if let info = try? await client.serverInfo() {
+                client.speak(AppProtocol.choose(serverMin: info.protocolMin, serverMax: info.protocolMax))
+            }
             response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName)
         } catch let error as APIError {
             throw SignInError(
@@ -757,7 +770,10 @@ final class AppModel {
         account.deviceID = response.deviceId
         account.serverVersion = response.serverVersion
         account.thumbnailRenderKey = response.server.thumbnailRenderKey
-        account.capabilities = response.server.capabilities
+        account.protocolMin = response.server.protocolMin
+        account.protocolMax = response.server.protocolMax
+        account.capabilities = AppProtocol.capabilities(response.server.capabilities, protocol: account.appProtocol)
+        protocolCheckedAt[account.id] = Date()
         account.signedOut = false
         // The server was set up again from scratch at this address, so the
         // account signed in to before is for a server that's gone: its
@@ -1079,6 +1095,9 @@ final class AppModel {
         if syncs.isRunning, let session, (try? await session.store.pool.read(CatalogStore.downloadingFirstCopy)) == true {
             return
         }
+        // Asked for by the user, so the server's protocols are asked again
+        // too, as after it upgraded.
+        if let session { protocolCheckedAt[session.account.id] = nil }
         await syncNow()
     }
 
@@ -1211,8 +1230,17 @@ final class AppModel {
         }
         // A pull that failed partway leaves no progress showing.
         defer { if isCurrent() { feedProgress = nil } }
+        await checkProtocol(session)
         do {
-            try await session.sync.run()
+            do {
+                try await session.sync.run()
+            } catch let error as APIError where error.isVersionGap {
+                // Turned away for its protocol: the server may have changed
+                // what it accepts, so the account asks, and syncs again on
+                // the protocol that fits now.
+                guard await checkProtocol(session, force: true) else { throw error }
+                try await session.sync.run()
+            }
             guard isCurrent() else { return }
             syncStatus = .idle
             pickLibraryIfUnpicked(session)
@@ -1385,7 +1413,9 @@ final class AppModel {
         if available { checkServer() }
     }
 
-    private func recordCapabilities(_ listed: [String], accountID: String) {
+    /// rechecksProtocol is false for the list the server gives the
+    /// protocol the account just moved to, whose range was just asked.
+    private func recordCapabilities(_ listed: [String], accountID: String, rechecksProtocol: Bool = true) {
         guard session?.account.id == accountID, var account = stored(accountID) else { return }
         if capabilities != Set(listed) {
             capabilities = Set(listed)
@@ -1393,6 +1423,54 @@ final class AppModel {
         guard account.capabilities != listed else { return }
         account.capabilities = listed
         accounts.save(account, makeCurrent: false)
+        // A server that changed what it lists may accept other protocols
+        // now, as after an upgrade or a rollback: the next sync asks.
+        if rechecksProtocol { protocolCheckedAt[accountID] = nil }
+    }
+
+    /// When each account last asked its server which app protocols it
+    /// accepts, this launch. Each asks at its first sync of a launch, after
+    /// an hour (`AppProtocol.recheckAfter`), after its capabilities change,
+    /// and when the user refreshes.
+    @ObservationIgnored private var protocolCheckedAt: [String: Date] = [:]
+
+    /// Asks session's server which app protocols it accepts, when that's due
+    /// or forced, keeps the range with the account, and switches the
+    /// account to the protocol that fits it now. Returns whether the
+    /// protocol changed. A server that can't say keeps the account as it is.
+    @discardableResult
+    private func checkProtocol(_ session: AccountSession, force: Bool = false) async -> Bool {
+        let accountID = session.account.id
+        if !force, let checked = protocolCheckedAt[accountID], Date().timeIntervalSince(checked) < AppProtocol.recheckAfter {
+            return false
+        }
+        let info: Shishoapp.ServerInfo
+        do {
+            info = try await session.client.serverInfo()
+        } catch {
+            await Diagnostics.shared.log(.sync, "server info not read: \(Diagnostics.describe(error))")
+            return false
+        }
+        protocolCheckedAt[accountID] = Date()
+        guard var account = stored(accountID) else { return false }
+        let was = session.client.speaks
+        if account.protocolMin != info.protocolMin || account.protocolMax != info.protocolMax {
+            account.protocolMin = info.protocolMin
+            account.protocolMax = info.protocolMax
+            accounts.save(account, makeCurrent: false)
+        }
+        let now = account.appProtocol
+        guard now != was else { return false }
+        session.client.speak(now)
+        await Diagnostics.shared.log(.sync, "the server accepts app protocols \(info.protocolMin) to \(info.protocolMax), so the account speaks \(now), not \(was)")
+        // What the server offers the new protocol, before the sync's first
+        // change goes out under it. Without it, the next response says.
+        if let offered = try? await session.client.serverInfo().capabilities {
+            let listed = AppProtocol.capabilities(offered, protocol: now)
+            session.capabilities.withLock { $0 = listed }
+            recordCapabilities(listed, accountID: accountID, rechecksProtocol: false)
+        }
+        return true
     }
 
     /// The account as last saved. A session's account is as it was when the

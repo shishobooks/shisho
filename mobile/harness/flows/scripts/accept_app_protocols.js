@@ -1,5 +1,5 @@
 // Restarts the Shisho server through the harness's control endpoint,
-// accepting only the app protocols in RANGE, such as 2-2 to refuse the app
+// accepting only the app protocols in RANGE, such as 3-3 to refuse the app
 // as too old or 0-0 to refuse it as too new for the server. go_online.js
 // puts the server's own range back.
 const response = http.post(

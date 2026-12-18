@@ -121,7 +121,7 @@ extension CatalogStore {
     static func readingFile(_ db: Database, fileID: Int) throws -> ReadingFile? {
         guard let row = try Row.fetchOne(db, sql: """
                 SELECT book_id, file_type, display_name, size_bytes, language, \(pagesColumn) AS pages, reading_direction
-                FROM book_files WHERE id = ? AND file_type IN (\(readableList))
+                FROM book_files WHERE id = ? AND file_type IN (\(readableList)) AND \(CatalogStore.openableFile(""))
                 """, arguments: [fileID]),
               let book = try CatalogStore.book(db, id: row["book_id"])
         else { return nil }
@@ -159,7 +159,7 @@ extension CatalogStore {
             SELECT f.id FROM book_files f
             LEFT JOIN local_positions l ON l.file_id = f.id
             LEFT JOIN reading_positions p ON p.file_id = f.id
-            WHERE f.book_id = ? AND f.file_type IN (\(readableList)) AND f.file_role != 'supplement'
+            WHERE f.book_id = ? AND f.file_type IN (\(readableList)) AND f.file_role != 'supplement' AND \(CatalogStore.openableFile("f"))
             ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
             LIMIT 1
             """, arguments: [bookID])
@@ -175,7 +175,8 @@ extension CatalogStore {
         let underway = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway')",
                                          arguments: [bookID]) ?? false
         let ebooks = try Int.fetchOne(db, sql: """
-            SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (\(readableList)) AND file_role != 'supplement'
+            SELECT COUNT(*) FROM book_files
+            WHERE book_id = ? AND file_type IN (\(readableList)) AND file_role != 'supplement' AND \(CatalogStore.openableFile(""))
             """, arguments: [bookID]) ?? 1
         let file = try Row.fetchOne(db, sql: "SELECT display_name, word_count, size_bytes, file_type, page_count, \(pagesColumn) AS pages FROM book_files WHERE id = ?",
                                     arguments: [fileID])

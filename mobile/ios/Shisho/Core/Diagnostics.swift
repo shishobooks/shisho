@@ -82,6 +82,8 @@ actor Diagnostics {
     /// What the export says about one account, without its address or user.
     struct AccountSummary: Sendable {
         let serverVersion: String
+        /// The app protocol it speaks to its server.
+        let appProtocol: Int
         let capabilities: [String]
         let pendingEvents: Int
     }
@@ -93,7 +95,7 @@ actor Diagnostics {
         var text = """
         Shisho app diagnostics
         Exported: \(Date().formatted(.iso8601))
-        App: \(Installation.appVersion), protocol \(Installation.appProtocol)
+        App: \(Installation.appVersion), protocols \(AppProtocol.supported.lowerBound) to \(AppProtocol.supported.upperBound)
         Device: \(device), \(system)
 
         """
@@ -101,7 +103,7 @@ actor Diagnostics {
             // A protocol's baseline features aren't listed, so a server with
             // nothing beyond it lists none.
             let capabilities = account.capabilities.isEmpty ? "none beyond the protocol's" : account.capabilities.joined(separator: ", ")
-            text += "Account \(index + 1): server \(account.serverVersion), protocol \(Installation.appProtocol), capabilities: \(capabilities), changes waiting to sync: \(account.pendingEvents)\n"
+            text += "Account \(index + 1): server \(account.serverVersion), protocol \(account.appProtocol), capabilities: \(capabilities), changes waiting to sync: \(account.pendingEvents)\n"
         }
         text += "\nLog\n\n" + contents()
         if let titles, !titles.isEmpty {

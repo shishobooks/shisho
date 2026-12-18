@@ -340,7 +340,7 @@ extension NoticeCard where Action == EmptyView {
 
 enum FileTypes {
     /// The order the web's filters list them in (`FILE_TYPE_OPTIONS`).
-    static let order = ["epub", "kepub", "azw3", "mobi", "m4b", "cbz", "pdf"]
+    static let order = ["epub", "kepub", "azw3", "mobi", "m4b", "mp3", "cbz", "pdf"]
 
     /// Sorted as the web lists them, any it doesn't know last.
     static func sorted(_ types: some Sequence<String>) -> [String] {
@@ -350,8 +350,21 @@ enum FileTypes {
     /// File Types this version knows; any other is shown as not supported
     /// (ADR 0021).
     static let known: [String: String] = [
-        "epub": "EPUB", "kepub": "KePub", "cbz": "CBZ", "pdf": "PDF", "m4b": "M4B", "mobi": "MOBI", "azw3": "AZW3",
+        "epub": "EPUB", "kepub": "KePub", "cbz": "CBZ", "pdf": "PDF", "m4b": "M4B", "mp3": "MP3", "mobi": "MOBI", "azw3": "AZW3",
     ]
+
+    /// The audiobook File Types, whose Files are one or more Tracks played
+    /// in order (ADR 0035).
+    static let audiobooks: Set<String> = ["m4b", "mp3"]
+
+    static func isAudiobook(_ fileType: String) -> Bool {
+        audiobooks.contains(fileType)
+    }
+
+    /// The audiobook File Types as a SQL list, for `file_type IN (...)`.
+    static var audiobookSQL: String {
+        audiobooks.sorted().map { "'\($0)'" }.joined(separator: ",")
+    }
 
     static func label(_ fileType: String) -> String {
         known[fileType] ?? fileType.uppercased()

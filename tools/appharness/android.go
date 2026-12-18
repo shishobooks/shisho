@@ -19,13 +19,24 @@ const defaultAPKFolder = "mobile/android/app/build/outputs/apk/debug"
 // waitingOnAndroid names the flows the Android app can't run yet, by what
 // they wait for: every other flow for both platforms runs on Android
 // unchanged. A change that builds what one waits for takes it off.
-var waitingOnAndroid = map[string]string{}
+var waitingOnAndroid = map[string]string{
+	"download_and_play_tracks_offline.yaml": "multi-Track listening on Android (#1105)",
+	"listen_to_the_end_tracks.yaml":         "multi-Track listening on Android (#1105)",
+}
+
+// flowsWaitingOn names the flows platform's app can't run yet.
+func flowsWaitingOn(platform string) map[string]string {
+	if platform == "android" {
+		return waitingOnAndroid
+	}
+	return nil
+}
 
 // runAndroid runs the flows against the Android app on an emulator of the
 // run's own (emulator.go).
 func runAndroid(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("android", flag.ExitOnError)
-	run := flowRun{stdout: os.Stdout, stderr: os.Stderr, serverName: "this checkout", waiting: waitingOnAndroid, platform: "android", device: androidDevice}
+	run := flowRun{stdout: os.Stdout, stderr: os.Stderr, serverName: "this checkout", waiting: flowsWaitingOn("android"), platform: "android", device: androidDevice}
 	apks := flags.String("apks", defaultAPKFolder, "the folder the app was built into")
 	flows := flags.String("flows", defaultFlowsDir, "folder of Maestro flows to run")
 	flags.BoolVar(&run.keep, "keep", false, "keep the run's folder (server log, database, Maestro output) for debugging")

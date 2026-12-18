@@ -217,7 +217,7 @@ struct NowPlayingView: View {
     }
 
     private func cover(_ player: AudioPlayer, _ file: ListeningFile, size: CGFloat) -> some View {
-        CoverView(book: file.book, file: CoverFile(id: file.fileID, fileType: "m4b", coverVersion: file.coverVersion),
+        CoverView(book: file.book, file: CoverFile(id: file.fileID, fileType: file.fileType, coverVersion: file.coverVersion),
                   width: size, shadow: .large) { image in
             let average = await CoverTint.average(of: image)
             // A cover replaced meanwhile has its own tint coming.

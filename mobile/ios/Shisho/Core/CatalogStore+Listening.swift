@@ -25,6 +25,17 @@ struct ListeningFile: Equatable, Sendable {
     let duration: Double
     /// Shisho's chapters, top level only, in order (ADR 0022).
     let chapters: [AudioChapter]
+    /// Its Tracks in play order (ADR 0035), from a server speaking app
+    /// protocol 2. Empty from one speaking protocol 1, whose audiobook is one
+    /// Track at the File's own routes.
+    var tracks: [AudioTrack] = []
+    /// An audiobook type (`FileTypes.audiobooks`), which its cover is keyed
+    /// by.
+    let fileType: String
+
+    /// Plays as several Tracks on one timeline (`TrackComposition`), rather
+    /// than the File's one file.
+    var isMultiTrack: Bool { tracks.count > 1 }
 }
 
 /// A Book's place in a Series.
@@ -164,7 +175,8 @@ extension CatalogStore {
 
     static func listeningFile(_ db: Database, fileID: Int) throws -> ListeningFile? {
         guard let row = try Row.fetchOne(db, sql: """
-                SELECT book_id, duration_seconds, cover_version, display_name, narrators FROM book_files WHERE id = ?
+                SELECT book_id, duration_seconds, cover_version, display_name, narrators, tracks, file_type FROM book_files
+                WHERE id = ? AND \(openableFile(""))
                 """, arguments: [fileID]),
               let book = try CatalogStore.book(db, id: row["book_id"])
         else { return nil }
@@ -174,7 +186,8 @@ extension CatalogStore {
                              narratorIDs: book.files.first { $0.id == fileID }?.narratorIDs ?? [],
                              authors: book.authors,
                              series: book.series.first.map { ListeningSeries(name: $0.name, number: $0.number, numberEnd: $0.numberEnd) },
-                             duration: row["duration_seconds"] ?? 0, chapters: try chapters(db, fileID: fileID))
+                             duration: row["duration_seconds"] ?? 0, chapters: try chapters(db, fileID: fileID),
+                             tracks: tracks(row["tracks"]), fileType: row["file_type"])
     }
 
     /// The File's top-level chapters with a start time.
@@ -318,7 +331,7 @@ extension CatalogStore {
         let underway = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway')",
                                          arguments: [bookID]) ?? false
         let audiobooks = try Int.fetchOne(db, sql: """
-            SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type = 'm4b' AND file_role != 'supplement'
+            SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (\(FileTypes.audiobookSQL)) AND file_role != 'supplement'
             """, arguments: [bookID]) ?? 1
         let size = try Int.fetchOne(db, sql: "SELECT size_bytes FROM book_files WHERE id = ?", arguments: [fileID]) ?? 0
         return ListenProgress(fileID: fileID, seconds: choice.start, duration: file.duration, chapters: file.chapters, underway: underway,

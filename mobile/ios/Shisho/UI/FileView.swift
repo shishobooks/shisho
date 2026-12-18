@@ -103,7 +103,7 @@ struct FileView: View {
         .observing(model.session?.store, id: fileID, into: $listen) { [bookID, fileID, deviceID = model.session?.account.deviceID ?? ""] db in
             // Only an audiobook has a place to listen from.
             let type = try String.fetchOne(db, sql: "SELECT file_type FROM book_files WHERE id = ?", arguments: [fileID])
-            guard type == "m4b" else { return nil }
+            guard let type, FileTypes.isAudiobook(type) else { return nil }
             return try CatalogStore.listenProgress(db, bookID: bookID, fileID: fileID, ownDeviceID: deviceID)
         }
     }
@@ -145,6 +145,7 @@ struct FileView: View {
                 FilePageGrid(fileID: file.id, pageCount: pages, download: download)
             }
             chaptersSection(file)
+            tracksSection(file)
             FileSectionHeading(text: String(localized: "On disk"))
             LabelRows(rows: diskRows(file))
                 .accessibilityIdentifier("file.disk")
@@ -156,7 +157,9 @@ struct FileView: View {
         let supplement = file.fileRole == "supplement"
         // A supplement is the lesser File, so its picture is smaller, and an
         // audiobook's square cover is drawn a little narrower than a book's.
-        let width: CGFloat = supplement ? 120 : file.fileType == "m4b" ? (sizeClass == .regular ? 240 : 190) : (sizeClass == .regular ? 220 : 170)
+        let regular = sizeClass == .regular
+        let audiobook = FileTypes.isAudiobook(file.fileType)
+        let width: CGFloat = supplement ? 120 : audiobook ? (regular ? 240 : 190) : (regular ? 220 : 170)
         return VStack(spacing: 0) {
             CoverView(book: book.summary, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
                       width: width, shadow: .large) { image in
@@ -226,7 +229,7 @@ struct FileView: View {
     /// File out with Shisho's current metadata.
     @ViewBuilder
     private func fileActions(_ file: BookDetail.File) -> some View {
-        let support = FileSupport(fileType: file.fileType)
+        let support = FileSupport(fileType: file.fileType, requires: file.requires)
         let downloads = model.session?.downloads
         let status = downloads?.status(download ?? nil) ?? .notDownloaded
         // Side by side, or one over the other at accessibility text sizes.
@@ -266,7 +269,7 @@ struct FileView: View {
                         .modifier(NeedsConnection(available: model.connection == .online))
                 }
             }
-            DownloadStatusLine(fileID: file.id, row: download ?? nil)
+            DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                 .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -294,13 +297,16 @@ struct FileView: View {
                     // then scrolling within it: a long list would push the
                     // rest of the page far down. Lazy, since an EPUB can have
                     // thousands.
+                    // Every start as wide as the last, so the play buttons
+                    // and Tracks beside them line up.
+                    let longest = chapters.compactMap(\.startSeconds).max() ?? 0
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
                                 if index > 0 {
                                     Divider().overlay(Theme.border)
                                 }
-                                ChapterRow(chapter: chapter, file: file)
+                                ChapterRow(chapter: chapter, file: file, longest: longest)
                             }
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { chaptersHeight = $0 }
@@ -312,6 +318,30 @@ struct FileView: View {
             }
             .cardStyle()
             .accessibilityIdentifier("file.chapters")
+        }
+    }
+
+    // MARK: - Tracks
+
+    /// The Tracks an audiobook File plays in order, as the web's Tracks
+    /// section lists them: each one's place, path within the Book folder
+    /// with its title tag beneath, and length. A File of one Track has
+    /// nothing to list that On disk doesn't.
+    @ViewBuilder
+    private func tracksSection(_ file: BookDetail.File) -> some View {
+        if FileTypes.isAudiobook(file.fileType), let heading = FileFacts.tracks(file.tracks.count) {
+            FileSectionHeading(text: heading)
+            // Lazy, since an audiobook can have hundreds.
+            LazyVStack(spacing: 0) {
+                ForEach(Array(file.tracks.sorted { $0.sortOrder < $1.sortOrder }.enumerated()), id: \.element.id) { index, track in
+                    if index > 0 {
+                        Divider().overlay(Theme.border)
+                    }
+                    TrackRow(place: index + 1, track: track)
+                }
+            }
+            .cardStyle()
+            .accessibilityIdentifier("file.tracks")
         }
     }
 
@@ -341,8 +371,8 @@ struct FileView: View {
         if file.readingDirection == "rtl" {
             rows.append(.init(String(localized: "Reading Direction"), String(localized: "Right to left")))
         }
-        // Audiobooks were often sold abridged, so an M4B always says which.
-        if file.fileType == "m4b" || file.abridged == true {
+        // Audiobooks were often sold abridged, so one always says which.
+        if FileTypes.isAudiobook(file.fileType) || file.abridged == true {
             rows.append(.init(String(localized: "Abridged"),
                               file.abridged.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? String(localized: "Unknown")))
         }
@@ -368,13 +398,18 @@ struct FileView: View {
         if let seconds = file.durationSeconds, seconds > 0 { rows.append(.init(String(localized: "Duration"), FileFacts.duration(seconds))) }
         // Exact here, where the web gives it on hover.
         if let words = file.wordCount, words > 0 { rows.append(.init(String(localized: "Words"), FileFacts.exactWords(words))) }
+        let tracks = FileFacts.tracks(file.tracks.count)
+        if let tracks { rows.append(.init(String(localized: "Tracks"), tracks)) }
         if let codec = file.codec { rows.append(.init(String(localized: "Codec"), codec)) }
         if let bitrate = file.bitrate, bitrate > 0 { rows.append(.init(String(localized: "Bitrate"), FileFacts.bitrate(bitrate))) }
         if !file.filepath.isEmpty {
-            let path = file.filepath as NSString
-            rows.append(.init(String(localized: "File"), path.lastPathComponent, monospaced: true))
-            let folder = path.deletingLastPathComponent
-            rows.append(.init(String(localized: "Folder"), folder.isEmpty ? "/" : folder, monospaced: true, muted: true))
+            // A File of Tracks has no one file to name; the Tracks section
+            // lists them.
+            if tracks == nil {
+                rows.append(.init(String(localized: "File"), (file.filepath as NSString).lastPathComponent, monospaced: true))
+            }
+            rows.append(.init(String(localized: "Folder"), TrackList.folder(filepath: file.filepath, tracks: file.tracks),
+                              monospaced: true, muted: true))
         }
         if let modified = file.modifiedAt {
             rows.append(.init(String(localized: "Modified"), modified.formatted(date: .abbreviated, time: .shortened)))
@@ -390,11 +425,12 @@ extension BookDetail.File {
     /// The File's label among its Book's Files, as the web's `fileLabel`.
     var label: String { displayName.isEmpty ? FileTypes.label(fileType) : displayName }
 
-    /// The quiet line under the File's name on its page: length, pages or
-    /// words, the audio's codec and bitrate, and size, as the web's
+    /// The quiet line under the File's name on its page: Tracks, length,
+    /// pages or words, the audio's codec and bitrate, and size, as the web's
     /// `fileHeaderFacts`.
     var headerFacts: [String] {
         var facts: [String] = []
+        if let tracks = FileFacts.tracks(tracks.count) { facts.append(tracks) }
         if let seconds = durationSeconds, seconds > 0 { facts.append(FileFacts.duration(seconds)) }
         if let pages = pageCount, pages > 0 { facts.append(FileFacts.pages(pages)) }
         if let words = wordCount, words > 0 { facts.append(FileFacts.words(words)) }
@@ -504,19 +540,39 @@ struct LabelRows: View {
 /// under the chapters they belong to.
 private struct ChapterRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let chapter: FileChapter
     let file: BookDetail.File
+    /// The latest start among the File's chapters, which sets how wide
+    /// every start is written.
+    let longest: Double
 
     var body: some View {
-        if file.fileType == "m4b", let start = chapter.startSeconds {
+        if FileTypes.isAudiobook(file.fileType), FileSupport(fileType: file.fileType, requires: file.requires).isSupported,
+           let start = chapter.startSeconds {
+            let track = trackLabel(start)
+            // The Track and start under the title at accessibility text
+            // sizes, so the title keeps the row's width.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
             Button { model.listen(fileID: file.id, from: start) } label: {
-                HStack(alignment: .center, spacing: 10) {
+                layout {
                     title
-                    Icon(.play, size: 14, relativeTo: nil)
-                        .foregroundStyle(Theme.mutedForeground)
-                    Text(verbatim: TimeLabels.clock(start))
-                        .font(.geistMono(.footnote))
-                        .foregroundStyle(Theme.mutedForeground)
+                    // Its own line at accessibility sizes, so a long Track
+                    // number doesn't push the start time onto two.
+                    if let track {
+                        Text(verbatim: track)
+                            .font(.geist(.footnote))
+                            .foregroundStyle(Theme.mutedForeground)
+                            .fixedSize()
+                    }
+                    HStack(alignment: .center, spacing: 10) {
+                        Icon(.play, size: 14, relativeTo: nil)
+                            .foregroundStyle(Theme.mutedForeground)
+                        Text(verbatim: TimeLabels.clock(start, asWideAs: longest))
+                            .font(.geistMono(.footnote))
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -525,7 +581,7 @@ private struct ChapterRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(chapter.title)
-            .accessibilityValue(TimeLabels.clock(start))
+            .accessibilityValue([track, TimeLabels.clock(start)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Plays from this chapter")
             .accessibilityIdentifier("file.chapter")
         } else {
@@ -549,10 +605,64 @@ private struct ChapterRow: View {
         }
     }
 
+    /// Which of several Tracks the chapter starts in, counted from 1, as
+    /// the web's chapter rows say.
+    private func trackLabel(_ start: Double) -> String? {
+        guard file.tracks.count > 1 else { return nil }
+        return String(localized: "Track \(TrackList.index(at: start, in: file.tracks) + 1)")
+    }
+
     private var title: some View {
         Text(chapter.title)
             .font(.geist(.subheadline))
             .foregroundStyle(Theme.foreground)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One of a File's Tracks, as the web's Tracks section lists it: its place,
+/// its path within the Book folder with its title tag beneath, and its
+/// length.
+private struct TrackRow: View {
+    let place: Int
+    let track: AudioTrack
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(verbatim: place.formatted())
+                .font(.geist(.subheadline))
+                .monospacedDigit()
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(minWidth: 24, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                // A catalog kept before the feed sent paths has none; its
+                // title tag, if any, names it until the Book is sent again.
+                if !track.relativePath.isEmpty {
+                    Text(verbatim: track.relativePath)
+                        .font(.geist(.subheadline))
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if let title = track.title, !title.isEmpty {
+                    Text(verbatim: title)
+                        .font(.geist(.footnote))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: TimeLabels.clock(track.duration))
+                .font(.geistMono(.footnote))
+                .foregroundStyle(Theme.mutedForeground)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 46)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(String(localized: "Track \(place)"))
+        .accessibilityValue([track.relativePath, track.title, TimeLabels.clock(track.duration)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityIdentifier("file.track")
     }
 }

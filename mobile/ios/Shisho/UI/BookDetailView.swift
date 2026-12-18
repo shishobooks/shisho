@@ -333,9 +333,12 @@ private struct FileCard: View {
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
 
-    private var isAudiobook: Bool { file.fileType == "m4b" }
-    private var isReadable: Bool { CatalogStore.readableTypes.contains(file.fileType) }
-    private var support: FileSupport { FileSupport(fileType: file.fileType) }
+    private var isAudiobook: Bool { FileTypes.isAudiobook(file.fileType) }
+    /// An audiobook this version can play: not one that requires something
+    /// it doesn't know (ADR 0037).
+    private var isPlayable: Bool { isAudiobook && support.isSupported }
+    private var isReadable: Bool { CatalogStore.readableTypes.contains(file.fileType) && support.isSupported }
+    private var support: FileSupport { FileSupport(fileType: file.fileType, requires: file.requires) }
 
     private var readLabel: String {
         String(localized: "Read \(name)")
@@ -446,7 +449,7 @@ private struct FileCard: View {
                                              wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
                                 .padding(.top, 3)
                         }
-                        DownloadStatusLine(fileID: file.id, row: download ?? nil)
+                        DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.coverSlot, alignment: .leading)
@@ -492,7 +495,7 @@ private struct FileCard: View {
 
     private var actions: some View {
         Group {
-            if isAudiobook {
+            if isPlayable {
                 // Every audiobook File plays from here; the Listen button
                 // above plays the one listened to last.
                 Button { model.listen(fileID: file.id) } label: {
@@ -538,6 +541,8 @@ private struct FileCard: View {
     /// an audiobook's bitrate, year, and size, and whether it's a supplement.
     private var facts: String {
         var parts: [String] = []
+        // An audiobook's Tracks when it has several, as the web's row.
+        if let tracks = FileFacts.tracks(file.tracks.count) { parts.append(tracks) }
         if let seconds = file.durationSeconds, seconds > 0 { parts.append(FileFacts.duration(seconds)) }
         if let pages = file.pageCount, pages > 0 { parts.append(FileFacts.pages(pages)) }
         if let words = file.wordCount, words > 0 { parts.append(FileFacts.words(words)) }

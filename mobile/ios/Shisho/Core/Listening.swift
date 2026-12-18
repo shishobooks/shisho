@@ -385,11 +385,30 @@ enum PlaybackSpeed {
 enum TimeLabels {
     /// "4:05", or "1:04:05" from an hour.
     static func clock(_ seconds: Double) -> String {
-        // Bounded, so a nonsense time from the server can't trap.
-        let total = Int(min(max(0, seconds.isFinite ? seconds : 0), 1e9).rounded(.down))
+        let total = bounded(seconds)
         if total >= 3600 {
             return String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
         }
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// clock, zero-padded to as wide as longest's, so a column of times
+    /// lines up: "0:09:26" in a list that runs to "4:17:31".
+    static func clock(_ seconds: Double, asWideAs longest: Double) -> String {
+        let total = bounded(seconds)
+        let widest = bounded(longest)
+        // Hours when the list reaches them; the leading part as wide as the
+        // widest's, and never narrower than this time needs.
+        if widest >= 3600 || total >= 3600 {
+            let digits = String(max(widest, total) / 3600).count
+            return String(format: "%0\(digits)d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+        }
+        let digits = String(max(widest, total) / 60).count
+        return String(format: "%0\(digits)d:%02d", total / 60, total % 60)
+    }
+
+    /// Whole seconds, bounded, so a nonsense time from the server can't trap.
+    private static func bounded(_ seconds: Double) -> Int {
+        Int(min(max(0, seconds.isFinite ? seconds : 0), 1e9).rounded(.down))
     }
 }

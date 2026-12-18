@@ -415,7 +415,7 @@ private struct ResourceFileRow: View {
 
     /// Length, pages, or words, whichever the File's kind has, as the web's.
     private var fact: String? {
-        if file.fileType == "m4b", let seconds = file.durationSeconds, seconds > 0 { return FileFacts.duration(seconds) }
+        if FileTypes.isAudiobook(file.fileType), let seconds = file.durationSeconds, seconds > 0 { return FileFacts.duration(seconds) }
         if CatalogStore.pageBasedTypes.contains(file.fileType), let pages = file.pageCount, pages > 0 { return FileFacts.pages(pages) }
         if let words = file.wordCount, words > 0 { return FileFacts.words(words) }
         return nil
@@ -425,7 +425,7 @@ private struct ResourceFileRow: View {
         Button { model.push(.file(bookID: file.book.id, fileID: file.id)) } label: {
             HStack(alignment: .center, spacing: 12) {
                 CoverView(book: file.book, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
-                          width: file.fileType == "m4b" ? Self.coverSlot : Self.coverSlot * 2 / 3)
+                          width: FileTypes.isAudiobook(file.fileType) ? Self.coverSlot : Self.coverSlot * 2 / 3)
                     .frame(width: Self.coverSlot)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(name)

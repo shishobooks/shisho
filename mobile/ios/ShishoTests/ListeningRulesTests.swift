@@ -166,6 +166,18 @@ final class AudioChaptersTests: XCTestCase {
         XCTAssertEqual(TimeLabels.clock(21.9), "0:21")
     }
 
+    /// A list of chapters gives every start as wide as its last, so their
+    /// play buttons and Tracks line up.
+    func testAChaptersStartIsAsWideAsTheLast() {
+        XCTAssertEqual(TimeLabels.clock(0, asWideAs: 15451), "0:00:00")
+        XCTAssertEqual(TimeLabels.clock(566, asWideAs: 15451), "0:09:26")
+        XCTAssertEqual(TimeLabels.clock(15451, asWideAs: 15451), "4:17:31")
+        XCTAssertEqual(TimeLabels.clock(566, asWideAs: 43200), "00:09:26", "past ten hours")
+        XCTAssertEqual(TimeLabels.clock(5, asWideAs: 3546), "00:05", "past ten minutes")
+        XCTAssertEqual(TimeLabels.clock(5, asWideAs: 300), "0:05")
+        XCTAssertEqual(TimeLabels.clock(3725, asWideAs: 60), "1:02:05", "longer than the last, as a bad chapter can be")
+    }
+
     /// The time left is at the speed playing, and never below nothing.
     func testTimeLeftIsAtTheSpeed() {
         XCTAssertEqual(PlaybackSpeed.timeLeft(from: 30, to: 100, at: 1.4), 50, accuracy: 0.001)

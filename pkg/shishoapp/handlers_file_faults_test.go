@@ -1,6 +1,7 @@
 package shishoapp
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -100,6 +101,47 @@ func TestFeed_ScopedFetchFaultsAreServerErrors(t *testing.T) {
 	credential := f.signIn()
 	f.exec(`DROP TABLE list_shares`)
 	for _, path := range []string{"/mobile/changes?cursor=0&library_id=1", "/mobile/changes?cursor=0&list_id=1"} {
+		assertServerFault(t, f.do(call{path: path, credential: credential}))
+	}
+}
+
+// The same for a File's Tracks, downloaded and streamed one at a time
+// (ADR 0037): an unreadable Track and a failing database are server faults,
+// never a 404 or a partial file.
+func TestFiles_TrackFaultsAreServerErrors(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.trackLibrary()
+	f.addUser()
+	credential := f.signIn()
+	ids := f.trackIDs(12)
+	paths := []string{}
+	for _, id := range ids {
+		paths = append(paths, fmt.Sprintf("/mobile/files/12/tracks/%d/download", id), fmt.Sprintf("/mobile/files/12/tracks/%d/stream", id))
+	}
+
+	if os.Geteuid() != 0 {
+		var tracks []string
+		rows, err := f.db.QueryContext(f.ctx, `SELECT filepath FROM file_tracks WHERE file_id = 12`)
+		require.NoError(t, err)
+		for rows.Next() {
+			var path string
+			require.NoError(t, rows.Scan(&path))
+			tracks = append(tracks, path)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		for _, track := range tracks {
+			require.NoError(t, os.Chmod(track, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(track, 0o600) })
+		}
+		for _, path := range paths {
+			assertServerFault(t, f.do(call{path: path, credential: credential}))
+		}
+	}
+
+	f.exec(`DROP TABLE file_tracks`)
+	for _, path := range paths {
 		assertServerFault(t, f.do(call{path: path, credential: credential}))
 	}
 }

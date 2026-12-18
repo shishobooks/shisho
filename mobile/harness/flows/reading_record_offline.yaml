@@ -111,12 +111,12 @@ name: Change the reading record offline, then sync
       UNTIL_GONE: "true"
 
 # The server is back but too new for the app, and a refresh on Home says
-# so.
+# so. 3-3 is above every protocol either app speaks.
 - runScript:
     file: scripts/accept_app_protocols.js
     env:
       CONTROL: ${CONTROL}
-      RANGE: 2-2
+      RANGE: 3-3
 - runFlow:
     file: subflows/tap_until.yaml
     env:

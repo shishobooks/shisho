@@ -124,6 +124,17 @@ final class AudioPlayer {
     @ObservationIgnored private let shake = ShakeDetector()
     /// The item playing is the File's Download, not a stream.
     @ObservationIgnored private var playingDownload = false
+    /// The Tracks the player's audio of several was built from
+    /// (`TrackList.key`), streamed or from a Download, which the catalog's
+    /// can move on from while it plays.
+    @ObservationIgnored private var builtTracks: String?
+    /// What a stream of several Tracks was built from (`TrackList.stream`),
+    /// nil when the item isn't one: the catalog can move on from it while
+    /// it plays.
+    @ObservationIgnored private var builtStream: String?
+    /// Streams the next item even with a Download on the device, whose
+    /// Tracks ended before the catalog's do.
+    @ObservationIgnored private var streamNext = false
     /// Playback stopped, or couldn't start, for want of a connection: the
     /// message goes when the connection comes back.
     @ObservationIgnored private var waitingForConnection = false
@@ -223,31 +234,69 @@ final class AudioPlayer {
     private static let forwardBuffer: TimeInterval = 10 * 60
 
     /// Starts playing the open File, the first time it plays: from its
-    /// Download when there is one, or else streamed.
+    /// Download when there is one, or else streamed. A File of several
+    /// Tracks plays them on one timeline (`TrackComposition`), loaded
+    /// before the player gets it.
     private func prepareItem() {
         guard let file, player == nil else { return }
-        let asset: AVURLAsset
-        if let local = session.downloads.localFile(fileID: file.fileID) {
-            asset = AVURLAsset(url: local)
-            playingDownload = true
-        } else {
-            // AVPlayer makes its own range requests rather than going through
-            // APIClient, and takes cookies but no headers, so the credential
-            // goes as a cookie the stream route reads.
-            asset = AVURLAsset(url: session.client.streamURL(fileID: file.fileID),
-                               options: [AVURLAssetHTTPCookiesKey: session.client.streamCookies])
-            playingDownload = false
-        }
-        let item = AVPlayerItem(asset: asset)
-        item.audioTimePitchAlgorithm = .timeDomain
-        item.preferredForwardBufferDuration = AudioPlayer.forwardBuffer
-        let player = AVPlayer(playerItem: item)
+        let player = AVPlayer()
         player.automaticallyWaitsToMinimizeStalling = true
         self.player = player
         ready = false
         pendingSeek = pendingSeek ?? exactPosition
         itemGeneration += 1
         let generation = itemGeneration
+        let local = streamNext ? nil : session.downloads.localFile(fileID: file.fileID)
+        streamNext = false
+        playingDownload = local != nil
+        let parts = trackParts(file, local: local)
+        builtTracks = parts == nil ? nil : local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
+        builtStream = parts == nil || local != nil ? nil : TrackList.stream(file.tracks)
+        if let parts {
+            let cookies = playingDownload ? nil : session.client.streamCookies
+            Task { [weak self] in
+                do {
+                    let asset = try await TrackComposition.asset(parts, cookies: cookies)
+                    guard let self, self.itemGeneration == generation else { return }
+                    self.load(asset, into: player, generation: generation)
+                } catch {
+                    guard let self, self.itemGeneration == generation else { return }
+                    self.couldNotPlay("its Tracks didn't load: \(Diagnostics.describe(error))")
+                }
+            }
+            return
+        }
+        let asset: AVURLAsset
+        if let local {
+            asset = AVURLAsset(url: local)
+        } else {
+            // AVPlayer makes its own range requests rather than going through
+            // APIClient, and takes cookies but no headers, so the credential
+            // goes as a cookie the stream route reads.
+            asset = AVURLAsset(url: session.client.streamURL(fileID: file.fileID),
+                               options: [AVURLAssetHTTPCookiesKey: session.client.streamCookies])
+        }
+        load(asset, into: player, generation: generation)
+    }
+
+    /// The Tracks of a File of several to lay on one timeline: from its
+    /// Download's folder, whose Tracks are as they were when it arrived, or
+    /// streamed one by one. Nil for a File played as one file.
+    private func trackParts(_ file: ListeningFile, local: URL?) -> [TrackComposition.Part]? {
+        if let local {
+            return DownloadCopies.isFolder(local) ? TrackComposition.parts(TrackList.stored(in: local)) : nil
+        }
+        guard file.isMultiTrack else { return nil }
+        let client = session.client
+        return TrackComposition.parts(file.tracks.map { ($0, client.trackStreamURL(fileID: file.fileID, trackID: $0.id)) })
+    }
+
+    /// Gives the player the File's audio, and watches it load.
+    private func load(_ asset: AVAsset, into player: AVPlayer, generation: Int) {
+        let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain
+        item.preferredForwardBufferDuration = AudioPlayer.forwardBuffer
+        player.replaceCurrentItem(with: item)
         statusObservation = AudioPlayer.observeStatus(of: item) { [weak self] status, failure in
             Task { @MainActor in
                 guard self?.itemGeneration == generation else { return }
@@ -335,8 +384,10 @@ final class AudioPlayer {
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place.
-        if player != nil, !isPlaying, !playingDownload, session.downloads.localFile(fileID: file.fileID) != nil {
+        // the Download, from the same place, and one whose Tracks changed
+        // while it played to a stream of the new ones.
+        if player != nil, !isPlaying, !playingDownload,
+           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) {
             pendingSeek = currentPosition()
             teardownItem()
         }
@@ -833,6 +884,25 @@ final class AudioPlayer {
     /// underway, as in the web player.
     private func reachedEnd() {
         guard let file else { return }
+        // Tracks the server changed while they played, as by a Scan finding
+        // one more, end where the old ones did, streamed or from a Download
+        // whose replacement hasn't arrived: they go on from there, streaming
+        // the new ones, rather than finish a Book whose audio goes on.
+        if let built = builtTracks, built != TrackList.key(file.tracks),
+           !ListeningRules.isAtEnd(currentPosition(), duration: file.duration) {
+            let at = currentPosition()
+            log("file \(file.fileID): its Tracks changed while it played, so it goes on with the new ones at \(Int(at)) s")
+            halt()
+            teardownItem()
+            pendingSeek = at
+            guard session.client.reachability.allowsRequests else {
+                showNeedsConnection(session.client.reachability.connection)
+                return
+            }
+            streamNext = true
+            play()
+            return
+        }
         isPlaying = false
         isBuffering = false
         watchForShakes()
@@ -851,15 +921,14 @@ final class AudioPlayer {
         session.downloads.finished(fileID: file.fileID)
     }
 
-    /// A File's Download arrived or went. The open File, while it isn't
-    /// playing, lets go of what it loaded, so it plays from the Download, or
-    /// streams once the Download is gone. Playing on, it keeps what it has:
-    /// a stream already buffered, or a removed Download's file, which stays
-    /// readable while it's open.
+    /// A File's Download arrived, went, or was replaced. The open File,
+    /// while it isn't playing, lets go of what it loaded, so it plays from
+    /// the Download as it is now, or streams once the Download is gone: a
+    /// replaced Download's old folder of Tracks is deleted. Playing on, it
+    /// keeps what it has: a stream already buffered, or a removed
+    /// Download's files, which stay readable while they're open.
     func downloadChanged(fileID: Int) {
         guard file?.fileID == fileID, player != nil, !isPlaying else { return }
-        let hasDownload = session.downloads.localFile(fileID: fileID) != nil
-        guard hasDownload != playingDownload else { return }
         teardownItem()
         pendingSeek = exactPosition
     }
@@ -898,6 +967,14 @@ final class AudioPlayer {
         }
         if updated != file {
             let coverChanged = updated.coverVersion != file?.coverVersion
+            // A stream of Tracks the server changed, as after a Scan gave
+            // them new ids, is built again from the new ones, from the same
+            // place, unless it's playing on what it has. A new path or
+            // title tag alone changes nothing it plays.
+            if streamIsStale(updated.tracks), !isPlaying {
+                teardownItem()
+                pendingSeek = exactPosition
+            }
             file = updated
             if coverChanged { loadArtwork(updated) }
             updateNowPlaying()
@@ -1080,6 +1157,12 @@ final class AudioPlayer {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             done()
         }
+    }
+
+    /// Whether the stream loaded was built from other Tracks than tracks.
+    private func streamIsStale(_ tracks: [AudioTrack]) -> Bool {
+        guard player != nil, !playingDownload, let builtStream else { return false }
+        return builtStream != TrackList.stream(tracks)
     }
 
     private func teardownItem() {

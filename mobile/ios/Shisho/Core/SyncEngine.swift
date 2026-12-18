@@ -210,6 +210,9 @@ final class SyncEngine: Sendable {
         let withoutPages = pageLists?.offered == true
         try store.feedPagesLeftOut(withoutPages)
         try store.startOverIfNeeded()
+        // A copy fetched on another app protocol is fetched again, as when
+        // the account moves up to one whose feed says more (ADR 0037).
+        try store.useFeedProtocol(client.speaks)
         var restarts = 0
         var progress = FeedProgressCounter()
         while true {

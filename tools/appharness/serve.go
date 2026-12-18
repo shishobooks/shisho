@@ -107,13 +107,24 @@ func runServe(ctx context.Context, args []string) error {
 	if err := srv.seed(ctx, library, password, true); err != nil {
 		return err
 	}
+	// The flows' control endpoint, on this Mac only, so QA can restart the
+	// server accepting other app protocols on the same data, as a server
+	// that hasn't upgraded and then does.
+	control, err := startControl(ctx, srv)
+	if err != nil {
+		return err
+	}
+	defer control.Close()
 	fmt.Printf("Server:   http://localhost:%s\n", srv.port)
 	if lan := devtool.LANAddress(); lan != "" {
 		fmt.Printf("LAN:      http://%s:%s (a phone on this network)\n", lan, srv.port)
 	}
 	printPluginIndex(*pluginIndex)
-	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\nCtrl-C stops it and deletes its data.\n",
+	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
+	fmt.Printf("Protocol: curl -X POST '%s/app-protocols?range=1-1' accepts only app protocol 1, as a server that hasn't upgraded;\n"+
+		"          curl -X POST %s/online puts its own range back. Both keep its data.\n", control.URL, control.URL)
+	fmt.Println("Ctrl-C stops it and deletes its data.")
 	<-ctx.Done()
 	return nil
 }

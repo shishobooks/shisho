@@ -326,7 +326,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	// The server restarts accepting only the app protocols in ?range=, such
-	// as 2-2 to refuse the app as too old, or 0-0 to refuse it as too new
+	// as 3-3 to refuse the app as too old, or 0-0 to refuse it as too new
 	// for the server. POST /online puts its own range back.
 	mux.HandleFunc("POST /app-protocols", func(w http.ResponseWriter, r *http.Request) {
 		protocols := r.URL.Query().Get("range")

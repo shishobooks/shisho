@@ -39,6 +39,17 @@ enum APIError: Error, Equatable {
     case server(status: Int, message: String)
 }
 
+extension APIError {
+    /// Whether the server turned the request away for the app protocol it
+    /// named (426), either side being too old.
+    var isVersionGap: Bool {
+        switch self {
+        case .appTooOld, .serverTooOld: true
+        default: false
+        }
+    }
+}
+
 /// A request that failed before any of it reached the server, so the server
 /// can't have acted on it, with why. Only the journal asks to tell these apart
 /// (APIClient.journal).
@@ -66,13 +77,18 @@ final class APIClient: Sendable {
     /// Whether the server can be reached, which every request reads and
     /// updates.
     let reachability = ServerReachability()
+    /// The app protocol every request names (ADR 0020), the account's
+    /// choice for its server (`AppProtocol.choose`), which changes when the
+    /// server's range does.
+    private let appProtocol: OSAllocatedUnfairLock<Int>
 
     /// protocolClasses answer requests before the network, for tests.
-    init(baseURL: URL, credential: String?, instanceID: String = "",
+    init(baseURL: URL, credential: String?, instanceID: String = "", appProtocol: Int = AppProtocol.first,
          onCapabilities: (@Sendable ([String]) -> Void)? = nil, onInstance: (@Sendable (String) -> Void)? = nil,
          protocolClasses: [AnyClass] = []) {
         self.baseURL = baseURL
         self.credential = credential
+        self.appProtocol = OSAllocatedUnfairLock(initialState: appProtocol)
         self.onCapabilities = onCapabilities
         instance = OSAllocatedUnfairLock(initialState: instanceID)
         self.onInstance = onInstance
@@ -91,7 +107,28 @@ final class APIClient: Sendable {
         session.finishTasksAndInvalidate()
     }
 
+    /// The app protocol requests name now.
+    var speaks: Int {
+        appProtocol.withLock { $0 }
+    }
+
+    /// Names appProtocol on every request from now on, streams included.
+    func speak(_ appProtocol: Int) {
+        self.appProtocol.withLock { $0 = appProtocol }
+    }
+
     // MARK: - Requests
+
+    /// The server info: the app protocols the server accepts, and what it
+    /// offers the protocol this request names. It needs no sign-in, so a
+    /// sign-in reads it first to pick the protocol to sign in with.
+    func serverInfo() async throws -> Shishoapp.ServerInfo {
+        let body = try await data("mobile/server", readsCapabilities: false)
+        guard let info = try? makeShishoDecoder().decode(Shishoapp.ServerInfo.self, from: body), info.protocolMax > 0 else {
+            throw APIError.serverPredatesApp
+        }
+        return info
+    }
 
     func signIn(username: String, password: String, deviceName: String) async throws -> Shishoapp.SignInResponse {
         let payload = Shishoapp.SignInPayload(
@@ -371,6 +408,12 @@ final class APIClient: Sendable {
         baseURL.appendingPathComponent("mobile/files/\(fileID)/stream")
     }
 
+    /// Where one of an audiobook File's Tracks streams from, with Range
+    /// support, from a server speaking app protocol 2 (ADR 0037).
+    func trackStreamURL(fileID: Int, trackID: Int) -> URL {
+        baseURL.appendingPathComponent("mobile/files/\(fileID)/tracks/\(trackID)/stream")
+    }
+
     /// One field that says who's asking, sent with every request: as a
     /// header, and as a cookie for the system player's streams, which take
     /// cookies but no headers.
@@ -388,8 +431,8 @@ final class APIClient: Sendable {
     /// pkg/shishoapp/files.go); the others are ignored there.
     var identity: [IdentityField] {
         var fields = [
-            IdentityField(header: "X-Shisho-App-Protocol", headerValue: String(Installation.appProtocol),
-                          cookie: "shisho_app_protocol", cookieValue: String(Installation.appProtocol)),
+            IdentityField(header: "X-Shisho-App-Protocol", headerValue: String(speaks),
+                          cookie: "shisho_app_protocol", cookieValue: String(speaks)),
             // For the server's access log.
             IdentityField(header: "X-Shisho-App-Version", headerValue: Installation.appVersion,
                           cookie: "shisho_app_version", cookieValue: Installation.appVersion),
@@ -548,6 +591,12 @@ final class APIClient: Sendable {
         request("mobile/files/\(fileID)/download", accept: "*/*")
     }
 
+    /// The request for one of an audiobook File's Tracks, for a background
+    /// transfer, from a server speaking app protocol 2 (ADR 0037).
+    func trackDownloadRequest(fileID: Int, trackID: Int) -> URLRequest {
+        request("mobile/files/\(fileID)/tracks/\(trackID)/download", accept: "*/*")
+    }
+
     private func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
                          accept: String = "application/json") -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
@@ -595,7 +644,10 @@ final class APIClient: Sendable {
             throw APIError.unreachable("No response")
         }
         if readsCapabilities, let listed = http.value(forHTTPHeaderField: "X-Shisho-Capabilities") {
-            onCapabilities?(listed.split(separator: ",").map(String.init))
+            // What the list means depends on the protocol this request named,
+            // which may have changed since.
+            let named = request.value(forHTTPHeaderField: "X-Shisho-App-Protocol").flatMap(Int.init) ?? AppProtocol.first
+            onCapabilities?(AppProtocol.capabilities(listed.split(separator: ",").map(String.init), protocol: named))
         }
         if let served = http.value(forHTTPHeaderField: "X-Shisho-Instance"), !served.isEmpty {
             // The server refuses a request naming another instance, but
