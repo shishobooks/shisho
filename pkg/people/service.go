@@ -30,10 +30,10 @@ type ListPeopleOptions struct {
 	LibraryID  *int
 	LibraryIDs []int // Filter by multiple library IDs (for access control)
 	ListID     *int  // Filter to authors of a book on this list
-	// MainFileTypes keeps only people who author a book with a main file of
-	// one of these types that could be delivered
-	// (delivery.BooksWithMainFiles). Nil means no filter; an empty list matches no one.
-	MainFileTypes []string
+	// MainFileRules keeps only people who author a book with a main file
+	// one of these rules delivers (delivery.BooksWithMainFiles). Nil means
+	// no filter; an empty list matches no one.
+	MainFileRules []delivery.Rule
 	Search        *string
 	Sort          []sortspec.SortLevel // Defaults to name ascending
 
@@ -186,13 +186,13 @@ func (svc *Service) listPeopleWithTotal(ctx context.Context, opts ListPeopleOpti
 	// Both filters apply to the same book, so an author shown for a list
 	// has a deliverable book on it, not one book on the list and another
 	// deliverable elsewhere.
-	if opts.ListID != nil || opts.MainFileTypes != nil {
+	if opts.ListID != nil || opts.MainFileRules != nil {
 		authored := svc.db.NewSelect().TableExpr("authors AS a").Column("a.person_id")
 		if opts.ListID != nil {
 			authored = authored.Where("a.book_id IN (SELECT book_id FROM list_books WHERE list_id = ?)", *opts.ListID)
 		}
-		if opts.MainFileTypes != nil {
-			authored = authored.Where("a.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
+		if opts.MainFileRules != nil {
+			authored = authored.Where("a.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileRules))
 		}
 		q = q.Where("p.id IN (?)", authored)
 	}

@@ -2,7 +2,7 @@
 
 This page covers operating a Docker deployment after the initial [Getting Started](./getting-started.md) setup.
 
-The image runs one Shisho process that serves both the web interface and API on container port `5173`. It also includes [FFmpeg](https://ffmpeg.org/), which Shisho uses to join an [audiobook of several M4B files](./supported-formats.md#audiobooks-of-several-files) into one download, and which [plugins](./plugins/host-api-reference.md#ffmpeg) can use.
+The image runs one Shisho process that serves both the web interface and API on container port `5173`. It also includes [FFmpeg](https://ffmpeg.org/), which Shisho uses to join an [audiobook of several M4B files](./supported-formats.md#audiobooks-of-several-files) into one download and to [convert audiobooks between MP3 and M4B](./supported-formats.md#conversions), and which [plugins](./plugins/host-api-reference.md#ffmpeg) can use.
 
 ## Choose an Image Tag
 

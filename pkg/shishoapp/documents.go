@@ -168,6 +168,21 @@ func tagNamespaces(library *models.Library) []string {
 	return []string(library.TagNamespaces)
 }
 
+// trackDocuments are file's Tracks in play order: empty for a File that
+// isn't an audiobook.
+func trackDocuments(file *models.File) []FeedTrack {
+	tracks := slices.Clone(file.Tracks)
+	models.SortTracks(tracks)
+	out := make([]FeedTrack, 0, len(tracks))
+	for _, track := range tracks {
+		out = append(out, FeedTrack{
+			ID: track.ID, SortOrder: track.SortOrder, DurationSeconds: track.DurationSeconds, SizeBytes: track.FilesizeBytes,
+			RelativePath: track.PathInBook(), Title: track.Title,
+		})
+	}
+	return out
+}
+
 func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads, protocol int) (map[int]*FeedBook, error) {
 	out := map[int]*FeedBook{}
 	if len(ids) == 0 {
@@ -293,7 +308,15 @@ func bookDocument(book *models.Book, reads *fileReads, protocol int) *FeedBook {
 		for _, identifier := range file.Identifiers {
 			identifiers = append(identifiers, FeedIdentifier{Type: identifier.Type, Value: identifier.Value})
 		}
+		var tracks []FeedTrack
+		var requires []string
+		if opensMultiTrack(protocol) {
+			tracks = trackDocuments(file)
+			requires = []string{}
+		}
 		doc.Files = append(doc.Files, FeedFile{
+			Tracks:                   tracks,
+			Requires:                 requires,
 			Publisher:                publisher,
 			Identifiers:              identifiers,
 			AudiobookCodec:           file.AudiobookCodec,

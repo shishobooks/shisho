@@ -145,6 +145,16 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.downloadableFiles($0, listID: 7) }, [30])
     }
 
+    /// A queued Download keeps the size it was queued at, and the tab says
+    /// the catalog's, which is what the transfer counts against.
+    func testAQueuedDownloadShowsTheCatalogsSize() throws {
+        try store.queueDownloads([10])
+        try store.apply(page(#"{"entries":[\#(book(1, files: [(10, "m4b", "main"), (11, "epub", "main"), (12, "pdf", "supplement")], sizes: [10: 5000]))],"cursor":5}"#))
+        let stored = try XCTUnwrap(store.pool.read(CatalogStore.storedDownloads).first { $0.fileID == 10 })
+        XCTAssertEqual(stored.sizeBytes, 1000, "the size it was queued at")
+        XCTAssertEqual(stored.fileSizeBytes, 5000)
+    }
+
     func testTheDownloadsTabListsEachWithItsBook() throws {
         try store.queueDownloads([10, 30])
         XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 900))
@@ -258,6 +268,17 @@ final class DownloadWordsTests: XCTestCase {
                        "Unabridged · EPUB · Reading \(0.1.formatted(.percent.precision(.fractionLength(0))))")
         XCTAssertEqual(DownloadWords.facts(item(progress: 0.999)), "M4B · Finished")
         XCTAssertEqual(DownloadWords.facts(item(status: "read", progress: nil)), "M4B · Finished", "marked read")
+    }
+
+    /// A Download underway says how big the File is after how far it's got.
+    func testADownloadUnderwaySaysItsSize() {
+        let percent = 0.42.formatted(.percent.precision(.fractionLength(0)))
+        let size = FileFacts.size(180_000_000)
+        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 180_000_000), "Downloading · \(percent) of \(size)")
+        XCTAssertEqual(DownloadWords.status(.running(nil), sizeBytes: 180_000_000), "Downloading", "a size alone would read as what arrived")
+        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 0), "Downloading · \(percent)", "a size the catalog doesn't know")
+        XCTAssertEqual(DownloadWords.status(.running(0.42)), "Downloading · \(percent)")
+        XCTAssertEqual(DownloadWords.status(.waiting(.wifi), sizeBytes: 180_000_000), "Waiting for Wi-Fi")
     }
 
     /// The stop button says how far a Download has got, or why it waits.
@@ -536,15 +557,15 @@ final class DownloadManagerTests: XCTestCase {
         let folder = session.downloads.folder
         let home = URL(string: "http://192.168.1.20:8080/mobile/files/11/download")!
         let away = URL(string: "https://books.example.com/mobile/files/11/download")!
-        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: home, in: folder)
-        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: away))
-        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: home), "used once, even when it wasn't used")
+        DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), madeAt: home, in: folder)
+        XCTAssertNil(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: away))
+        XCTAssertNil(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: home), "used once, even when it wasn't used")
 
-        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: home, in: folder)
-        XCTAssertEqual(DownloadResume.take(fileID: 11, in: folder, at: home), Data("resume".utf8))
+        DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), madeAt: home, in: folder)
+        XCTAssertEqual(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: home), Data("resume".utf8))
 
-        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: nil, in: folder)
-        XCTAssertNil(DownloadResume.take(fileID: 11, in: folder, at: home))
+        DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), madeAt: nil, in: folder)
+        XCTAssertNil(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: home))
     }
 
     /// A replacement still on its way when the copy fails to open keeps
@@ -556,9 +577,9 @@ final class DownloadManagerTests: XCTestCase {
         // What the replacement's transfer carries on from, which stopping
         // the transfer drops.
         let request = URL(string: "https://shisho.test/mobile/files/11/download")!
-        DownloadResume.save(Data("resume".utf8), fileID: 11, madeAt: request, in: session.downloads.folder)
+        DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), madeAt: request, in: session.downloads.folder)
         session.downloads.discard(fileID: 11, copy: copy)
-        XCTAssertNotNil(DownloadResume.take(fileID: 11, in: session.downloads.folder, at: request), "its transfer isn't stopped")
+        XCTAssertNotNil(DownloadResume.take(TransferKey(fileID: 11), in: session.downloads.folder, at: request), "its transfer isn't stopped")
         XCTAssertNil(session.downloads.localFile(fileID: 11))
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.downloads.location(fileID: 11, fileType: "epub").path))
         let row = try XCTUnwrap(session.store.pool.read { try CatalogStore.download($0, fileID: 11) }, "still wanted")

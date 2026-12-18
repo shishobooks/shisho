@@ -60,15 +60,22 @@ type FileTrack struct {
 func (t FileTrack) MarshalJSON() ([]byte, error) {
 	type plain FileTrack
 	p := plain(t)
-	p.RelativePath = ""
-	if t.Filepath != "" {
-		p.RelativePath = filepath.Base(t.Filepath)
-		dir := filepath.Dir(t.Filepath)
-		if disc := filepath.Base(dir); IsDiscFolder(disc, filepath.Base(filepath.Dir(dir))) {
-			p.RelativePath = disc + "/" + p.RelativePath
-		}
-	}
+	p.RelativePath = t.PathInBook()
 	return json.Marshal(p)
+}
+
+// PathInBook is the Track's path within its Book folder: its file name,
+// after its disc folder when it is in one. Empty when its path is.
+func (t FileTrack) PathInBook() string {
+	if t.Filepath == "" {
+		return ""
+	}
+	path := filepath.Base(t.Filepath)
+	dir := filepath.Dir(t.Filepath)
+	if disc := filepath.Base(dir); IsDiscFolder(disc, filepath.Base(filepath.Dir(dir))) {
+		path = disc + "/" + path
+	}
+	return path
 }
 
 // SortTracks puts Tracks in play order.

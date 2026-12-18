@@ -31,7 +31,7 @@ struct CoverView: View {
     /// the Book has.
     private var aspectRatio: CGFloat {
         if let file {
-            return file.fileType == "m4b" ? 1 : 2.0 / 3.0
+            return FileTypes.isAudiobook(file.fileType) ? 1 : 2.0 / 3.0
         }
         return ownAspectRatio ?? CoverView.aspectRatio(of: book)
     }
@@ -46,8 +46,8 @@ struct CoverView: View {
 
     /// The width over the height of book's cover.
     nonisolated static func aspectRatio(of book: BookSummary) -> CGFloat {
-        let hasAudiobook = book.fileTypes.contains("m4b")
-        let hasEbook = book.fileTypes.contains { $0 != "m4b" && FileTypes.isKnown($0) }
+        let hasAudiobook = book.fileTypes.contains(where: FileTypes.isAudiobook)
+        let hasEbook = book.fileTypes.contains { !FileTypes.isAudiobook($0) && FileTypes.isKnown($0) }
         let square = switch book.coverAspectRatio {
         case "audiobook": true
         case "audiobook_fallback_book": hasAudiobook
@@ -63,11 +63,11 @@ struct CoverView: View {
     /// cover, or with none, of the kind that would give one. As the web's
     /// book page shapes it (`getOwnCoverShape` in app/utils/coverSelection.ts).
     nonisolated static func ownAspectRatio(coverAspectRatio: String, files: [CoverSource]) -> CGFloat {
-        let isEbook = { (type: String) in type != "m4b" && FileTypes.isKnown(type) }
+        let isEbook = { (type: String) in !FileTypes.isAudiobook(type) && FileTypes.isKnown(type) }
         let ebookCover = files.contains { $0.hasCover && isEbook($0.fileType) }
-        let audiobookCover = files.contains { $0.hasCover && $0.fileType == "m4b" }
+        let audiobookCover = files.contains { $0.hasCover && FileTypes.isAudiobook($0.fileType) }
         let hasEbook = files.contains { isEbook($0.fileType) }
-        let hasAudiobook = files.contains { $0.fileType == "m4b" }
+        let hasAudiobook = files.contains { FileTypes.isAudiobook($0.fileType) }
         let square = switch coverAspectRatio {
         case "audiobook", "audiobook_fallback_book":
             audiobookCover || (!ebookCover && hasAudiobook)

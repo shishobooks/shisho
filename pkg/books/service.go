@@ -43,17 +43,17 @@ type ListBooksOptions struct {
 	LibraryID      *int
 	LibraryIDs     []int // Filter by multiple library IDs (for access control)
 	SeriesID       *int
-	PersonID       *int     // Filter to books authored by this person (joins through authors)
-	FileTypes      []string // Filter by file types (e.g., ["epub", "cbz"])
-	MainFileTypes  []string // Filter by the types of main files that could be delivered (delivery.BooksWithMainFiles), ignoring supplements. Nil means no filter; an empty list matches no book.
-	GenreIDs       []int    // Filter by genre IDs
-	TagIDs         []int    // Filter by tag IDs
-	Language       *string  // Filter by language tag (matches exact tag and subtag variants, e.g. "en" matches "en-US")
-	IDs            []int    // Filter by specific book IDs
-	ListID         *int     // Filter to books on this list
-	Search         *string  // Search query for title/author
-	ReviewedFilter string   // "" (default = all), "needs_review", "reviewed"
-	ToReadUserID   *int     // Filter to this user's To Read, ordered by its queue whatever the Sort
+	PersonID       *int            // Filter to books authored by this person (joins through authors)
+	FileTypes      []string        // Filter by file types (e.g., ["epub", "cbz"])
+	MainFileRules  []delivery.Rule // Filter by main files these rules deliver (delivery.BooksWithMainFiles), ignoring supplements. Nil means no filter; an empty list matches no book.
+	GenreIDs       []int           // Filter by genre IDs
+	TagIDs         []int           // Filter by tag IDs
+	Language       *string         // Filter by language tag (matches exact tag and subtag variants, e.g. "en" matches "en-US")
+	IDs            []int           // Filter by specific book IDs
+	ListID         *int            // Filter to books on this list
+	Search         *string         // Search query for title/author
+	ReviewedFilter string          // "" (default = all), "needs_review", "reviewed"
+	ToReadUserID   *int            // Filter to this user's To Read, ordered by its queue whatever the Sort
 
 	// CurrentlyReadingUserID filters to this user's Books with a
 	// Read-through underway, the ones being read before the paused ones,
@@ -80,11 +80,11 @@ type ListBooksOptions struct {
 	orderByRecent bool // Order by updated_at DESC instead of created_at ASC
 }
 
-// MainFileMatch matches a book with a main File of FileType and no main
-// File of any type in Unless. Supplements never count.
+// MainFileMatch matches a book with a main File Rule delivers and no main
+// File any rule in Unless delivers. Supplements never count.
 type MainFileMatch struct {
-	FileType string
-	Unless   []string
+	Rule   delivery.Rule
+	Unless []delivery.Rule
 }
 
 type UpdateBookOptions struct {
@@ -532,8 +532,8 @@ func applyBookFilters(q *bun.SelectQuery, opts ListBooksOptions) *bun.SelectQuer
 	if len(opts.FileTypes) > 0 {
 		q = q.Where("b.id IN (SELECT DISTINCT book_id FROM files WHERE file_type IN (?))", bun.List(opts.FileTypes))
 	}
-	if opts.MainFileTypes != nil {
-		q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), opts.MainFileTypes))
+	if opts.MainFileRules != nil {
+		q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), opts.MainFileRules))
 	}
 	if opts.MainFileMatches != nil {
 		q = applyMainFileMatches(q, opts.MainFileMatches)
@@ -594,7 +594,7 @@ func applyMainFileMatches(q *bun.SelectQuery, matches []MainFileMatch) *bun.Sele
 	return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
 		for _, m := range matches {
 			q = q.WhereGroup(" OR ", func(q *bun.SelectQuery) *bun.SelectQuery {
-				q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), []string{m.FileType}))
+				q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), []delivery.Rule{m.Rule}))
 				if len(m.Unless) > 0 {
 					q = q.Where("b.id NOT IN (?)", delivery.BooksWithMainFiles(q.DB(), m.Unless))
 				}

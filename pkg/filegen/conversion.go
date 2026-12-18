@@ -53,6 +53,8 @@ var conversionSteps = map[models.ConversionStep]conversionStep{
 	{From: models.FileTypeAZW3, To: models.FileTypeEPUB}:  kindleToEPUB{fileType: models.FileTypeAZW3},
 	{From: models.FileTypeMOBI, To: models.FileTypeEPUB}:  kindleToEPUB{fileType: models.FileTypeMOBI},
 	{From: models.FileTypeEPUB, To: models.FileTypeAZW3}:  epubToAZW3{},
+	{From: models.FileTypeMP3, To: models.FileTypeM4B}:    mp3ToM4B{},
+	{From: models.FileTypeM4B, To: models.FileTypeMP3}:    m4bToMP3{},
 }
 
 // builtStep is a Conversion step whose output can't stream, because the

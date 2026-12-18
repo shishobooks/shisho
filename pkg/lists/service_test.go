@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
@@ -770,9 +771,9 @@ func TestService_ListBooks_FileTypeAndSearchFilters(t *testing.T) {
 		return result
 	}
 
-	assert.Equal(t, []string{"Moon Garden", "Sun Garden"}, titles(ListBooksOptions{MainFileTypes: []string{models.FileTypeEPUB}}))
+	assert.Equal(t, []string{"Moon Garden", "Sun Garden"}, titles(ListBooksOptions{MainFileRules: delivery.AsItself(models.FileTypeEPUB)}))
 	assert.Equal(t, []string{"Moon Comic", "Moon Extras", "Moon Garden"}, titles(ListBooksOptions{Search: "moon"}))
-	assert.Equal(t, []string{"Moon Garden"}, titles(ListBooksOptions{Search: "moon", MainFileTypes: []string{models.FileTypeEPUB}}))
+	assert.Equal(t, []string{"Moon Garden"}, titles(ListBooksOptions{Search: "moon", MainFileRules: delivery.AsItself(models.FileTypeEPUB)}))
 	assert.Len(t, titles(ListBooksOptions{}), 4)
 }
 

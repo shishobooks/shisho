@@ -51,6 +51,11 @@ func (p pausedPartial) Write(data []byte) (int, error) {
 
 func openTrackStream(t *testing.T, cache *Cache, book *models.Book, file *models.File) *Generated {
 	t.Helper()
+	return openTrackStreamAs(t, cache, book, file, file.FileType)
+}
+
+func openTrackStreamAs(t *testing.T, cache *Cache, book *models.Book, file *models.File, deliveredType string) *Generated {
+	t.Helper()
 	attached := make(chan struct{})
 	defer close(attached)
 	cache.createPartial = func(dir string) (partialFile, error) {
@@ -62,7 +67,7 @@ func openTrackStream(t *testing.T, cache *Cache, book *models.Book, file *models
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	generated, err := cache.Open(ctx, book, file, file.FileType)
+	generated, err := cache.Open(ctx, book, file, deliveredType)
 	require.NoError(t, err)
 	require.NotNil(t, generated.Body, "the first download streams while the file builds")
 	return generated
@@ -171,4 +176,82 @@ func TestCache_MultiTrackM4BIsJoined(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Joined", meta.Title)
 	assert.InDelta(t, 4, meta.Duration.Seconds(), 0.3)
+}
+
+// m4bTracks returns an M4B File of Tracks of seconds each, generated under
+// dir, with their audio format stored as a Scan stores it.
+func m4bTracks(t *testing.T, dir string, seconds float64, names ...string) *models.File {
+	t.Helper()
+	codec := "aac"
+	var paths []string
+	for _, name := range names {
+		paths = append(paths, testgen.GenerateM4B(t, dir, name, testgen.M4BOptions{Duration: seconds, SampleRate: 44100, Channels: 1}))
+	}
+	file := tracksOf(models.FileTypeM4B, paths...)
+	for _, track := range file.Tracks {
+		track.Codec, track.SampleRateHz, track.Channels = &codec, pointerutil.Int(44100), pointerutil.Int(1)
+		track.DurationSeconds = seconds
+	}
+	return file
+}
+
+// The audio Conversions build in the background and stream while they do,
+// with no size, and later downloads come from the cache. An M4B goes as
+// MP3 in a single .mp3, whatever its chapters.
+func TestCache_AudioConversions(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	zero, later := int64(0), int64(2000)
+	for name, tt := range map[string]struct {
+		file          func(t *testing.T, dir string) *models.File
+		deliveredType string
+		filename      string
+	}{
+		"MP3 as M4B": {
+			file: func(t *testing.T, dir string) *models.File {
+				return tracksOf(models.FileTypeMP3, writeSilentMP3(t, dir, "CD1/01.mp3"), writeSilentMP3(t, dir, "CD2/01.mp3"))
+			},
+			deliveredType: models.FileTypeM4B,
+			filename:      "Converted.m4b",
+		},
+		"M4B as MP3 with chapters": {
+			file: func(t *testing.T, dir string) *models.File {
+				file := m4bTracks(t, dir, 2, "Part 1.m4b", "Part 2.m4b")
+				file.Chapters = []*models.Chapter{{Title: "One", StartTimestampMs: &zero}, {Title: "Two", StartTimestampMs: &later}}
+				return file
+			},
+			deliveredType: models.FileTypeMP3,
+			filename:      "Converted.mp3",
+		},
+		"M4B as MP3 without chapters": {
+			file: func(t *testing.T, dir string) *models.File {
+				return m4bTracks(t, dir, 2, "Part 1.m4b", "Part 2.m4b")
+			},
+			deliveredType: models.FileTypeMP3,
+			filename:      "Converted.mp3",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmpDir := t.TempDir()
+			cache := newTrackCache(t, tmpDir)
+			file := tt.file(t, tmpDir)
+			book := &models.Book{Title: "Converted"}
+
+			generated := openTrackStreamAs(t, cache, book, file, tt.deliveredType)
+			assert.Equal(t, tt.filename, generated.Filename)
+			assert.Equal(t, int64(-1), generated.Size, "a Conversion's size isn't known up front")
+			body := readGenerated(t, generated)
+			require.NotEmpty(t, body)
+
+			cache.Wait()
+			again, err := cache.Open(context.Background(), book, file, tt.deliveredType)
+			require.NoError(t, err)
+			require.NotEmpty(t, again.Path, "the next download comes from the cache")
+			assert.Equal(t, tt.filename, again.Filename)
+			cached, err := os.ReadFile(again.Path)
+			require.NoError(t, err)
+			assert.Equal(t, body, cached)
+		})
+	}
 }

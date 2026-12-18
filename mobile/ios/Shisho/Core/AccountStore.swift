@@ -20,6 +20,16 @@ struct Account: Codable, Identifiable, Hashable {
     /// The server's instance id, which tells it apart from another server
     /// set up again from scratch at the same address.
     var instanceID: String
+    /// The app protocols the server accepts, from its server info, or nil
+    /// for an account from before the app read them. The account speaks
+    /// the highest both sides accept (`AppProtocol.choose`).
+    var protocolMin: Int?
+    var protocolMax: Int?
+
+    /// The protocol the account speaks to its server.
+    var appProtocol: Int {
+        AppProtocol.choose(serverMin: protocolMin, serverMax: protocolMax)
+    }
 
     /// The folder holding this account's database.
     var folder: URL {

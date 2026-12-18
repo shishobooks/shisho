@@ -167,12 +167,13 @@ func TestStats_SayTheFeedCursorTheyReflect(t *testing.T) {
 	}
 }
 
-// The server lists that it keeps what each event made.
+// The server lists that it keeps what each event made to protocol 1, and
+// protocol 2 has it in its baseline.
 func TestContract_ListsJournalOutcomes(t *testing.T) {
 	t.Parallel()
 	contract, err := NewContract("")
 	require.NoError(t, err)
-	assert.Contains(t, contract.Capabilities(Protocol), CapabilityJournalOutcomes)
+	assert.Contains(t, contract.Capabilities(1), CapabilityJournalOutcomes)
 }
 
 // Deleting the Read-through underway takes the Book's places back to the

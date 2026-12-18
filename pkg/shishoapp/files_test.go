@@ -27,7 +27,7 @@ import (
 func (f *fixture) rangeCall(method, path, credential, byteRange string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	req := httptest.NewRequest(method, path, nil)
-	req.Header.Set(HeaderAppProtocol, strconv.Itoa(Protocol))
+	req.Header.Set(HeaderAppProtocol, f.defaultProtocol())
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}

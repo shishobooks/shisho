@@ -3,15 +3,13 @@ import UIKit
 
 /// What this installation tells a Shisho server about itself.
 enum Installation {
-    /// The Device surface protocol this app speaks (ADR 0020).
-    static let appProtocol = 1
-
     /// The platform the Device list names the app by, on iPad too.
     static let platform = "ios"
 
-    /// The first Shisho release whose Device surface speaks `appProtocol`,
-    /// named when a server is too old. `tools/appstore` reads it from here
-    /// for each App Store release's What's New.
+    /// The first Shisho release whose Device surface speaks a protocol this
+    /// app does (`AppProtocol.supported`), named when a server is too old.
+    /// `tools/appstore` reads it from here for each App Store release's
+    /// What's New.
     static let minimumServerVersion = "0.10.0"
 
     /// Where to update the app: its App Store page.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/appsettings"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
@@ -184,9 +185,9 @@ func TestListBooks_ReviewedFilter(t *testing.T) {
 	assert.NotContains(t, gotIDs, bookNull)
 }
 
-// TestListBooks_MainFileTypesFilter confirms MainFileTypes matches books by
+// TestListBooks_MainFileRulesFilter confirms MainFileRules matches books by
 // their main files only, so a supplement of the type does not count.
-func TestListBooks_MainFileTypesFilter(t *testing.T) {
+func TestListBooks_MainFileRulesFilter(t *testing.T) {
 	t.Parallel()
 
 	db := testdb.New(t)
@@ -209,7 +210,7 @@ func TestListBooks_MainFileTypesFilter(t *testing.T) {
 
 	got, total, err := svc.ListBooksWithTotal(context.Background(), ListBooksOptions{
 		LibraryID:     &lib.ID,
-		MainFileTypes: []string{models.FileTypeMOBI},
+		MainFileRules: delivery.AsItself(models.FileTypeMOBI),
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, total)
@@ -217,7 +218,7 @@ func TestListBooks_MainFileTypesFilter(t *testing.T) {
 
 	_, total, err = svc.ListBooksWithTotal(context.Background(), ListBooksOptions{
 		LibraryID:     &lib.ID,
-		MainFileTypes: []string{models.FileTypeMOBI, models.FileTypeEPUB},
+		MainFileRules: delivery.AsItself(models.FileTypeMOBI, models.FileTypeEPUB),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, total)
@@ -226,7 +227,7 @@ func TestListBooks_MainFileTypesFilter(t *testing.T) {
 	// Delivery Rules that deliver nothing must not list everything.
 	_, total, err = svc.ListBooksWithTotal(context.Background(), ListBooksOptions{
 		LibraryID:     &lib.ID,
-		MainFileTypes: []string{},
+		MainFileRules: []delivery.Rule{},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 0, total)

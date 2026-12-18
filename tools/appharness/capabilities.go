@@ -49,11 +49,24 @@ const capabilityTag = "capability:"
 
 var offersVariableRE = regexp.MustCompile(`\bOFFERS_[A-Z0-9_]+\b`)
 
-// appCapabilities is everything this checkout's server lists to the app's
-// protocol, which the app may turn features on for.
+// appCapabilities is everything this checkout's server lists to any
+// protocol the app speaks, which the app may turn features on for.
 func appCapabilities() []string {
+	return listedThrough(shishoapp.Protocol, nil)
+}
+
+// listedThrough adds to listed what this checkout's server lists to each
+// protocol up to last.
+func listedThrough(last int, listed []string) []string {
 	contract, _ := shishoapp.NewContract("") // Only a range given can be wrong.
-	return contract.Capabilities(shishoapp.Protocol)
+	for protocol := shishoapp.ProtocolMin; protocol <= last; protocol++ {
+		for _, capability := range contract.Capabilities(protocol) {
+			if !slices.Contains(listed, capability) {
+				listed = append(listed, capability)
+			}
+		}
+	}
+	return listed
 }
 
 // offersVariable is the Maestro variable saying whether the server lists
@@ -72,29 +85,56 @@ func offersEnv(app, listed []string) []string {
 	return env
 }
 
-// serverCapabilities asks the server what it lists to the app's protocol.
+// serverCapabilities asks the server what it offers the app: what it lists
+// to the protocol the app speaks to it.
 func serverCapabilities(ctx context.Context, url string) ([]string, error) {
+	_, offered, err := serverOffers(ctx, url)
+	return offered, err
+}
+
+// serverOffers asks the server which app protocol the app speaks to it,
+// the newest both accept, as the app chooses (ADR 0037), and what it offers
+// an app speaking that: what it lists, and from protocol 2 on, what each
+// earlier protocol listed, which the later one's baseline folds in.
+func serverOffers(ctx context.Context, url string) (int, []string, error) {
+	info, err := serverInfo(ctx, url, shishoapp.Protocol)
+	if err != nil {
+		return 0, nil, err
+	}
+	speaks := min(shishoapp.Protocol, info.ProtocolMax)
+	if speaks < max(shishoapp.ProtocolMin, info.ProtocolMin) {
+		return 0, nil, errors.Errorf("the server accepts app protocols %d to %d, none of this app's %d to %d (ADR 0020)",
+			info.ProtocolMin, info.ProtocolMax, shishoapp.ProtocolMin, shishoapp.Protocol)
+	}
+	// What the server lists depends on the protocol asked with.
+	if speaks != shishoapp.Protocol {
+		if info, err = serverInfo(ctx, url, speaks); err != nil {
+			return 0, nil, err
+		}
+	}
+	return speaks, listedThrough(speaks-1, slices.Clone(info.Capabilities)), nil
+}
+
+// serverInfo is the server info, asked for by an app speaking protocol. It
+// answers any protocol, with the range the server takes.
+func serverInfo(ctx context.Context, url string, protocol int) (shishoapp.ServerInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/mobile/server", nil)
-	req.Header.Set(shishoapp.HeaderAppProtocol, strconv.Itoa(shishoapp.Protocol))
+	req.Header.Set(shishoapp.HeaderAppProtocol, strconv.Itoa(protocol))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return shishoapp.ServerInfo{}, errors.WithStack(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.Errorf("GET /mobile/server: %s", resp.Status)
+		return shishoapp.ServerInfo{}, errors.Errorf("GET /mobile/server: %s", resp.Status)
 	}
 	var info shishoapp.ServerInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return nil, errors.Wrap(err, "read the server info")
+		return shishoapp.ServerInfo{}, errors.Wrap(err, "read the server info")
 	}
-	// The server info answers any protocol, with the range the server takes.
-	if shishoapp.Protocol < info.ProtocolMin || shishoapp.Protocol > info.ProtocolMax {
-		return nil, errors.Errorf("the server accepts app protocols %d to %d, not this app's %d (ADR 0020)", info.ProtocolMin, info.ProtocolMax, shishoapp.Protocol)
-	}
-	return info.Capabilities, nil
+	return info, nil
 }
 
 // flowHeader is what a flow declares in its header's tags: the

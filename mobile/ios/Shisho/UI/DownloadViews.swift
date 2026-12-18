@@ -12,16 +12,24 @@ enum DownloadWords {
         }
     }
 
-    static func status(_ status: DownloadStatus) -> String? {
+    /// What a Download is doing. One underway gives the File's size after
+    /// how far it's got, when sizeBytes knows it: the catalog's, which is
+    /// what the transfer counts against.
+    static func status(_ status: DownloadStatus, sizeBytes: Int? = nil) -> String? {
+        let size = sizeBytes.flatMap { $0 > 0 ? FileFacts.size($0) : nil }
         switch status {
-        case .notDownloaded: nil
-        case .waiting(.wifi): String(localized: "Waiting for Wi-Fi")
-        case .waiting(.connection): String(localized: "Waiting for a connection")
-        case .waiting(.turn): String(localized: "Waiting to download")
-        case .running(let fraction?): String(localized: "Downloading · \(fraction.formatted(.percent.precision(.fractionLength(0))))")
-        case .running(nil): String(localized: "Downloading")
-        case .downloaded: String(localized: "Downloaded")
-        case .failed(let message): String(localized: "Download failed: \(message)")
+        case .notDownloaded: return nil
+        case .waiting(.wifi): return String(localized: "Waiting for Wi-Fi")
+        case .waiting(.connection): return String(localized: "Waiting for a connection")
+        case .waiting(.turn): return String(localized: "Waiting to download")
+        case .running(let fraction?):
+            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            guard let size else { return String(localized: "Downloading · \(percent)") }
+            return String(localized: "Downloading · \(percent) of \(size)")
+        // A size alone would read as what has arrived.
+        case .running(nil): return String(localized: "Downloading")
+        case .downloaded: return String(localized: "Downloaded")
+        case .failed(let message): return String(localized: "Download failed: \(message)")
         }
     }
 }
@@ -48,7 +56,7 @@ extension DownloadWords {
             return String(localized: "Not started")
         }
         let percent = progress.formatted(.percent.precision(.fractionLength(0)))
-        return item.fileType == "m4b" ? String(localized: "Listening \(percent)") : String(localized: "Reading \(percent)")
+        return FileTypes.isAudiobook(item.fileType) ? String(localized: "Listening \(percent)") : String(localized: "Reading \(percent)")
     }
 }
 
@@ -129,11 +137,13 @@ struct DownloadControl: View {
 struct DownloadStatusLine: View {
     @Environment(AppModel.self) private var model
     let fileID: Int
+    /// The File's size in the catalog.
+    let sizeBytes: Int
     let row: DownloadRow?
 
     var body: some View {
         let status = model.session?.downloads.status(row) ?? .notDownloaded
-        if let words = DownloadWords.status(status) {
+        if let words = DownloadWords.status(status, sizeBytes: sizeBytes) {
             Label(verbatim: words, icon: icon(status), size: 13, relativeTo: .footnote)
                 .font(.geist(.footnote, weight: .medium))
                 .foregroundStyle(isFailure(status) ? Theme.destructive : Theme.mutedForeground)
@@ -613,7 +623,7 @@ private struct DownloadRowView: View {
                 HStack(spacing: 12) {
                     // The File's own cover, so the row shows the edition it is.
                     CoverView(book: item.book, file: CoverFile(id: item.fileID, fileType: item.fileType, coverVersion: item.coverVersion),
-                              width: item.fileType == "m4b" ? 44 : 34)
+                              width: FileTypes.isAudiobook(item.fileType) ? 44 : 34)
                         .frame(width: 44)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.book.title)
@@ -624,7 +634,7 @@ private struct DownloadRowView: View {
                             .foregroundStyle(Theme.mutedForeground)
                             // Room to wrap at large text, so the format isn't cut off.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 1)
-                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status) ?? "")
+                        Text(item.state == .done ? FileFacts.size(item.sizeBytes) : DownloadWords.status(status, sizeBytes: item.fileSizeBytes) ?? "")
                             .font(.geist(.footnote))
                             .foregroundStyle(item.state == .failed ? Theme.destructive : Theme.mutedForeground)
                             .monospacedDigit()

@@ -135,6 +135,35 @@ describe("DeliveryRulesEditor", () => {
     expect(onHasChangesChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("says why a saved rule naming a Conversion that needs ffmpeg delivers nothing", async () => {
+    mockServer({
+      follows_built_in: false,
+      rules: [
+        { source_file_type: "epub", delivered_file_type: "epub" },
+        { source_file_type: "m4b", delivered_file_type: "mp3" },
+      ],
+      options: [
+        { source_file_type: "epub", delivered_file_types: ["epub", "kepub"] },
+        {
+          source_file_type: "m4b",
+          delivered_file_types: ["m4b"],
+          needs_ffmpeg_file_types: ["mp3"],
+        },
+      ],
+    });
+    renderEditor();
+
+    expect(
+      await screen.findByRole("combobox", { name: "Deliver M4B as" }),
+    ).toHaveTextContent("MP3");
+    expect(
+      screen.getByText(
+        "Converting M4B to MP3 needs ffmpeg, which isn't installed on the server, so this rule delivers nothing. Choose another file type to save your rules.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Converting EPUB/)).not.toBeInTheDocument();
+  });
+
   it("refetches Devices, which show the default they follow, after saving or resetting", async () => {
     const user = setup();
     mockServer(response(builtIn, true));

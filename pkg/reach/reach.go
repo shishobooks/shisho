@@ -78,16 +78,16 @@ func (r *Reach) HoldsLibrary(libraryID int) bool {
 	return ids == nil || slices.Contains(ids, libraryID)
 }
 
-// SourceFileTypes returns the source File Types the rules deliver, the
-// filter listings apply in SQL before paging so books with nothing to
-// deliver are left out. A Reach from Scope, with no Rules loaded, returns
-// nil, which filters nothing; rules that deliver nothing return an empty
-// list, which matches no book.
-func (r *Reach) SourceFileTypes() []string {
+// DeliveringRules returns the rules that deliver something
+// (delivery.DeliveringRules), the filter listings apply in SQL before paging
+// so books with nothing to deliver are left out. A Reach from Scope, with no
+// Rules loaded, returns nil, which filters nothing; rules that deliver
+// nothing return an empty list, which matches no book.
+func (r *Reach) DeliveringRules() []delivery.Rule {
 	if r.Rules == nil {
 		return nil
 	}
-	return delivery.SourceFileTypes(r.Rules)
+	return delivery.DeliveringRules(r.Rules)
 }
 
 // Service resolves Reaches and answers what is in them.
@@ -204,7 +204,7 @@ func (r *Reach) narrow(opts books.ListBooksOptions) (books.ListBooksOptions, boo
 	if r.closed {
 		return opts, false
 	}
-	opts.MainFileTypes = r.SourceFileTypes()
+	opts.MainFileRules = r.DeliveringRules()
 	opts.ListID = r.listID
 	opts.ReaderID = r.ReaderID()
 	if opts.LibraryID != nil {
@@ -261,7 +261,7 @@ func (s *Service) Libraries(ctx context.Context, r *Reach) ([]*models.Library, e
 func DeliveredAs(rules []delivery.Rule, fileType string) []books.MainFileMatch {
 	matches := []books.MainFileMatch{}
 	for _, m := range delivery.DeliveredAs(rules, fileType) {
-		matches = append(matches, books.MainFileMatch{FileType: m.SourceFileType, Unless: m.Unless})
+		matches = append(matches, books.MainFileMatch{Rule: m.Rule, Unless: m.Unless})
 	}
 	return matches
 }
@@ -309,12 +309,12 @@ func (s *Service) Sections(ctx context.Context, r *Reach, libraryID int) (Librar
 	if r.closed {
 		return LibrarySections{}, nil
 	}
-	fileTypes := r.SourceFileTypes()
+	rules := r.DeliveringRules()
 	limit := 1
 	_, seriesTotal, err := s.seriesService.ListSeriesWithTotal(ctx, series.ListSeriesOptions{
 		LibraryID:     &libraryID,
 		ListID:        r.listID,
-		MainFileTypes: fileTypes,
+		MainFileRules: rules,
 		Limit:         &limit,
 	})
 	if err != nil {
@@ -323,7 +323,7 @@ func (s *Service) Sections(ctx context.Context, r *Reach, libraryID int) (Librar
 	_, authorsTotal, err := s.peopleService.ListPeopleWithTotal(ctx, people.ListPeopleOptions{
 		LibraryID:     &libraryID,
 		ListID:        r.listID,
-		MainFileTypes: fileTypes,
+		MainFileRules: rules,
 		Limit:         &limit,
 	})
 	if err != nil {
@@ -335,5 +335,5 @@ func (s *Service) Sections(ctx context.Context, r *Reach, libraryID int) (Librar
 // Deliverable returns the filter that keeps lists holding a book in reach
 // with something to deliver.
 func (r *Reach) Deliverable() *lists.DeliverableBooks {
-	return &lists.DeliverableBooks{LibraryIDs: r.LibraryIDs(), MainFileTypes: r.SourceFileTypes()}
+	return &lists.DeliverableBooks{LibraryIDs: r.LibraryIDs(), MainFileRules: r.DeliveringRules()}
 }

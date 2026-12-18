@@ -37,6 +37,9 @@ type FragmentedAudio struct {
 	// start is when the first sample plays in the source's time, and next
 	// when the sample after the last one copied would.
 	start, next uint64
+	// priming is how much of the audio, in its timescale, is the encoder's
+	// priming, for an edit list to skip when the source has none.
+	priming uint64
 
 	written int64
 }
@@ -594,6 +597,13 @@ func setHeaderDuration(box []byte, v0, v1 int, duration uint64) []byte {
 	return box
 }
 
+// SkipPriming has the index skip the first samples of the audio, at
+// sampleRate, as its encoder's priming, where the source's edit list plays
+// it from the start: audio copied from raw AAC can't say to skip any.
+func (a *FragmentedAudio) SkipPriming(samples, sampleRate uint32) {
+	a.priming = scaleUnits(uint64(samples), sampleRate, a.timescale)
+}
+
 // buildEdits returns the track's edit list, or nil without one, and how long
 // the track plays in movieTimescale. ffmpeg writes an empty edit for audio
 // that starts late, if it does, then one that skips the encoder's priming
@@ -629,6 +639,9 @@ func (a *FragmentedAudio) buildEdits(movieTimescale uint32) (edts []byte, durati
 			start = int64(int32(binary.BigEndian.Uint32(edit[4:]))) //nolint:gosec // a signed field
 		}
 		if i == count-1 {
+			if start == 0 {
+				start = int64(a.priming) //nolint:gosec // less than media, as checked below
+			}
 			if start < 0 || uint64(start) >= media {
 				return nil, whole
 			}

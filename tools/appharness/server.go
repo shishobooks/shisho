@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/shishoapp"
 )
 
 // The account the flows sign in with.
@@ -172,18 +174,35 @@ var handedOut = struct {
 	ports map[int]bool
 }{ports: map[int]bool{}}
 
+// Server ports come from below the ports the kernel gives client sockets,
+// from 32768 on Linux and 49152 on macOS. While a flow has the server
+// offline the app keeps trying to reach it, through adb's reverse tunnel on
+// Android, and a client socket given the server's own port connects to
+// itself and holds it, so the server couldn't bind it when it came back.
+const (
+	firstServerPort = 20000
+	lastServerPort  = 32767
+	portTries       = 200
+)
+
 // freePort returns a port nothing listens on, which the caller then binds;
 // one it gave out before is never given again.
 func freePort(ctx context.Context) (int, error) {
 	handedOut.Lock()
 	defer handedOut.Unlock()
+	tries := 0
 	return pickPort(handedOut.ports, func() (int, error) {
-		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
-		if err != nil {
-			return 0, errors.WithStack(err)
+		for tries < portTries {
+			tries++
+			port := firstServerPort + rand.IntN(lastServerPort-firstServerPort+1)
+			listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				continue
+			}
+			listener.Close()
+			return port, nil
 		}
-		defer listener.Close()
-		return listener.Addr().(*net.TCPAddr).Port, nil
+		return 0, errors.Errorf("no free port from %d to %d", firstServerPort, lastServerPort)
 	})
 }
 
@@ -263,9 +282,21 @@ func (s *server) post(ctx context.Context, client *http.Client, path string, bod
 }
 
 // seed makes the first admin, a Library on the fixtures, and waits for the
-// scan to find every fixture, the QA server's own too withQA.
+// scan to find every fixture, the QA server's own too withQA. A server
+// that doesn't speak app protocol 2, as a release from before it, isn't
+// waited on for the audiobooks of several Tracks, which it may not scan.
 func (s *server) seed(ctx context.Context, library, password string, withQA bool) error {
-	want := len(fixtures) + len(annexFixtures)
+	speaks, _, err := serverOffers(ctx, s.URL)
+	if err != nil {
+		return err
+	}
+	var found []Fixture
+	for _, f := range fixtures {
+		if !f.multiTrack() || speaks >= shishoapp.ProtocolTracks {
+			found = append(found, f)
+		}
+	}
+	want := len(found) + len(annexFixtures)
 	if withQA {
 		want += len(qaFixtures)
 	}
@@ -310,7 +341,7 @@ func (s *server) seed(ctx context.Context, library, password string, withQA bool
 		err = json.NewDecoder(resp.Body).Decode(&page)
 		resp.Body.Close()
 		if err == nil && page.Total >= want {
-			return dateComicsBehind(ctx, filepath.Join(s.dir, "data.sqlite"))
+			return dateBehind(ctx, filepath.Join(s.dir, "data.sqlite"), found)
 		}
 		select {
 		case <-ctx.Done():

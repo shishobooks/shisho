@@ -77,7 +77,8 @@ func PresetRules(deviceType string) []delivery.Rule {
 
 // RuleOptions lists every source File Type a custom rule for a Device of
 // deviceType can name, in the built-in rules' order, with only the File
-// Types the type can receive. A source File Type with none is left out.
+// Types the type can receive, and those ffmpeg's absence keeps it from. A
+// source File Type with none it can receive is left out.
 func RuleOptions(deviceType string) []delivery.RuleOption {
 	options := []delivery.RuleOption{}
 	for _, builtIn := range delivery.BuiltInRules() {
@@ -87,9 +88,16 @@ func RuleOptions(deviceType string) []delivery.RuleOption {
 				delivered = append(delivered, fileType)
 			}
 		}
-		if len(delivered) > 0 {
-			options = append(options, delivery.RuleOption{SourceFileType: builtIn.SourceFileType, DeliveredFileTypes: delivered})
+		if len(delivered) == 0 {
+			continue
 		}
+		option := delivery.RuleOption{SourceFileType: builtIn.SourceFileType, DeliveredFileTypes: delivered}
+		for _, fileType := range models.FileTypesNeedingFFmpeg(builtIn.SourceFileType) {
+			if AllowsFileType(deviceType, fileType) {
+				option.NeedsFFmpegFileTypes = append(option.NeedsFFmpegFileTypes, fileType)
+			}
+		}
+		options = append(options, option)
 	}
 	return options
 }

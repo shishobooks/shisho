@@ -22,6 +22,9 @@ func buildDefaultRulesResponse(rules *UserRules) DefaultRulesResponse {
 			SourceFileType:     rule.SourceFileType,
 			DeliveredFileTypes: models.ReachableFileTypes(rule.SourceFileType),
 		}
+		if needs := models.FileTypesNeedingFFmpeg(rule.SourceFileType); len(needs) > 0 {
+			options[i].NeedsFFmpegFileTypes = needs
+		}
 	}
 	return DefaultRulesResponse{
 		FollowsBuiltIn: rules.FollowsBuiltIn,

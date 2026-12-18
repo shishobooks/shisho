@@ -13,6 +13,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -660,10 +661,15 @@ func (cw *countingWriter) Write(p []byte) (int, error) {
 
 // failedPartway logs a build that failed after bytes were sent and
 // remembers it against e's fingerprint, so later downloads get the error
-// up front instead of another cut connection.
+// up front instead of another cut connection. A build that failed for want
+// of ffmpeg isn't remembered: that is the server's fault, not the file's,
+// and installing ffmpeg again mends it.
 func (c *Cache) failedPartway(ctx context.Context, e *entry, err error) {
 	log := logger.FromContext(ctx)
 	log.Warn("generated file failed partway through a download", c.logData(e, err))
+	if errors.Is(err, ffmpeg.ErrUnavailable) {
+		return
+	}
 	if rerr := c.rememberFailure(e, err); rerr != nil {
 		log.Warn("failed to remember a generated file failure", c.logData(e, rerr))
 	}

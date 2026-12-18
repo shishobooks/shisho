@@ -32,11 +32,10 @@ type ListSeriesOptions struct {
 	ListID     *int                 // Filter to series with a book on this list
 	Search     *string              // FTS5 search query
 	Sort       []sortspec.SortLevel // Defaults to name ascending
-	// MainFileTypes keeps only series with a book that has a main file of
-	// one of these types that could be delivered
-	// (delivery.BooksWithMainFiles), and counts only those books. Nil means no filter;
-	// an empty list matches no series.
-	MainFileTypes []string
+	// MainFileRules keeps only series with a book that has a main file one
+	// of these rules delivers (delivery.BooksWithMainFiles), and counts only
+	// those books. Nil means no filter; an empty list matches no series.
+	MainFileRules []delivery.Rule
 
 	includeTotal bool
 }
@@ -205,13 +204,13 @@ func (svc *Service) listSeriesWithTotal(ctx context.Context, opts ListSeriesOpti
 	// The list and file type filters apply to the same book, and the count
 	// counts only the books they match, so a series shown for a list counts
 	// its books on the list with something to deliver.
-	if opts.MainFileTypes != nil || opts.ListID != nil {
+	if opts.MainFileRules != nil || opts.ListID != nil {
 		matching := svc.db.NewSelect().
 			TableExpr("book_series AS mbs").
 			Column("mbs.book_id").
 			Where("mbs.series_id = s.id")
-		if opts.MainFileTypes != nil {
-			matching = matching.Where("mbs.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
+		if opts.MainFileRules != nil {
+			matching = matching.Where("mbs.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileRules))
 		}
 		if opts.ListID != nil {
 			matching = matching.Where("mbs.book_id IN (SELECT book_id FROM list_books WHERE list_id = ?)", *opts.ListID)

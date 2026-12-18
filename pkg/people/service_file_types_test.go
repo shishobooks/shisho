@@ -4,15 +4,16 @@ import (
 	"context"
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// MainFileTypes keeps authors of a book with a main file of those types,
+// MainFileRules keeps authors of a book with a main file of those types,
 // and with ListID too, the same book has to be on the list.
-func TestListPeople_MainFileTypes(t *testing.T) {
+func TestListPeople_MainFileRules(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	ctx := context.Background()
@@ -63,9 +64,9 @@ func TestListPeople_MainFileTypes(t *testing.T) {
 		return got
 	}
 
-	epub := []string{models.FileTypeEPUB}
-	assert.ElementsMatch(t, []string{"Novelist", "Split"}, names(ListPeopleOptions{LibraryID: &lib.ID, MainFileTypes: epub}))
-	assert.Equal(t, []string{"Novelist"}, names(ListPeopleOptions{LibraryID: &lib.ID, ListID: &list.ID, MainFileTypes: epub}),
+	epub := delivery.AsItself(models.FileTypeEPUB)
+	assert.ElementsMatch(t, []string{"Novelist", "Split"}, names(ListPeopleOptions{LibraryID: &lib.ID, MainFileRules: epub}))
+	assert.Equal(t, []string{"Novelist"}, names(ListPeopleOptions{LibraryID: &lib.ID, ListID: &list.ID, MainFileRules: epub}),
 		"Split's EPUB isn't on the list, and its book on the list isn't an EPUB")
-	assert.Empty(t, names(ListPeopleOptions{LibraryID: &lib.ID, MainFileTypes: []string{}}))
+	assert.Empty(t, names(ListPeopleOptions{LibraryID: &lib.ID, MainFileRules: []delivery.Rule{}}))
 }

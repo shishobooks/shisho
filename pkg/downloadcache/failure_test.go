@@ -12,7 +12,9 @@ import (
 	"syscall"
 	"testing"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/filegen/filegentest"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -101,6 +103,23 @@ func TestCache_CanceledBuildIsNotRemembered(t *testing.T) {
 	readN(t, g.Body, len(gen.First))
 	cache.Close(ctx)
 	require.NoError(t, g.Body.Close())
+
+	meta, err := ReadMetadata(cache.Dir(), file.ID, file.FileType)
+	require.NoError(t, err)
+	assert.Nil(t, meta)
+}
+
+// A build that failed for want of ffmpeg, which went missing after the
+// download was offered, fails for the server rather than the file, so it is
+// not remembered: once ffmpeg is back, the file builds.
+func TestCache_FailureForWantOfFFmpegIsNotRemembered(t *testing.T) {
+	t.Parallel()
+	gen := filegentest.NewPausing("first,", "second")
+	gen.WriteErr = filegen.NewGenerationError(models.FileTypeM4B, pkgerrors.WithStack(ffmpeg.ErrUnavailable), "ffmpeg is needed to convert the audio")
+	cache, book, file := pausingCache(t, gen)
+	ctx := context.Background()
+
+	failMidStream(t, cache, gen, func() (*Generated, error) { return cache.Open(ctx, book, file, file.FileType) })
 
 	meta, err := ReadMetadata(cache.Dir(), file.ID, file.FileType)
 	require.NoError(t, err)

@@ -289,7 +289,7 @@ extension CatalogStore {
             // the calendar can't name.
             let book = file.map { Shishoapp.StatsBookRef(key: "book-\($0["book_id"] as Int)", title: $0["title"], bookId: $0["book_id"]) }
                 ?? Shishoapp.StatsBookRef(key: "file-\(session.fileId)", removed: true)
-            return UnsyncedCalendarSession(book: book, listening: file.map { ($0["file_type"] as String) == "m4b" } ?? false,
+            return UnsyncedCalendarSession(book: book, listening: file.map { FileTypes.isAudiobook($0["file_type"]) } ?? false,
                                            startedAt: Date(timeIntervalSince1970: started), endedAt: Date(timeIntervalSince1970: ended),
                                            seconds: sitting.seconds, counted: sitting.counted,
                                            startPercentage: session.startPercentage, endPercentage: session.endPercentage)

@@ -67,7 +67,7 @@ extension CatalogStore {
     static func toReadDownloadables(_ db: Database) throws -> [(bookID: Int, files: Int)] {
         try Row.fetchAll(db, sql: """
             SELECT ub.book_id,
-                (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND f.file_type IN (\(downloadableTypes))) AS files
+                (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND \(openableFile("f"))) AS files
             FROM user_books ub JOIN books b ON b.id = ub.book_id
             WHERE ub.to_read_position IS NOT NULL
             ORDER BY ub.to_read_position, b.id
@@ -127,18 +127,18 @@ extension CatalogStore {
     /// books with the File each goes on in, leaving out a Book with none the
     /// app can open.
     static func resumeItems(_ db: Database, books: [BookSummary]) throws -> [ContinueItem] {
-        let types = (readableTypes.union(["m4b"])).map { "'\($0)'" }.joined(separator: ",")
+        let types = (readableTypes.union(FileTypes.audiobooks)).map { "'\($0)'" }.joined(separator: ",")
         return try books.compactMap { book in
             guard let row = try Row.fetchOne(db, sql: """
                 SELECT f.id, f.file_type, f.cover_version, COALESCE(lp.percentage, p.percentage) AS percentage FROM book_files f
                 LEFT JOIN local_positions l ON l.file_id = f.id
                 LEFT JOIN local_progress lp ON lp.file_id = f.id
                 LEFT JOIN reading_positions p ON p.file_id = f.id
-                WHERE f.book_id = ? AND f.file_role = 'main' AND f.file_type IN (\(types))
+                WHERE f.book_id = ? AND f.file_role = 'main' AND f.file_type IN (\(types)) AND \(CatalogStore.openableFile("f"))
                 ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
                 LIMIT 1
                 """, arguments: [book.id]) else { return nil }
-            return ContinueItem(book: book, fileID: row["id"], listens: (row["file_type"] as String) == "m4b",
+            return ContinueItem(book: book, fileID: row["id"], listens: FileTypes.isAudiobook(row["file_type"]),
                                 progress: row["percentage"], fileType: row["file_type"], coverVersion: row["cover_version"] ?? "")
         }
     }
@@ -148,7 +148,7 @@ extension CatalogStore {
     /// File the app opens counts once one of them has a place, so starting
     /// it doesn't download the first when the user goes on to open another.
     static func currentlyReadingFiles(_ db: Database) throws -> [Int] {
-        let types = (readableTypes.union(["m4b"])).map { "'\($0)'" }.joined(separator: ",")
+        let types = (readableTypes.union(FileTypes.audiobooks)).map { "'\($0)'" }.joined(separator: ",")
         return try continueItems(db).filter { item in
             try Bool.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM local_positions WHERE file_id = ?) OR EXISTS (SELECT 1 FROM reading_positions WHERE file_id = ?)

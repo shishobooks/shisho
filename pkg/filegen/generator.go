@@ -72,16 +72,14 @@ var ErrUnsupportedContent = errors.New("file holds content this Conversion can't
 var ErrCannotDecrypt = errors.New("file is encrypted in a way Shisho cannot open")
 
 // GeneratorForFile returns the generator that delivers file as type
-// deliveredType. An audiobook File of several Tracks has its own: an MP3
-// File is a zip of its retagged Tracks (GeneratesTrackZip), and an M4B File
-// one M4B joined from them (M4BJoinGenerator). It has no Conversion, since
-// GeneratorFor's read only the first Track. Any other File gets
-// GeneratorFor's.
+// deliveredType. An audiobook File of several Tracks delivered as its own
+// File Type has its own: an MP3 File is a zip of its retagged Tracks
+// (GeneratesTrackZip), and an M4B File one M4B joined from them
+// (M4BJoinGenerator). Any other File, and any Conversion, gets
+// GeneratorFor's: the audio Conversions read every Track.
 func GeneratorForFile(file *models.File, deliveredType string) (Generator, error) {
-	if file.IsMultiTrack() {
+	if file.IsMultiTrack() && deliveredType == file.FileType {
 		switch {
-		case deliveredType != file.FileType:
-			return nil, ErrNotImplemented
 		case GeneratesTrackZip(file, deliveredType):
 			return &MP3TracksGenerator{}, nil
 		case file.FileType == models.FileTypeM4B:

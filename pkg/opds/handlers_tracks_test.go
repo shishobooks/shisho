@@ -13,6 +13,8 @@ import (
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/appsettings"
 	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/delivery"
+	"github.com/shishobooks/shisho/pkg/devices"
 	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -190,4 +192,58 @@ func TestOPDS_FailedJoinSendsNoTrackZip(t *testing.T) {
 		assert.NotEqual(t, http.StatusOK, rec.Code, path)
 		assert.NotEqual(t, books.TrackZipContentType, rec.Header().Get("Content-Type"), path)
 	}
+}
+
+// A Device following "MP3 as M4B" is sent an MP3 File of several Tracks as
+// one M4B converted from all of them.
+func TestOPDS_MP3AsM4B(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	f := newDeliveryFixture(t)
+	multi := f.addTrackBook("Dune", models.FileTypeMP3, "CD 1/01.mp3", "CD 2/01.mp3")
+	device := f.addDevice(devices.DeviceTypeOPDS)
+	_, err := devices.NewService(f.db).SetRules(context.Background(), userID(t, f.db, "reader"), device.ID, devices.RulesModeCustom,
+		[]delivery.Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B}})
+	require.NoError(t, err)
+
+	code, body := f.getAs(device.Credential, f.allBooksPath())
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, body, acquisitionHref(multi, "m4b")+` type="audio/mp4"`)
+
+	rec := serveOPDSAs(t, f.db, "reader", device.Credential, fmt.Sprintf("/opds/download/%d.m4b", multi.ID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "audio/mp4", rec.Header().Get("Content-Type"))
+	assert.Contains(t, rec.Header().Get("Content-Disposition"), `filename="Dune.m4b"`)
+	path := filepath.Join(t.TempDir(), "converted.m4b")
+	require.NoError(t, os.WriteFile(path, rec.Body.Bytes(), 0o600))
+	meta, err := mp4.ParseFull(path)
+	require.NoError(t, err)
+	assert.Equal(t, "Dune", meta.Title)
+}
+
+// A Device following "M4B as MP3" is sent an M4B, of several Tracks too,
+// as one MP3 converted from all of them.
+func TestOPDS_M4BAsMP3(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	f := newDeliveryFixture(t)
+	m4b := f.addTrackBookOf("Narrated", models.FileTypeM4B, true, "Part 1.m4b", "Part 2.m4b")
+	device := f.addDevice(devices.DeviceTypeOPDS)
+	_, err := devices.NewService(f.db).SetRules(context.Background(), userID(t, f.db, "reader"), device.ID, devices.RulesModeCustom,
+		[]delivery.Rule{{SourceFileType: models.FileTypeM4B, DeliveredFileType: models.FileTypeMP3}})
+	require.NoError(t, err)
+
+	code, body := f.getAs(device.Credential, f.allBooksPath())
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, body, acquisitionHref(m4b, "mp3")+` type="audio/mpeg"`)
+
+	rec := serveOPDSAs(t, f.db, "reader", device.Credential, fmt.Sprintf("/opds/download/%d.mp3", m4b.ID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "audio/mpeg", rec.Header().Get("Content-Type"))
+	assert.Contains(t, rec.Header().Get("Content-Disposition"), `filename="Narrated.mp3"`)
+	path := filepath.Join(t.TempDir(), "converted.mp3")
+	require.NoError(t, os.WriteFile(path, rec.Body.Bytes(), 0o600))
+	meta, err := mp3.Parse(path)
+	require.NoError(t, err)
+	assert.Equal(t, "Narrated", meta.Title)
 }

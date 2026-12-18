@@ -105,3 +105,29 @@ func TestCopyFragments_EndsEarly(t *testing.T) {
 	_, err := mp4.CopyFragments(context.Background(), io.Discard, bytes.NewReader(nil))
 	require.Error(t, err, "no audio at all")
 }
+
+// Audio copied from raw AAC carries no edit list that skips its encoder's
+// priming. Told how long that is, the index skips it as the index ffmpeg
+// writes for the same audio does. (Raw AAC can't say where in its last
+// frame the audio ends either, so the audio here fills its frames.)
+func TestCopyFragments_SkipsPrimingItIsToldOf(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := t.TempDir()
+	encode := []string{"-f", "lavfi", "-i", "sine=f=440:r=44100,atrim=end_sample=233472", "-c:a", "aac"}
+	want := filepath.Join(dir, "want.mp4")
+	runFFmpeg(t, "", append(encode, want)...)
+	raw := runFFmpeg(t, "", append(encode, "-f", "adts", "pipe:1")...)
+	fragments := runFFmpeg(t, string(raw), append([]string{"-f", "aac", "-i", "pipe:0", "-c", "copy", "-bsf:a", "aac_adtstoasc"}, fragmentedArgs...)...)
+
+	var out bytes.Buffer
+	audio, err := mp4.CopyFragments(context.Background(), &out, bytes.NewReader(fragments))
+	require.NoError(t, err)
+	audio.SkipPriming(1024, 44100)
+	require.NoError(t, audio.WriteIndex(&out, &mp4.Metadata{Title: "T"}))
+	got := filepath.Join(dir, "got.mp4")
+	require.NoError(t, os.WriteFile(got, out.Bytes(), 0o600))
+
+	assert.Equal(t, probePackets(t, want), probePackets(t, got))
+	assertDecodesCleanly(t, got)
+}

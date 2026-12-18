@@ -876,6 +876,16 @@
     "Downloading · %@" : {
 
     },
+    "Downloading · %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Downloading · %1$@ of %2$@"
+          }
+        }
+      }
+    },
     "Downloading, %@" : {
 
     },
@@ -2386,6 +2396,12 @@
     "Total %@" : {
 
     },
+    "Track %lld" : {
+
+    },
+    "Tracks" : {
+
+    },
     "Translator" : {
 
     },
@@ -2578,6 +2594,9 @@
 
     },
     "Zoom Out" : {
+
+    },
+    "^[%lld Track](inflect: true)" : {
 
     },
     "^[%lld book](inflect: true)" : {
