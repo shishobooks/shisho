@@ -49,6 +49,7 @@ import {
   textOn,
   type DayLane,
 } from "@/utils/readingCalendar";
+import { sessionName } from "@/utils/readingStats";
 
 /** A calendar month, 1 to 12. */
 export interface YearMonth {
@@ -868,7 +869,7 @@ const DayDetail = ({
                           onDelete={() =>
                             sessionDelete.requestDelete(
                               session.id,
-                              `${title}, ${when}`,
+                              `${title}, ${sessionName(session, when)}`,
                               session.source,
                             )
                           }

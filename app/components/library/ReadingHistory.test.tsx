@@ -169,7 +169,7 @@ describe("ReadingHistory on a book's page", () => {
       name: "Delete this reading session?",
     });
     expect(confirm).toHaveTextContent(
-      "until you import your Audible history again, which brings it back",
+      "Dune, Mar 5, 40% to 47%. Its time stops counting toward your Reading Stats until you import your Audible history again, which brings it back.",
     );
     await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() =>

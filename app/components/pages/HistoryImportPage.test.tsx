@@ -404,10 +404,7 @@ const renderPage = ({
       }
       return current
         ? Response.json(current)
-        : Response.json(
-            { error: { code: "not_found", message: "Import not found." } },
-            { status: 404 },
-          );
+        : new Response(null, { status: 204 });
     }
     if (path.startsWith("/api/reading/imports")) {
       const body =

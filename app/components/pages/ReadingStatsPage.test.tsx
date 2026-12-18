@@ -471,6 +471,8 @@ describe("ReadingStatsPage", () => {
     // Narrow and wide layouts both render here: jsdom loads no Tailwind.
     expect(rows[0]).toHaveTextContent("9 days");
     expect(rows[0]).toHaveTextContent("1h 30m");
+    // The time counts listening too, so it isn't called reading.
+    expect(rows[0]).toHaveTextContent("Time spent 1h 30m");
 
     expect(within(rows[1]).queryByRole("link")).not.toBeInTheDocument();
     expect(within(rows[1]).getByText("Gone")).toBeInTheDocument();
@@ -1095,6 +1097,17 @@ describe("ReadingStatsPage", () => {
       ).toBeInTheDocument();
     });
 
+    it("opens a linked day in its own month when the link names no month", async () => {
+      renderPage({ initialEntry: `${CALENDAR}?day=2026-03-02` });
+      const calendar = await screen.findByRole("region", { name: "Calendar" });
+      expect(
+        within(calendar).getByRole("heading", { name: "March 2026" }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByRole("heading", { name: "Monday, March 2, 2026" }),
+      ).toBeInTheDocument();
+    });
+
     it("opens on this month and goes back to the first month with reading", async () => {
       const { user } = renderPage({ calendar: june, initialEntry: CALENDAR });
       const calendar = await screen.findByRole("region", { name: "Calendar" });
@@ -1501,7 +1514,7 @@ describe("ReadingStatsPage", () => {
     });
 
     it("lists a day's Audible sessions under the day, off the strip", async () => {
-      renderPage({
+      const { user } = renderPage({
         calendar: june,
         initialEntry: `${CALENDAR}?day=2026-06-02`,
         day: (day) => ({
@@ -1543,11 +1556,17 @@ describe("ReadingStatsPage", () => {
         name: "Sessions of Dune",
       });
       expect(duneSessions).toHaveTextContent(/^21m · 7% to 12% · Audible$/);
-      expect(
+      await user.click(
         within(duneSessions).getByRole("button", {
           name: "Delete session of Dune, 7% to 12%",
         }),
-      ).toBeVisible();
+      );
+      // The dialog has no heading for the day, so it says it.
+      expect(
+        await screen.findByRole("dialog", {
+          name: "Delete this reading session?",
+        }),
+      ).toHaveTextContent("Dune, Jun 2, 7% to 12%. Its time stops");
     });
 
     it("hides the strip on a day with only Audible sessions", async () => {

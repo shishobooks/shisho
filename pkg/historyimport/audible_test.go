@@ -235,7 +235,7 @@ func TestAudible_RefusesAZipWithNoListeningHistory(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), "isn't a Goodreads, StoryGraph, or Audible export")
 	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "a refused file leaves no draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "a refused file leaves no draft")
 }
 
 func TestAudible_RefusesAListeningHistoryThatUnpacksTooLarge(t *testing.T) {

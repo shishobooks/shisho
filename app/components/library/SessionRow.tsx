@@ -6,8 +6,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/libraries/utils";
 import type { ReadingStatsDaySession, ReadThroughSession } from "@/types";
 import { formatDuration } from "@/utils/format";
-import { sessionSourceLabel, withEstimate } from "@/utils/readingStats";
-import { formatProgress } from "@/utils/readingStatus";
+import {
+  sessionName,
+  sessionProgressLine,
+  sessionSourceLabel,
+  withEstimate,
+} from "@/utils/readingStats";
 
 type SessionFields =
   | "seconds"
@@ -23,14 +27,6 @@ type SessionFields =
 /** What a session's line shows, from either of the APIs that list them. */
 export type SessionLine = Pick<ReadThroughSession, SessionFields> &
   Pick<ReadingStatsDaySession, SessionFields>;
-
-// progressLine is how far a session took the reader, or where it stayed
-// when it went nowhere, as opening a book and closing it again does.
-const progressLine = (start: number, end: number): string => {
-  const from = formatProgress(start);
-  const to = formatProgress(end);
-  return from === to ? `at ${from}` : `${from} to ${to}`;
-};
 
 // SessionSource names where a session was read: the Device it came from,
 // linking to its page, or the reader when it came from none.
@@ -56,8 +52,7 @@ const SessionSource = ({ session }: { session: SessionLine }) => {
  * it took the reader, and where, with a delete. `when` may be empty where
  * the list already says it, as a day's list does for a session that knows
  * only its day. `title` names its Book for the delete's accessible name,
- * which `when` keeps apart from the Book's other sessions, with how far it
- * went for one that knows only its day, as two can share a day. Demo Mode
+ * which `sessionName` keeps apart from the Book's other sessions. Demo Mode
  * disables the delete, as it does the other reading controls.
  */
 const SessionRow = ({
@@ -74,13 +69,7 @@ const SessionRow = ({
   className?: string;
 }) => {
   const { demoMode } = useAuth();
-  const progress = progressLine(
-    session.start_percentage,
-    session.end_percentage,
-  );
-  const named = session.day_only
-    ? [when, progress].filter(Boolean).join(", ")
-    : when;
+  const progress = sessionProgressLine(session);
   return (
     <li className={cn("flex items-center gap-2 py-1 pr-1.5", className)}>
       <p className="min-w-0 flex-1 text-xs text-muted-foreground">
@@ -91,7 +80,7 @@ const SessionRow = ({
         <SessionSource session={session} />
       </p>
       <Button
-        aria-label={`Delete session of ${title}, ${named}`}
+        aria-label={`Delete session of ${title}, ${sessionName(session, when)}`}
         className="shrink-0 text-muted-foreground hover:text-destructive"
         disabled={demoMode}
         onClick={onDelete}

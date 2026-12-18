@@ -12,6 +12,7 @@ import type { ShishoAPIError } from "@/libraries/api";
 import type { ReadThroughSession, ReadThroughSessionsResponse } from "@/types";
 import { formatDayTime, formatShortDay } from "@/utils/format";
 import { dayIn } from "@/utils/readingCalendar";
+import { sessionName } from "@/utils/readingStats";
 
 // When a Session ran, from the day it started: "Jun 1, 7:00 AM to 8:00 AM",
 // or "Jun 1" alone for one that knows only its day, as Audible's do.
@@ -65,7 +66,7 @@ const SessionList = ({
               onDelete={() =>
                 sessionDelete.requestDelete(
                   session.id,
-                  `${title}, ${when}`,
+                  `${title}, ${sessionName(session, when)}`,
                   session.source,
                 )
               }

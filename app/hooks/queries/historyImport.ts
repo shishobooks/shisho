@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { API, isNotFoundError, ShishoAPIError } from "@/libraries/api";
+import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   HistoryImport,
   HistoryImportResponse,
@@ -33,30 +33,21 @@ export enum QueryKey {
 
 // The user's draft History Import, or null when there is none. A user has
 // at most one, so the import page shows it if it's there and the upload
-// otherwise.
+// otherwise. The server answers no content when there's no draft, so any
+// 404, such as one from a proxy in front of it, is a failure to load.
 export const useHistoryImportDraft = () => {
   const queryClient = useQueryClient();
   return useQuery<HistoryImportResponse | null, ShishoAPIError>({
     enabled: useRequires("books:read", true),
     queryKey: [QueryKey.HistoryImportDraft],
-    queryFn: async ({ signal }) => {
-      try {
-        return await API.request<HistoryImportResponse>(
-          "GET",
-          "/reading/imports/draft",
-          null,
-          { today: todayFor(queryClient) },
-          signal,
-        );
-      } catch (error) {
-        // Only the server's own "Import not found" means there's no draft;
-        // a 404 from a proxy in front of it is a failure to load.
-        if (isNotFoundError(error) && error.code === "not_found") {
-          return null;
-        }
-        throw error;
-      }
-    },
+    queryFn: async ({ signal }) =>
+      (await API.request<HistoryImportResponse | undefined>(
+        "GET",
+        "/reading/imports/draft",
+        null,
+        { today: todayFor(queryClient) },
+        signal,
+      )) ?? null,
   });
 };
 

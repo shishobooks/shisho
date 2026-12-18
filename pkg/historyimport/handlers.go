@@ -134,7 +134,8 @@ func uploadError(err error) error {
 	return errcodes.MalformedPayload()
 }
 
-// retrieve returns the caller's draft, its plans worked out now.
+// retrieve returns the caller's draft, its plans worked out now, or no
+// content when there is none.
 func (h *handler) retrieve(c echo.Context) error {
 	params := RetrieveHistoryImportQuery{}
 	if err := c.Bind(&params); err != nil {
@@ -143,7 +144,20 @@ func (h *handler) retrieve(c echo.Context) error {
 	if err := reading.CheckDay(params.Today); err != nil {
 		return err
 	}
-	return h.respond(c, params.Today)
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Draft(c.Request().Context(), user, params.Today)
+	if errors.Is(err, ErrNoDraft) {
+		// Having no draft is the usual state, not a failure, so it isn't a
+		// 404 the browser logs as one.
+		return errors.WithStack(c.NoContent(http.StatusNoContent))
+	}
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
 
 func (h *handler) respond(c echo.Context, today string) error {

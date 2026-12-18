@@ -8,6 +8,7 @@ import type {
   ReadingStatsRatingCount,
 } from "@/types";
 import { formatCount } from "@/utils/format";
+import { formatProgress } from "@/utils/readingStatus";
 
 // The rows of the Reading Stats breakdowns, from the API's counts.
 
@@ -82,6 +83,37 @@ export const sessionSourceLabel = (session: {
     SOURCE_LABELS[session.source];
   return withEstimate(name, session.measured);
 };
+
+/**
+ * How far a session took the reader, or where it stayed when it went
+ * nowhere, as opening a book and closing it again does.
+ */
+export const sessionProgressLine = (session: {
+  start_percentage: number;
+  end_percentage: number;
+}): string => {
+  const from = formatProgress(session.start_percentage);
+  const to = formatProgress(session.end_percentage);
+  return from === to ? `at ${from}` : `${from} to ${to}`;
+};
+
+/**
+ * What tells a session apart from its Book's others, after the Book's
+ * title: `when` it ran, which may be empty where a list already says it,
+ * and how far it went for one that knows only its day, as two can share a
+ * day.
+ */
+export const sessionName = (
+  session: {
+    day_only: boolean;
+    start_percentage: number;
+    end_percentage: number;
+  },
+  when: string,
+): string =>
+  session.day_only
+    ? [when, sessionProgressLine(session)].filter(Boolean).join(", ")
+    : when;
 
 /** A session's place, marked when its time was estimated. */
 export const withEstimate = (place: string, measured: boolean): string =>

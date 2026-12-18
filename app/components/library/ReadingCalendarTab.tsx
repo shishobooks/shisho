@@ -76,7 +76,11 @@ const ReadingCalendarTab = () => {
   );
 
   let month = thisMonth;
-  const raw = searchParams.get("month");
+  // A link to a day that names no month opens the day's own month.
+  const rawDay = searchParams.get("day");
+  const raw =
+    searchParams.get("month") ??
+    (rawDay && /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay.slice(0, 7) : null);
   if (raw && /^\d{4}-\d{2}$/.test(raw)) {
     const m = Number(raw.slice(5));
     const index = Number(raw.slice(0, 4)) * 12 + m - 1;
@@ -85,7 +89,6 @@ const ReadingCalendarTab = () => {
     }
   }
   // A day in the month in view, and a real one: not June 31.
-  const rawDay = searchParams.get("day");
   const selectedDay =
     rawDay &&
     /^\d{4}-\d{2}-\d{2}$/.test(rawDay) &&

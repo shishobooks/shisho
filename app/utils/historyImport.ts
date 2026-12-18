@@ -147,18 +147,27 @@ export const listeningLines = (row: HistoryImportRowResponse): string[] => {
 };
 
 // importCounts says what an applied import brought in, as its record and
-// the message after applying it list it.
+// the message after applying it list it, leaving out what it brought none
+// of. The first count of Read-throughs names them; the rest follow it.
 export const importCounts = (imp: HistoryImport): string => {
-  let added = `${formatCount(imp.read_throughs_created, "Read-through")} added`;
-  if (imp.unlinked_created > 0) {
-    added += ` (${imp.unlinked_created.toLocaleString()} unlinked)`;
+  const parts: string[] = [];
+  const readThroughs = (count: number, done: string) =>
+    parts.push(
+      parts.length === 0
+        ? `${formatCount(count, "Read-through")} ${done}`
+        : `${count.toLocaleString()} ${done}`,
+    );
+  if (imp.read_throughs_created > 0) {
+    readThroughs(imp.read_throughs_created, "added");
+    if (imp.unlinked_created > 0) {
+      parts[0] += ` (${imp.unlinked_created.toLocaleString()} unlinked)`;
+    }
   }
-  const parts = [added];
   if (imp.read_throughs_updated > 0) {
-    parts.push(`${imp.read_throughs_updated.toLocaleString()} updated`);
+    readThroughs(imp.read_throughs_updated, "updated");
   }
   if (imp.read_throughs_linked > 0) {
-    parts.push(`${imp.read_throughs_linked.toLocaleString()} linked`);
+    readThroughs(imp.read_throughs_linked, "linked");
   }
   if (imp.sessions_created > 0) {
     parts.push(
@@ -178,5 +187,5 @@ export const importCounts = (imp: HistoryImport): string => {
         : `${formatCount(imp.list_entries_added, "book")} added to Lists`,
     );
   }
-  return parts.join(", ");
+  return parts.length > 0 ? parts.join(", ") : "Nothing new";
 };

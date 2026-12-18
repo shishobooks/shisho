@@ -214,7 +214,7 @@ func TestImport_RefusesAFileThatIsntAnExport(t *testing.T) {
 		assert.Contains(t, rec.Body.String(), "isn't a Goodreads, StoryGraph, or Audible export", name)
 	}
 	rec := api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "a refused file leaves no draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "a refused file leaves no draft")
 }
 
 func TestImport_EachUserHasAtMostOneDraft(t *testing.T) {
@@ -234,7 +234,7 @@ func TestImport_EachUserHasAtMostOneDraft(t *testing.T) {
 	rec = api.do(http.MethodDelete, "/imports/draft", nil)
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "Discard deletes the draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "Discard deletes the draft")
 	assert.Equal(t, models.HistoryImportServiceStoryGraph, other.draft().Service)
 	api.mustUpload(fixture(t, "storygraph.csv"))
 }
@@ -285,7 +285,7 @@ func TestImport_ApplyWaitsForEveryRow(t *testing.T) {
 	assert.Equal(t, 1, applied.RowsSkipped)
 	assert.Len(t, api.book(twinA.ID).ReadThroughs, 3)
 	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "applying leaves no draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "applying leaves no draft")
 }
 
 func TestImport_OnlyBooksTheUserCanReachAreCandidates(t *testing.T) {
