@@ -489,7 +489,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// Get parent book to check file count
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &file.BookID})
 	if errors.Is(err, errcodes.NotFound("Book")) {
-		return w.scanOrphanedFile(ctx, file, opts, cache, logInfo)
+		return w.scanOrphanedFile(ctx, file, opts, cache, logInfo, logWarn)
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to retrieve parent book")
@@ -768,8 +768,10 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 // removeFileRecord deletes the record of a file that can no longer be part of
 // the library: it is gone from disk, or it was replaced by a DRM-protected
 // copy. When it was the Book's last main file, a supplement of a main-eligible
-// type is promoted, or else the Book and its supplements are deleted. Empty
-// directories are cleaned up and the search index drops what was removed.
+// type is promoted, or else the Book and its supplements are deleted. The
+// file's cover and sidecar go, and the Book's sidecar when the Book goes.
+// Empty directories are cleaned up and the search index drops what was
+// removed.
 func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *models.Book, cache *ScanCache, logInfo, logWarn func(string, logger.Data)) (*ScanResult, error) {
 	// Files that directory cleanup removes with an empty directory (Shisho
 	// covers and sidecars plus OS junk). Never the user's exclude patterns.
@@ -819,6 +821,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 		if err := deleteRecord(); err != nil {
 			return nil, err
 		}
+		removeFileLeftovers(file, logWarn)
 		// Other main files exist, just clean up empty dirs. Only climb from
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
@@ -866,6 +869,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			if err := deleteRecord(); err != nil {
 				return nil, err
 			}
+			removeFileLeftovers(file, logWarn)
 		} else {
 			// No promotable supplements - delete the book, which deletes its
 			// files' records, the supplements' included
@@ -877,6 +881,8 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 				return nil, errors.Wrap(err, "failed to delete orphaned book")
 			}
 			logInfo("deleted orphaned book", logger.Data{"book_id": book.ID})
+			removeFileLeftovers(file, logWarn)
+			removeDeletedBookSidecar(book, []*models.File{file}, logWarn)
 
 			// Clean up empty directories up to library path
 			library, libErr := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
@@ -920,7 +926,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 // scanned as newly discovered, so it is imported as a new Book. Deleting the
 // rows one file at a time lets each sibling file of the missing Book take
 // the same path when it is scanned.
-func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts ScanOptions, cache *ScanCache, logInfo func(msg string, data logger.Data)) (*ScanResult, error) {
+func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts ScanOptions, cache *ScanCache, logInfo, logWarn func(msg string, data logger.Data)) (*ScanResult, error) {
 	logInfo("file belongs to a missing book, deleting record", logger.Data{"file_id": file.ID, "book_id": file.BookID, "path": file.Filepath})
 
 	// The missing Book may still have a search row and Series that list it.
@@ -942,6 +948,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 
 	_, err = os.Stat(file.Filepath)
 	if os.IsNotExist(err) {
+		removeFileLeftovers(file, logWarn)
 		return &ScanResult{FileDeleted: true}, nil
 	}
 	if err != nil {
@@ -3303,6 +3310,30 @@ func removeFileSidecar(filePath string, logWarn func(msg string, data logger.Dat
 	if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
 		logWarn("failed to remove stale file sidecar", logger.Data{"path": sidecarPath, "error": err.Error()})
 	}
+}
+
+// removeFileLeftovers deletes the cover and sidecar Shisho kept beside a File
+// whose record a scan deleted, as deleting the File in the app does. Left
+// behind, the sidecar would hand the File's metadata to the next file with
+// its name. ENOENT is silent; other errors are logged via logWarn.
+func removeFileLeftovers(file *models.File, logWarn func(msg string, data logger.Data)) {
+	if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
+		coverPath := covers.FileCoverPath(file)
+		if err := os.Remove(coverPath); err != nil && !os.IsNotExist(err) {
+			logWarn("failed to remove cover of deleted file", logger.Data{"path": coverPath, "error": err.Error()})
+		}
+	}
+	removeFileSidecar(file.Filepath, logWarn)
+}
+
+// removeDeletedBookSidecar deletes the sidecar of a Book a scan deleted
+// because its main Files, mains, are gone. Only those anchor a Book without
+// a folder of its own: a supplement's name could anchor another Book's
+// sidecar.
+func removeDeletedBookSidecar(book *models.Book, mains []*models.File, logWarn func(msg string, data logger.Data)) {
+	anchors := *book
+	anchors.Files = mains
+	removeBookSidecar(&anchors, logWarn)
 }
 
 // removeBookSidecar deletes the book sidecar for a book. Mirrors the
