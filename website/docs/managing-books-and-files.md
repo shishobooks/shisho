@@ -38,7 +38,7 @@ You can promote a supported supplement to a main file or demote a main file to a
 
 Choose **Move to another book** from a file's actions menu, on the book's page or the file's own page, to move it to another book. Both books must be in the same library.
 
-- With file organization enabled, Shisho physically moves the media file, its cover, and its file sidecar into the target book's directory.
+- With file organization enabled, Shisho physically moves the media file, its cover, and its file sidecar into the target book's directory. Every file of an audiobook of several files moves, renamed for the target book.
 - With file organization disabled, Shisho changes the file's book grouping but leaves the disk path unchanged.
 
 A source book may be removed when no files remain. Review the source and target after the operation.

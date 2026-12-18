@@ -99,10 +99,12 @@ beforeEach(() => {
 
 vi.mock("@/hooks/queries/books", () => ({
   useBook: () => bookQuery.current,
+  useCombineFiles: idle,
   useDeleteBook: idle,
   useDeleteFile: idle,
   useResyncBook: idle,
   useResyncFile: idle,
+  useSplitFile: idle,
 }));
 // The accessible library list has not loaded (or lacks the library), so the
 // page must name the library from the book payload.

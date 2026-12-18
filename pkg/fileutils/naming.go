@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
@@ -139,8 +140,12 @@ func sanitizeForFilename(name string) string {
 
 	// Limit length to reasonable filesystem limits (255 is common, but we'll be conservative)
 	if len(name) > 200 {
-		name = name[:200]
-		name = strings.Trim(name, " .")
+		// Cut between characters, never inside one.
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = strings.Trim(name[:cut], " .")
 	}
 
 	return name

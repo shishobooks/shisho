@@ -10,6 +10,7 @@ import { API, ShishoAPIError } from "@/libraries/api";
 import {
   FileRoleMain,
   type Book,
+  type CombineFilesPayload,
   type DeleteBookResponse,
   type DeleteBooksPayload,
   type DeleteBooksResponse,
@@ -30,6 +31,8 @@ import {
 } from "@/types";
 import { fileCoverUploadUrl } from "@/utils/coverUrl";
 
+import { QueryKey as BookmarksQueryKey } from "./bookmarks";
+import { QueryKey as ChaptersQueryKey } from "./chapters";
 import { invalidateCoverPreviewLists } from "./coverPreviews";
 import { QueryKey as GenresQueryKey } from "./genres";
 import { QueryKey as LibrariesQueryKey } from "./libraries";
@@ -285,6 +288,64 @@ export const useMoveFiles = () => {
         queryKey: [SearchQueryKey.GlobalSearch],
       });
     },
+  });
+};
+
+// A Split or Combine changes a Book's audiobook Files and moves their
+// Bookmarks, positions, Reading Sessions and chapters between them.
+const invalidateRegroupedFiles = (
+  queryClient: ReturnType<typeof useQueryClient>,
+) => {
+  queryClient.invalidateQueries({ queryKey: [QueryKey.ListBooks] });
+  queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
+  queryClient.invalidateQueries({ queryKey: [ReadingQueryKey.BookReading] });
+  queryClient.invalidateQueries({ queryKey: [ReadingQueryKey.FilePosition] });
+  queryClient.invalidateQueries({
+    queryKey: [BookmarksQueryKey.FileBookmarks],
+  });
+  queryClient.invalidateQueries({
+    queryKey: [ChaptersQueryKey.FileChapters],
+  });
+  invalidateReadingRecords(queryClient);
+  queryClient.invalidateQueries({ queryKey: [SearchQueryKey.GlobalSearch] });
+};
+
+interface SplitFileMutationVariables {
+  fileId: number;
+}
+
+// Splits an audiobook File of several Tracks into one File per Track.
+export const useSplitFile = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, ShishoAPIError, SplitFileMutationVariables>({
+    mutationFn: ({ fileId }) => {
+      return API.request("POST", `/books/files/${fileId}/split`, null, null);
+    },
+    onSuccess: () => invalidateRegroupedFiles(queryClient),
+  });
+};
+
+interface CombineFilesMutationVariables {
+  bookId: number;
+  payload: CombineFilesPayload;
+}
+
+// Combines a Book's audiobook Files into one, whose Tracks are theirs in
+// the order given.
+export const useCombineFiles = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, ShishoAPIError, CombineFilesMutationVariables>({
+    mutationFn: ({ bookId, payload }) => {
+      return API.request(
+        "POST",
+        `/books/${bookId}/combine-files`,
+        payload,
+        null,
+      );
+    },
+    onSuccess: () => invalidateRegroupedFiles(queryClient),
   });
 };
 

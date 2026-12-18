@@ -548,19 +548,27 @@ func TestFileOrganizer_RenameNarratedFile_RenamesAnMP3(t *testing.T) {
 	assert.True(t, testgen.FileExists(newPath))
 }
 
-// Renaming a File of several Tracks would move only its first Track, so it
-// stays where it is.
-func TestFileOrganizer_RenameNarratedFile_LeavesAMultiTrackFile(t *testing.T) {
+// A File of several Tracks renames every Track to its numbered name with the
+// new narrator, never its first Track alone.
+func TestFileOrganizer_RenameNarratedFile_RenamesEveryTrackOfAMultiTrackFile(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 	file := tc.insertNarratedMP3("01.mp3", "02.mp3")
+	dir := filepath.Dir(file.Filepath)
 
 	path, err := tc.fileOrganizer.RenameNarratedFile(tc.ctx, file.ID)
 	require.NoError(t, err)
 
-	assert.Equal(t, file.Filepath, path)
-	assert.True(t, testgen.FileExists(file.Filepath))
+	want := []string{
+		filepath.Join(dir, "Audiobook Title {New Narrator} - 01.mp3"),
+		filepath.Join(dir, "Audiobook Title {New Narrator} - 02.mp3"),
+	}
+	assert.Equal(t, want[0], path)
 	updated, err := tc.bookService.RetrieveFile(tc.ctx, books.RetrieveFileOptions{ID: &file.ID})
 	require.NoError(t, err)
-	assert.Equal(t, file.Filepath, updated.Filepath)
+	assert.Equal(t, want[0], updated.Filepath)
+	assert.Equal(t, want, models.TrackPaths(updated.Tracks))
+	for _, p := range want {
+		assert.True(t, testgen.FileExists(p))
+	}
 }

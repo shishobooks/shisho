@@ -126,6 +126,12 @@ type MoveFilesPayload struct {
 	TargetBookID *int  `json:"target_book_id,omitempty" validate:"omitempty,min=1" tstype:"number"`
 }
 
+// CombineFilesPayload is the payload for combining a Book's audiobook Files
+// into one, whose Tracks are theirs in the order listed (ADR 0035).
+type CombineFilesPayload struct {
+	FileIDs []int `json:"file_ids" validate:"required,min=2,dive,min=1"`
+}
+
 // MoveFilesResponse is the response from a move files operation.
 type MoveFilesResponse struct {
 	TargetBook        *models.Book `json:"target_book" tstype:"Book"`

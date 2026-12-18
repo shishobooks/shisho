@@ -61,6 +61,12 @@ type AudioTrackList struct {
 	// Files merged into it, each shifted to where it now starts.
 	JoinedChapters []mediafile.ParsedChapter
 	ChapterSource  string
+	// Grouping, when set, pins the File as a user's Combine does, and
+	// leaves it to be read again at its next scan.
+	Grouping string
+	// ClearName drops the File's name, which named one part of what it now
+	// holds, so its next scan gives it its embedded title.
+	ClearName bool
 }
 
 // AudioRegroup is what one Book directory's regroup stores.
@@ -296,18 +302,30 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 		}
 	}
 
-	if _, err := tx.NewUpdate().Model((*models.File)(nil)).
+	update := tx.NewUpdate().Model((*models.File)(nil)).
 		Set("filepath = ?", list.Tracks[0].Filepath).
 		Set("filesize_bytes = ?", size).
 		Set("audiobook_duration_seconds = ?", duration).
 		Set("updated_at = ?", now).
-		Where("id = ?", list.FileID).
-		Exec(ctx); err != nil {
+		Where("id = ?", list.FileID)
+	if list.Grouping != "" {
+		update = update.Set("grouping = ?", list.Grouping).Set("file_modified_at = NULL")
+	}
+	if list.ClearName {
+		update = update.Set("name = NULL").Set("name_source = NULL")
+	}
+	if _, err := update.Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)
 	}
 
 	if list.ChapterSource != "" && regroup.ReplaceChapters != nil {
 		if err := regroup.ReplaceChapters(ctx, tx, list.FileID, list.JoinedChapters, list.ChapterSource); err != nil {
+			return nil, err
+		}
+	} else if list.Grouping != "" {
+		// A user's Combine with no edited chapters drops the File's own:
+		// they cover one part, and its scan reads the whole File's.
+		if err := clearChaptersTx(ctx, tx, list.FileID); err != nil {
 			return nil, err
 		}
 	}

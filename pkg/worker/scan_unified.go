@@ -2128,8 +2128,8 @@ func (w *Worker) scanFileCore(
 	// 1. fileNameChanged=true: the file.Name in DB changed, so we need to rename the file on disk
 	// 2. fileNameChanged=false but current filename differs from expected: e.g., stripping
 	//    author prefix from files that still have it (like "[Author] Title.epub" -> "Title.epub")
-	// A File of several Tracks keeps its Tracks' names.
-	if isResync && !file.IsMultiTrack() {
+	// A File of several Tracks renames every Track to its numbered name.
+	if isResync {
 		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 			ID: &book.LibraryID,
 		})
@@ -2160,29 +2160,36 @@ func (w *Worker) scanFileCore(
 				Claimed:       w.bookService.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID),
 			}
 
-			// Rename the file
-			// Use RenameOrganizedFileOnly to avoid renaming the book sidecar.
-			// File-level changes (name) should not affect a folder book's
-			// sidecar; only book-level changes (title, author) rename it.
-			// RecordOrganizedFilepath carries the sidecar of a book keyed by
-			// the file.
-			newPath, err := fileutils.RenameOrganizedFileOnly(file.Filepath, organizeOpts)
-			if err != nil {
-				logWarn("failed to rename file after name change", logger.Data{
-					"file_id": file.ID,
-					"path":    file.Filepath,
-					"error":   err.Error(),
-				})
-			} else if newPath != file.Filepath {
-				logInfo("renamed file after name change", logger.Data{
-					"file_id":  file.ID,
-					"old_path": file.Filepath,
-					"new_path": newPath,
-				})
-				// Record the new path and cover filename (covers are renamed by
-				// the rename function). A failure is logged and the rename
-				// undone inside, leaving file at its old path.
-				_ = w.bookService.RecordOrganizedFilepath(ctx, file, file.Filepath, newPath, false)
+			if file.IsMultiTrack() {
+				// Disk and database agree whatever fails inside.
+				if err := w.bookService.OrganizeTrackFile(ctx, file, fileutils.AudioBookDir(file.Filepath, libraryRoots(library)), organizeOpts, false); err != nil {
+					logWarn("failed to rename Tracks after name change", logger.Data{"file_id": file.ID, "error": err.Error()})
+				}
+			} else {
+				// Rename the file
+				// Use RenameOrganizedFileOnly to avoid renaming the book sidecar.
+				// File-level changes (name) should not affect a folder book's
+				// sidecar; only book-level changes (title, author) rename it.
+				// RecordOrganizedFilepath carries the sidecar of a book keyed by
+				// the file.
+				newPath, err := fileutils.RenameOrganizedFileOnly(file.Filepath, organizeOpts)
+				if err != nil {
+					logWarn("failed to rename file after name change", logger.Data{
+						"file_id": file.ID,
+						"path":    file.Filepath,
+						"error":   err.Error(),
+					})
+				} else if newPath != file.Filepath {
+					logInfo("renamed file after name change", logger.Data{
+						"file_id":  file.ID,
+						"old_path": file.Filepath,
+						"new_path": newPath,
+					})
+					// Record the new path and cover filename (covers are renamed by
+					// the rename function). A failure is logged and the rename
+					// undone inside, leaving file at its old path.
+					_ = w.bookService.RecordOrganizedFilepath(ctx, file, file.Filepath, newPath, false)
+				}
 			}
 		}
 	}

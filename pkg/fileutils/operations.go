@@ -283,6 +283,13 @@ func moveFile(src, dst string) error {
 // source's permission bits (see CreateTemp). A failed copy removes the
 // destination, since moveFile deletes the source after a successful one.
 func copyFile(src, dst string) error {
+	return copyFileTo(src, dst, os.O_TRUNC)
+}
+
+// copyFileTo is copyFile with the flag that decides what happens to a file
+// already at dst: os.O_TRUNC replaces it, and os.O_EXCL fails the copy
+// before touching it.
+func copyFileTo(src, dst string, flag int) error {
 	sourceFile, err := os.Open(src)
 	if err != nil {
 		return errors.WithStack(err)
@@ -294,7 +301,7 @@ func copyFile(src, dst string) error {
 		return errors.WithStack(err)
 	}
 
-	destFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, sourceInfo.Mode().Perm())
+	destFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|flag, sourceInfo.Mode().Perm())
 	if err != nil {
 		return errors.WithStack(err)
 	}

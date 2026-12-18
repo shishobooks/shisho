@@ -45,6 +45,8 @@ Keep unrelated books in separate directories when you manage the layout yourself
 
 The per-library **Organize file structure during scans** setting is on by default for new libraries. When enabled, Shisho can move and rename media into its standardized author and title layout during scans and after metadata changes, identification, file moves, or book merges. Associated covers and file sidecars move with their media files.
 
+An audiobook is named with its narrators, such as `The Hobbit {Andy Serkis}.mp3`. An [audiobook of several files](./supported-formats.md#audiobooks-of-several-files) numbers each file in play order, such as `The Hobbit {Andy Serkis} - 01.mp3`, all directly in the book's folder: disc folders such as `CD1` are emptied and removed. Its cover and file sidecar are named after its first file.
+
 If another file already uses the organized name, either on disk or in Shisho's records, Shisho adds a number instead of replacing it, such as `Beach Read (1).epub`. If Shisho moves a file but cannot save its new location, it moves the file back to where it was, so the library keeps matching the files on disk.
 
 :::danger[This Setting Changes Files on Disk]

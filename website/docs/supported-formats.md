@@ -75,11 +75,17 @@ The Hobbit/
     └── 02 Flies and Spiders.mp3
 ```
 
-Each file's embedded chapters become the audiobook's chapters. A file without any adds one chapter where it starts, named from its title tag, or else from its name without the extension and leading track number.
+Each file's embedded chapters become the audiobook's chapters. A file without any adds one chapter where it starts, named from its title tag, or else from its name without the extension and leading track number. When every file has the same title tag, such as the book's title on each part, their file names are used instead. A name that [file organization](./libraries.md#file-organization) gave, such as `The Hobbit {Andy Serkis} - 01.mp3`, gives chapters named `Track 1`, `Track 2`, and so on.
 
 A download of an MP3 audiobook of several files is a zip of them, each carrying the book's metadata and its own chapters, and named in play order with the book's title, such as `01 - The Hobbit.mp3`. An M4B audiobook of several files downloads as one M4B joined with FFmpeg, which [the Docker image includes](./deployment-and-maintenance.md). Its audio is copied when the files share their encoding, and otherwise re-encoded, which takes longer (see [First Downloads](#first-downloads)). If you run Shisho outside the image, install `ffmpeg` on its `PATH`; without it, the M4B downloads as a zip of its unmodified files. **Download unmodified file** sends a zip of the files as they are on disk. OPDS apps and the eReader browser are never offered a zip and don't list a book that only has one, so download those audiobooks from the web app.
 
 Every scan joins the files again from what is on disk. A file added beside them joins the audiobook, and one removed or replaced updates its file list, duration, and chapters. Listening positions and bookmarks keep their times, so after a file before them is removed, they point at later audio than before.
+
+### Splitting and Combining
+
+When a scan joins files that are really separate audiobooks, choose **Split into separate Files** from the audiobook's actions menu: each of its files becomes an audiobook of its own. Files that share an embedded title are named after their file names instead, such as `Tidewater - Part 2`; **Refresh all metadata** and **Reset to file metadata** bring the embedded title back. To join audiobooks the scan kept apart, such as parts tagged with different narrators, choose **Combine Files** from the book's actions menu, or **Combine with other Files** from one audiobook's actions menu, then pick the files of one file type and the order they play in. Only audiobooks in the same book folder can be combined. Both need Books Write.
+
+Bookmarks, listening positions, reading sessions, and edited chapters move with the audio they belong to. Later scans, including **Reset to file metadata**, keep what you split or combined: a file added beside a split audiobook becomes another audiobook, and a combined audiobook that loses a file keeps the rest.
 
 ## MOBI and AZW3
 

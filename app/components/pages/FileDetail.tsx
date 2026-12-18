@@ -5,6 +5,7 @@ import {
   MoveRight,
   Pencil,
   RefreshCw,
+  Scissors,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -39,6 +40,7 @@ import { MoveFilesDialog } from "@/components/library/MoveFilesDialog";
 import ProgressRing from "@/components/library/ProgressRing";
 import QueryError from "@/components/library/QueryError";
 import { RescanDialog } from "@/components/library/RescanDialog";
+import { SplitFileDialog } from "@/components/library/SplitFileDialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -65,6 +67,7 @@ import {
   FileTypePDF,
   type ResyncMode,
 } from "@/types";
+import { canSplitFile } from "@/utils/audioGrouping";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel } from "@/utils/format";
 import { getReadingAction } from "@/utils/readingAction";
@@ -112,6 +115,7 @@ const FileDetail = () => {
   const [editBookOpen, setEditBookOpen] = useState(false);
   const [rescanOpen, setRescanOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [clearPositionOpen, setClearPositionOpen] = useState(false);
   const [chaptersState, setChaptersState] =
@@ -286,6 +290,12 @@ const FileDetail = () => {
                     Move to another book
                   </DropdownMenuItem>
                 )}
+                {canSplitFile(file) && (
+                  <DropdownMenuItem onSelect={() => setSplitOpen(true)}>
+                    <Scissors aria-hidden="true" className="h-4 w-4" />
+                    Split into separate Files
+                  </DropdownMenuItem>
+                )}
               </>
             )}
             {position && (
@@ -445,6 +455,10 @@ const FileDetail = () => {
               sourceBook={book}
             />
           )}
+          <SplitFileDialog
+            file={splitOpen ? file : null}
+            onClose={() => setSplitOpen(false)}
+          />
           <DeleteConfirmationDialog
             isPending={deleteFileMutation.isPending}
             onConfirm={handleDelete}

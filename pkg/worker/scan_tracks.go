@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ import (
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/shishobooks/shisho/pkg/sortname"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // audioPlans holds what a Scan decided when it regrouped Book directories'
@@ -39,10 +42,19 @@ type audioPlans struct {
 	// movesClaimed are Files a Book directory found moved into it.
 	movesClaimed map[int]bool
 	// parsed holds what a regroup read of Tracks whose Files the Scan reads
-	// next, so each audio file is parsed once. Each entry is taken once.
-	parsed map[string]*parsedTrack
-	// coverBytes is the size of the covers parsed holds, which a regroup
-	// keeps within the Worker's parsedCoverBudget.
+	// next, so each audio file is parsed once.
+	parsed *parsedTracks
+}
+
+// parsedTracks holds what was read of Tracks for the scans that read them
+// next. Each entry is taken once. A Split keeps one for the scans of the
+// Files it makes, which each get audio plans of their own, since the scan
+// of one can move the others' Tracks.
+type parsedTracks struct {
+	mu     sync.Mutex
+	byPath map[string]*parsedTrack
+	// coverBytes is the size of the covers held, which stays within the
+	// Worker's parsedCoverBudget.
 	coverBytes int
 }
 
@@ -61,19 +73,23 @@ type parsedTrack struct {
 	modTime time.Time
 }
 
-// takeParsed returns what the regroup read of path, if the file hasn't
-// changed since, and forgets it.
+// takeParsed returns what was read of path, if the file hasn't changed
+// since, and forgets it.
 func (p *audioPlans) takeParsed(path string) *mediafile.ParsedMetadata {
 	if p == nil {
 		return nil
 	}
-	p.mu.Lock()
-	entry := p.parsed[path]
-	delete(p.parsed, path)
+	return p.parsed.take(path)
+}
+
+func (c *parsedTracks) take(path string) *mediafile.ParsedMetadata {
+	c.mu.Lock()
+	entry := c.byPath[path]
+	delete(c.byPath, path)
 	if entry != nil {
-		p.coverBytes -= len(entry.md.CoverData)
+		c.coverBytes -= len(entry.md.CoverData)
 	}
-	p.mu.Unlock()
+	c.mu.Unlock()
 	if entry == nil {
 		return nil
 	}
@@ -84,7 +100,43 @@ func (p *audioPlans) takeParsed(path string) *mediafile.ParsedMetadata {
 	return entry.md
 }
 
+// keep holds what was read of path for the scan that reads it next, in
+// place of anything held for it already. A cover past budget isn't held,
+// so that Track is read again.
+func (c *parsedTracks) keep(path string, parsed *parsedTrack, budget int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old := c.byPath[path]; old != nil {
+		c.coverBytes -= len(old.md.CoverData)
+		delete(c.byPath, path)
+	}
+	if n := len(parsed.md.CoverData); n > 0 {
+		if c.coverBytes+n > budget {
+			return
+		}
+		c.coverBytes += n
+	}
+	c.byPath[path] = parsed
+}
+
+// coverBudget is the most cover bytes a Scan's audio plans hold at once.
+func (w *Worker) coverBudget() int {
+	return cmp.Or(w.parsedCoverBudget, defaultParsedCoverBudget)
+}
+
 type audioPlansKey struct{}
+
+type parsedTracksKey struct{}
+
+// withParsedTracks gives ctx a place for what is read of Tracks before
+// their scans, which audio plans made from ctx share.
+func withParsedTracks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parsedTracksKey{}, newParsedTracks())
+}
+
+func newParsedTracks() *parsedTracks {
+	return &parsedTracks{byPath: map[string]*parsedTrack{}}
+}
 
 // withAudioPlans gives ctx a place for regroup results, keeping one it
 // already has.
@@ -92,13 +144,17 @@ func withAudioPlans(ctx context.Context) context.Context {
 	if audioPlansFrom(ctx) != nil {
 		return ctx
 	}
+	parsed, _ := ctx.Value(parsedTracksKey{}).(*parsedTracks)
+	if parsed == nil {
+		parsed = newParsedTracks()
+	}
 	return context.WithValue(ctx, audioPlansKey{}, &audioPlans{
 		byPath:       map[string]*audioGroupPlan{},
 		byFileID:     map[int]*audioGroupPlan{},
 		mergedInto:   map[int]int{},
 		dirs:         map[string]bool{},
 		movesClaimed: map[int]bool{},
-		parsed:       map[string]*parsedTrack{},
+		parsed:       parsed,
 	})
 }
 
@@ -509,13 +565,19 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 				}
 				mc.sources = append(mc.sources, src)
 				affectedBooks[src.BookID] = struct{}{}
+				// The merge is checked against the File as planned, so one
+				// split or combined since is refused as stale.
 				dur := 0.0
-				if src.AudiobookDurationSeconds != nil {
-					dur = *src.AudiobookDurationSeconds
+				if m.file.AudiobookDurationSeconds != nil {
+					dur = *m.file.AudiobookDurationSeconds
 				}
-				list.Merges = append(list.Merges, books.AudioMerge{FileID: src.ID, BookID: src.BookID, ShiftSeconds: m.shift, DurationSeconds: dur, UpdatedAt: src.UpdatedAt})
+				list.Merges = append(list.Merges, books.AudioMerge{FileID: m.file.ID, BookID: m.file.BookID, ShiftSeconds: m.shift, DurationSeconds: dur, UpdatedAt: m.file.UpdatedAt})
 			}
-			list.JoinedChapters, list.ChapterSource = joinEditedChapters(target, mc.sources, plan)
+			shifts := map[int]float64{target.ID: 0}
+			for _, m := range plan.merges {
+				shifts[m.file.ID] = m.shift
+			}
+			list.JoinedChapters, list.ChapterSource = joinEditedChapters(append([]*models.File{target}, mc.sources...), shifts)
 			merging = append(merging, mc)
 		}
 		lists = append(lists, list)
@@ -595,10 +657,6 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	// only within the budget: past it, that Track is read again. The plans
 	// last the whole Scan, so they let go of what they read, and the cache,
 	// which hands each entry out once, holds the only reference.
-	budget := w.parsedCoverBudget
-	if budget == 0 {
-		budget = defaultParsedCoverBudget
-	}
 	for _, plan := range groups {
 		coverKept := false
 		for _, t := range plan.tracks {
@@ -612,15 +670,10 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 					md := *parsed.md
 					md.CoverData, md.CoverMimeType = nil, ""
 					parsed.md = &md
-				} else {
-					coverKept = true
-					if plans.coverBytes+len(parsed.md.CoverData) > budget {
-						continue
-					}
-					plans.coverBytes += len(parsed.md.CoverData)
 				}
+				coverKept = true
 			}
-			plans.parsed[t.path] = parsed
+			plans.parsed.keep(t.path, parsed, w.coverBudget())
 		}
 	}
 	for _, plan := range groups {
@@ -850,11 +903,11 @@ func hasEditedChapters(f *models.File) bool {
 }
 
 // joinEditedChapters returns the chapters a File gets from the Files
-// merged into it, each shifted to where it now starts, with their source,
-// when any of them had edited chapters. Otherwise it returns no source, and
-// the File's scan rebuilds its default chapters.
-func joinEditedChapters(target *models.File, sources []*models.File, plan *audioGroupPlan) ([]mediafile.ParsedChapter, string) {
-	all := append([]*models.File{target}, sources...)
+// merged into it, each shifted to where it now starts (shifts, by File id),
+// with their source, when any of them had edited chapters. Otherwise it
+// returns no source, and the File's scan rebuilds its default chapters.
+func joinEditedChapters(files []*models.File, shifts map[int]float64) ([]mediafile.ParsedChapter, string) {
+	all := slices.Clone(files)
 	source := ""
 	for _, f := range all {
 		if hasEditedChapters(f) {
@@ -865,10 +918,6 @@ func joinEditedChapters(target *models.File, sources []*models.File, plan *audio
 	}
 	if source == "" {
 		return nil, ""
-	}
-	shifts := map[int]float64{target.ID: 0}
-	for _, m := range plan.merges {
-		shifts[m.file.ID] = m.shift
 	}
 	slices.SortStableFunc(all, func(a, b *models.File) int {
 		switch {
@@ -1132,6 +1181,22 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 	if multi || !hasOwn {
 		var chapters []mediafile.ParsedChapter
 		var start time.Duration
+		organized := organizedTrackNumbers(models.TrackPaths(tracks))
+		organizedNumber := func(i int) int {
+			if organized == nil {
+				return 0
+			}
+			return organized[i]
+		}
+		// A title tag every Track shares names the whole, such as the
+		// Book's title on each part of a split M4B, so it names no chapter.
+		shared := sharedTrackTitle(parsed)
+		titleTag := func(i int) string {
+			if shared {
+				return ""
+			}
+			return parsed[i].TrackTitle
+		}
 		for i, p := range parsed {
 			startMs := start.Milliseconds()
 			if len(p.Chapters) > 0 {
@@ -1143,13 +1208,13 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 					}
 					shifted.StartTimestampMs = &ms
 					if strings.TrimSpace(shifted.Title) == "" {
-						shifted.Title = trackChapterTitle(tracks[i].Filepath, p.TrackTitle)
+						shifted.Title = trackChapterTitle(tracks[i].Filepath, titleTag(i), organizedNumber(i))
 					}
 					chapters = append(chapters, shifted)
 				}
 			} else {
 				chapters = append(chapters, mediafile.ParsedChapter{
-					Title:            trackChapterTitle(tracks[i].Filepath, p.TrackTitle),
+					Title:            trackChapterTitle(tracks[i].Filepath, titleTag(i), organizedNumber(i)),
 					StartTimestampMs: &startMs,
 				})
 			}
@@ -1158,6 +1223,30 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 		md.Chapters = chapters
 	}
 	return md
+}
+
+// sharedTrackTitle reports whether the Tracks of a File of several all have
+// the same title tag.
+func sharedTrackTitle(parsed []*mediafile.ParsedMetadata) bool {
+	if len(parsed) < 2 {
+		return false
+	}
+	first := titleKey(parsed[0].TrackTitle)
+	if first == "" {
+		return false
+	}
+	for _, p := range parsed[1:] {
+		if titleKey(p.TrackTitle) != first {
+			return false
+		}
+	}
+	return true
+}
+
+// titleKey is what two titles that differ only in case, spacing at their
+// ends, or Unicode form have in common.
+func titleKey(s string) string {
+	return cases.Fold().String(norm.NFC.String(strings.TrimSpace(s)))
 }
 
 // isLegacyAudioSupplement reports whether a supplement is an MP3 the scanner

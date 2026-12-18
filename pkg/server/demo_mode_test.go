@@ -42,6 +42,8 @@ func TestDemoModeMiddleware(t *testing.T) {
 		{"delete", http.MethodDelete, "/books/:id", "/books/42", false},
 		{"patch", http.MethodPatch, "/books/:id", "/books/42", false},
 		{"post", http.MethodPost, "/books/:id", "/books/42", false},
+		{"split audiobook File", http.MethodPost, "/books/files/:id/split", "/books/files/42/split", false},
+		{"combine audiobook Files", http.MethodPost, "/books/:id/combine-files", "/books/42/combine-files", false},
 		{"setup", http.MethodPost, "/auth/setup", "/auth/setup", false},
 		{"login prefix is not allowed", http.MethodPost, "/auth/login/:id", "/auth/login/42", false},
 		{"put login is not allowed", http.MethodPut, "/auth/login", "/auth/login", false},

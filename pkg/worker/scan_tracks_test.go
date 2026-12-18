@@ -17,6 +17,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/libraries"
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,6 +161,78 @@ func TestScanTracks_ChaptersShiftAndFallBackToFileName(t *testing.T) {
 	require.Len(t, starts, 3)
 	assert.InDelta(t, 2, starts[1], 0.1)
 	assert.InDelta(t, 4, starts[2], 0.3)
+}
+
+// A title tag every Track shares names the whole, not a part, so it doesn't
+// name their chapters: they are named as if untagged, after the file names
+// or as "Track N" once organized. Tracks with titles of their own keep them.
+func TestScanTracks_ASharedTitleTagDoesNotNameChapters(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	for name, tc := range map[string]struct {
+		files  []string
+		titles []string
+		want   []string
+	}{
+		"file names": {
+			files:  []string{"Tidewater - Part 1.m4b", "Tidewater - Part 2.m4b"},
+			titles: []string{"Tidewater", "Tidewater"},
+			want:   []string{"Tidewater - Part 1", "Tidewater - Part 2"},
+		},
+		"organized names": {
+			files:  []string{"Tidewater {Ned} - 01.m4b", "Tidewater {Ned} - 02.m4b"},
+			titles: []string{"Tidewater", "Tidewater"},
+			want:   []string{"Track 1", "Track 2"},
+		},
+		"titles of their own": {
+			files:  []string{"Tidewater - Part 1.m4b", "Tidewater - Part 2.m4b"},
+			titles: []string{"Low Tide", "High Water"},
+			want:   []string{"Low Tide", "High Water"},
+		},
+		"one untagged": {
+			files:  []string{"01 Departure.m4b", "02 The Crossing.m4b"},
+			titles: []string{"Departure", ""},
+			want:   []string{"Departure", "The Crossing"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := newTestContext(t)
+			libraryPath := testgen.TempLibraryDir(t)
+			ctx.createLibrary([]string{libraryPath})
+			dir := testgen.CreateSubDir(t, libraryPath, "Tidewater")
+			for i, file := range tc.files {
+				testgen.GenerateM4B(t, dir, file, testgen.M4BOptions{Title: tc.titles[i], Composer: "Ned", Duration: 1})
+			}
+
+			require.NoError(t, ctx.runScan())
+
+			files := ctx.mainAudioFiles()
+			require.Len(t, files, 1)
+			assert.Equal(t, tc.want, chapterTitles(ctx.listChapters(files[0].ID)))
+		})
+	}
+}
+
+// A fresh Scan of an organized folder whose Tracks have no title tags names
+// their chapters "Track N", not after the organized file names.
+func TestScanTracks_OrganizedNamesGiveTrackChapters(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "[Ann Author] The Title")
+	for _, name := range []string{"The Title {Nan Narrator} - 01.mp3", "The Title {Nan Narrator} - 02.mp3"} {
+		testgen.GenerateMP3(t, dir, name, testgen.MP3Options{Album: "The Title", Duration: 1})
+	}
+
+	require.NoError(t, tc.runScan())
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{"Track 1", "Track 2"}, chapterTitles(tc.listChapters(files[0].ID)))
 }
 
 // A single MP3 in its directory is a File of one Track titled by its album,
@@ -1415,7 +1488,7 @@ func TestRegroupAudioBookDir_PlansHoldNoParsedTracks(t *testing.T) {
 	for _, track := range groups[0].tracks {
 		assert.Nil(t, track.parsed, track.path)
 	}
-	assert.Len(t, audioPlansFrom(ctx).parsed, 2, "the cache has both")
+	assert.Len(t, audioPlansFrom(ctx).parsed.byPath, 2, "the cache has both")
 }
 
 // A Track Shisho already has stays its File's when it can't be read for a
@@ -1611,4 +1684,22 @@ func TestMatchMovedAudioFiles_ContentPicksTheFolderOfOneFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, bravo.ID, found[0].file.ID)
+}
+
+func TestSharedTrackTitle_IgnoresCase(t *testing.T) {
+	t.Parallel()
+	parsed := []*mediafile.ParsedMetadata{{TrackTitle: "Tidewater"}, {TrackTitle: " TIDEWATER "}}
+	assert.True(t, sharedTrackTitle(parsed))
+}
+
+// Reading a Track again replaces what was held for it, cover bytes included.
+func TestParsedTracks_KeepReplacesAnEntry(t *testing.T) {
+	t.Parallel()
+	c := newParsedTracks()
+	cover := &mediafile.ParsedMetadata{CoverData: make([]byte, 10)}
+	c.keep("/a.mp3", &parsedTrack{md: cover}, 100)
+	c.keep("/a.mp3", &parsedTrack{md: cover}, 100)
+	assert.Equal(t, 10, c.coverBytes)
+	c.keep("/a.mp3", &parsedTrack{md: &mediafile.ParsedMetadata{}}, 100)
+	assert.Equal(t, 0, c.coverBytes)
 }

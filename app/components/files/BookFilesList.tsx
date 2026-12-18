@@ -7,6 +7,7 @@ import { cn } from "@/libraries/utils";
 import { FileRoleSupplement, type Book, type File } from "@/types";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileLabel, fileTypeLabel, formatCount } from "@/utils/format";
+import { distinguishingFilename } from "@/utils/sharedFileTitles";
 
 /**
  * Every file of the book, this one marked rather than linked: the way
@@ -24,6 +25,7 @@ const BookFilesList = ({ book, file }: { book: Book; file: File }) => {
       <ul className="space-y-1">
         {files.map((f) => {
           const current = f.id === file.id;
+          const filename = distinguishingFilename(f, files);
           const row = (
             <span
               className={cn(
@@ -49,6 +51,11 @@ const BookFilesList = ({ book, file }: { book: Book; file: File }) => {
                 <TruncatedText className="line-clamp-2 break-words text-sm leading-snug">
                   {fileLabel(f)}
                 </TruncatedText>
+                {filename && (
+                  <TruncatedText className="line-clamp-2 break-words text-xs text-muted-foreground">
+                    {filename}
+                  </TruncatedText>
+                )}
               </span>
             </span>
           );

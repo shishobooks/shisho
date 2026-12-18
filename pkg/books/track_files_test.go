@@ -147,11 +147,88 @@ func TestMoveFilesToBook_Organized_SingleTrackFollowsItsFile(t *testing.T) {
 	assert.Equal(t, []string{moved}, trackPathsOf(t, f.db, file.ID))
 }
 
-// A File of several Tracks changes Book but stays where it is on disk, as
-// organizing leaves it: moving its first Track alone would split it.
-func TestMoveFilesToBook_Organized_SeveralTracksStayOnDisk(t *testing.T) {
+// A File of several Tracks moves to the target Book's folder with
+// organized Track names, keeping its id, and the disc folders it leaves
+// empty in the source Book are removed.
+func TestMoveFilesToBook_Organized_SeveralTracksMoveWithOrganizedNames(t *testing.T) {
 	t.Parallel()
 	f := newOrganizedTrackFixture(t)
+	file := setupTrackFile(t, f.db, f.source, models.FileTypeMP3,
+		testTrack{"CD 1/01.mp3", "one"},
+		testTrack{"CD 2/01.mp3", "two"},
+	)
+	addNarrator(t, f.db, file, "Nan Narrator")
+	testgen.WriteFile(t, filepath.Join(f.source.Filepath, "CD 1"), "01.mp3.cover.jpg", []byte("cover"))
+	testgen.WriteFile(t, filepath.Join(f.source.Filepath, "CD 1"), "01.mp3.metadata.json", []byte("{}"))
+	setCover(t, f.db, file, "01.mp3.cover.jpg")
+
+	f.move(t, file)
+
+	want := []string{
+		filepath.Join(f.target.Filepath, "Target {Nan Narrator} - 01.mp3"),
+		filepath.Join(f.target.Filepath, "Target {Nan Narrator} - 02.mp3"),
+	}
+	assert.Equal(t, want, trackPathsOf(t, f.db, file.ID))
+	for i, content := range []string{"one", "two"} {
+		data, err := os.ReadFile(want[i])
+		require.NoError(t, err)
+		assert.Equal(t, content, string(data))
+	}
+	stored := storedFile(t, f.db, file.ID)
+	assert.Equal(t, f.target.ID, stored.BookID)
+	assert.Equal(t, want[0], stored.Filepath)
+	require.NotNil(t, stored.CoverImageFilename)
+	assert.Equal(t, "Target {Nan Narrator} - 01.mp3.cover.jpg", *stored.CoverImageFilename)
+	assert.FileExists(t, want[0]+".cover.jpg")
+	assert.FileExists(t, want[0]+".metadata.json")
+	assertGone(t, filepath.Join(f.source.Filepath, "CD 1"))
+	assertGone(t, filepath.Join(f.source.Filepath, "CD 2"))
+	assert.FileExists(t, filepath.Join(f.source.Filepath, "book.epub"))
+}
+
+// Two Files of several Tracks that move together, as when two Books merge,
+// never take the same names, so neither overwrites the other's audio.
+func TestMoveFilesToBook_Organized_TwoFilesOfTracksKeepTheirAudio(t *testing.T) {
+	t.Parallel()
+	f := newOrganizedTrackFixture(t)
+	first := setupTrackFile(t, f.db, f.source, models.FileTypeMP3,
+		testTrack{"A/01.mp3", "a1"},
+		testTrack{"A/02.mp3", "a2"},
+	)
+	second := setupTrackFile(t, f.db, f.source, models.FileTypeMP3,
+		testTrack{"B/01.mp3", "b1"},
+		testTrack{"B/02.mp3", "b2"},
+	)
+
+	_, err := f.svc.MoveFilesToBook(context.Background(), MoveFilesOptions{
+		FileIDs: []int{first.ID, second.ID}, TargetBookID: &f.target.ID, LibraryID: f.library.ID,
+	})
+	require.NoError(t, err)
+
+	seen := map[string]bool{}
+	for _, tc := range []struct {
+		file     *models.File
+		contents []string
+	}{{first, []string{"a1", "a2"}}, {second, []string{"b1", "b2"}}} {
+		paths := trackPathsOf(t, f.db, tc.file.ID)
+		require.Len(t, paths, 2)
+		for i, p := range paths {
+			assert.False(t, seen[p], "%s is taken twice", p)
+			seen[p] = true
+			data, err := os.ReadFile(p)
+			require.NoError(t, err)
+			assert.Equal(t, tc.contents[i], string(data))
+		}
+	}
+}
+
+// With Organize file structure off, a File of several Tracks changes Book
+// and stays where it is on disk.
+func TestMoveFilesToBook_NotOrganized_SeveralTracksStayOnDisk(t *testing.T) {
+	t.Parallel()
+	f := newOrganizedTrackFixture(t)
+	_, err := f.db.NewUpdate().Model(f.library).Set("organize_file_structure = ?", false).WherePK().Exec(context.Background())
+	require.NoError(t, err)
 	file := setupTrackFile(t, f.db, f.source, models.FileTypeMP3,
 		testTrack{"CD 1/01.mp3", "one"},
 		testTrack{"CD 2/01.mp3", "two"},
@@ -163,8 +240,7 @@ func TestMoveFilesToBook_Organized_SeveralTracksStayOnDisk(t *testing.T) {
 	for _, path := range before {
 		assert.FileExists(t, path)
 	}
-	var stored models.File
-	require.NoError(t, f.db.NewSelect().Model(&stored).Where("id = ?", file.ID).Scan(context.Background()))
+	stored := storedFile(t, f.db, file.ID)
 	assert.Equal(t, f.target.ID, stored.BookID)
 	assert.Equal(t, before[0], stored.Filepath)
 	assert.Equal(t, before, trackPathsOf(t, f.db, file.ID))

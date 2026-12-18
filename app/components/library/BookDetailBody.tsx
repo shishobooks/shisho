@@ -1,4 +1,5 @@
 import {
+  Combine,
   GitMerge,
   Info,
   List,
@@ -23,6 +24,7 @@ import BookReadingControls from "@/components/library/BookReadingControls";
 import BookRelatedPanel from "@/components/library/BookRelatedPanel";
 import BookReviewBadge from "@/components/library/BookReviewBadge";
 import ClearPositionDialog from "@/components/library/ClearPositionDialog";
+import { CombineFilesDialog } from "@/components/library/CombineFilesDialog";
 import { DeleteConfirmationDialog } from "@/components/library/DeleteConfirmationDialog";
 import DetailsDialog from "@/components/library/DetailsDialog";
 import DownloadErrorDialog from "@/components/library/DownloadErrorDialog";
@@ -33,6 +35,7 @@ import { MoveFilesDialog } from "@/components/library/MoveFilesDialog";
 import ReadingHistory from "@/components/library/ReadingHistory";
 import { RescanDialog } from "@/components/library/RescanDialog";
 import { ShareLinkDialog } from "@/components/library/ShareLinkDialog";
+import { SplitFileDialog } from "@/components/library/SplitFileDialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -65,11 +68,13 @@ import type {
   LibrarySummary,
   ResyncMode,
 } from "@/types";
+import { canSplitFile, combinableFileGroups } from "@/utils/audioGrouping";
 import { getOwnCoverShape } from "@/utils/coverSelection";
 import { bookCoverUrl } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel, formatCount, formatDateTime } from "@/utils/format";
 import { anyOf } from "@/utils/permissions";
+import { distinguishingFilename } from "@/utils/sharedFileTitles";
 
 /**
  * Set by a parent that renders a book for someone outside the library, such as
@@ -141,6 +146,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // and delete all require Books Write. List membership is governed by the
   // list's own permission and stays available to everyone.
   const canWriteBooks = useCan("books:write") && !isShareLink;
+  const combinableGroups = combinableFileGroups(book.files);
   // Shares Write creates links, and either shares operation lists them.
   const canWriteShares = useCan("shares:write") && !isShareLink;
   const canListShares =
@@ -191,6 +197,11 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   const [fileToDelete, setFileToDelete] = useState<File | null>(null);
   const [fileToClear, setFileToClear] = useState<File | null>(null);
   const [showIdentifyDialog, setShowIdentifyDialog] = useState(false);
+  const [fileToSplit, setFileToSplit] = useState<File | null>(null);
+  const [showCombineDialog, setShowCombineDialog] = useState(false);
+  // The File Type a File's own Combine starts with; the Book menu's starts
+  // with the first.
+  const [combineFileType, setCombineFileType] = useState<string>();
 
   const coverUrl = shareLink
     ? shareLink.bookCoverUrl(book)
@@ -320,6 +331,15 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         visible: canWriteBooks,
         onSelect: () => setShowMergeIntoDialog(true),
       },
+      {
+        label: "Combine Files",
+        icon: Combine,
+        visible: canWriteBooks && combinableGroups.length > 0,
+        onSelect: () => {
+          setCombineFileType(undefined);
+          setShowCombineDialog(true);
+        },
+      },
     ],
     [
       {
@@ -428,6 +448,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         canWriteBooks={canWriteBooks}
         deliveredFileType={deliveredFileType}
         file={file}
+        filename={distinguishingFilename(file, book.files)}
         getCoverUrl={shareLink?.fileCoverUrl}
         isDeletingFile={deletingFileId === file.id}
         isDownloading={downloads.downloadingFileId === file.id}
@@ -438,6 +459,14 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         libraryId={libraryId}
         onCancelDownload={downloads.cancel}
         onClearPosition={() => setFileToClear(file)}
+        onCombineFiles={
+          combinableGroups.some((g) => g.files.includes(file))
+            ? () => {
+                setCombineFileType(file.file_type);
+                setShowCombineDialog(true);
+              }
+            : undefined
+        }
         onDeleteFile={() => setFileToDelete(file)}
         onDownload={() =>
           deliveredFileType && downloads.download(file, deliveredFileType)
@@ -447,6 +476,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onEdit={() => setEditingFile(file)}
         onMoveFile={isSupplement ? undefined : () => setMoveFileId(file.id)}
         onRescan={() => setRescanFileId(file.id)}
+        onSplitFile={
+          canSplitFile(file) ? () => setFileToSplit(file) : undefined
+        }
         pluginIdentifierTypes={pluginIdentifierTypes}
         progress={
           isShareLink
@@ -590,6 +622,18 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
               />
             );
           })()}
+
+          <SplitFileDialog
+            file={fileToSplit}
+            onClose={() => setFileToSplit(null)}
+          />
+
+          <CombineFilesDialog
+            book={book}
+            fileType={combineFileType}
+            onOpenChange={setShowCombineDialog}
+            open={showCombineDialog}
+          />
 
           {editingFile && (
             <FileEditDialog

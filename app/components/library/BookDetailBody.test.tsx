@@ -123,6 +123,7 @@ const { idle, review, resync, deletion } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/queries/books", () => ({
+  useCombineFiles: idle,
   useDeleteBook: () => ({
     ...idle(),
     ...(deletion.book ? { mutateAsync: deletion.book } : {}),
@@ -136,6 +137,7 @@ vi.mock("@/hooks/queries/books", () => ({
     ...idle(),
     ...(resync.file ? { mutateAsync: resync.file } : {}),
   }),
+  useSplitFile: idle,
 }));
 // BookDetailBody.permissions.test.tsx checks the request; this stand-in
 // returns the user's default Delivery Rules.
@@ -1300,6 +1302,38 @@ describe("BookDetailBody file rows", () => {
     expect(within(dialog).getByText("9780000000001")).toBeInTheDocument();
   });
 
+  it("names the file on disk when two files of one type share a title", () => {
+    const part = (id: number, relativePath: string, title = "Test Book") =>
+      ({
+        ...m4b,
+        id,
+        display_name: title,
+        filepath: `/books/Test Book/${relativePath}`,
+        tracks: [{ id: id * 10, relative_path: relativePath }],
+      }) as File;
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          part(1, "CD1/01.mp3"),
+          part(2, "CD2/01.mp3"),
+          part(3, "other.mp3", "Another Title"),
+          {
+            ...epub,
+            display_name: "Test Book",
+            filepath: "/books/Test Book/test.epub",
+          } as File,
+        ],
+      },
+    });
+
+    expect(screen.getByText("CD1/01.mp3")).toBeInTheDocument();
+    expect(screen.getByText("CD2/01.mp3")).toBeInTheDocument();
+    // Its title, or its File Type, already tells these apart.
+    expect(screen.queryByText("other.mp3")).not.toBeInTheDocument();
+    expect(screen.queryByText("test.epub")).not.toBeInTheDocument();
+  });
+
   it("says Yes for an abridged file instead of repeating the label", async () => {
     renderBody({ book: { ...book, files: [{ ...epub, abridged: true }] } });
 
@@ -1363,6 +1397,68 @@ describe("BookDetailBody file rows", () => {
     await user.click(extra);
     expect(
       screen.queryByRole("menuitem", { name: "Move to another book" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts combining from an audiobook File's menu, with its File Type chosen", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const part = (id: number, fileType: string, name: string) =>
+      ({
+        ...m4b,
+        id,
+        file_type: fileType,
+        display_name: name,
+        filepath: `/books/Test Book/${name}.${fileType}`,
+        tracks: [{ id: id * 10, relative_path: `${name}.${fileType}` }],
+      }) as File;
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          part(1, "m4b", "M4B One"),
+          part(2, "m4b", "M4B Two"),
+          part(3, "mp3", "MP3 One"),
+          part(4, "mp3", "MP3 Two"),
+          epub,
+        ],
+      },
+    });
+
+    const menus = screen.getAllByRole("button", { name: "File actions" });
+    // An EPUB has nothing to combine with.
+    await user.click(menus[4]);
+    expect(
+      screen.queryByRole("menuitem", { name: "Combine with other Files" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(menus[2]);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Combine with other Files" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Combine Files" });
+    expect(within(dialog).getByRole("button", { name: "MP3" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Include MP3 One" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "Include M4B One" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no Combine on an audiobook File with no other of its type", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderBody({ book: { ...book, files: [m4b, epub] } });
+
+    await user.click(
+      screen.getAllByRole("button", { name: "File actions" })[0],
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Combine with other Files" }),
     ).not.toBeInTheDocument();
   });
 

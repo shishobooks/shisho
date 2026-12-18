@@ -1,0 +1,536 @@
+package worker
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/chapters"
+	"github.com/shishobooks/shisho/pkg/fileutils"
+	"github.com/shishobooks/shisho/pkg/libraries"
+	"github.com/shishobooks/shisho/pkg/mediafile"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/search"
+	"github.com/shishobooks/shisho/pkg/sidecar"
+	"golang.org/x/text/unicode/norm"
+)
+
+// SplitAudioFile splits a main audiobook File of several Tracks into one
+// File per Track, each pinned split so no later Scan groups it with
+// anything (ADR 0035). The first Track's File keeps the File's id; the
+// reading record and edited chapters move by time to the File of the Track
+// they fall in. Every resulting File is scanned again, which gives it the
+// cover and default chapters of its own Track and organizes it. A File whose
+// embedded title can't tell it apart is named after its file on disk first
+// (splitFileNames). It returns the Files' ids in play order.
+func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) {
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if !isMainAudioFile(file) || len(file.Tracks) < 2 {
+		return nil, books.ErrSplitNeedsTracks
+	}
+	if w.searchService != nil {
+		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{file.BookID}})
+		defer w.searchService.ReindexAffected(ctx, affected)
+	}
+
+	// What is read to name the Files is kept for their scans.
+	ctx = withParsedTracks(ctx)
+	names, err := w.namesForSplit(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	parts, source := splitEditedChapters(file)
+	ids, err := w.bookService.SplitAudioFile(ctx, books.AudioSplit{
+		File:            file,
+		Names:           names,
+		Chapters:        parts,
+		ChapterSource:   source,
+		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	logger.FromContext(ctx).Info("split audiobook File", logger.Data{"file_id": file.ID, "files": ids})
+	w.rescanRegroupedFiles(ctx, ids)
+	return ids, nil
+}
+
+// CombineAudioFiles combines main audiobook Files of one Book, File Type and
+// Book folder into one File pinned combined, whose Tracks are theirs in the
+// order given (ADR 0035). The first File keeps its id and the others merge
+// into it, giving it their reading record, as an automatic merge does. The
+// File is scanned again, which rebuilds its default chapters and organizes
+// it.
+func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []int) error {
+	files := make([]*models.File, 0, len(fileIDs))
+	for _, id := range fileIDs {
+		f, err := w.bookService.RetrieveFileWithRelations(ctx, id)
+		if err != nil {
+			return err
+		}
+		files = append(files, f)
+	}
+	if err := w.checkCombinable(ctx, bookID, files); err != nil {
+		return err
+	}
+	target := files[0]
+
+	list := books.AudioTrackList{
+		FileID:          target.ID,
+		BookID:          target.BookID,
+		DurationSeconds: target.AudiobookDurationSeconds,
+		UpdatedAt:       target.UpdatedAt,
+		Grouping:        models.FileGroupingCombined,
+	}
+	shifts := map[int]float64{}
+	var at float64
+	for i, f := range files {
+		shifts[f.ID] = at
+		var duration float64
+		for _, t := range combineTrackRows(f) {
+			list.Tracks = append(list.Tracks, t)
+			duration += t.DurationSeconds
+		}
+		// Where the next File starts is where its reading record goes.
+		if duration <= 0 {
+			return books.ErrCombineUnknownLength
+		}
+		if i > 0 {
+			before := 0.0
+			if f.AudiobookDurationSeconds != nil {
+				before = *f.AudiobookDurationSeconds
+			}
+			list.Merges = append(list.Merges, books.AudioMerge{FileID: f.ID, BookID: f.BookID, ShiftSeconds: at, DurationSeconds: before, UpdatedAt: f.UpdatedAt})
+		}
+		at += duration
+	}
+	list.JoinedChapters, list.ChapterSource = joinEditedChapters(files, shifts)
+	list.ClearName = namedAsPart(files)
+
+	if w.searchService != nil {
+		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{bookID}})
+		defer w.searchService.ReindexAffected(ctx, affected)
+	}
+	if _, err := w.bookService.ApplyAudioRegroup(ctx, books.AudioRegroup{
+		LibraryID:       target.LibraryID,
+		Lists:           []books.AudioTrackList{list},
+		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
+	}); err != nil {
+		return err
+	}
+
+	log := logger.FromContext(ctx)
+	var mu sync.Mutex
+	for _, f := range files[1:] {
+		log.Info("combined audiobook File", logger.Data{"file_id": f.ID, "into_file_id": target.ID})
+		w.removeMergedFileArtifacts(f, nil, &mu, scanWarn(ctx, log, nil))
+	}
+	w.rescanRegroupedFiles(ctx, []int{target.ID})
+	return nil
+}
+
+// namedAsPart reports whether the first of the Files a Combine joins has a
+// name a Split gave it, such as "Tidewater - Part 1", which doesn't name
+// the whole. A name every File has is the whole's already. A name its user
+// typed after the Split looks the same and goes too.
+func namedAsPart(files []*models.File) bool {
+	target := files[0]
+	if target.Grouping != models.FileGroupingSplit || deref(target.NameSource) != models.DataSourceManual {
+		return false
+	}
+	return slices.ContainsFunc(files[1:], func(f *models.File) bool {
+		return deref(f.Name) != deref(target.Name)
+	})
+}
+
+// namesForSplit returns the name each Track's File takes in a Split of file,
+// or "" for one its own scan names well. What it reads of each Track is
+// kept in ctx's audio plans for that scan.
+func (w *Worker) namesForSplit(ctx context.Context, file *models.File) ([]string, error) {
+	embedded := make([]string, len(file.Tracks))
+	same := true
+	for i, t := range file.Tracks {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		// A Track that can't be read gets no title, so its file names it.
+		title, err := w.splitTrackTitle(ctx, file.FileType, t.Filepath)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, errors.WithStack(ctxErr)
+			}
+			logger.FromContext(ctx).Warn("failed to read the title of a Track to split", logger.Data{"file_id": file.ID, "path": t.Filepath, "error": err.Error()})
+		}
+		embedded[i] = title
+		same = same && titleKey(embedded[i]) == titleKey(embedded[0])
+	}
+	bookTitle := ""
+	if file.Book != nil {
+		bookTitle = file.Book.Title
+	}
+	// A title the user gave the whole stands in for the one its Tracks share.
+	if same && deref(file.NameSource) == models.DataSourceManual && file.HasName() {
+		for i := range embedded {
+			embedded[i] = *file.Name
+		}
+	}
+	return splitFileNames(models.TrackPaths(file.Tracks), embedded, bookTitle), nil
+}
+
+// splitTrackTitle returns the title a scan of the Track at path gives it as
+// a File of its own, and keeps what it read for that scan.
+func (w *Worker) splitTrackTitle(ctx context.Context, fileType, path string) (string, error) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	md, err := w.parseAudioTrack(ctx, path, fileType)
+	if err != nil {
+		return "", err
+	}
+	// Not every parser stops when ctx does.
+	if err := ctx.Err(); err != nil {
+		return "", errors.WithStack(err)
+	}
+	if parsed, _ := ctx.Value(parsedTracksKey{}).(*parsedTracks); parsed != nil {
+		parsed.keep(path, &parsedTrack{md: md, size: stat.Size(), modTime: stat.ModTime()}, w.coverBudget())
+	}
+	row := &models.FileTrack{Filepath: path}
+	return strings.TrimSpace(combineAudioMetadata(fileType, []*models.FileTrack{row}, []*mediafile.ParsedMetadata{md}).Title), nil
+}
+
+// bracedNarratorRE matches the `{Narrator}` an audiobook's file name holds,
+// which organizing adds again.
+var bracedNarratorRE = regexp.MustCompile(`\s*\{[^}]*\}`)
+
+// splitFileNames names the Files a Split makes, given each Track's path and
+// embedded title. A title no other Track has already names its File, so it
+// gets "" and its scan names it. The parts of one audiobook share a title,
+// which would leave identical Files that organizing can only number
+// "(1)", so each is named after its file: its name when that holds the
+// title, else the title and its name, as in "Tidewater - Part 2". When those
+// clash too, as "01" from two discs do, they are numbered in play order.
+// bookTitle stands in for a missing title.
+func splitFileNames(paths, embedded []string, bookTitle string) []string {
+	titles := make(map[string]int, len(embedded))
+	for _, t := range embedded {
+		titles[titleKey(t)]++
+	}
+	names := make([]string, len(paths))
+	titleOf := func(i int) string {
+		return cmp.Or(embedded[i], bookTitle)
+	}
+	used := map[string]bool{}
+	clash := false
+	for i, p := range paths {
+		if embedded[i] != "" && titles[titleKey(embedded[i])] == 1 {
+			used[titleKey(embedded[i])] = true
+			continue
+		}
+		stem := strings.TrimSuffix(filepath.Base(p), models.FileExtensionForPath(p))
+		names[i] = titledStem(strings.TrimSpace(bracedNarratorRE.ReplaceAllString(stem, "")), titleOf(i), bookTitle)
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		clash = clash || used[titleKey(name)]
+		used[titleKey(name)] = true
+	}
+	if !clash {
+		return names
+	}
+	width := max(2, len(strconv.Itoa(len(paths))))
+	for i := range names {
+		if names[i] != "" {
+			names[i] = fmt.Sprintf("%s - %0*d", titleOf(i), width, i+1)
+		}
+	}
+	return names
+}
+
+// titledStem returns a file name without its extension that holds title,
+// or the Book's, adding title in front when it holds neither. The name may
+// hold a title as written, as organizing spelled it, or by its words alone,
+// so "Dune - Part One" holds "Dune: Part One". A name that starts with the
+// title gets it back as written, with the characters a file name can't
+// hold, such as a colon.
+func titledStem(stem, title, bookTitle string) string {
+	if title == "" || stem == "" {
+		return cmp.Or(stem, title)
+	}
+	stem = norm.NFC.String(stem)
+	for _, t := range []string{title, bookTitle} {
+		if t == "" {
+			continue
+		}
+		t = norm.NFC.String(t)
+		for _, spelling := range []string{t, fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{Title: t})} {
+			if rest, ok := afterTitle(stem, spelling); ok {
+				return t + rest
+			}
+			if holdsWords(stem, spelling) {
+				return stem
+			}
+		}
+	}
+	return title + " - " + stem
+}
+
+// afterTitle returns what follows spelling at the start of stem, if stem
+// starts with it as written or by its words.
+func afterTitle(stem, spelling string) (string, bool) {
+	if n := len(spelling); len(stem) >= n && strings.EqualFold(stem[:n], spelling) {
+		if r, _ := utf8.DecodeRuneInString(stem[n:]); n == len(stem) || !isWordRune(r) {
+			return stem[n:], true
+		}
+	}
+	have, want := words(stem), words(spelling)
+	if len(want) == 0 || len(have) < len(want) || have[0].start != 0 || !wordsMatch(have[:len(want)], want) {
+		return "", false
+	}
+	// What follows the title's last word, such as a closing parenthesis,
+	// goes as far as the name has it too.
+	rest := stem[have[len(want)-1].end:]
+	tail := spelling[want[len(want)-1].end:]
+	for _, r := range tail {
+		next, size := utf8.DecodeRuneInString(rest)
+		if size == 0 || next != r {
+			break
+		}
+		rest = rest[size:]
+	}
+	return rest, true
+}
+
+// holdsWords reports whether stem holds spelling's words in a row.
+func holdsWords(stem, spelling string) bool {
+	have, want := words(stem), words(spelling)
+	if len(want) == 0 {
+		return false
+	}
+	for k := 0; k+len(want) <= len(have); k++ {
+		if wordsMatch(have[k:k+len(want)], want) {
+			return true
+		}
+	}
+	return false
+}
+
+func wordsMatch(a, b []word) bool {
+	return slices.EqualFunc(a, b, func(x, y word) bool { return titleKey(x.text) == titleKey(y.text) })
+}
+
+// word is a run of letters and digits in a string, with where it starts
+// and ends.
+type word struct {
+	text       string
+	start, end int
+}
+
+// isWordRune reports whether r is part of a word: a letter, a digit, or a
+// mark such as a vowel sign.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
+func words(s string) []word {
+	var out []word
+	start := -1
+	for i, r := range s {
+		inWord := isWordRune(r)
+		switch {
+		case inWord && start < 0:
+			start = i
+		case !inWord && start >= 0:
+			out = append(out, word{s[start:i], start, i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		out = append(out, word{s[start:], start, len(s)})
+	}
+	return out
+}
+
+// checkCombinable refuses Files a Combine can't join: any that isn't a main
+// audiobook File of the Book, Files of different File Types, and Files in
+// different Book folders or directly in a library folder, which no
+// regroup of one Book directory would keep together.
+func (w *Worker) checkCombinable(ctx context.Context, bookID int, files []*models.File) error {
+	for _, f := range files {
+		if f.BookID != bookID {
+			return books.ErrCombineOtherBook
+		}
+		if !isMainAudioFile(f) {
+			return books.ErrCombineNotAudiobook
+		}
+		if f.FileType != files[0].FileType {
+			return books.ErrCombineMixedTypes
+		}
+	}
+	library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &files[0].LibraryID})
+	if err != nil {
+		return errors.Wrap(err, "failed to retrieve library")
+	}
+	roots := libraryRoots(library)
+	dir := fileutils.AudioBookDir(files[0].Filepath, roots)
+	if isLibraryRoot(dir, roots) {
+		return books.ErrCombineSeparateFolders
+	}
+	for _, f := range files[1:] {
+		if fileutils.AudioBookDir(f.Filepath, roots) != dir {
+			return books.ErrCombineSeparateFolders
+		}
+	}
+	return nil
+}
+
+// combineTrackRows returns a File's Tracks in play order, or one standing
+// for the File itself when it has none stored yet.
+func combineTrackRows(f *models.File) []*models.FileTrack {
+	if len(f.Tracks) > 0 {
+		return fileTrackRows(f)
+	}
+	t := &models.FileTrack{Filepath: f.Filepath, FilesizeBytes: f.FilesizeBytes, FileModifiedAt: f.FileModifiedAt}
+	if f.AudiobookDurationSeconds != nil {
+		t.DurationSeconds = *f.AudiobookDurationSeconds
+	}
+	return []*models.FileTrack{t}
+}
+
+// splitEditedChapters returns each Track's share of a File's edited
+// chapters, shifted to where the Track starts, with their source. A chapter
+// goes to the Track it starts in, with the children that start there too; a
+// child that starts in a later Track becomes a chapter of that Track's own.
+// Chapters read from the File's own audio come back from each File's scan,
+// so for them it returns no source.
+func splitEditedChapters(file *models.File) ([][]mediafile.ParsedChapter, string) {
+	if !hasEditedChapters(file) {
+		return nil, ""
+	}
+	s := chapterSplit{parts: make([][]mediafile.ParsedChapter, len(file.Tracks))}
+	var at float64
+	for _, t := range file.Tracks {
+		s.startsMs = append(s.startsMs, int64(at*1000))
+		at += t.DurationSeconds
+	}
+	for _, ch := range models.ChapterTree(file.Chapters) {
+		start := chapterStartMs(ch, 0)
+		part := s.partOf(start)
+		s.parts[part] = append(s.parts[part], s.place(ch, start, part))
+	}
+	for _, part := range s.parts {
+		slices.SortStableFunc(part, func(a, b mediafile.ParsedChapter) int {
+			return cmp.Compare(ptrValue(a.StartTimestampMs), ptrValue(b.StartTimestampMs))
+		})
+	}
+	return s.parts, *file.ChapterSource
+}
+
+// chapterSplit places a File's chapters in the Files its split makes.
+type chapterSplit struct {
+	startsMs []int64
+	parts    [][]mediafile.ParsedChapter
+}
+
+// partOf returns the Track a time in the File falls in.
+func (s *chapterSplit) partOf(ms int64) int {
+	part := 0
+	for i, start := range s.startsMs {
+		if start <= ms {
+			part = i
+		}
+	}
+	return part
+}
+
+// place returns ch, which starts at start in part, shifted to the part's
+// start, with the children that start in the part. The others go to their
+// own parts.
+func (s *chapterSplit) place(ch *models.Chapter, start int64, part int) mediafile.ParsedChapter {
+	shifted := start - s.startsMs[part]
+	parsed := mediafile.ParsedChapter{Title: ch.Title, StartTimestampMs: &shifted}
+	for _, child := range ch.Children {
+		childStart := chapterStartMs(child, start)
+		childPart := s.partOf(childStart)
+		if childPart == part {
+			parsed.Children = append(parsed.Children, s.place(child, childStart, part))
+			continue
+		}
+		s.parts[childPart] = append(s.parts[childPart], s.place(child, childStart, childPart))
+	}
+	return parsed
+}
+
+// chapterStartMs is a chapter's start, or its parent's when it has none.
+func chapterStartMs(ch *models.Chapter, parentMs int64) int64 {
+	if ch.StartTimestampMs == nil {
+		return parentMs
+	}
+	return *ch.StartTimestampMs
+}
+
+func ptrValue(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// rescanRegroupedFiles scans Files a Split or Combine changed. A failure
+// leaves the File to the next Scan, so it is only logged.
+//
+// Each File's Sidecar is written again first. It still holds the chapters
+// of the File as it was, which the scan would otherwise put back over the
+// File's own, since a Sidecar outranks the audio. Edited chapters, already
+// moved, go in as stored; the others are left out for the scan to rebuild.
+func (w *Worker) rescanRegroupedFiles(ctx context.Context, ids []int) {
+	// The regroup is stored, so its Files are read even when the request
+	// that made it goes away.
+	ctx = context.WithoutCancel(ctx)
+	logWarn := scanWarn(ctx, logger.FromContext(ctx), nil)
+	scan := make([]int, 0, len(ids))
+	for _, id := range ids {
+		file, err := w.bookService.RetrieveFileWithRelations(ctx, id)
+		if err != nil {
+			logWarn("failed to reload regrouped audiobook File", logger.Data{"file_id": id, "error": err.Error()})
+			continue
+		}
+		write := sidecar.WriteFileSidecarFromModel
+		if !hasEditedChapters(file) {
+			write = func(f *models.File) error { return sidecar.WriteFileSidecarWithChapters(f, nil) }
+		}
+		if err := write(file); err != nil {
+			// The old Sidecar would give the File chapters that aren't its
+			// own, so it goes, or the File is not scanned now.
+			path := sidecar.FileSidecarPath(file.Filepath)
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				logWarn("failed to write or remove the Sidecar of a regrouped audiobook File, so it is not scanned now", logger.Data{"file_id": id, "error": err.Error(), "remove_error": rmErr.Error()})
+				continue
+			}
+			logWarn("failed to write Sidecar of regrouped audiobook File, so it was removed", logger.Data{"file_id": id, "error": err.Error()})
+		}
+		scan = append(scan, id)
+	}
+	for _, id := range scan {
+		if _, err := w.scanInternal(ctx, ScanOptions{FileID: id}, nil); err != nil {
+			logger.FromContext(ctx).Warn("failed to scan regrouped audiobook File", logger.Data{"file_id": id, "error": err.Error()})
+		}
+	}
+}

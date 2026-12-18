@@ -1,11 +1,13 @@
 import {
   ArrowRightLeft,
   BookOpen,
+  Combine,
   Headphones,
   Info,
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Scissors,
   Trash2,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -207,6 +209,8 @@ export interface BookFileRowProps {
   file: File;
   libraryId: number;
   bookTitle: string;
+  /** The name on disk, when another file has the same title and File Type. */
+  filename?: string | null;
   /**
    * Share Link context: plain-text names, no Read or Listen, and a file menu
    * with only the file's details.
@@ -231,6 +235,11 @@ export interface BookFileRowProps {
   /** Clears the reader's saved position; offered only when there is one. */
   onClearPosition?: () => void;
   onMoveFile?: () => void;
+  /** Splits a File of several Tracks; offered only for one. */
+  onSplitFile?: () => void;
+  /** Combines the File with others of its type; offered only when there
+   *  are some. */
+  onCombineFiles?: () => void;
   onDeleteFile: () => void;
   isDeletingFile: boolean;
 }
@@ -245,6 +254,7 @@ const BookFileRow = ({
   file,
   libraryId,
   bookTitle,
+  filename,
   isShareLink,
   canWriteBooks,
   pluginIdentifierTypes,
@@ -262,6 +272,8 @@ const BookFileRow = ({
   progress,
   onClearPosition,
   onMoveFile,
+  onSplitFile,
+  onCombineFiles,
   onDeleteFile,
   isDeletingFile,
 }: BookFileRowProps) => {
@@ -331,6 +343,11 @@ const BookFileRow = ({
           )}
           <FileScanErrorBadge className="shrink-0 text-xs" file={file} />
         </div>
+        {filename && (
+          <p className="mt-0.5 break-words text-xs text-muted-foreground">
+            {filename}
+          </p>
+        )}
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <Badge className="px-1.5 py-0 text-[10px]" variant="outline">
             {isSupplement ? "Supplement" : fileTypeLabel(file.file_type)}
@@ -450,6 +467,18 @@ const BookFileRow = ({
                   <DropdownMenuItem onSelect={onMoveFile}>
                     <ArrowRightLeft className="h-4 w-4 mr-2" />
                     Move to another book
+                  </DropdownMenuItem>
+                )}
+                {onSplitFile && (
+                  <DropdownMenuItem onSelect={onSplitFile}>
+                    <Scissors className="h-4 w-4 mr-2" />
+                    Split into separate Files
+                  </DropdownMenuItem>
+                )}
+                {onCombineFiles && (
+                  <DropdownMenuItem onSelect={onCombineFiles}>
+                    <Combine className="h-4 w-4 mr-2" />
+                    Combine with other Files
                   </DropdownMenuItem>
                 )}
               </>
