@@ -394,10 +394,13 @@ func (w *Worker) resolveLibraryRootPaths(ctx context.Context, libraryID int, cac
 	return roots, nil
 }
 
-// bookSidecarAnchoredAt reports whether book's sidecar is named after the
-// file with fileID, found moved from oldPath, as sidecar.BookSidecarPathForBook
-// resolves it: a Book with no folder on disk anchors it at the file it is
-// keyed by, or else at its first main file.
+// bookSidecarAnchoredAt reports whether book, as it was before a scan found
+// the file with fileID moved from oldPath, kept its sidecar beside that file,
+// named after it without the extension. A Book with a folder on disk names
+// it after the folder instead. Otherwise, as sidecar.BookSidecarPathForBook
+// resolves it, a Book keyed by a file anchors it there, and any other at its
+// first main file. sidecar.BookSidecarPathForBook itself can't answer once
+// the move is on disk: a renamed folder no longer exists to be found.
 func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
 	if info, err := os.Stat(book.Filepath); err == nil && info.IsDir() {
 		return false
@@ -419,20 +422,22 @@ func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
 // or be handed to the next file or folder given that name. It is looked for
 // in turn:
 //   - When anchored, the Book had no folder of its own and kept it beside the
-//     moved file, named after it without the extension, unless another file
-//     of that name shares it.
+//     moved file, named after it without the extension, if the file is gone
+//     from there.
 //   - A Book with a folder names it after the folder: in the old folder when
-//     it is still there and no other Book keeps it, or else under the old
-//     folder's name in the Book's new folder, as after a folder rename.
+//     it is still there, or else under the old folder's name in the Book's
+//     new folder, as after a folder rename.
 //
-// It stays when something is at the new name already. Failures are logged.
+// One another Book names too stays for that Book, and nothing replaces
+// what is at the new name already. Failures are logged.
 func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book, oldBookPath, oldFilePath string, anchored bool) {
 	dst := sidecar.BookSidecarPathForBook(book)
 	if dst == "" {
 		return
 	}
+	log := logger.FromContext(ctx)
 	var srcs []string
-	if anchored && !otherFileSharesStem(oldFilePath) {
+	if _, err := os.Lstat(oldFilePath); anchored && errors.Is(err, fs.ErrNotExist) {
 		srcs = append(srcs, sidecar.BookSidecarPath(oldFilePath))
 	}
 	if oldBookPath != "" && oldBookPath != "." {
@@ -440,9 +445,7 @@ func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book
 		info, err := os.Stat(oldBookPath)
 		switch {
 		case err == nil && info.IsDir():
-			if !w.otherBookKeepsFolder(ctx, book.ID, oldBookPath) {
-				srcs = append(srcs, filepath.Join(oldBookPath, folderSidecar))
-			}
+			srcs = append(srcs, filepath.Join(oldBookPath, folderSidecar))
 		case errors.Is(err, fs.ErrNotExist):
 			srcs = append(srcs, filepath.Join(book.Filepath, folderSidecar))
 		}
@@ -454,26 +457,19 @@ func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book
 		if _, err := os.Lstat(src); err != nil {
 			continue
 		}
+		named, err := w.bookService.OtherBookNamesSidecar(ctx, src, book.ID)
+		if err != nil {
+			log.Warn("failed to check whether another book names a moved book's sidecar", logger.Data{"path": src, "error": err.Error()})
+		}
+		if named {
+			continue
+		}
 		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
 			return
 		}
-		if err := fileutils.MoveFile(src, dst); err != nil {
-			logger.FromContext(ctx).Warn("failed to move book sidecar with its moved book", logger.Data{"from": src, "to": dst, "error": err.Error()})
+		if err := fileutils.MoveNoReplace(src, dst); err != nil {
+			log.Warn("failed to move book sidecar with its moved book", logger.Data{"from": src, "to": dst, "error": err.Error()})
 		}
 		return
 	}
-}
-
-// otherBookKeepsFolder reports whether a Book other than bookID has folder as
-// its path. A failed lookup counts as kept.
-func (w *Worker) otherBookKeepsFolder(ctx context.Context, bookID int, folder string) bool {
-	kept, err := w.db.NewSelect().Model((*models.Book)(nil)).
-		Where("filepath = ?", folder).
-		Where("id != ?", bookID).
-		Exists(ctx)
-	if err != nil {
-		logger.FromContext(ctx).Warn("failed to check whether another book keeps a folder", logger.Data{"path": folder, "error": err.Error()})
-		return true
-	}
-	return kept
 }

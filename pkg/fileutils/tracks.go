@@ -180,7 +180,7 @@ func moveTrackSteps(steps []trackStep, keepGoing bool) (done []trackStep, create
 		}
 		ext := filepath.Ext(s.src)
 		temp := generateUniqueFilepath(fmt.Sprintf("%s.organizing-%d%s", s.src[:len(s.src)-len(ext)], os.Getpid(), ext), "", nil)
-		if err := moveNoReplace(s.src, temp); err != nil {
+		if err := MoveNoReplace(s.src, temp); err != nil {
 			if fail(i, err) {
 				return done, created, stderrors.Join(errs...)
 			}
@@ -203,7 +203,7 @@ func moveTrackSteps(steps []trackStep, keepGoing bool) (done []trackStep, create
 			}
 			created = append(created, root)
 		}
-		if err := moveNoReplace(current[i], s.dst); err != nil {
+		if err := MoveNoReplace(current[i], s.dst); err != nil {
 			if fail(i, err) {
 				return done, created, stderrors.Join(errs...)
 			}
@@ -222,13 +222,13 @@ func moveTrackSteps(steps []trackStep, keepGoing bool) (done []trackStep, create
 	return done, created, stderrors.Join(errs...)
 }
 
-// moveNoReplace moves src to dst and fails, leaving both alone, when dst
+// MoveNoReplace moves src to dst and fails, leaving both alone, when dst
 // already exists. Checking first and then renaming would replace a file that
 // appeared between the two, so the move links dst to src, which the system
 // refuses for a taken name, then removes src. Where links don't work, as
 // across filesystems or on some network shares, it copies into a file it
 // creates only when the name is free.
-func moveNoReplace(src, dst string) error {
+func MoveNoReplace(src, dst string) error {
 	linkErr := os.Link(src, dst)
 	if linkErr == nil {
 		if err := os.Remove(src); err != nil {

@@ -286,6 +286,12 @@ func copyFile(src, dst string) error {
 	return copyFileTo(src, dst, os.O_TRUNC)
 }
 
+// CopyNoReplace copies src to dst and fails, leaving what is there alone,
+// when dst already exists.
+func CopyNoReplace(src, dst string) error {
+	return copyFileTo(src, dst, os.O_EXCL)
+}
+
 // copyFileTo is copyFile with the flag that decides what happens to a file
 // already at dst: os.O_TRUNC replaces it, and os.O_EXCL fails the copy
 // before touching it.

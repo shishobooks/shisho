@@ -19,6 +19,9 @@ func writeFiles(t *testing.T, paths ...string) {
 	}
 }
 
+// nobodyElse is a cover check for which no other File names the cover.
+func nobodyElse(string) bool { return false }
+
 func TestFollowMovedFile(t *testing.T) {
 	t.Parallel()
 	cover := "Old.epub.cover.png"
@@ -30,7 +33,7 @@ func TestFollowMovedFile(t *testing.T) {
 		writeFiles(t, newPath, filepath.Join(root, "B", cover), filepath.Join(root, "B", "Old.epub.metadata.json"))
 		file := &models.File{Filepath: filepath.Join(root, "A", "Old.epub"), CoverImageFilename: &cover}
 
-		got, _ := followMovedFile(context.Background(), file, newPath)
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
 		require.NotNil(t, got)
 		assert.Equal(t, "New.epub.cover.png", *got)
@@ -46,7 +49,7 @@ func TestFollowMovedFile(t *testing.T) {
 		writeFiles(t, filepath.Join(root, "A", "Kept.epub"), newPath, other)
 		file := &models.File{Filepath: filepath.Join(root, "A", "Old.epub"), CoverImageFilename: &cover}
 
-		got, _ := followMovedFile(context.Background(), file, newPath)
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
 		assert.Equal(t, cover, *got)
 		assert.FileExists(t, other)
@@ -60,7 +63,7 @@ func TestFollowMovedFile(t *testing.T) {
 		writeFiles(t, newPath, filepath.Join(dir, cover), filepath.Join(dir, "New.epub.cover.png"))
 		file := &models.File{Filepath: filepath.Join(dir, "Old.epub"), CoverImageFilename: &cover}
 
-		got, _ := followMovedFile(context.Background(), file, newPath)
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
 
 		assert.Equal(t, cover, *got)
 		assert.FileExists(t, filepath.Join(dir, cover))
@@ -74,7 +77,7 @@ func TestFollowMovedFile(t *testing.T) {
 		writeFiles(t, newPath, oldCover, oldSidecar)
 		file := &models.File{Filepath: filepath.Join(dir, "Old.epub"), CoverImageFilename: &cover}
 
-		_, undo := followMovedFile(context.Background(), file, newPath)
+		_, undo := followMovedFile(context.Background(), file, newPath, nobodyElse)
 		require.FileExists(t, filepath.Join(dir, "New.epub.cover.png"))
 		undo()
 
@@ -82,5 +85,69 @@ func TestFollowMovedFile(t *testing.T) {
 		assert.FileExists(t, oldSidecar)
 		assert.NoFileExists(t, filepath.Join(dir, "New.epub.cover.png"))
 		assert.NoFileExists(t, newPath+".metadata.json")
+	})
+	t.Run("a file still at its old path was copied, so nothing moves", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		oldPath, newPath := filepath.Join(dir, "Old.epub"), filepath.Join(dir, "New.epub")
+		writeFiles(t, oldPath, newPath, filepath.Join(dir, cover), oldPath+".metadata.json")
+		file := &models.File{Filepath: oldPath, CoverImageFilename: &cover}
+
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
+
+		assert.Equal(t, cover, *got)
+		assert.FileExists(t, filepath.Join(dir, cover))
+		assert.FileExists(t, oldPath+".metadata.json")
+		assert.NoFileExists(t, newPath+".metadata.json")
+	})
+
+	t.Run("a file of the old name in the new folder keeps its own", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		b := filepath.Join(root, "B")
+		newPath := filepath.Join(b, "Old 2.epub")
+		writeFiles(t, filepath.Join(b, "Old.epub"), newPath, filepath.Join(b, cover), filepath.Join(b, "Old.epub.metadata.json"))
+		file := &models.File{Filepath: filepath.Join(root, "A", "Old.epub"), CoverImageFilename: &cover}
+
+		followMovedFile(context.Background(), file, newPath, nobodyElse)
+
+		assert.FileExists(t, filepath.Join(b, cover))
+		assert.FileExists(t, filepath.Join(b, "Old.epub.metadata.json"))
+		assert.NoFileExists(t, newPath+".metadata.json")
+	})
+
+	t.Run("a cover already at the new name is taken as the File's", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		newPath := filepath.Join(dir, "New.epub")
+		writeFiles(t, newPath, filepath.Join(dir, "New.epub.cover.png"))
+		file := &models.File{Filepath: filepath.Join(dir, "Old.epub"), CoverImageFilename: &cover}
+
+		got, _ := followMovedFile(context.Background(), file, newPath, nobodyElse)
+
+		require.NotNil(t, got)
+		assert.Equal(t, "New.epub.cover.png", *got)
+	})
+
+	t.Run("a cover another File names is copied, and undo removes the copy", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		newPath := filepath.Join(dir, "New.epub")
+		oldCover := filepath.Join(dir, cover)
+		writeFiles(t, newPath, oldCover)
+		file := &models.File{Filepath: filepath.Join(dir, "Old.epub"), CoverImageFilename: &cover}
+		var askedAbout string
+		named := func(dir string) bool { askedAbout = dir; return true }
+
+		got, undo := followMovedFile(context.Background(), file, newPath, named)
+
+		assert.Equal(t, dir, askedAbout)
+		require.NotNil(t, got)
+		assert.Equal(t, "New.epub.cover.png", *got)
+		assert.FileExists(t, oldCover)
+		assert.FileExists(t, filepath.Join(dir, "New.epub.cover.png"))
+		undo()
+		assert.FileExists(t, oldCover)
+		assert.NoFileExists(t, filepath.Join(dir, "New.epub.cover.png"))
 	})
 }

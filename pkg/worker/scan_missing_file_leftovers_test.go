@@ -13,6 +13,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -302,9 +303,7 @@ func TestScan_RecognizedMoveTakesItsCoverAndSidecar(t *testing.T) {
 			moved := fileNamed(t, f.bookTitled(t, "Pair"), "Old.epub")
 			require.FileExists(t, filepath.Join(dir, "Old.epub.cover.png"))
 			require.FileExists(t, filepath.Join(dir, "Old.epub.metadata.json"))
-			hash, err := computeSHA256ForTest(moved.Filepath)
-			require.NoError(t, err)
-			require.NoError(t, f.tc.fingerprintService.Insert(f.tc.ctx, moved.ID, models.FingerprintAlgorithmSHA256, hash))
+			fingerprintFiles(t, f, moved)
 
 			newDir := dir
 			if toFolder != "" {
@@ -357,9 +356,7 @@ func TestScan_RecognizedRootRenameTakesTheBookSidecar(t *testing.T) {
 			require.NotNil(t, moved)
 			oldSidecar := filepath.Join(root, "Old.metadata.json")
 			require.FileExists(t, oldSidecar)
-			hash, err := computeSHA256ForTest(moved.Filepath)
-			require.NoError(t, err)
-			require.NoError(t, f.tc.fingerprintService.Insert(f.tc.ctx, moved.ID, models.FingerprintAlgorithmSHA256, hash))
+			fingerprintFiles(t, f, moved)
 
 			require.NoError(t, os.Rename(moved.Filepath, filepath.Join(root, "New.epub")))
 			require.NoError(t, f.tc.runScan())
@@ -460,6 +457,23 @@ func TestScan_TopLevelFilesSharingANameAreOneBook(t *testing.T) {
 		assert.Equal(t, storyBooks[0], storyBooks[1])
 	})
 
+	t.Run("a KePub of the name joins, a longer name doesn't", func(t *testing.T) {
+		t.Parallel()
+		f := newMetadataFileFixture(t, false)
+		testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+		testgen.GenerateEPUB(t, f.libraryPath, "Story.kepub.epub", testgen.EPUBOptions{Title: "Alpha KePub", Authors: []string{"Ann"}, HasCover: true})
+		testgen.GenerateEPUB(t, f.libraryPath, "Story.v2.epub", testgen.EPUBOptions{Title: "Gamma", Authors: []string{"Gil"}, HasCover: true})
+		require.NoError(t, f.tc.runScan())
+
+		bookOf := map[string]int{}
+		for _, file := range f.tc.listFiles() {
+			bookOf[filepath.Base(file.Filepath)] = file.BookID
+		}
+		require.Len(t, bookOf, 3)
+		assert.Equal(t, bookOf["Story.epub"], bookOf["Story.kepub.epub"])
+		assert.NotEqual(t, bookOf["Story.epub"], bookOf["Story.v2.epub"])
+	})
+
 	t.Run("added later", func(t *testing.T) {
 		t.Parallel()
 		f := newMetadataFileFixture(t, false)
@@ -475,4 +489,94 @@ func TestScan_TopLevelFilesSharingANameAreOneBook(t *testing.T) {
 		assert.Len(t, joined.Files, 2)
 		assert.Equal(t, "Alpha", joined.Title)
 	})
+}
+
+// A File split out of a Book folder named after it is keyed by its file, so
+// its sidecar is the folder's, and stays when the folder's Book goes.
+func TestScan_MissingFolderBookKeepsASidecarASplitFileShares(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	dir := testgen.CreateSubDir(t, f.libraryPath, "T")
+	testgen.GenerateEPUB(t, dir, "T.epub", testgen.EPUBOptions{Title: "Tee", Authors: []string{"Tam"}, HasCover: true})
+	testgen.GeneratePDF(t, dir, "T.pdf", testgen.PDFOptions{})
+	require.NoError(t, f.tc.runScan())
+	splitIntoOwnBook(t, f, filepath.Join(dir, "T.pdf"))
+	require.Len(t, f.tc.listBooks(), 2)
+	shared := filepath.Join(dir, "T.metadata.json")
+	require.FileExists(t, shared)
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "T.epub")))
+	require.NoError(t, f.tc.runScan())
+
+	require.Len(t, f.tc.listBooks(), 1)
+	assert.FileExists(t, shared)
+}
+
+// A Book's sidecar named after one of its files follows that file's rename
+// even when another of the Book's own files keeps the old name: the sidecar
+// is the Book's alone.
+func TestScan_RecognizedRenameTakesTheSidecarFromBesideTheBooksOtherFormat(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	root := f.libraryPath
+	testgen.GenerateEPUB(t, root, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+	testgen.GeneratePDF(t, root, "Story.pdf", testgen.PDFOptions{})
+	require.NoError(t, f.tc.runScan())
+	book := f.bookTitled(t, "Alpha")
+	require.Len(t, book.Files, 2)
+	oldSidecar := filepath.Join(root, "Story.metadata.json")
+	require.Equal(t, oldSidecar, sidecar.BookSidecarPathForBook(book))
+	var anchor *models.File
+	for _, file := range book.Files {
+		if file.FileRole == models.FileRoleMain {
+			anchor = file
+			break
+		}
+	}
+	fingerprintFiles(t, f, anchor)
+
+	newPath := filepath.Join(root, "Novel"+filepath.Ext(anchor.Filepath))
+	require.NoError(t, os.Rename(anchor.Filepath, newPath))
+	require.NoError(t, f.tc.runScan())
+
+	require.Equal(t, newPath, f.file(t, anchor.ID).Filepath)
+	assert.NoFileExists(t, oldSidecar)
+	assert.FileExists(t, sidecar.BookSidecarPathForBook(f.book(t, book.ID)))
+}
+
+// A top-level file moved into a folder of its own name takes the Book's
+// sidecar into the folder: the folder is not another file of that name.
+func TestScan_TopLevelFileMovedIntoAFolderOfItsNameTakesItsSidecar(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	testgen.GenerateEPUB(t, f.libraryPath, "Solo.epub", testgen.EPUBOptions{Title: "Solo", Authors: []string{"Sam"}, HasCover: true})
+	require.NoError(t, f.tc.runScan())
+	book := f.bookTitled(t, "Solo")
+	require.FileExists(t, filepath.Join(f.libraryPath, "Solo.metadata.json"))
+	fingerprintFiles(t, f, book.Files...)
+
+	folder := testgen.CreateSubDir(t, f.libraryPath, "Solo")
+	require.NoError(t, os.Rename(filepath.Join(f.libraryPath, "Solo.epub"), filepath.Join(folder, "Solo.epub")))
+	require.NoError(t, f.tc.runScan())
+
+	assert.NoFileExists(t, filepath.Join(f.libraryPath, "Solo.metadata.json"))
+	assert.FileExists(t, filepath.Join(folder, "Solo.metadata.json"))
+}
+
+// A new file doesn't join the Book of a file of its name that is no longer
+// on disk: that Book is about to go, and its details aren't the new file's.
+func TestScan_TopLevelFileDoesNotJoinTheBookOfARemovedFileOfItsName(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+	require.NoError(t, f.tc.runScan())
+	old := f.bookTitled(t, "Alpha")
+
+	require.NoError(t, os.Remove(filepath.Join(f.libraryPath, "Story.epub")))
+	testgen.GeneratePDF(t, f.libraryPath, "Story.pdf", testgen.PDFOptions{})
+	require.NoError(t, f.tc.runScan())
+
+	files := f.tc.listFiles()
+	require.Len(t, files, 1)
+	assert.NotEqual(t, old.ID, files[0].BookID)
 }

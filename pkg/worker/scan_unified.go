@@ -597,17 +597,14 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		}
 		if errors.Is(err, mediafile.ErrDRMProtected) {
 			// A DRM-protected file is never in the library, however it got
-			// here, so the record goes as if the file had disappeared. Its
-			// cover and sidecar go too: a DRM-free copy put in its place
-			// would otherwise adopt the old cover instead of its own.
+			// here, so its record goes. The file is still on disk, which
+			// keeps removeFileRecord from taking its cover and sidecar, so
+			// they go here: a DRM-free copy put in its place would otherwise
+			// adopt the old cover instead of its own. The Book's sidecar,
+			// named after the file or its folder, stays for that copy.
 			logDRMSkip(file.Filepath, logWarn)
 			logInfo("file is DRM-protected, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
-			if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
-				if err := os.Remove(covers.FileCoverPath(file)); err != nil && !os.IsNotExist(err) {
-					logWarn("failed to delete cover of DRM-protected file", logger.Data{"path": file.Filepath, "error": err.Error()})
-				}
-			}
-			removeFileSidecar(file.Filepath, logWarn)
+			w.removeFileCoverAndSidecar(ctx, file, logWarn)
 			return w.removeFileRecord(ctx, file, book, cache, logInfo, logWarn)
 		}
 		if err != nil {
@@ -883,10 +880,9 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			logInfo("deleted orphaned book", logger.Data{"book_id": book.ID})
 			// The Book's supplements went with it; those gone from disk
 			// take their leftovers too.
-			for _, f := range book.Files {
-				if f.ID == file.ID || f.FileRole == models.FileRoleSupplement {
-					w.removeFileLeftovers(ctx, f, logWarn)
-				}
+			w.removeFileLeftovers(ctx, file, logWarn)
+			for _, f := range supplements {
+				w.removeFileLeftovers(ctx, f, logWarn)
 			}
 			w.removeDeletedBookSidecar(ctx, book, []*models.File{file}, logWarn)
 
@@ -2866,7 +2862,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	applyFilepathFallbacks(metadata, path, fpBookPath, fileType, isRootLevelFile)
 
 	// Determine book path
-	var bookPath string
+	bookPath := tempBookPath
 	if isRootLevelFile {
 		// A file that shares its name without the extension with a main file
 		// beside it joins that file's Book, as the files of a Book folder
@@ -2878,11 +2874,10 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 			unlock := cache.LockBookPath(stemLockKey(path), opts.LibraryID)
 			defer unlock()
 		}
-		siblingBookPath, err := w.bookPathOfSameNamedFile(ctx, opts.LibraryID, path)
+		bookPath, err = w.bookPathOfSameNamedFile(ctx, opts.LibraryID, path)
 		if err != nil {
 			return nil, err
 		}
-		bookPath = siblingBookPath
 	}
 	if isRootLevelFile && bookPath == "" {
 		// For root-level files, compute the expected organized folder path so that
@@ -2899,9 +2894,6 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 			FileType:    fileType,
 		})
 		bookPath = filepath.Join(containingLibraryPath, organizedFolderName)
-	} else if !isRootLevelFile {
-		// For directory-based files, use the directory path
-		bookPath = tempBookPath
 	}
 
 	// Acquire per-path lock to prevent concurrent book creation for same path.
@@ -3208,26 +3200,34 @@ func (w *Worker) discoverAndCreateSupplements(
 	}
 }
 
+// nameWithoutExtension is path's base name without its file extension, a
+// KePub's ".kepub.epub" whole, so "Story.kepub.epub" is named "Story" as
+// "Story.epub" is.
+func nameWithoutExtension(path string) string {
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, models.FileExtensionForPath(base))
+}
+
 // stemLockKey is the ScanCache lock key for the name path shares with other
 // files beside it, without the extension. The trailing NUL keeps it apart
 // from any Book path, which can't contain one.
 func stemLockKey(path string) string {
-	base := filepath.Base(path)
-	return filepath.Join(filepath.Dir(path), strings.TrimSuffix(base, filepath.Ext(base))) + "\x00"
+	return filepath.Join(filepath.Dir(path), nameWithoutExtension(path)) + "\x00"
 }
 
 // bookPathOfSameNamedFile returns the path of the Book of a main File beside
-// path whose name without the extension is path's, or "" when there is none.
+// path, and still on disk, whose name without the extension is path's, or
+// "" when there is none.
 func (w *Worker) bookPathOfSameNamedFile(ctx context.Context, libraryID int, path string) (string, error) {
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	// Paths from "dir/stem." up to "dir/stem/", the next byte after ".", so
-	// the range uses the filepath index.
+	dir, stem := filepath.Dir(path), nameWithoutExtension(path)
+	// Paths from "dir/stem." up to "dir/stem/", "/" being the byte after
+	// ".". The "+" keeps SQLite off the library_id index, which it would
+	// otherwise prefer and read every File of the library through.
 	stemPath := filepath.Join(dir, stem)
 	var siblings []*models.File
 	err := w.db.NewSelect().Model(&siblings).
 		Relation("Book").
-		Where("f.library_id = ?", libraryID).
+		Where("+f.library_id = ?", libraryID).
 		Where("f.file_role = ?", models.FileRoleMain).
 		Where("f.filepath != ?", path).
 		Where("f.filepath >= ?", stemPath+".").
@@ -3238,8 +3238,10 @@ func (w *Worker) bookPathOfSameNamedFile(ctx context.Context, libraryID int, pat
 		return "", errors.Wrap(err, "failed to look for a file sharing the new file's name")
 	}
 	for _, f := range siblings {
-		name := filepath.Base(f.Filepath)
-		if filepath.Dir(f.Filepath) == dir && strings.TrimSuffix(name, filepath.Ext(name)) == stem && f.Book != nil {
+		if f.Book == nil || filepath.Dir(f.Filepath) != dir || nameWithoutExtension(f.Filepath) != stem {
+			continue
+		}
+		if _, err := os.Lstat(f.Filepath); err == nil {
 			return f.Book.Filepath, nil
 		}
 	}
@@ -3388,98 +3390,69 @@ func goneFromDisk(file *models.File) bool {
 // removeFileLeftovers deletes the cover and sidecar Shisho kept beside a File
 // whose record a scan deleted, as deleting the File in the app does. Left
 // behind, the sidecar would hand the File's metadata to the next file with
-// its name. Nothing goes while the File is still on disk, and the cover stays
-// while another File in its folder names it. ENOENT is silent; other errors
-// are logged via logWarn.
+// its name. Nothing goes while the File is still on disk.
 func (w *Worker) removeFileLeftovers(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) {
-	if !goneFromDisk(file) {
-		return
+	if goneFromDisk(file) {
+		w.removeFileCoverAndSidecar(ctx, file, logWarn)
 	}
-	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name && !w.coverNamedByOtherFile(ctx, file, logWarn) {
-		coverPath := covers.FileCoverPath(file)
-		if err := os.Remove(coverPath); err != nil && !os.IsNotExist(err) {
-			logWarn("failed to remove cover of deleted file", logger.Data{"path": coverPath, "error": err.Error()})
+}
+
+// removeFileCoverAndSidecar deletes the cover and sidecar Shisho kept beside
+// file. The cover stays while another File in its folder names it. ENOENT is
+// silent; other errors are logged via logWarn.
+func (w *Worker) removeFileCoverAndSidecar(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) {
+	// A cover name holding a folder isn't one Shisho gave a File's cover.
+	if name := file.CoverImageFilename; name != nil && *name != "" && filepath.Base(*name) == *name {
+		named, err := w.bookService.CoverNamedInFolder(ctx, filepath.Dir(file.Filepath), *name, file.ID)
+		if err != nil {
+			logWarn("failed to check whether another file names a deleted file's cover", logger.Data{"file_id": file.ID, "error": err.Error()})
+		}
+		if !named {
+			coverPath := covers.FileCoverPath(file)
+			if err := os.Remove(coverPath); err != nil && !os.IsNotExist(err) {
+				logWarn("failed to remove cover of deleted file", logger.Data{"path": coverPath, "error": err.Error()})
+			}
 		}
 	}
 	removeFileSidecar(file.Filepath, logWarn)
 }
 
-// coverNamedByOtherFile reports whether another File in file's folder names
-// file's cover, as one can after a rename Shisho recognized kept the File's
-// old cover name. A failed lookup counts as named, so the cover stays.
-func (w *Worker) coverNamedByOtherFile(ctx context.Context, file *models.File, logWarn func(msg string, data logger.Data)) bool {
-	var paths []string
-	err := w.db.NewSelect().Model((*models.File)(nil)).Column("filepath").
-		Where("library_id = ?", file.LibraryID).
-		Where("id != ?", file.ID).
-		Where("cover_image_filename = ?", *file.CoverImageFilename).
-		Scan(ctx, &paths)
-	if err != nil {
-		logWarn("failed to check whether another file names a deleted file's cover", logger.Data{"file_id": file.ID, "error": err.Error()})
-		return true
-	}
-	dir := filepath.Dir(file.Filepath)
-	return slices.ContainsFunc(paths, func(path string) bool { return filepath.Dir(path) == dir })
-}
-
 // removeDeletedBookSidecar deletes the sidecar of a Book a scan deleted
 // because its main Files, mains, are gone. It stays while any of them is
-// still on disk, and while another Book shares it: a Book with a folder
-// shares it with another Book of that folder, and a Book at a library path's
-// top level, whose sidecar is named after its file without the extension,
-// shares it with any other file of that name.
+// still on disk, and while another Book names the same sidecar, as two Books
+// at a library path's top level with files of one name do.
 func (w *Worker) removeDeletedBookSidecar(ctx context.Context, book *models.Book, mains []*models.File, logWarn func(msg string, data logger.Data)) {
 	for _, f := range mains {
 		if !goneFromDisk(f) {
 			return
 		}
 	}
-	remove := func(path string) {
+	var paths []string
+	info, err := os.Stat(book.Filepath)
+	switch {
+	case err == nil && info.IsDir():
+		paths = append(paths, sidecar.BookSidecarPath(book.Filepath))
+	case errors.Is(err, fs.ErrNotExist):
+		// A Book with no folder named its sidecar after one of its files.
+		for _, f := range mains {
+			paths = append(paths, sidecar.BookSidecarPath(f.Filepath))
+		}
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		named, err := w.bookService.OtherBookNamesSidecar(ctx, path, book.ID)
+		if err != nil {
+			logWarn("failed to check whether another book names a deleted book's sidecar", logger.Data{"book_id": book.ID, "error": err.Error()})
+		}
+		if named {
+			continue
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			logWarn("failed to remove sidecar of deleted book", logger.Data{"path": path, "error": err.Error()})
 		}
 	}
-	info, err := os.Stat(book.Filepath)
-	if err == nil && info.IsDir() {
-		shared, err := w.db.NewSelect().Model((*models.Book)(nil)).
-			Where("filepath = ?", book.Filepath).
-			Where("id != ?", book.ID).
-			Exists(ctx)
-		if err != nil {
-			logWarn("failed to check whether another book shares a deleted book's folder", logger.Data{"book_id": book.ID, "error": err.Error()})
-			return
-		}
-		if !shared {
-			remove(sidecar.BookSidecarPath(book.Filepath))
-		}
-		return
-	}
-	if err == nil || !errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	for _, f := range mains {
-		path := sidecar.BookSidecarPath(f.Filepath)
-		if path == "" || otherFileSharesStem(f.Filepath) {
-			continue
-		}
-		remove(path)
-	}
-}
-
-// otherFileSharesStem reports whether another file beside path has its name
-// without the extension, so a Book sidecar named after path is that file's
-// too. A folder that can't be read counts as shared.
-func otherFileSharesStem(path string) bool {
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil {
-		return true
-	}
-	base := filepath.Base(path)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-		name := e.Name()
-		return name != base && strings.TrimSuffix(name, filepath.Ext(name)) == stem
-	})
 }
 
 // removeBookSidecar deletes the book sidecar for a book. Mirrors the
