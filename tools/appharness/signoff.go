@@ -14,9 +14,8 @@ import (
 	"github.com/pkg/errors"
 )
 
-// A pull request from this repository can opt into local checks with
-// ios-local. CI OK then waits for this status on the tested commit. Only
-// accounts with write access can post it. Forks always run on GitHub.
+// CI OK waits for this status on a same-repository PR unless it uses
+// hosted iOS. Only accounts with write access can post it.
 const (
 	signoffContext = "iOS signoff"
 	ciWorkflow     = "CI"
@@ -40,7 +39,6 @@ const signoffDescription = "iOS unit tests and flows passed on a maintainer's Ma
 // A commit that already passed here only posts. Posting also reruns a
 // `CI OK` that failed only for want of the signoff.
 func runSignoff(ctx context.Context, args []string) error {
-	started := time.Now()
 	flags := flag.NewFlagSet("signoff", flag.ExitOnError)
 	retryFailed := flags.Bool("retry-failed", false, "retry the failed flows of this commit and release, then finish the signoff")
 	keep := flags.Bool("keep", false, "keep each shard's folder (server log, database, Maestro output) for debugging")
@@ -59,100 +57,157 @@ func runSignoff(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	passes, err := signoffPassDir()
+	if err != nil {
+		return err
+	}
+	// Reposting a pass needs no simulator and shouldn't queue behind a build.
+	if _, err := os.Stat(filepath.Join(passes, sha)); err == nil {
+		rel, err := findAppRelease(ctx, root)
+		if err != nil {
+			return err
+		}
+		if hasSignoffPass(passes, sha, rel.SHA) {
+			fmt.Fprintf(os.Stderr, "appharness: the checks already passed on %s here, against %s\n", short(sha), rel)
+			return postSignoff(ctx, root, sha)
+		}
+	}
+	if err := checkSignoff(ctx, root, passes, sha, *parallel, *keep, *retryFailed); err != nil {
+		return err
+	}
+	return postSignoff(ctx, root, sha)
+}
+
+// Keep the lock beside the passes. Pruning old passes must never unlink
+// the file while another worktree holds its lock.
+func lockSignoff(ctx context.Context, passes, root, sha string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(passes), 0o755); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	started := time.Now()
+	fmt.Fprintln(os.Stderr, "appharness: waiting for the local iOS signoff lock")
+	unlock, err := waitForLock(ctx, passes+".lock")
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(os.Stderr, "appharness: acquired the signoff lock after %s\n", time.Since(started).Round(time.Second))
+	head, err := cleanHead(ctx, root)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	if head != sha {
+		unlock()
+		return nil, errors.Errorf("HEAD moved from %s to %s while waiting for signoff", short(sha), short(head))
+	}
+	return unlock, nil
+}
+
+func checkSignoff(ctx context.Context, root, passes, sha string, parallel int, keep, retryFailed bool) error {
+	unlock, err := lockSignoff(ctx, passes, root, sha)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	started := time.Now()
 	pruneSignoffDiagnostics(os.TempDir(), started)
 	// The signoff tests the commit, not its merge with master, which GitHub's
 	// runners do, so say when master has moved on.
 	if behind, err := behindBase(ctx, root, "origin/master"); err == nil && behind {
 		fmt.Fprintln(os.Stderr, "appharness: origin/master has commits this branch doesn't, and the signoff tests this commit, not its merge with them; merge master first if they touch the app")
 	}
-	// Found once, and before the pass is looked up: a pass vouches for the
-	// release it ran against, so one from before a newer release shipped
-	// doesn't count.
+	// Another signoff may have passed, or a new release shipped, while we waited.
 	rel, err := findAppRelease(ctx, root)
-	if err != nil {
-		return err
-	}
-	passes, err := signoffPassDir()
 	if err != nil {
 		return err
 	}
 	if hasSignoffPass(passes, sha, rel.SHA) {
 		fmt.Fprintf(os.Stderr, "appharness: the checks already passed on %s here, against %s\n", short(sha), rel)
-	} else {
-		// A commit whose server is built from the same code as the
-		// release's would run the release check against the same server
-		// the first run of the flows had, whose run already fails on
-		// anything the server doesn't know.
-		targets := []string{checkoutTarget}
-		same, err := sameServerAsRelease(ctx, root, rel)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "appharness: couldn't compare the server with the release's, so running the release check:", err)
-		}
-		if same {
-			fmt.Fprintf(os.Stderr, "appharness: nothing the server is built from changed since %s, so the release check would repeat the flows against the same server; skipping it\n", rel)
-		} else {
-			targets = append(targets, releaseTarget)
-			// Built before the checks, so a release that can't be built
-			// fails now rather than after the first run of the flows.
-			if _, err := releaseServer(ctx, root, rel); err != nil {
-				return err
-			}
-		}
-		var retry signoffRetry
-		buildTask := "ios:test"
-		if *retryFailed {
-			retry, err = loadRetry(passes, sha, rel)
-			if err != nil {
-				return err
-			}
-			// The unit tests passed, but another branch may have replaced
-			// the app in the worktree's build folder since the failure.
-			buildTask = "ios:build"
-			fmt.Fprintf(os.Stderr, "appharness: retrying %s failures on %s against %s: %s\n", retry.Target, short(sha), rel, strings.Join(retry.Failed, ", "))
-		}
-		plan, err := retry.plan(targets)
-		if err != nil {
-			return err
-		}
-		// Consume any earlier failure before starting. A cancelled or
-		// unexplained run must not leave an old retry available.
-		if err := os.Remove(retryPath(passes, sha)); err != nil && !os.IsNotExist(err) {
-			return errors.WithStack(err)
-		}
-		fmt.Fprintf(os.Stderr, "appharness: signoff preparation took %s\n", time.Since(started).Round(time.Second))
-		unitStart := time.Now()
-		if err := runCommand(ctx, root, "mise", "run", buildTask); err != nil {
-			return errors.Wrap(err, buildTask)
-		}
-		fmt.Fprintf(os.Stderr, "appharness: %s took %s\n", buildTask, time.Since(unitStart).Round(time.Second))
-		// Free the unit test simulator's memory before booting the flow shards.
-		shutdownWorktreeSimulator(ctx, root, "tests")
-		for _, target := range plan {
-			flowStart := time.Now()
-			if err := runIOSWith(ctx, iosOptions{
-				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target.server, release: rel,
-				signoff: true, retry: target.retry,
-			}); err != nil {
-				recordSignoffFailure(ctx, root, passes, sha, rel, target.server, err)
-				return errors.Wrapf(err, "the flows against the server built from the %s", target.server)
-			}
-			fmt.Fprintf(os.Stderr, "appharness: %s flows (-parallel %d) took %s\n", target.server, *parallel, time.Since(flowStart).Round(time.Second))
-		}
-		// The run tested the checkout, so it only vouches for the commit if
-		// nothing changed while it built and ran.
-		after, err := cleanHead(ctx, root)
-		if err != nil {
-			return errors.Wrap(err, "the checkout changed during the run")
-		}
-		if after != sha {
-			return errors.Errorf("HEAD moved from %s to %s during the run", short(sha), short(after))
-		}
-		if err := recordSignoffPass(passes, sha, rel.SHA, time.Now()); err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "appharness: iOS checks passed in %s\n", time.Since(started).Round(time.Second))
+		return nil
 	}
+	// A commit whose server is built from the same code as the
+	// release's would run the release check against the same server
+	// the first run of the flows had, whose run already fails on
+	// anything the server doesn't know.
+	targets := []string{checkoutTarget}
+	same, err := sameServerAsRelease(ctx, root, rel)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "appharness: couldn't compare the server with the release's, so running the release check:", err)
+	}
+	if same {
+		fmt.Fprintf(os.Stderr, "appharness: nothing the server is built from changed since %s, so the release check would repeat the flows against the same server; skipping it\n", rel)
+	} else {
+		targets = append(targets, releaseTarget)
+		// Built before the checks, so a release that can't be built
+		// fails now rather than after the first run of the flows.
+		if _, err := releaseServer(ctx, root, rel); err != nil {
+			return err
+		}
+	}
+	var retry signoffRetry
+	buildTask := "ios:test"
+	if retryFailed {
+		retry, err = loadRetry(passes, sha, rel)
+		if err != nil {
+			return err
+		}
+		// The unit tests passed, but another branch may have replaced
+		// the app in the worktree's build folder since the failure.
+		buildTask = "ios:build"
+		fmt.Fprintf(os.Stderr, "appharness: retrying %s failures on %s against %s: %s\n", retry.Target, short(sha), rel, strings.Join(retry.Failed, ", "))
+	}
+	plan, err := retry.plan(targets)
+	if err != nil {
+		return err
+	}
+	// Consume any earlier failure before starting. A cancelled or
+	// unexplained run must not leave an old retry available.
+	if err := os.Remove(retryPath(passes, sha)); err != nil && !os.IsNotExist(err) {
+		return errors.WithStack(err)
+	}
+	fmt.Fprintf(os.Stderr, "appharness: signoff preparation took %s\n", time.Since(started).Round(time.Second))
+	unitStart := time.Now()
+	err = runCommand(ctx, root, "mise", "run", buildTask)
+	// Free the unit test simulator before booting the flow shards, even
+	// on a failed or cancelled test run.
+	if buildTask == "ios:test" {
+		shutdownWorktreeSimulator(ctx, root, "tests")
+	}
+	if err != nil {
+		return errors.Wrap(err, buildTask)
+	}
+	fmt.Fprintf(os.Stderr, "appharness: %s took %s\n", buildTask, time.Since(unitStart).Round(time.Second))
+	// runParallel shuts down all but the first simulator. Keep it warm
+	// through the release check, then free it before the next signoff.
+	defer shutdownWorktreeSimulator(ctx, root, flowsPurpose(1))
+	for _, target := range plan {
+		flowStart := time.Now()
+		if err := runIOSWith(ctx, iosOptions{
+			app: defaultAppPath, flows: defaultFlowsDir, keep: keep, parallel: parallel, server: target.server, release: rel,
+			signoff: true, retry: target.retry,
+		}); err != nil {
+			recordSignoffFailure(ctx, root, passes, sha, rel, target.server, err)
+			return errors.Wrapf(err, "the flows against the server built from the %s", target.server)
+		}
+		fmt.Fprintf(os.Stderr, "appharness: %s flows (-parallel %d) took %s\n", target.server, parallel, time.Since(flowStart).Round(time.Second))
+	}
+	// The run tested the checkout, so it only vouches for the commit if
+	// nothing changed while it built and ran.
+	after, err := cleanHead(ctx, root)
+	if err != nil {
+		return errors.Wrap(err, "the checkout changed during the run")
+	}
+	if after != sha {
+		return errors.Errorf("HEAD moved from %s to %s during the run", short(sha), short(after))
+	}
+	if err := recordSignoffPass(passes, sha, rel.SHA, time.Now()); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "appharness: iOS checks passed in %s\n", time.Since(started).Round(time.Second))
+	return nil
+}
 
+func postSignoff(ctx context.Context, root, sha string) error {
 	pushed, err := commitOnGitHub(ctx, root, sha)
 	if err != nil {
 		return err

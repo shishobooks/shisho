@@ -366,7 +366,11 @@ func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
 	}
 	defer unlockFile(lock)
 	if state := readSimulatorState(paths.state); state.UDID != "" {
-		_, _ = simctl(ctx, "shutdown", state.UDID)
+		// Give a cancelled signoff time to free its simulator without a
+		// stalled shutdown blocking every worktree behind it.
+		stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, _ = simctl(stopping, "shutdown", state.UDID)
 	}
 }
 

@@ -479,14 +479,15 @@ jobs:
       - run: mise test:koreader
 
   # Use the same app filter on pull requests and fast-forward pushes to
-  # master. A release always gets the full suite. Only a maintainer's
-  # explicit choice before a push moves the iOS checks to a local Mac.
+  # master. A release always gets the full suite. Same-repo PRs use
+  # local signoff unless the maintainer chooses hosted iOS before a push.
+  # Forks and Dependabot always run on GitHub.
   app-changes:
     name: Shisho app changes
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.paths.outputs.changed }}
-      signoff: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'ios-local') }}
+      signoff: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && !contains(github.event.pull_request.labels.*.name, 'ios-on-github') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -646,7 +647,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          echo "::notice::Waiting up to 45 minutes for \`mise ios:signoff\` on $SHA (ios-local)."
+          echo "::notice::Waiting up to 45 minutes for \`mise ios:signoff\` on $SHA."
           deadline=$((SECONDS + 45 * 60))
           while :; do
             if state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
@@ -658,7 +659,7 @@ jobs:
               echo "Couldn't read the commit's statuses; trying again."
             fi
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::No iOS signoff on $SHA. Run \`mise ios:signoff\` on this commit, on a Mac; it posts the signoff and reruns this job. To use GitHub's runners, remove ios-local before the next push."
+              echo "::error::No iOS signoff on $SHA. Run \`mise ios:signoff\` on this commit, on a Mac; it posts the signoff and reruns this job. To use GitHub's runners, add ios-on-github before the next push."
               exit 1
             fi
             sleep 60

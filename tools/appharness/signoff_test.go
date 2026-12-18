@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,47 @@ func TestRecordingASignoffPassPrunesOldOnes(t *testing.T) {
 	require.NoError(t, recordSignoffPass(dir, "new", "rel", time.Now()))
 	assert.False(t, hasSignoffPass(dir, "old", "rel"))
 	assert.True(t, hasSignoffPass(dir, "new", "rel"))
+}
+
+func TestSignoffsShareOneLockAcrossCheckouts(t *testing.T) {
+	t.Parallel()
+	passes := filepath.Join(t.TempDir(), "cache", "signoffs")
+	checkout := func() (string, string) {
+		t.Helper()
+		root := t.TempDir()
+		_, err := git(t.Context(), root, "init", "-q", ".")
+		require.NoError(t, err)
+		_, err = git(t.Context(), root, "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", root)
+		require.NoError(t, err)
+		sha, err := cleanHead(t.Context(), root)
+		require.NoError(t, err)
+		return root, sha
+	}
+	// Bound the wait if a failing check ever leaks the lock.
+	deadline, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	a, first := checkout()
+	b, second := checkout()
+	unlock, err := lockSignoff(deadline, passes, a, first)
+	require.NoError(t, err)
+	// The waiter can be cancelled, and cannot start while the first holds the lock.
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = lockSignoff(ctx, passes, b, second)
+	unlock()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// Reject a checkout whose HEAD moved before its turn, and let the next one through.
+	_, err = lockSignoff(deadline, passes, b, first)
+	require.ErrorContains(t, err, "HEAD moved")
+	untracked := filepath.Join(b, "dirty")
+	require.NoError(t, os.WriteFile(untracked, nil, 0o600))
+	_, err = lockSignoff(deadline, passes, b, second)
+	require.ErrorContains(t, err, "dirty")
+	require.NoError(t, os.Remove(untracked))
+	unlock, err = lockSignoff(deadline, passes, b, second)
+	require.NoError(t, err)
+	unlock()
 }
 
 func TestASignoffSaysWhenMasterHasMovedOn(t *testing.T) {
@@ -191,7 +233,7 @@ func TestCIRunsTheIOSChecksOrWaitsForTheSignoffNeverNeither(t *testing.T) {
 		} `yaml:"jobs"`
 	}
 	require.NoError(t, yaml.Unmarshal(data, &workflow))
-	assert.Equal(t, "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'ios-local') }}", workflow.Jobs["app-changes"].Outputs["signoff"])
+	assert.Equal(t, "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && !contains(github.event.pull_request.labels.*.name, 'ios-on-github') }}", workflow.Jobs["app-changes"].Outputs["signoff"])
 	const changed = "needs.app-changes.outputs.changed == 'true'"
 	assert.Equal(t, changed+" && needs.app-changes.outputs.signoff != 'true'", workflow.Jobs["app-ios"].If)
 	var wait string
