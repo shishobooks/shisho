@@ -67,11 +67,16 @@ All tasks are in `mise.toml` (`mise tasks` lists them). The ones with non-obviou
 - `mise start` runs the API with hot reload plus Vite. Several worktrees can run it at once, so each server may land on a different port than usual: read the URL it prints.
 - `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using. `mise start:qa -- -empty` starts it before Setup with the Library watcher on, and `-plugin-index URL` reads the official plugin index from another URL, such as a test index on a branch of the plugins repository.
 - `mise build` is the only way to refresh the frontend embedded in the binary; `pnpm build` alone does not. Never overwrite the tracked `pkg/frontend/dist/placeholder.html` with build output: it lets plain `go build` and `go test ./...` work without a frontend build.
-- Before pushing or opening a PR, run only the tests and lint relevant to the change. Pick the smallest set that exercises the behavior you changed, including affected callers. CI runs the full suite across jobs, including everything in `mise check:quiet`. Reserve that command for reproducing a full run locally. It serializes across worktrees with `flock` (`brew install flock` on macOS).
+
+### Focused checks
+
+**Before every push or PR, rerun the relevant tests and lint the changed files or packages.** Check the final edits, including review fixes and conflict resolutions, and cover affected callers. When fixing a CI failure, include the failing test or lint rule. Push once the focused checks pass.
+
+Keep local checks focused. CI runs the full suite across jobs, including everything in `mise check:quiet`. Reserve that command for reproducing a full run locally. It serializes across worktrees with `flock` (`brew install flock` on macOS).
 
 Choose checks by what changed. Separate mise tasks with `:::` (`mise lint test` passes `test` to the linter and silently skips the tests).
 
-- Go → run the affected packages with `TZ=America/Chicago CI=true go test ./path/to/package` and `golangci-lint run ./path/to/package`. Add `-run` to narrow tests while iterating. For edits to API types or tool versions, include `mise lint:apptypes` or `mise lint:versions` respectively.
+- Go → run `mise test:go ./path/to/package` and `mise lint:go ./path/to/package` for the affected packages. These tasks limit local concurrency so other worktrees have room to run. To narrow tests while iterating, use `mise test:go -- -run TestName ./path/to/package`. For edits to API types or tool versions, include `mise lint:apptypes` or `mise lint:versions` respectively.
 - Frontend → `mise tygo`, then `pnpm test:unit <test-file>`, `pnpm exec eslint <changed-files>` and `pnpm exec prettier --check <changed-files>`. When changing shared types or component props, check affected callers with `pnpm exec tsc -b --noEmit`.
 - New text → `mise lint:emdash`. For edits to agent instructions or paths they reference, also run `mise lint:docrefs`.
 - Scripts under `scripts/` → `mise test:scripts`.
@@ -102,7 +107,7 @@ After pushing a PR from this repository, check `scripts/app-changes.sh origin/ma
 
 - Go tests get their database from `testdb.New(t)` (`pkg/testutils/testdb`), or `testdb.NewShared(t)` when the code under test queries from several goroutines at once, as the worker does; don't copy a `setupTestDB` into a package. Only migration tests that need an older schema open their own.
 - To watch a test's queries, attach the hook with `testdb.AddQueryHook(t, db, hook)`. The deprecation warning on `db.AddQueryHook` suggests bun's `WithQueryHook`, but that returns a copy the services under test never use.
-- Run Go tests through `mise test`, or set `TZ=America/Chicago CI=true` as it does when calling `go test` directly.
+- Run Go tests through `mise test:go` for selected packages or `mise test` for the full suite. Both set the time zone and test environment the suite expects.
 - New Go tests call `t.Parallel()` as their first line, unless they touch shared global state: `pkg/config` tests mutate global config, and `pkg/plugins/AGENTS.md` lists the plugin tests that can't run in parallel.
 - **Tests make their files when they run**, as `internal/testgen` does. Commit a binary fixture only when nothing a test can run is able to make it, such as RARs that need RARLAB's tool, keep it as small as the case allows, and put a note beside it with why and the exact command (`internal/testgen/testdata/rar/README.md`).
 - **Bug fixes and features follow Red-Green-Refactor**, in sequence: write the test and watch it fail, implement until it passes, then clean up with the tests still passing. A test never seen failing proves nothing.
