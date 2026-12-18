@@ -379,12 +379,8 @@ func deleteMergedFiles(ctx context.Context, tx bun.Tx, list AudioTrackList) ([]D
 	// When a File merged in supplied the Book's details, the combined File
 	// does now. Without this, deleting it would hand them to the Book's
 	// oldest main File left, which may be another format added between.
-	if _, err := tx.NewUpdate().Model((*models.Book)(nil)).
-		Set("metadata_file_id = ?", list.FileID).
-		Where("b.id = ?", list.BookID).
-		Where("b.metadata_file_id IN (?)", bun.List(ids)).
-		Exec(ctx); err != nil {
-		return nil, errors.WithStack(err)
+	if err := recordMetadataFile(ctx, tx, list.BookID, list.FileID, ids...); err != nil {
+		return nil, err
 	}
 	if _, err := tx.NewDelete().Model((*models.File)(nil)).
 		Where("id IN (?)", bun.List(ids)).

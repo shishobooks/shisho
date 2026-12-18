@@ -1064,17 +1064,33 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 	// Initialize file results
 	fileResults := make([]*ScanResult, 0, len(book.Files))
 
-	// Loop through files and scan each, the metadata owner last so a refresh
-	// or reset ends with its values.
-	for _, file := range filesWithOwnerLast(book) {
-		fileResult, err := w.scanFileByID(ctx, ScanOptions{
-			FileID:        file.ID,
+	// The Book's Files are scanned with the metadata owner last, so a
+	// refresh or reset ends with its values. Every File before the last
+	// defers organizing and its search reindex, done once for the Book at
+	// the end: a File scanned earlier would otherwise rename the Book's
+	// folder after its own values, moving the Tracks an audiobook owner's
+	// scan has planned, so that scan fails and the Book keeps the other
+	// File's details.
+	ownerID := bookMetadataOwnerID(book, nil)
+	ordered := filesWithOwnerLast(book)
+	deferred := len(ordered) > 1
+	if deferred && !searchRebuildPending(ctx) {
+		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{book.ID}})
+		defer w.searchService.ReindexAffected(ctx, affected)
+	}
+	scanFile := func(fileID int, deferOrganize bool) (*ScanResult, error) {
+		return w.scanFileByID(ctx, ScanOptions{
+			FileID:        fileID,
 			ForceRefresh:  opts.ForceRefresh,
 			SkipPlugins:   opts.SkipPlugins,
 			Reset:         opts.Reset,
 			BookResetDone: opts.Reset,
+			DeferOrganize: deferOrganize,
 			JobLog:        opts.JobLog,
 		}, cache)
+	}
+	for i, file := range ordered {
+		fileResult, err := scanFile(file.ID, i < len(ordered)-1)
 		if err != nil {
 			logWarn("failed to scan file in book, continuing", logger.Data{
 				"file_id": file.ID,
@@ -1094,6 +1110,45 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 
 	// Reload book with updated data
 	reloadedBook, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to reload book after scanning files")
+	}
+
+	// The owner was gone from disk, so its scan deleted it and the oldest
+	// File left took over, after the loop scanned that File as a non-owner.
+	// It is scanned again as the owner.
+	if next := bookMetadataOwnerID(reloadedBook, nil); next != 0 && next != ownerID {
+		fileResult, err := scanFile(next, false)
+		if err != nil {
+			logWarn("failed to scan file in book, continuing", logger.Data{
+				"file_id": next,
+				"book_id": book.ID,
+				"error":   err.Error(),
+			})
+		} else {
+			for i, r := range fileResults {
+				if r.File != nil && r.File.ID == next {
+					fileResults[i] = fileResult
+				}
+			}
+		}
+	}
+
+	if deferred {
+		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &book.LibraryID})
+		if err != nil {
+			logWarn("failed to retrieve library for book organization", logger.Data{"book_id": book.ID, "error": err.Error()})
+		} else if library.OrganizeFileStructure {
+			reloadedBook, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to reload book for organization")
+			}
+			if err := w.bookService.UpdateBook(ctx, reloadedBook, books.UpdateBookOptions{OrganizeFiles: true}); err != nil {
+				logWarn("failed to organize book files after scan", logger.Data{"book_id": book.ID, "error": err.Error()})
+			}
+		}
+	}
+	reloadedBook, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to reload book after scanning files")
 	}
@@ -1206,8 +1261,9 @@ func (w *Worker) scanFileCore(
 
 	// Book-level updates: only for main files, not supplements
 	if isMainFile {
-		// Only the book's oldest main file may replace book-level values
-		// that embedded metadata set; see keepOwnersBookValue.
+		// Only the file that supplies the book's details may replace
+		// book-level values that embedded metadata set; see
+		// bookMetadataOwnerID and keepOwnersBookValue.
 		ownsBook := bookMetadataOwnerID(book, file) == file.ID
 		// Title (from metadata)
 		title := strings.TrimSpace(metadata.Title)

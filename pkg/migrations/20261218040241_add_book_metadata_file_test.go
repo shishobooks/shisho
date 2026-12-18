@@ -57,13 +57,35 @@ func TestAddBookMetadataFile_FillsTheOldestMainFile(t *testing.T) {
 
 	assert.Equal(t, map[int]*int{1: intPtr(3), 2: nil, 3: nil}, bookMetadataFiles(ctx, t, db))
 
-	// Bun records a migration after it commits, so a server stopped between
-	// the two runs it again.
+	// It also rolls back and applies again.
 	_, err = migrator.Rollback(ctx)
 	require.NoError(t, err)
 	_, err = migrator.Migrate(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, map[int]*int{1: intPtr(3), 2: nil, 3: nil}, bookMetadataFiles(ctx, t, db))
+}
+
+// Bun records a migration, and a rollback, after it commits, so a server
+// stopped between the two runs it again.
+func TestAddBookMetadataFile_RunsAgainAfterAnInterruptedRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openMigrationTestDB(t)
+	migrator := migrateToBefore(ctx, t, db, addBookMetadataFileMigrationName)
+	_, err := migrator.Migrate(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, "DELETE FROM bun_migrations WHERE name = ?", addBookMetadataFileMigrationName)
+	require.NoError(t, err)
+	_, err = migrator.Migrate(ctx)
+	require.NoError(t, err)
+
+	_, err = migrator.Rollback(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, "INSERT INTO bun_migrations (name, group_id, migrated_at) VALUES (?, 1, CURRENT_TIMESTAMP)", addBookMetadataFileMigrationName)
+	require.NoError(t, err)
+	_, err = migrator.Rollback(ctx)
+	require.NoError(t, err)
 }
 
 // Once recorded, the File stays until it leaves the Book, is deleted, or

@@ -396,7 +396,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 		// which names it, though an older File may move in with it. The
 		// triggers on files gave the role to the first File to arrive.
 		if madeFrom != nil {
-			if err := setMetadataFile(ctx, tx, targetBook.ID, madeFrom.ID); err != nil {
+			if err := recordMetadataFile(ctx, tx, targetBook.ID, madeFrom.ID); err != nil {
 				failures := svc.rollbackFileMoves(ctx, moves)
 				return wrapErrorWithRollbackFailures(err, failures)
 			}
@@ -552,19 +552,6 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	}
 
 	return result, nil
-}
-
-// setMetadataFile records fileID as the File that supplies bookID's details
-// (books.metadata_file_id), when it is a main File of the Book. Triggers on
-// files keep the record current otherwise; this is for a File that takes
-// the role although it didn't arrive first.
-func setMetadataFile(ctx context.Context, tx bun.Tx, bookID, fileID int) error {
-	_, err := tx.NewUpdate().Model((*models.Book)(nil)).
-		Set("metadata_file_id = ?", fileID).
-		Where("b.id = ?", bookID).
-		Where("EXISTS (SELECT 1 FROM files AS f WHERE f.id = ? AND f.book_id = ? AND f.file_role = ?)", fileID, bookID, models.FileRoleMain).
-		Exec(ctx)
-	return errors.Wrap(err, "failed to record the File that supplies the book's details")
 }
 
 // deleteSourceKeepingReading moves sourceBookID's reading data to

@@ -57,8 +57,9 @@ type Book struct {
 
 	// MetadataFileID is the main File whose embedded metadata supplies the
 	// Book's title, subtitle, description, authors, series, genres, and
-	// tags. Triggers on files keep it current (migration 20261218040241),
-	// so nothing writes it but a Combine; nil means the oldest main File.
-	// Internal: the API never shows it.
+	// tags; nil means the oldest main File. Triggers on files keep it
+	// current, and books.recordMetadataFile hands it to another File. A Bun
+	// write of a Book must never list it, or a stale value read earlier
+	// overwrites what the triggers set. Internal: the API never shows it.
 	MetadataFileID *int `json:"-"`
 }

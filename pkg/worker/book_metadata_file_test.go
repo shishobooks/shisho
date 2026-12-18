@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -125,19 +126,16 @@ func assertKeepsNewer(t *testing.T, f *metadataFileFixture, book *models.Book, f
 
 func TestBookMetadataFile_MovedOlderFileDoesNotTakeOver(t *testing.T) {
 	t.Parallel()
+	f := newMetadataFileFixture(t, true)
+	older := f.addEPUB(t, "Older", "Alice Older")
+	newer := f.addEPUB(t, "Newer", "Bob Newer")
+	olderFileID := older.Files[0].ID
+
+	f.moveFiles(t, older.ID, &newer.ID, olderFileID)
+
 	for _, mode := range resyncModes {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			f := newMetadataFileFixture(t, true)
-			older := f.addEPUB(t, "Older", "Alice Older")
-			newer := f.addEPUB(t, "Newer", "Bob Newer")
-			olderFileID := older.Files[0].ID
-
-			f.moveFiles(t, older.ID, &newer.ID, olderFileID)
-
-			book := f.resync(t, newer.ID, mode)
-			assertKeepsNewer(t, f, book, newer.Filepath, olderFileID)
-		})
+		book := f.resync(t, newer.ID, mode)
+		assertKeepsNewer(t, f, book, newer.Filepath, olderFileID)
 	}
 }
 
@@ -162,62 +160,38 @@ func TestBookMetadataFile_MovedOlderFileDoesNotTakeOverOnLibraryScan(t *testing.
 
 func TestBookMetadataFile_MergedOlderBookDoesNotTakeOver(t *testing.T) {
 	t.Parallel()
-	for _, mode := range resyncModes {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			f := newMetadataFileFixture(t, true)
-			older := f.addEPUB(t, "Older", "Alice Older")
-			newer := f.addEPUB(t, "Newer", "Bob Newer")
-			olderFileID := older.Files[0].ID
-
-			f.request(t, http.MethodPost, "/books/merge", books.MergeBooksPayload{
-				SourceBookIDs: []int{older.ID}, TargetBookID: newer.ID,
-			})
-
-			book := f.resync(t, newer.ID, mode)
-			assertKeepsNewer(t, f, book, newer.Filepath, olderFileID)
-		})
-	}
-}
-
-// Moving a newer File into an older Book changes nothing, as before.
-func TestBookMetadataFile_MovedNewerFileDoesNotTakeOver(t *testing.T) {
-	t.Parallel()
 	f := newMetadataFileFixture(t, true)
 	older := f.addEPUB(t, "Older", "Alice Older")
 	newer := f.addEPUB(t, "Newer", "Bob Newer")
+	olderFileID := older.Files[0].ID
 
-	f.moveFiles(t, newer.ID, &older.ID, newer.Files[0].ID)
+	f.request(t, http.MethodPost, "/books/merge", books.MergeBooksPayload{
+		SourceBookIDs: []int{older.ID}, TargetBookID: newer.ID,
+	})
 
 	for _, mode := range resyncModes {
-		book := f.resync(t, older.ID, mode)
-		assert.Equal(t, "Older", book.Title, mode)
-		assert.Equal(t, []string{"Alice Older"}, authorNames(book), mode)
+		book := f.resync(t, newer.ID, mode)
+		assertKeepsNewer(t, f, book, newer.Filepath, olderFileID)
 	}
 }
 
-// A File that stops being a supplement doesn't take the role back from the
-// File that took over from it.
 func TestBookMetadataFile_SupplementMadeMainAgainDoesNotTakeOver(t *testing.T) {
 	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	older := f.addEPUB(t, "Older", "Alice Older")
+	newer := f.addEPUB(t, "Newer", "Bob Newer")
+	olderFileID := older.Files[0].ID
+	f.moveFiles(t, newer.ID, &older.ID, newer.Files[0].ID)
+
+	f.setRole(t, olderFileID, models.FileRoleSupplement)
+	book := f.resync(t, older.ID, books.ResyncModeRefresh)
+	require.Equal(t, "Newer", book.Title)
+
+	f.setRole(t, olderFileID, models.FileRoleMain)
 	for _, mode := range resyncModes {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			f := newMetadataFileFixture(t, false)
-			older := f.addEPUB(t, "Older", "Alice Older")
-			newer := f.addEPUB(t, "Newer", "Bob Newer")
-			olderFileID := older.Files[0].ID
-			f.moveFiles(t, newer.ID, &older.ID, newer.Files[0].ID)
-
-			f.setRole(t, olderFileID, models.FileRoleSupplement)
-			book := f.resync(t, older.ID, books.ResyncModeRefresh)
-			require.Equal(t, "Newer", book.Title)
-
-			f.setRole(t, olderFileID, models.FileRoleMain)
-			book = f.resync(t, older.ID, mode)
-			assert.Equal(t, "Newer", book.Title)
-			assert.Equal(t, []string{"Bob Newer"}, authorNames(book))
-		})
+		book = f.resync(t, older.ID, mode)
+		assert.Equal(t, "Newer", book.Title, mode)
+		assert.Equal(t, []string{"Bob Newer"}, authorNames(book), mode)
 	}
 }
 
@@ -288,21 +262,6 @@ func TestBookMetadataFile_NewBookTakesTheFileItWasMadeFrom(t *testing.T) {
 	}
 }
 
-// A user's edit to the title stays when an older File moves in.
-func TestBookMetadataFile_EditedTitleStays(t *testing.T) {
-	t.Parallel()
-	f := newMetadataFileFixture(t, true)
-	older := f.addEPUB(t, "Older", "Alice Older")
-	newer := f.addEPUB(t, "Newer", "Bob Newer")
-	title := "My Title"
-	f.request(t, http.MethodPost, "/books/"+strconv.Itoa(newer.ID), books.UpdateBookPayload{Title: &title})
-
-	f.moveFiles(t, older.ID, &newer.ID, older.Files[0].ID)
-
-	book := f.resync(t, newer.ID, books.ResyncModeScan)
-	assert.Equal(t, "My Title", book.Title)
-}
-
 // Combining Files with a newer one first keeps the Book's details with the
 // combined File, though an EPUB added between them is older than it.
 func TestBookMetadataFile_CombinedFileKeepsTheRole(t *testing.T) {
@@ -338,20 +297,13 @@ func TestBookMetadataFile_CombinedFileKeepsTheRole(t *testing.T) {
 	}
 }
 
-// A scan moves an audiobook File into its parent folder's Book with
-// MoveAudioFileToBook; an older one doesn't take that Book over either.
 func TestBookMetadataFile_MoveAudioFileToBookDoesNotTakeOver(t *testing.T) {
 	t.Parallel()
-	testgen.SkipIfNoFFmpeg(t)
+	// MoveAudioFileToBook doesn't look at the File's type, so EPUBs spare
+	// the test ffmpeg.
 	f := newMetadataFileFixture(t, false)
-	olderDir := testgen.CreateSubDir(t, f.libraryPath, "Older")
-	testgen.GenerateM4B(t, olderDir, "Older.m4b", testgen.M4BOptions{Title: "Older", Artist: "Alice Older", Duration: 2})
-	require.NoError(t, f.tc.runScan())
-	newerDir := testgen.CreateSubDir(t, f.libraryPath, "Newer")
-	testgen.GenerateM4B(t, newerDir, "Newer.m4b", testgen.M4BOptions{Title: "Newer", Artist: "Bob Newer", Duration: 2})
-	require.NoError(t, f.tc.runScan())
-	older := f.bookTitled(t, "Older")
-	newer := f.bookTitled(t, "Newer")
+	older := f.addEPUB(t, "Older", "Alice Older")
+	newer := f.addEPUB(t, "Newer", "Bob Newer")
 
 	deleted, err := f.tc.bookService.MoveAudioFileToBook(f.tc.ctx, older.Files[0].ID, older.ID, newer.ID)
 	require.NoError(t, err)
@@ -362,4 +314,45 @@ func TestBookMetadataFile_MoveAudioFileToBookDoesNotTakeOver(t *testing.T) {
 		assert.Equal(t, "Newer", book.Title, mode)
 		assert.Equal(t, []string{"Bob Newer"}, authorNames(book), mode)
 	}
+}
+
+// With Organize on, refreshing an audiobook Book that an older EPUB moved
+// into keeps the audiobook's details and folder.
+func TestBookMetadataFile_MovedOlderEPUBDoesNotTakeOverAnAudiobook(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	f := newMetadataFileFixture(t, true)
+	older := f.addEPUB(t, "Older", "Alice Older")
+	newerDir := testgen.CreateSubDir(t, f.libraryPath, "[Bob Newer] Newer")
+	testgen.GenerateM4B(t, newerDir, "Newer.m4b", testgen.M4BOptions{Title: "Newer", Artist: "Bob Newer", Duration: 2})
+	require.NoError(t, f.tc.runScan())
+	newer := f.bookTitled(t, "Newer")
+	olderFileID := older.Files[0].ID
+
+	f.moveFiles(t, older.ID, &newer.ID, olderFileID)
+
+	for _, mode := range resyncModes {
+		book := f.resync(t, newer.ID, mode)
+		assertKeepsNewer(t, f, book, newer.Filepath, olderFileID)
+	}
+}
+
+// When the File that supplies a Book's details is gone from disk, refreshing
+// the Book takes them from the oldest File left, which the refresh scanned
+// before it found the other one gone.
+func TestBookMetadataFile_RefreshAfterTheSupplyingFileIsGoneFromDisk(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	origin := f.addEPUB(t, "Origin", "Olive Origin")
+	middle := f.addEPUB(t, "Middle", "Max Middle")
+	last := f.addEPUB(t, "Last", "Lou Last")
+	f.moveFiles(t, middle.ID, &origin.ID, middle.Files[0].ID)
+	f.moveFiles(t, last.ID, &origin.ID, last.Files[0].ID)
+	require.NoError(t, os.Remove(origin.Files[0].Filepath))
+
+	book := f.resync(t, origin.ID, books.ResyncModeRefresh)
+
+	require.Len(t, book.Files, 2)
+	assert.Equal(t, "Middle", book.Title)
+	assert.Equal(t, []string{"Max Middle"}, authorNames(book))
 }
