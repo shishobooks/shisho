@@ -23,6 +23,7 @@ const installed: PluginResponse = {
     identifierTypes: [],
     metadataEnricher: { description: "", fields: ["title"], fileTypes: [] },
   },
+  delete_originals: false,
   id: "my-plugin",
   installed_at: "2024-01-01T00:00:00Z",
   name: "My Plugin",

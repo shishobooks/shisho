@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
+import type { Permission } from "@/utils/permissions";
 
 import {
   QueryKey,
@@ -355,7 +356,7 @@ describe("usePluginSearch", () => {
 describe("useAllPluginOrders", () => {
   // A plugin's page shows its hook order to a Config Read role, which may
   // have no books:read.
-  it.each([["config:read"], ["books:read"]])(
+  it.each<[Permission]>([["config:read"], ["books:read"]])(
     "loads the order with %s alone",
     async (permission) => {
       setAuth({ permissions: [permission] });

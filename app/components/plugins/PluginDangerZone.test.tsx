@@ -38,6 +38,7 @@ vi.mock("sonner", () => ({
 
 const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   auto_update: false,
+  delete_originals: false,
   id: "my-plugin",
   installed_at: "2024-01-01T00:00:00Z",
   name: "My Plugin",
