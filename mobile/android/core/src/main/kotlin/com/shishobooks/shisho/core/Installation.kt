@@ -10,9 +10,6 @@ data class Installation(
     val deviceName: String,
 ) {
     companion object {
-        /** The Device surface protocol this app speaks (ADR 0020). */
-        const val APP_PROTOCOL = 1
-
         /** The platform the Device list names the app by. */
         const val PLATFORM = "android"
 
@@ -33,8 +30,9 @@ data class Installation(
         }
 
         /**
-         * The first Shisho release whose Device surface speaks
-         * [APP_PROTOCOL], named when a server is too old.
+         * The first Shisho release whose Device surface speaks a protocol
+         * this app does ([AppProtocol.SUPPORTED]), named when a server is
+         * too old.
          */
         const val MINIMUM_SERVER_VERSION = "0.10.0"
 

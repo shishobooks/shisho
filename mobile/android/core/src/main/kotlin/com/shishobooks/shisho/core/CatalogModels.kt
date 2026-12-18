@@ -84,7 +84,19 @@ data class BookDetail(
         val addedAt: Double?,
         /** How far through the File the user is, from 0 to 1. */
         val progress: Double?,
-    )
+        /** What the File requires an app to understand (ADR 0037). */
+        val requires: List<String> = emptyList(),
+        /** Its Tracks in play order, when a server speaking app protocol 2 sent them (ADR 0037). */
+        val tracks: List<AudioTrack> = emptyList(),
+    ) {
+        /**
+         * This version can open it: it knows the File Type (ADR 0021) and
+         * everything the File requires (ADR 0037). One it can't is still
+         * listed on its Book's page, saying it's not supported, and can't be
+         * downloaded ([openableFile]).
+         */
+        val isSupported: Boolean get() = FileTypes.isKnown(fileType) && FileRequirements.supported(requires)
+    }
 }
 
 data class LibrarySummary(val id: Long, val name: String)

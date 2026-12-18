@@ -290,6 +290,7 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         db.execute("INSERT INTO book_tags (book_id, position, tag_id, name) VALUES (?, ?, ?, ?)", book.id, position, tag.tagId, tag.name)
     }
     book.files.forEachIndexed { position, file ->
+        val tracks = file.tracks.map(AudioTrack::of)
         val identifiers = file.identifiers.map { BookDetail.Identifier(it.type, it.value) }
         // A File moved between Books can arrive in its new Book before its
         // old Book's entry, which still lists it, so it moves here.
@@ -297,14 +298,15 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
             """
             INSERT OR REPLACE INTO book_files (id, book_id, position, file_type, file_role, size_bytes, display_name, release_date,
                 page_count, word_count, duration_seconds, cover_version, publisher_id, publisher, identifiers, codec, bitrate,
-                language, abridged, url, reading_direction, filepath, file_modified_at, created_at, pages)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                language, abridged, url, reading_direction, filepath, file_modified_at, created_at, pages, tracks, track_key, requires)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             file.id, book.id, position, file.fileType.raw, file.fileRole.raw, file.sizeBytes, file.displayName, file.releaseDate,
             file.pageCount, file.wordCount, file.audiobookDurationSeconds, file.coverVersion, file.publisher?.publisherId,
             file.publisher?.name, ShishoJson.encodeToString(ListSerializer(BookDetail.Identifier.serializer()), identifiers),
             file.audiobookCodec, file.audiobookBitrateBps, file.language, file.abridged, file.url, file.readingDirection?.raw,
             file.filepath, timestamp(file.fileModifiedAt), timestamp(file.createdAt), namesJson(file.pages),
+            TrackList.encode(tracks), TrackList.key(tracks), namesJson(file.requires),
         )
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(

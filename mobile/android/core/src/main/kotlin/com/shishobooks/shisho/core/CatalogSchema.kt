@@ -17,6 +17,10 @@ internal val catalogMigrations = listOf(
         createReaderState(db)
         createPageLists(db)
     },
+    Migration("v2") { db ->
+        addTracks(db)
+        addFeedProtocol(db)
+    },
 )
 
 /**

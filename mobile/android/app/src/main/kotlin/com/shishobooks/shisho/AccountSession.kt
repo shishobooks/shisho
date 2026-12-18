@@ -47,19 +47,26 @@ class AccountSession(
     onServerReplaced: () -> Unit,
     onFeedProgress: suspend (FeedProgress?) -> Unit,
     requestSync: () -> Unit,
+    /**
+     * Called when a Download's transfer finds the catalog out of date, so a
+     * sync brings it as it is, or that the server turned the app's protocol
+     * away, when recheckProtocol is true, so the sync asks which it accepts
+     * first.
+     */
+    onNeedsSync: (recheckProtocol: Boolean) -> Unit,
 ) {
     private val installation = shared.installation
 
-    /** The capabilities the server listed in its last response. */
+    /** The capabilities the server listed in its last response, as they read under the protocol it named ([AppProtocol.capabilities]). */
     @Volatile
-    private var capabilities = account.capabilities
+    var capabilities = account.capabilities
 
     /**
      * The account's HTTP layer, which uses none of its Server Addresses until
      * a check finds the one that answers as its server.
      */
     val client = ApiClient(
-        account.addresses, credential, installation, account.instanceId,
+        account.addresses, credential, installation, account.instanceId, appProtocol = account.appProtocol,
         onCapabilities = {
             capabilities = it
             onCapabilities(it)
@@ -100,6 +107,7 @@ class AccountSession(
         // likely still there, and again once it arrives if that failed, so
         // it opens offline.
         downloads.onQueuedOrArrived = { scope.launch { pageLists.fetchMissing() } }
+        downloads.onNeedsSync = onNeedsSync
     }
 
     /** Starts the player and the transfers, once the account shows. */

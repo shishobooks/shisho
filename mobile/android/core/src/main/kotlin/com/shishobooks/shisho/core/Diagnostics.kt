@@ -62,6 +62,8 @@ class Diagnostics(folder: File) {
         val showing: Boolean = false,
         /** The address it uses now, or null with none answering. */
         val addressInUse: String? = null,
+        /** The app protocol it speaks to its server (ADR 0037). */
+        val appProtocol: Int = AppProtocol.FIRST,
     ) {
         /** Its addresses as the export lists them, with no address in it: "address 1 (local), address 2 (internet), in use: address 2". */
         val addressesLine: String?
@@ -87,14 +89,14 @@ class Diagnostics(folder: File) {
         val text = buildString {
             append("Shisho app diagnostics\n")
             append("Exported: ${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\n")
-            append("App: $appVersion, protocol ${Installation.APP_PROTOCOL}\n")
+            append("App: $appVersion, protocols ${AppProtocol.SUPPORTED.first} to ${AppProtocol.SUPPORTED.last}\n")
             append("Device: $device, $system\n")
             accounts.forEachIndexed { index, account ->
                 // A protocol's baseline features aren't listed, so a server
                 // with nothing beyond it lists none.
                 val capabilities = account.capabilities.ifEmpty { listOf("none beyond the protocol's") }.joinToString(", ")
                 append(
-                    "Account ${index + 1}: server ${account.serverVersion}, protocol ${Installation.APP_PROTOCOL}, " +
+                    "Account ${index + 1}: server ${account.serverVersion}, protocol ${account.appProtocol}, " +
                         "capabilities: $capabilities, changes waiting to sync: ${account.pendingEvents}" +
                         (account.addressesLine?.let { ", addresses: $it" } ?: "") + "\n",
                 )

@@ -150,7 +150,7 @@ fun currentlyReadingFiles(db: Db): List<Long> {
         item.opens && db.first(
             """
             SELECT EXISTS (SELECT 1 FROM local_positions WHERE file_id = ?) OR EXISTS (SELECT 1 FROM reading_positions WHERE file_id = ?)
-                OR (SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_role = 'main' AND file_type IN ($types)) = 1
+                OR (SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_role = 'main' AND file_type IN ($types) AND ${openableFile("")}) = 1
             """,
             item.fileId, item.fileId, item.book.id,
         ) { it.long(0) != 0L } == true
@@ -170,7 +170,8 @@ fun resumeItems(db: Db, books: List<BookSummary>): List<ContinueItem> {
     return books.mapNotNull { book ->
         db.first(
             """
-            SELECT f.id, f.file_type, f.cover_version, COALESCE(lp.percentage, p.percentage) AS percentage, f.file_type IN ($types) AS opens
+            SELECT f.id, f.file_type, f.cover_version, COALESCE(lp.percentage, p.percentage) AS percentage,
+                f.file_type IN ($types) AND ${openableFile("f")} AS opens
             FROM book_files f
             LEFT JOIN local_positions l ON l.file_id = f.id
             LEFT JOIN local_progress lp ON lp.file_id = f.id

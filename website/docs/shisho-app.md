@@ -93,7 +93,7 @@ Tap the avatar under **Account** to give an account a color and an icon, so acco
 
 ## Listening
 
-Books with an M4B audiobook have a **Listen** button that streams it from your server, or plays it from the phone once it's [downloaded](#downloads). The iPhone and iPad app also plays MP3 audiobooks and [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files), each as one book, from a server new enough to send them; the Android app doesn't play these yet. A book with more than one audiobook, such as an abridged and an unabridged edition, has a listen button on each in its list of files, and **Listen** plays the one you listened to last. Playback goes on with the phone locked, with controls on the lock screen, in Control Center or the notification, on headphones, and in the car.
+Books with an M4B audiobook have a **Listen** button that streams it from your server, or plays it from the phone once it's [downloaded](#downloads). The app also plays MP3 audiobooks and [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files), each as one book, from a server new enough to send them. A book with more than one audiobook, such as an abridged and an unabridged edition, has a listen button on each in its list of files, and **Listen** plays the one you listened to last. Playback goes on with the phone locked, with controls on the lock screen, in Control Center or the notification, on headphones, and in the car.
 
 The chapters are the ones Shisho has for the file, so [editing them](./metadata.md#chapters) changes them in the app too. Tap the time left under the position bar to switch the bar between the chapter and the whole book.
 

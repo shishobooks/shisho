@@ -235,6 +235,9 @@ class SyncEngine(
         val withoutPages = pageLists?.offered == true
         store.feedPagesLeftOut(withoutPages)
         store.startOverIfNeeded()
+        // A copy fetched on another app protocol is fetched again, as when
+        // the account moves up to one whose feed says more (ADR 0037).
+        store.useFeedProtocol(client.speaks)
         var restarts = 0
         val progress = FeedProgressCounter()
         while (true) {

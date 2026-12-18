@@ -88,6 +88,27 @@ class SyncEngineTest {
         assertEquals(listOf("Emma"), store.titles())
     }
 
+    /**
+     * An account that moved up to protocol 2 fetches the catalog again from
+     * the start, as Files of several Tracks were left out under protocol 1
+     * (ADR 0037). One that stays on its protocol goes on from its cursor.
+     */
+    @Test
+    fun movingUpAProtocolFetchesTheCatalogAgain() = runTest {
+        val store = CatalogFixture.dune()
+        answer = { page(listOf(CatalogFixture.library(1, "Fiction"), CatalogFixture.book(3, "Emma")), 20) }
+        SyncEngine(client, store).run()
+        assertTrue("cursor=9" in asked.last(), "protocol 1 goes on from its cursor")
+
+        val moved = client.apply { speak(AppProtocol.TRACKS) }
+        SyncEngine(moved, store).run()
+        assertTrue("cursor=0" in asked.last(), "protocol 2 starts over")
+        assertEquals(listOf("Emma"), store.titles())
+
+        SyncEngine(moved, store).run()
+        assertTrue("cursor=20" in asked.last(), "and only once")
+    }
+
     @Test
     fun aServerThatKeepsStartingOverIsAnError() = runTest {
         answer = { page(startOver = true) }

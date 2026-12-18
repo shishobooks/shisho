@@ -351,6 +351,37 @@ class DownloadRulesTest {
         assertTrue(DownloadRules.retries(ApiError.Server(429, "")))
         assertFalse(DownloadRules.retries(ApiError.Server(404, "")))
         assertFalse(DownloadRules.retries(ApiError.SignedOut))
+        // The next sync finds the protocol that fits, and it tries again with it.
+        assertTrue(DownloadRules.retries(ApiError.AppTooOld("0.20.0")))
+        assertTrue(DownloadRules.retries(ApiError.ServerTooOld(null)))
+    }
+
+    /**
+     * A transfer that finds the catalog's Tracks out of date waits for a
+     * sync to bring them: a Track the server has no more by its id, or
+     * bytes other than the ones asked for.
+     */
+    @Test
+    fun aTransferCanFindTheCatalogOutOfDate() {
+        assertTrue(DownloadRules.catalogStale(ApiError.Server(404, ""), track = true))
+        assertFalse(DownloadRules.catalogStale(ApiError.Server(404, ""), track = false), "a File that's gone is gone")
+        assertTrue(DownloadRules.catalogStale(DownloadCopies.StaleTracks(), track = false))
+        assertFalse(DownloadRules.catalogStale(ApiError.Server(500, ""), track = true))
+    }
+
+    /**
+     * A transfer that stops for a reason that may pass counts a try, and
+     * fails after [DownloadManager]'s fifth: so does one that keeps finding
+     * the catalog out of date, as for a Track missing from the server's
+     * disk, which no sync puts right.
+     */
+    @Test
+    fun aStaleCatalogCountsAsATry() {
+        assertTrue(DownloadRules.countsAsTry(ApiError.Server(404, ""), track = true))
+        assertTrue(DownloadRules.countsAsTry(DownloadCopies.StaleTracks(), track = false))
+        assertTrue(DownloadRules.countsAsTry(ApiError.Server(503, ""), track = false))
+        assertFalse(DownloadRules.countsAsTry(ApiError.Server(404, ""), track = false), "a File that's gone fails at once")
+        assertFalse(DownloadRules.countsAsTry(java.io.IOException("disk full"), track = true))
     }
 
     @Test

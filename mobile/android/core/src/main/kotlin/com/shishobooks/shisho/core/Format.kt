@@ -55,10 +55,30 @@ object Format {
 
     /** A length as a clock: "1:02:03", or "2:03" under an hour. */
     fun clock(seconds: Double): String {
-        val whole = maxOf(0L, seconds.toLong())
+        val whole = bounded(seconds)
         val (h, m, s) = Triple(whole / 3600, whole % 3600 / 60, whole % 60)
         return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s) else String.format(Locale.ROOT, "%d:%02d", m, s)
     }
+
+    /**
+     * [clock], zero-padded to as wide as longest's, so a column of times
+     * lines up: "0:09:26" in a list that runs to "4:17:31".
+     */
+    fun clock(seconds: Double, asWideAs: Double): String {
+        val whole = bounded(seconds)
+        val widest = bounded(asWideAs)
+        // Hours when the list reaches them; the leading part as wide as the
+        // widest's, and never narrower than this time needs.
+        if (widest >= 3600 || whole >= 3600) {
+            val digits = (maxOf(widest, whole) / 3600).toString().length
+            return String.format(Locale.ROOT, "%0${digits}d:%02d:%02d", whole / 3600, whole / 60 % 60, whole % 60)
+        }
+        val digits = (maxOf(widest, whole) / 60).toString().length
+        return String.format(Locale.ROOT, "%0${digits}d:%02d", whole / 60, whole % 60)
+    }
+
+    /** Whole seconds, bounded, so a nonsense time from the server can't overflow. */
+    private fun bounded(seconds: Double): Long = if (seconds.isFinite()) seconds.coerceIn(0.0, 1e9).toLong() else 0L
 
     fun bitrate(bitsPerSecond: Long): String = "${Math.round(bitsPerSecond / 1000.0)} kbps"
 

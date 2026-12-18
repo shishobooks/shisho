@@ -137,7 +137,7 @@ internal fun createReaderState(db: Db) {
 // Reading
 
 fun readingFile(db: Db, fileId: Long): ReadingFile? {
-    val bookId = db.first("SELECT book_id FROM book_files WHERE id = ? AND file_type IN (${ReaderTypes.sqlList})", fileId) { it.long(0) }
+    val bookId = db.first("SELECT book_id FROM book_files WHERE id = ? AND file_type IN (${ReaderTypes.sqlList}) AND ${openableFile("")}", fileId) { it.long(0) }
         ?: return null
     val book = book(db, bookId) ?: return null
     val chapters = readerChapters(db, fileId)
@@ -176,7 +176,7 @@ fun ebookFileId(db: Db, bookId: Long): Long? = db.first(
     SELECT f.id FROM book_files f
     LEFT JOIN local_positions l ON l.file_id = f.id
     LEFT JOIN reading_positions p ON p.file_id = f.id
-    WHERE f.book_id = ? AND f.file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND f.file_role != 'supplement'
+    WHERE f.book_id = ? AND f.file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND f.file_role != 'supplement' AND ${openableFile("f")}
     ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
     LIMIT 1
     """,
@@ -192,7 +192,8 @@ fun readProgress(db: Db, bookId: Long, ownDeviceId: String): ReadProgress? {
         it.long(0) != 0L
     } ?: false
     val ebooks = db.first(
-        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND file_role != 'supplement'", bookId,
+        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND file_role != 'supplement' AND ${openableFile("")}",
+        bookId,
     ) { it.int(0) } ?: 1
     data class File(val name: String, val words: Long?, val size: Long, val type: String, val pages: Long?)
     val file = db.first("SELECT display_name, word_count, size_bytes, file_type, page_count, $PAGES_COLUMN AS pages FROM book_files WHERE id = ?", fileId) {

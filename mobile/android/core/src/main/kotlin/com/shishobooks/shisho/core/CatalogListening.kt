@@ -32,7 +32,21 @@ data class ListeningFile(
     val duration: Double,
     /** Shisho's chapters, top level only, in order (ADR 0022). */
     val chapters: List<AudioChapter>,
-)
+    /**
+     * An audiobook type ([FileTypes.audiobooks]), which its cover is keyed
+     * by.
+     */
+    val fileType: String,
+    /**
+     * Its Tracks in play order (ADR 0035), from a server speaking app
+     * protocol 2. Empty from one speaking protocol 1, whose audiobook is one
+     * Track at the File's own routes.
+     */
+    val tracks: List<AudioTrack> = emptyList(),
+) {
+    /** Plays as several Tracks on one timeline ([TrackTimeline]), rather than the File's one file. */
+    val isMultiTrack: Boolean get() = tracks.size > 1
+}
 
 /** How far through a Book's audiobook the user is, for its Book page. */
 data class ListenProgress(
@@ -136,7 +150,7 @@ fun audiobookFileId(db: Db, bookId: Long): Long? = db.first(
     SELECT f.id FROM book_files f
     LEFT JOIN local_positions l ON l.file_id = f.id
     LEFT JOIN reading_positions p ON p.file_id = f.id
-    WHERE f.book_id = ? AND f.file_type = 'm4b' AND f.file_role != 'supplement'
+    WHERE f.book_id = ? AND f.file_type IN (${FileTypes.audiobookSql}) AND f.file_role != 'supplement' AND ${openableFile("f")}
     ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
     LIMIT 1
     """,
@@ -144,16 +158,16 @@ fun audiobookFileId(db: Db, bookId: Long): Long? = db.first(
 ) { it.long(0) }
 
 fun listeningFile(db: Db, fileId: Long): ListeningFile? {
-    // Only an audiobook is listened to, whichever File was asked for.
-    val row = db.first("SELECT book_id, duration_seconds, cover_version, display_name, file_type FROM book_files WHERE id = ?", fileId) {
-        Triple(it.long("book_id"), it.doubleOrNull("duration_seconds") ?: 0.0, it.string("cover_version") to it.string("display_name")) to it.string("file_type")
-    }?.takeIf { FileTypes.isAudiobook(it.second) }?.first ?: return null
-    val book = book(db, row.first) ?: return null
-    val file = book.files.firstOrNull { it.id == fileId }
+    // Only an audiobook this version can open is listened to, whichever
+    // File was asked for.
+    val file = book(db, db.first("SELECT book_id FROM book_files WHERE id = ? AND ${openableFile("")}", fileId) { it.long(0) } ?: return null)
+        ?.let { book -> book.files.firstOrNull { it.id == fileId }?.let { book to it } }
+        ?.takeIf { FileTypes.isAudiobook(it.second.fileType) } ?: return null
+    val (book, row) = file
     return ListeningFile(
-        fileId = fileId, book = book.summary, coverVersion = row.third.first, displayName = row.third.second,
-        narrators = file?.narrators.orEmpty().map { it.name }, narratorIds = file?.narrators.orEmpty().map { it.personId }, authors = book.authors, series = book.series.firstOrNull(),
-        duration = row.second, chapters = audioChapters(db, fileId),
+        fileId = fileId, book = book.summary, coverVersion = row.coverVersion, displayName = row.displayName,
+        narrators = row.narrators.map { it.name }, narratorIds = row.narrators.map { it.personId }, authors = book.authors, series = book.series.firstOrNull(),
+        duration = row.durationSeconds ?: 0.0, chapters = audioChapters(db, fileId), fileType = row.fileType, tracks = row.tracks,
     )
 }
 
@@ -231,7 +245,7 @@ fun listenProgress(db: Db, bookId: Long, fileId: Long? = null, ownDeviceId: Stri
         it.long(0) != 0L
     } ?: false
     val audiobooks = db.first(
-        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type = 'm4b' AND file_role != 'supplement'", bookId,
+        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${FileTypes.audiobookSql}) AND file_role != 'supplement'", bookId,
     ) { it.int(0) } ?: 1
     val size = db.first("SELECT size_bytes FROM book_files WHERE id = ?", id) { it.long(0) } ?: 0
     return ListenProgress(
@@ -269,7 +283,7 @@ fun openSitting(db: Db): ListeningSitting? = db.first("SELECT sitting FROM open_
 fun lastListenedFile(db: Db): Long? = db.first(
     """
     SELECT l.file_id FROM local_positions l JOIN book_files f ON f.id = l.file_id
-    WHERE f.file_type = 'm4b' ORDER BY l.updated_at DESC LIMIT 1
+    WHERE f.file_type IN (${FileTypes.audiobookSql}) AND ${openableFile("f")} ORDER BY l.updated_at DESC LIMIT 1
     """,
 ) { it.long(0) }
 

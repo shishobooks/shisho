@@ -6,10 +6,10 @@ package com.shishobooks.shisho.core
  */
 object FileTypes {
     /** The order the web's filters list them in (`FILE_TYPE_OPTIONS`). */
-    val order = listOf("epub", "kepub", "azw3", "mobi", "m4b", "cbz", "pdf")
+    val order = listOf("epub", "kepub", "azw3", "mobi", "m4b", "mp3", "cbz", "pdf")
 
     private val known = mapOf(
-        "epub" to "EPUB", "kepub" to "KePub", "cbz" to "CBZ", "pdf" to "PDF", "m4b" to "M4B", "mobi" to "MOBI", "azw3" to "AZW3",
+        "epub" to "EPUB", "kepub" to "KePub", "cbz" to "CBZ", "pdf" to "PDF", "m4b" to "M4B", "mp3" to "MP3", "mobi" to "MOBI", "azw3" to "AZW3",
     )
 
     /** Sorted as the web lists them, any it doesn't know last. */
@@ -23,14 +23,20 @@ object FileTypes {
     /** Every File Type this version knows, which a Download can be made of. */
     val all: Set<String> get() = known.keys
 
-    fun isAudiobook(fileType: String): Boolean = fileType == "m4b"
+    /** The audiobook File Types, whose Files are one or more Tracks played in order (ADR 0035). */
+    val audiobooks: Set<String> = setOf("m4b", "mp3")
+
+    fun isAudiobook(fileType: String): Boolean = fileType in audiobooks
+
+    /** The audiobook File Types as a SQL list, for `file_type IN (...)`. */
+    val audiobookSql: String get() = audiobooks.sorted().joinToString(",") { "'$it'" }
 
     /**
      * The File Types this version opens: audiobooks in the player, and
      * ebooks, comics and PDFs in the reader. Home's cards go on in a File of
      * one of these.
      */
-    val openable: Set<String> get() = setOf("m4b") + ReaderTypes.readable
+    val openable: Set<String> get() = audiobooks + ReaderTypes.readable
 }
 
 /** The shape of a cover: its width over its height. */

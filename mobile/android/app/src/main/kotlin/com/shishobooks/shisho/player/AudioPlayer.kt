@@ -16,11 +16,16 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.source.ClippingMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.AudioChapters
+import com.shishobooks.shisho.core.AudioTrack
 import com.shishobooks.shisho.core.AudioInterruption
 import com.shishobooks.shisho.core.Bookmark
 import com.shishobooks.shisho.core.CatalogStore
@@ -40,6 +45,8 @@ import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.SleepTimer
 import com.shishobooks.shisho.core.SleepTimerRules
 import com.shishobooks.shisho.core.SmartRewind
+import com.shishobooks.shisho.core.TrackList
+import com.shishobooks.shisho.core.TrackTimeline
 import com.shishobooks.shisho.core.addBookmark
 import com.shishobooks.shisho.core.deleteBookmark
 import com.shishobooks.shisho.core.describe
@@ -219,6 +226,29 @@ class AudioPlayer(
     private var playingDownload = false
 
     /**
+     * The Tracks loaded as ExoPlayer's playlist, on the File's timeline, or
+     * null for a File loaded as one file. Every time the player keeps is the
+     * File's, read and set through it.
+     */
+    private var timeline: TrackTimeline? = null
+
+    /**
+     * The Tracks the playlist was built from ([TrackList.key]), streamed or
+     * from a Download, which the catalog's can move on from while it plays.
+     */
+    private var builtTracks: String? = null
+
+    /**
+     * What a stream was built from ([TrackList.stream]), null when what's
+     * loaded isn't one or its server sent no Tracks: the catalog can move on
+     * from it while it plays.
+     */
+    private var builtStream: String? = null
+
+    /** Streams what loads next even with a Download on the device, whose Tracks ended before the catalog's do. */
+    private var streamNext = false
+
+    /**
      * The Server Address the stream loaded is from. It plays on from there
      * while that keeps working, and once it fails with another address in
      * use, it loads again from that one.
@@ -346,7 +376,15 @@ class AudioPlayer(
             if (!loaded || !owns) return
             val described = "${error.errorCodeName}: ${error.message}"
             val inUse = client.addressInUse
-            if (!playingDownload && client.reachability.allowsRequests && inUse != null && inUse != streamAddress) {
+            if (playingDownload && timeline != null && error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) {
+                // A Track of a Download replaced while it played went with
+                // its old copy: the Download as it is now plays on from here.
+                log("file ${file?.fileId ?: 0}: a Track of its Download went while it played, loading it again: $described")
+                val wasPlaying = isPlaying
+                placeAt(currentPosition())
+                teardownItem()
+                if (wasPlaying) play()
+            } else if (!playingDownload && client.reachability.allowsRequests && inUse != null && inUse != streamAddress) {
                 // The address the stream came from went; another is in use now.
                 log("file ${file?.fileId ?: 0}: the stream failed at an address no longer in use, loading it again: $described")
                 val wasPlaying = isPlaying
@@ -564,35 +602,97 @@ class AudioPlayer(
     /**
      * Loads the open File into ExoPlayer: its Download when there is one, or
      * else streamed from the address in use. With no address in use yet,
-     * nothing loads; playing finds one first.
+     * nothing loads; playing finds one first. A File of several Tracks
+     * (ADR 0035) loads as a playlist of them, each cut to the length the
+     * server gives it, from its Download's folder, whose Tracks are as they
+     * were when it arrived, or streamed Track by Track.
      */
     private fun prepareItem() {
         val file = file ?: return
         if (loaded) return
-        val local = downloads.localFile(file.fileId)
+        val local = if (streamNext) null else downloads.localFile(file.fileId)
         // Read once, so the stream and the address it's noted at agree.
         val address = client.addressInUse
-        val source = if (local != null) {
-            ProgressiveMediaSource.Factory(FileDataSource.Factory())
-                .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(Uri.fromFile(local)).build())
+        val stored = local?.takeIf { it.isDirectory }?.let(TrackList::stored)
+        // A folder with no Tracks in it streams instead.
+        val fromDownload = local != null && (stored == null || stored.isNotEmpty())
+        val tracks: List<AudioTrack>?
+        val sources: List<MediaSource>
+        if (local != null && fromDownload) {
+            val factory = ProgressiveMediaSource.Factory(FileDataSource.Factory(), extractors(local = true))
+            if (stored != null) {
+                tracks = stored.map { it.first }
+                sources = stored.map { (track, path) -> clipped(factory, file.fileId, Uri.fromFile(path), track) }
+            } else {
+                tracks = null
+                sources = listOf(factory.createMediaSource(item(file.fileId, Uri.fromFile(local))))
+            }
         } else {
-            val stream = client.fileUrl(file.fileId, "stream", address) ?: return
             // ExoPlayer makes its own range requests, on the account's
             // connections, with the headers that say who's asking.
-            val factory = OkHttpDataSource.Factory(client.callFactory).setDefaultRequestProperties(client.identity())
-            ProgressiveMediaSource.Factory(factory)
+            val http = OkHttpDataSource.Factory(client.callFactory).setDefaultRequestProperties(client.identity())
+            val factory = ProgressiveMediaSource.Factory(http, extractors(local = false))
                 // A network gone for a few seconds, as when the phone locks,
                 // is waited out rather than shown as a failed stream.
                 .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(STREAM_RETRIES))
-                .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(stream.toUri()).build())
+            if (file.isMultiTrack) {
+                tracks = file.tracks
+                sources = file.tracks.map { track ->
+                    val stream = client.trackUrl(file.fileId, track.id, "stream", address) ?: return
+                    clipped(factory, file.fileId, stream.toUri(), track)
+                }
+            } else {
+                tracks = null
+                val stream = client.fileUrl(file.fileId, "stream", address) ?: return
+                sources = listOf(factory.createMediaSource(item(file.fileId, stream.toUri())))
+            }
         }
-        playingDownload = local != null
-        streamAddress = if (local == null) address else null
+        streamNext = false
+        playingDownload = fromDownload
+        streamAddress = if (playingDownload) null else address
+        val timeline = tracks?.let(::TrackTimeline)
+        this.timeline = timeline
+        // A File loaded as one file is its one Track, when the server gave
+        // it: one that gains Tracks, as after a Scan, plays on into them too.
+        // A Download of one file whose File has several Tracks now ends
+        // before they do, whatever they are.
+        val built = tracks ?: file.tracks.takeIf { it.size == 1 }
+        builtTracks = built?.let(TrackList::key) ?: ONE_FILE.takeIf { file.isMultiTrack }
+        builtStream = if (built != null && !playingDownload) TrackList.stream(built) else null
         exo.setPlaybackSpeed(rate.toFloat())
         exo.volume = SleepTimerRules.volume(sleepTimer)
-        exo.setMediaSource(source, (exactPosition * 1000).toLong())
+        if (timeline != null) {
+            val (index, offset) = timeline.locate(exactPosition)
+            exo.setMediaSources(sources, index, (offset * 1000).toLong())
+        } else {
+            exo.setMediaSource(sources.first(), (exactPosition * 1000).toLong())
+        }
         exo.prepare()
         loaded = true
+    }
+
+    private fun item(fileId: Long, uri: Uri) = MediaItem.Builder().setMediaId(fileId.toString()).setUri(uri).build()
+
+    /** One Track's audio, cut to the length the server gives it, so the next starts where the File's timeline says. */
+    private fun clipped(factory: ProgressiveMediaSource.Factory, fileId: Long, uri: Uri, track: AudioTrack): MediaSource {
+        val source = factory.createMediaSource(item(fileId, uri))
+        if (track.duration <= 0) return source
+        return ClippingMediaSource.Builder(source).setEndPositionUs((track.duration * 1_000_000).toLong()).build()
+    }
+
+    /**
+     * How audio is read: an MP3 without a table of where its times are
+     * seeks by its bitrate, or on the device by reading it, which is exact
+     * where a VBR estimate can be seconds off.
+     */
+    private fun extractors(local: Boolean) = DefaultExtractorsFactory()
+        .setConstantBitrateSeekingEnabled(true)
+        .apply { if (local) setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING) }
+
+    /** Whether the stream loaded was built from other Tracks than tracks. */
+    private fun streamIsStale(tracks: List<AudioTrack>): Boolean {
+        val built = builtStream ?: return false
+        return loaded && !playingDownload && built != TrackList.stream(tracks)
     }
 
     /**
@@ -683,8 +783,9 @@ class AudioPlayer(
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place.
-        if (loaded && !isPlaying && !playingDownload && downloads.localFile(file.fileId) != null) {
+        // the Download, from the same place, and one whose Tracks changed
+        // while it played to a stream of the new ones.
+        if (loaded && !isPlaying && !playingDownload && (downloads.localFile(file.fileId) != null || streamIsStale(file.tracks))) {
             placeAt(currentPosition())
             teardownItem()
         }
@@ -995,7 +1096,15 @@ class AudioPlayer(
             return (exactPosition / file.duration).coerceIn(0.0, 1.0)
         }
 
-    private fun currentPosition(): Double = if (loaded && owns && exo.playbackState != Player.STATE_IDLE) exo.currentPosition / 1000.0 else exactPosition
+    private fun currentPosition(): Double {
+        if (!loaded || !owns || exo.playbackState == Player.STATE_IDLE) return exactPosition
+        val offset = exo.currentPosition / 1000.0
+        return timeline?.fileTime(exo.currentMediaItemIndex, offset) ?: offset
+    }
+
+    /** Where ExoPlayer's place index into its playlist and positionMs into that item is in the File, in milliseconds, for the media session. */
+    override fun fileTimeMs(index: Int, positionMs: Long): Long =
+        timeline?.let { (it.fileTime(index, positionMs / 1000.0) * 1000).toLong() } ?: positionMs
 
     private fun refreshPosition() = placeAt(currentPosition())
 
@@ -1149,6 +1258,25 @@ class AudioPlayer(
     /** Playback reached the end of the File, which finishes the Read-through underway, as in the web player. */
     private fun reachedEnd() {
         val file = file ?: return
+        // Tracks the server changed while they played, as by a Scan finding
+        // one more, end where the old ones did, streamed or from a Download
+        // whose replacement hasn't arrived: they go on from there, streaming
+        // the new ones, rather than finish a Book whose audio goes on.
+        val built = builtTracks
+        if (built != null && built != TrackList.key(file.tracks) && !ListeningRules.isAtEnd(currentPosition(), file.duration)) {
+            val at = currentPosition()
+            log("file ${file.fileId}: its Tracks changed while it played, so it goes on with the new ones at ${at.toInt()} s")
+            halt()
+            placeAt(at)
+            teardownItem()
+            if (!client.reachability.allowsRequests) {
+                showNeedsConnection(client.reachability.connection)
+                return
+            }
+            streamNext = true
+            play()
+            return
+        }
         if (owns) exo.pause()
         isPlaying = false
         isBuffering = false
@@ -1165,15 +1293,16 @@ class AudioPlayer(
     }
 
     /**
-     * A File's Download arrived or went. The open File, while it isn't
-     * playing, lets go of what it loaded, so it plays from the Download, or
-     * streams once the Download is gone. Paused for a call, it keeps what it
-     * loaded, which hears when the call ends.
+     * A File's Download arrived, went, or was replaced. The open File, while
+     * it isn't playing, lets go of what it loaded, so it plays from the
+     * Download as it is now, or streams once the Download is gone: a
+     * replaced Download's old folder of Tracks is deleted. Playing on, it
+     * keeps what it has: a stream already buffered, or a removed Download's
+     * files, which stay readable while they're open. Paused for a call, it
+     * keeps what it loaded, which hears when the call ends.
      */
     fun downloadChanged(fileId: Long) {
         if (file?.fileId != fileId || !loaded || isPlaying || interrupted) return
-        val hasDownload = downloads.localFile(fileId) != null
-        if (hasDownload == playingDownload) return
         placeAt(currentPosition())
         teardownItem()
     }
@@ -1207,6 +1336,14 @@ class AudioPlayer(
         }
         if (updated != file) {
             val coverChanged = updated.coverVersion != file?.coverVersion
+            // A stream of Tracks the server changed, as after a Scan gave
+            // them new ids, is built again from the new ones, from the same
+            // place, unless it's playing on what it has. A new path or title
+            // tag alone changes nothing it plays.
+            if (streamIsStale(updated.tracks) && !isPlaying && !interrupted) {
+                placeAt(currentPosition())
+                teardownItem()
+            }
             file = updated
             placeAt(exactPosition)
             if (coverChanged) loadArtwork(updated)
@@ -1306,12 +1443,23 @@ class AudioPlayer(
         val file = file ?: return
         val target = seconds.coerceIn(0.0, maxOf(0.0, file.duration - 0.5))
         placeAt(target)
-        if (loaded && owns) exo.seekTo((target * 1000).toLong())
+        if (loaded && owns) {
+            val timeline = timeline
+            if (timeline != null) {
+                val (index, offset) = timeline.locate(target)
+                exo.seekTo(index, (offset * 1000).toLong())
+            } else {
+                exo.seekTo((target * 1000).toLong())
+            }
+        }
         updateNowPlaying()
     }
 
     private fun teardownItem() {
         loaded = false
+        timeline = null
+        builtTracks = null
+        builtStream = null
         failedPlayingAt = null
         interruption.forget()
         waitingSince = null
@@ -1376,5 +1524,8 @@ class AudioPlayer(
 
         /** How long resuming from headphones waits for a cover that isn't loaded. */
         const val RESUME_COVER_WAIT_MS = 1_000L
+
+        /** What [builtTracks] says of one file loaded for a File of several Tracks: no [TrackList.key] is. */
+        const val ONE_FILE = "one file"
     }
 }
