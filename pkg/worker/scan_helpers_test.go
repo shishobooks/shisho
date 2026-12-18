@@ -1158,3 +1158,31 @@ func TestDropSidecarCopies_FileFields(t *testing.T) {
 	dropSidecarCopies(nil, edited, nil, file)
 	assert.Equal(t, &ltr, edited.ReadingDirection, "a reading direction that differs is kept")
 }
+
+func TestBookMetadataOwnerID(t *testing.T) {
+	t.Parallel()
+	main := func(id int) *models.File { return &models.File{ID: id, FileRole: models.FileRoleMain} }
+	supplement := func(id int) *models.File { return &models.File{ID: id, FileRole: models.FileRoleSupplement} }
+	recorded := func(id int) *int { return &id }
+
+	tests := []struct {
+		name string
+		book *models.Book
+		file *models.File
+		want int
+	}{
+		{"the recorded File", &models.Book{MetadataFileID: recorded(5), Files: []*models.File{main(2), main(5)}}, nil, 5},
+		{"the recorded File, just scanned", &models.Book{MetadataFileID: recorded(5), Files: []*models.File{main(2)}}, main(5), 5},
+		{"none recorded", &models.Book{Files: []*models.File{supplement(1), main(5), main(2)}}, nil, 2},
+		{"a new File counts", &models.Book{Files: []*models.File{main(5)}}, main(3), 3},
+		{"recorded File now a supplement", &models.Book{MetadataFileID: recorded(2), Files: []*models.File{supplement(2), main(7), main(5)}}, nil, 5},
+		{"recorded File gone", &models.Book{MetadataFileID: recorded(2), Files: []*models.File{main(7), main(5)}}, nil, 5},
+		{"no main File", &models.Book{Files: []*models.File{supplement(1)}}, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, bookMetadataOwnerID(tt.book, tt.file))
+		})
+	}
+}

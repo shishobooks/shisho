@@ -122,6 +122,8 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 
 	// Get or create target book
 	var targetBook *models.Book
+	// madeFrom is the File a new Book was made from.
+	var madeFrom *models.File
 	if opts.TargetBookID != nil {
 		// Fetch existing target book
 		targetBook, err = svc.RetrieveBook(ctx, RetrieveBookOptions{
@@ -143,6 +145,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 		for _, file := range filesInRequestOrder(files, opts.FileIDs) {
 			targetBook, err = svc.createBookFromFile(ctx, file, file.BookID, movingIDs, &library)
 			if !errors.Is(err, ErrNothingToSplit) {
+				madeFrom = file
 				break
 			}
 		}
@@ -389,6 +392,16 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 			})
 		}
 
+		// A new Book takes its details from the File it was made from,
+		// which names it, though an older File may move in with it. The
+		// triggers on files gave the role to the first File to arrive.
+		if madeFrom != nil {
+			if err := setMetadataFile(ctx, tx, targetBook.ID, madeFrom.ID); err != nil {
+				failures := svc.rollbackFileMoves(ctx, moves)
+				return wrapErrorWithRollbackFailures(err, failures)
+			}
+		}
+
 		// Update target book's updated_at timestamp
 		_, err := tx.NewUpdate().
 			Model(targetBook).
@@ -539,6 +552,19 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	}
 
 	return result, nil
+}
+
+// setMetadataFile records fileID as the File that supplies bookID's details
+// (books.metadata_file_id), when it is a main File of the Book. Triggers on
+// files keep the record current otherwise; this is for a File that takes
+// the role although it didn't arrive first.
+func setMetadataFile(ctx context.Context, tx bun.Tx, bookID, fileID int) error {
+	_, err := tx.NewUpdate().Model((*models.Book)(nil)).
+		Set("metadata_file_id = ?", fileID).
+		Where("b.id = ?", bookID).
+		Where("EXISTS (SELECT 1 FROM files AS f WHERE f.id = ? AND f.book_id = ? AND f.file_role = ?)", fileID, bookID, models.FileRoleMain).
+		Exec(ctx)
+	return errors.Wrap(err, "failed to record the File that supplies the book's details")
 }
 
 // deleteSourceKeepingReading moves sourceBookID's reading data to

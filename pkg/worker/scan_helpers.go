@@ -360,13 +360,29 @@ var fileFormatSources = map[string]bool{
 }
 
 // bookMetadataOwnerID returns the ID of the main file whose embedded metadata
-// owns the book-level fields: the book's oldest main file. file may be nil;
-// when given it counts too, since a file just created by this scan may not be
-// in book.Files yet. Returns 0 when the book has no main file.
+// owns the book-level fields: the one the book records, so a file moved or
+// merged in later never takes over, however old. With none recorded, or one
+// that is no longer a main file of the book, it is the book's oldest main
+// file. file may be nil; when given it counts too, since a file just created
+// by this scan may not be in book.Files yet. Returns 0 when the book has no
+// main file.
 func bookMetadataOwnerID(book *models.Book, file *models.File) int {
+	isMain := func(f *models.File) bool {
+		return f != nil && f.FileRole != models.FileRoleSupplement
+	}
+	if book.MetadataFileID != nil {
+		if file != nil && file.ID == *book.MetadataFileID && isMain(file) {
+			return file.ID
+		}
+		for _, f := range book.Files {
+			if f.ID == *book.MetadataFileID && isMain(f) {
+				return f.ID
+			}
+		}
+	}
 	ownerID := 0
 	consider := func(f *models.File) {
-		if f == nil || f.FileRole == models.FileRoleSupplement {
+		if !isMain(f) {
 			return
 		}
 		if ownerID == 0 || f.ID < ownerID {
