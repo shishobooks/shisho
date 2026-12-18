@@ -1065,32 +1065,30 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 	fileResults := make([]*ScanResult, 0, len(book.Files))
 
 	// The Book's Files are scanned with the metadata owner last, so a
-	// refresh or reset ends with its values. Every File before the last
-	// defers organizing and its search reindex, done once for the Book at
-	// the end: a File scanned earlier would otherwise rename the Book's
-	// folder after its own values, moving the Tracks an audiobook owner's
-	// scan has planned, so that scan fails and the Book keeps the other
-	// File's details.
+	// refresh or reset ends with its values. A Book of several Files is
+	// organized once, after all of them: a File scanned earlier would
+	// otherwise rename the Book's folder after its own values, moving the
+	// Tracks an audiobook owner's scan has planned, so that scan fails and
+	// the Book keeps the other File's details.
 	ownerID := bookMetadataOwnerID(book, nil)
 	ordered := filesWithOwnerLast(book)
-	deferred := len(ordered) > 1
-	if deferred && !searchRebuildPending(ctx) {
-		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{book.ID}})
-		defer w.searchService.ReindexAffected(ctx, affected)
+	organizeAfter := len(ordered) > 1
+	fileCtx := ctx
+	if organizeAfter {
+		fileCtx = withBookOrganizeDeferred(ctx)
 	}
-	scanFile := func(fileID int, deferOrganize bool) (*ScanResult, error) {
-		return w.scanFileByID(ctx, ScanOptions{
+	scanFile := func(fileID int) (*ScanResult, error) {
+		return w.scanFileByID(fileCtx, ScanOptions{
 			FileID:        fileID,
 			ForceRefresh:  opts.ForceRefresh,
 			SkipPlugins:   opts.SkipPlugins,
 			Reset:         opts.Reset,
 			BookResetDone: opts.Reset,
-			DeferOrganize: deferOrganize,
 			JobLog:        opts.JobLog,
 		}, cache)
 	}
-	for i, file := range ordered {
-		fileResult, err := scanFile(file.ID, i < len(ordered)-1)
+	for _, file := range ordered {
+		fileResult, err := scanFile(file.ID)
 		if err != nil {
 			logWarn("failed to scan file in book, continuing", logger.Data{
 				"file_id": file.ID,
@@ -1118,14 +1116,17 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 	// File left took over, after the loop scanned that File as a non-owner.
 	// It is scanned again as the owner.
 	if next := bookMetadataOwnerID(reloadedBook, nil); next != 0 && next != ownerID {
-		fileResult, err := scanFile(next, false)
-		if err != nil {
+		fileResult, err := scanFile(next)
+		switch {
+		case err != nil:
 			logWarn("failed to scan file in book, continuing", logger.Data{
 				"file_id": next,
 				"book_id": book.ID,
 				"error":   err.Error(),
 			})
-		} else {
+		case fileResult.BookDeleted:
+			return fileResult, nil
+		default:
 			for i, r := range fileResults {
 				if r.File != nil && r.File.ID == next {
 					fileResults[i] = fileResult
@@ -1134,7 +1135,7 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 		}
 	}
 
-	if deferred {
+	if organizeAfter {
 		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &book.LibraryID})
 		if err != nil {
 			logWarn("failed to retrieve library for book organization", logger.Data{"book_id": book.ID, "error": err.Error()})
@@ -1157,6 +1158,23 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 		Book:  reloadedBook,
 		Files: fileResults,
 	}, nil
+}
+
+// bookOrganizeDeferredKey marks a context whose caller organizes the Book
+// itself once all of its Files are scanned (scanBook).
+type bookOrganizeDeferredKey struct{}
+
+// withBookOrganizeDeferred marks ctx so scanFileCore leaves the File's and
+// the Book's paths alone during a resync, while still reindexing search as
+// a resync does. DeferOrganize skips both, for a full scan that rebuilds
+// search at its end.
+func withBookOrganizeDeferred(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bookOrganizeDeferredKey{}, true)
+}
+
+func bookOrganizeDeferred(ctx context.Context) bool {
+	deferred, _ := ctx.Value(bookOrganizeDeferredKey{}).(bool)
+	return deferred
 }
 
 // scanFileCore updates a file and its parent book with parsed metadata.
@@ -2185,7 +2203,7 @@ func (w *Worker) scanFileCore(
 	// 2. fileNameChanged=false but current filename differs from expected: e.g., stripping
 	//    author prefix from files that still have it (like "[Author] Title.epub" -> "Title.epub")
 	// A File of several Tracks renames every Track to its numbered name.
-	if isResync {
+	if isResync && !bookOrganizeDeferred(ctx) {
 		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 			ID: &book.LibraryID,
 		})
@@ -2372,7 +2390,7 @@ func (w *Worker) scanFileCore(
 	// replaced membership is path-affecting even when the scanned file is
 	// the book's EPUB.
 	seriesChanged := relUpdates.DeleteSeries && bookHasMainCBZ(book, file)
-	if isMainFile && (bookTitleChanged || authorsChanged || narratorsChanged || seriesChanged) && isResync {
+	if isMainFile && (bookTitleChanged || authorsChanged || narratorsChanged || seriesChanged) && isResync && !bookOrganizeDeferred(ctx) {
 		book, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &book.ID})
 		if err != nil {
 			logWarn("failed to reload book for organization", logger.Data{"error": err.Error()})

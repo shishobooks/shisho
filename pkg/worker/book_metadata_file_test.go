@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -355,4 +356,28 @@ func TestBookMetadataFile_RefreshAfterTheSupplyingFileIsGoneFromDisk(t *testing.
 	require.Len(t, book.Files, 2)
 	assert.Equal(t, "Middle", book.Title)
 	assert.Equal(t, []string{"Max Middle"}, authorNames(book))
+}
+
+// A Book refresh still reindexes what each File brings, though the Book is
+// organized once at the end: an author only another File names is
+// searchable.
+func TestBookMetadataFile_RefreshIndexesEachFilesNewPeople(t *testing.T) {
+	t.Parallel()
+	f := newMetadataFileFixture(t, false)
+	originDir := testgen.CreateSubDir(t, f.libraryPath, "Origin")
+	testgen.GenerateEPUB(t, originDir, "Origin.epub", testgen.EPUBOptions{Title: "Origin"})
+	require.NoError(t, f.tc.runScan())
+	origin := f.bookTitled(t, "Origin")
+	second := f.addEPUB(t, "Second", "Sam Second")
+	f.moveFiles(t, second.ID, &origin.ID, second.Files[0].ID)
+	moved := f.file(t, second.Files[0].ID)
+	testgen.GenerateEPUB(t, filepath.Dir(moved.Filepath), filepath.Base(moved.Filepath),
+		testgen.EPUBOptions{Title: "Second", Authors: []string{"Zed Quill"}})
+
+	book := f.resync(t, origin.ID, books.ResyncModeRefresh)
+
+	require.Equal(t, []string{"Zed Quill"}, authorNames(book))
+	people, _, err := f.tc.searchService.SearchPeople(f.tc.ctx, book.LibraryID, "Zed Quill", 10, 0)
+	require.NoError(t, err)
+	assert.Len(t, people, 1)
 }
