@@ -275,6 +275,24 @@ export const useReadThroughSessions = (
   });
 };
 
+// The signed-in user's Reading Sessions of a Book's Files that are on no
+// Read-through, such as listening again after finishing it. Like a
+// Read-through's, it sits under the Reading History key.
+export const useBookOtherSessions = (bookId: number) => {
+  return useQuery<ReadThroughSessionsResponse, ShishoAPIError>({
+    enabled: useRequires("books:read"),
+    queryKey: [QueryKey.ReadingHistory, "book-other-sessions", bookId],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/reading/books/${bookId}/other-sessions`,
+        null,
+        null,
+        signal,
+      ),
+  });
+};
+
 // The signed-in user's Read-throughs, a page at a time.
 export const useReadingHistory = (
   query: ListReadingHistoryQuery,

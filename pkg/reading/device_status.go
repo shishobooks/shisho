@@ -124,7 +124,8 @@ func statusBook(ctx context.Context, tx bun.Tx, userID, fileID int) (int, error)
 }
 
 // placeBookSessions places each of userID's Reading Sessions of bookID that
-// are on no Read-through by its time, on the Read-through underway then.
+// are on no Read-through by its time, or its day when it knows only that, on
+// the Read-through underway then.
 func placeBookSessions(ctx context.Context, tx bun.Tx, userID, bookID int) error {
 	var sessions []*models.ReadingSession
 	err := tx.NewSelect().
@@ -136,7 +137,7 @@ func placeBookSessions(ctx context.Context, tx bun.Tx, userID, bookID int) error
 		return errors.WithStack(err)
 	}
 	for _, session := range sessions {
-		rt, err := readThroughAt(ctx, tx, userID, bookID, session.StartedAt)
+		rt, err := sessionReadThrough(ctx, tx, userID, bookID, session)
 		if err != nil {
 			return err
 		}

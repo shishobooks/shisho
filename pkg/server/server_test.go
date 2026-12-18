@@ -265,7 +265,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"POST /api/reading/read-throughs/:id/book", "GET /api/reading/read-throughs/:id/book-preview",
 				"DELETE /api/reading/read-throughs/:id/suggestions/:bookId", "GET /api/reading/history/suggestions/count",
 				"GET /api/reading/history", "GET /api/reading/stats", "GET /api/reading/stats/finished",
-				"GET /api/reading/stats/heatmap", "GET /api/reading/read-throughs/:id/sessions", "GET /api/reading/stats/calendar", "GET /api/reading/stats/day", "DELETE /api/reading/sessions/:id",
+				"GET /api/reading/stats/heatmap", "GET /api/reading/read-throughs/:id/sessions", "GET /api/reading/books/:id/other-sessions", "GET /api/reading/stats/calendar", "GET /api/reading/stats/day", "DELETE /api/reading/sessions/:id",
 				"POST /api/reading/books/:id/to-read", "DELETE /api/reading/books/:id/to-read",
 				"PUT /api/reading/to-read/order", "POST /api/lists/:id/copy-to-to-read",
 				"GET /api/reading/files/:id/bookmarks", "POST /api/reading/files/:id/bookmarks",
@@ -275,6 +275,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				// deciding, applying, and discarding are refused.
 				"GET /api/reading/imports", "POST /api/reading/imports", "GET /api/reading/imports/draft",
 				"DELETE /api/reading/imports/draft", "PATCH /api/reading/imports/draft/rows/:rowId",
+				"GET /api/reading/imports/draft/rows/:rowId/sessions",
 				"POST /api/reading/imports/draft/rows/bulk", "PATCH /api/reading/imports/draft/shelves",
 				"POST /api/reading/imports/draft/apply", "GET /api/reading/imports/unlinked",
 				// Server Stats is an admin read.

@@ -1,7 +1,9 @@
 /**
  * E2E test for History Import: uploading a Goodreads export, deciding each
  * group of the review, applying it, and finding what it brought in on
- * Reading History, To Read, Lists, and Getting Started's import step.
+ * Reading History, To Read, Lists, and Getting Started's import step; and
+ * uploading Audible's listening history, answering how a book stopped
+ * partway ended, and finding its listening on the Reading Stats calendar.
  *
  * Running:
  *   pnpm e2e:chromium e2e/history-import.spec.ts
@@ -24,6 +26,69 @@ const EXPORT = [
   `4,Lantern Season,Mara Quill,"Quill, Mara",,"=""""","=""""",0,3.9,,Paperback,320,2019,2019,,2026/01/01,to-read,to-read (#1),to-read,,,,0,0`,
   `2,Twin Tide,Mara Quill,"Quill, Mara",,"=""""","=""""",0,3.9,,Paperback,320,2019,2019,2026/04/02,2026/01/01,,,read,,,,1,0`,
   `3,Wintering Light,Nobody Known,"Known, Nobody",,"=""""","=""""",5,3.9,,Paperback,320,2019,2019,2026/05/20,2026/01/01,,,read,,,,1,0`,
+].join("\n");
+
+const AUDIBLE_HEADER =
+  'ASIN,"App Version","Asin Owned","Audio Type","Book Length Milliseconds",Bookmark,"Delivery Type","End Date","End Position Milliseconds","Event Duration Milliseconds","Listening Mode","Local Timezone","Narration Speed","Product Name","Start Date","Start Position Milliseconds",Store';
+
+// A stretch of listening on day, from one minute of a title minutes long
+// to another, as Audible's listening history logs it.
+const listened = (
+  asin: string,
+  product: string,
+  minutes: number,
+  day: string,
+  from: number,
+  to: number,
+) =>
+  [
+    asin,
+    "3.93.2",
+    "Yes",
+    "FullTitle",
+    minutes * 60000,
+    0,
+    "Download",
+    day,
+    to * 60000,
+    (to - from) * 60000,
+    "Offline",
+    "America/Chicago",
+    "1.00",
+    `"${product}"`,
+    day,
+    from * 60000,
+    "Audible",
+  ].join(",");
+
+// Saltwater Hymn is finished over two days, and Northern Static, which
+// Shisho doesn't have, stops partway.
+const AUDIBLE_EXPORT = [
+  AUDIBLE_HEADER,
+  listened(
+    "B0E2ESALT1",
+    "Saltwater Hymn (Unabridged)",
+    600,
+    "2026-03-01",
+    0,
+    300,
+  ),
+  listened(
+    "B0E2ESALT1",
+    "Saltwater Hymn (Unabridged)",
+    600,
+    "2026-03-04",
+    300,
+    600,
+  ),
+  listened(
+    "B0E2ENORTH",
+    "Northern Static (Unabridged)",
+    600,
+    "2026-03-02",
+    0,
+    90,
+  ),
 ].join("\n");
 
 test.describe("History Import", () => {
@@ -56,6 +121,16 @@ test.describe("History Import", () => {
         data: { libraryId: library.id, title, filepath, authorId: author.id },
       });
     }
+    await apiContext.post("/api/test/books", {
+      data: {
+        libraryId: library.id,
+        title: "Saltwater Hymn",
+        filepath: "/test/books/Saltwater Hymn",
+        fileType: "m4b",
+        audiobookDurationSeconds: 600 * 60,
+        authorId: author.id,
+      },
+    });
     await apiContext.dispose();
   });
 
@@ -77,7 +152,9 @@ test.describe("History Import", () => {
 
     await page.goto("/reading-history", { waitUntil: "domcontentloaded" });
     await page
-      .getByRole("link", { name: "Import from Goodreads or StoryGraph" })
+      .getByRole("link", {
+        name: "Import from Goodreads, StoryGraph, or Audible",
+      })
       .click();
     await expect(page).toHaveURL(/\/reading-history\/import$/);
 
@@ -165,5 +242,64 @@ test.describe("History Import", () => {
       hasText: "Import your reading history",
     });
     await expect(step).toContainText("Done");
+  });
+
+  test("imports Audible's listening history to the day it happened", async ({
+    page,
+  }) => {
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await page.getByLabel("Username").fill(USERNAME);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(/\/admin\/libraries|\/libraries\//);
+
+    await page.goto("/reading-history/import", {
+      waitUntil: "domcontentloaded",
+    });
+    // The listening history alone, as someone whose browser unzipped the
+    // download uploads it.
+    await page.getByLabel("Export file").setInputFiles({
+      name: "Listening History.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(AUDIBLE_EXPORT),
+    });
+    await expect(
+      page.getByRole("heading", { name: "Import from Audible" }),
+    ).toBeVisible();
+
+    // Without authors, Saltwater Hymn is only a suggested match.
+    const suggested = page.getByRole("region", { name: /^Suggested matches/ });
+    await expect(suggested).toContainText(
+      "Finished, Mar 1, 2026 to Mar 4, 2026: 10h 0m in 2 sessions, listened to the end",
+    );
+    await suggested
+      .getByRole("button", { name: "Confirm all Suggested matches" })
+      .click();
+
+    // Northern Static stopped partway, so it asks how it ended first.
+    const unlinked = page.getByRole("region", { name: /^Staying unlinked/ });
+    await expect(unlinked).toContainText("Stopped partway");
+    await unlinked.getByRole("radio", { name: /Did Not Finish/ }).click();
+    await expect(page.getByText("Every book is decided.")).toBeVisible();
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+
+    await expect(page).toHaveURL(/\/reading-history$/);
+    await expect(page.getByRole("list", { name: "Imports" })).toContainText(
+      "Imported from Audible",
+    );
+    await expect(page.getByRole("list", { name: "Imports" })).toContainText(
+      "3 listening sessions added",
+    );
+
+    // On the calendar, the day lists its session under the day with no time
+    // of day, and draws no strip for it.
+    await page.goto("/reading-stats/calendar?month=2026-03&day=2026-03-04", {
+      waitUntil: "domcontentloaded",
+    });
+    const sessions = page.getByRole("list", {
+      name: "Sessions of Saltwater Hymn",
+    });
+    await expect(sessions).toHaveText("5h 0m · 50% to 100% · Audible");
+    await expect(page.locator("[data-timeline]")).toHaveCount(0);
   });
 });

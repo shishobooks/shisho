@@ -49,6 +49,7 @@ import {
   textOn,
   type DayLane,
 } from "@/utils/readingCalendar";
+import { sessionName } from "@/utils/readingStats";
 
 /** A calendar month, 1 to 12. */
 export interface YearMonth {
@@ -654,13 +655,26 @@ const BookName = ({
 };
 
 // When a session ran on the day shown: "7:00 AM to 8:00 AM", with the date
-// on a time that falls on another day.
+// on a time that falls on another day, or the day alone for a session that
+// knows only its day, as Audible's do.
 const sessionWhen = (
   session: ReadingStatsDaySession,
   day: string,
   timeZone: string,
 ) =>
-  `${formatDayTime(session.started_at, day, timeZone)} to ${formatDayTime(session.ended_at, day, timeZone)}`;
+  session.day_only
+    ? formatShortDay(day)
+    : `${formatDayTime(session.started_at, day, timeZone)} to ${formatDayTime(session.ended_at, day, timeZone)}`;
+
+// The lanes the day's strip draws: each Book's sessions with a time of day.
+// A session that knows only its day has no place on it.
+const timedLanes = (lanes: DayLane[]): DayLane[] =>
+  lanes
+    .map((lane) => ({
+      ...lane,
+      sessions: lane.sessions.filter((session) => !session.day_only),
+    }))
+    .filter((lane) => lane.sessions.length > 0);
 
 // Hours the day's timeline marks, with a label every six.
 const TIMELINE_HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
@@ -789,6 +803,7 @@ const DayDetail = ({
       return <LoadingSpinner className="py-4" />;
     }
     const lanes = dayLanes(detail.sessions, day, detail.time_zone);
+    const timed = timedLanes(lanes);
     if (detail.sessions.length === 0 && detail.finished.length === 0) {
       return (
         <p className="text-sm text-muted-foreground">No reading on this day.</p>
@@ -813,12 +828,14 @@ const DayDetail = ({
         )}
         {lanes.length > 0 && (
           <>
-            <DayTimeline
-              colors={colors}
-              day={day}
-              lanes={lanes}
-              timeZone={detail.time_zone}
-            />
+            {timed.length > 0 && (
+              <DayTimeline
+                colors={colors}
+                day={day}
+                lanes={timed}
+                timeZone={detail.time_zone}
+              />
+            )}
             <ul aria-label="Reading sessions" className="space-y-3">
               {lanes.map((lane) => (
                 <li
@@ -852,12 +869,15 @@ const DayDetail = ({
                           onDelete={() =>
                             sessionDelete.requestDelete(
                               session.id,
-                              `${title}, ${when}`,
+                              `${title}, ${sessionName(session, when)}`,
+                              session.source,
                             )
                           }
                           session={session}
                           title={title}
-                          when={when}
+                          // The day's heading says the day a session
+                          // that knows only its day ran.
+                          when={session.day_only ? "" : when}
                         />
                       );
                     })}

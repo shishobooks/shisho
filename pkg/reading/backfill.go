@@ -100,22 +100,45 @@ func (svc *Service) FillRating(ctx context.Context, userID, bookID, units int) e
 }
 
 // firstSessionDay is the day userID's first Reading Session of bookID
-// began, in their time zone, or "" when they have none.
+// began, in their time zone, or "" when they have none. A Session that
+// knows only its day is on that day (ADR 0039).
 func firstSessionDay(ctx context.Context, tx bun.Tx, userID, bookID int) (string, error) {
-	session := &models.ReadingSession{}
+	var days []string
 	err := tx.NewSelect().
+		Model((*models.ReadingSession)(nil)).
+		ColumnExpr("MIN(rs.session_day)").
+		Where("rs.user_id = ? AND rs.session_day IS NOT NULL", userID).
+		Where("rs.file_id IN (SELECT id FROM files WHERE book_id = ?)", bookID).
+		Having("COUNT(*) > 0").
+		Scan(ctx, &days)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	first := ""
+	if len(days) > 0 {
+		first = days[0]
+	}
+	session := &models.ReadingSession{}
+	err = tx.NewSelect().
 		Model(session).
 		Column("rs.started_at").
-		Where("rs.user_id = ?", userID).
+		Where("rs.user_id = ? AND rs.session_day IS NULL", userID).
 		Where("rs.file_id IN (SELECT id FROM files WHERE book_id = ?)", bookID).
 		OrderExpr("rs.started_at ASC").
 		Limit(1).
 		Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return first, nil
 	}
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
-	return userDay(ctx, tx, userID, session.StartedAt)
+	day, err := userDay(ctx, tx, userID, session.StartedAt)
+	if err != nil {
+		return "", err
+	}
+	if first == "" || day < first {
+		return day, nil
+	}
+	return first, nil
 }

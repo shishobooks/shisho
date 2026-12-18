@@ -17,6 +17,7 @@ import { mockCoverDimensions } from "@/testing/coverDimensions";
 import type {
   HistoryImportCard,
   HistoryImportCombine,
+  HistoryImportDuplicate,
   HistoryImportGroup,
   HistoryImportOutcome,
   HistoryImportOutcomeCombined,
@@ -108,8 +109,57 @@ const importRow = (
   reference: null,
   to_read_place: null,
   plan: plan(),
+  listening: null,
   ...overrides,
 });
+
+// audibleRow is an Audible entry stopped partway, which asks how it ended.
+const audibleRow = (
+  overrides: Partial<HistoryImportRowResponse> = {},
+): HistoryImportRowResponse =>
+  importRow(1, "The Glass Orchard", {
+    group: "suggested",
+    ready: false,
+    data: {
+      title: "The Glass Orchard",
+      authors: ["Mara Quill"],
+      identifiers: [{ type: "asin", value: "B0TESTORCH" }],
+      format: "audio",
+      status: "",
+      passes: [
+        {
+          outcome: "",
+          begin_day: "2026-03-01",
+          end_day: "2026-03-02",
+          paused: false,
+        },
+      ],
+      read_count: 0,
+      rating_units: null,
+      shelves: [],
+      to_read_order: null,
+    },
+    plan: plan({ creates: [], rating_applies: false }),
+    listening: {
+      first_day: "2026-03-01",
+      last_day: "2026-03-02",
+      seconds: 200 * 60,
+      sessions: 2,
+      new_sessions: 2,
+      passes: [
+        {
+          seconds: 200 * 60,
+          sessions: 2,
+          finish: "none",
+          outcome: "",
+          asks: true,
+          from_shisho: false,
+        },
+      ],
+      extra: { seconds: 0, sessions: 0 },
+    },
+    ...overrides,
+  });
 
 const conflict: HistoryImportCombine = {
   existing: {
@@ -251,6 +301,7 @@ const draftOf = (
     to_read_added: 0,
     lists_created: 0,
     list_entries_added: 0,
+    sessions_created: 0,
     rows,
     undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
     shelves: [],
@@ -354,10 +405,7 @@ const renderPage = ({
       }
       return current
         ? Response.json(current)
-        : Response.json(
-            { error: { code: "not_found", message: "Import not found." } },
-            { status: 404 },
-          );
+        : new Response(null, { status: 204 });
     }
     if (path.startsWith("/api/reading/imports")) {
       const body =
@@ -607,7 +655,7 @@ describe("HistoryImportPage", () => {
       id: 1,
     });
     expect(
-      await screen.findByText("Imported 3 Read-throughs from Goodreads"),
+      await screen.findByText("Imported from Goodreads: 3 Read-throughs added"),
     ).toBeVisible();
   });
 
@@ -673,6 +721,59 @@ describe("HistoryImportPage", () => {
       pass: 0,
       duplicate: "same_imported_days",
     });
+  });
+
+  it("offers one way to join a duplicate when both keep the same dates", async () => {
+    // Shisho's Read-through has no dates, so keeping its dates fills them
+    // all from the import, as using the import's dates does.
+    const undated: HistoryImportCombine = {
+      ...conflict,
+      conflict: false,
+      existing: { ...conflict.existing, begin_day: null, end_day: null },
+      imported: {
+        ...conflict.imported,
+        begin_day: "2026-03-01",
+        end_day: "2026-03-09",
+      },
+      shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
+      imported_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
+    };
+    const render = (duplicate: HistoryImportDuplicate) =>
+      renderPage({
+        draft: draftOf([
+          importRow(7, "Ember Tide", {
+            plan: plan({ duplicates: [undated] }),
+            pass_choices: [{ keep_days: "book", duplicate }],
+          }),
+        ]),
+      });
+    const same = async () => {
+      await screen.findByRole("heading", { name: "Import from Goodreads" });
+      const row = within(rowOf("Ember Tide"));
+      expect(
+        row.queryByRole("radio", { name: /keep Shisho's dates/ }),
+      ).toBeNull();
+      expect(
+        row.queryByRole("radio", { name: /use Goodreads' dates/ }),
+      ).toBeNull();
+      return row.getByRole("radio", {
+        name: "Same one Mar 1, 2026 to Mar 9, 2026",
+      });
+    };
+
+    const { served, user } = render("separate");
+    const choice = await same();
+    expect(choice).not.toBeChecked();
+    await user.click(choice);
+    expect(last(served)?.body).toMatchObject({
+      pass: 0,
+      duplicate: "same_book_days",
+    });
+    cleanup();
+
+    // Either way of saying it was the same one shows as this choice.
+    render("same_imported_days");
+    expect(await same()).toBeChecked();
   });
 
   it("asks whose dates each conflict of a book keeps on its own", async () => {
@@ -2022,6 +2123,337 @@ describe("HistoryImportPage", () => {
         name: new RegExp(`Adds 1 book to your List ${name} · 1 book`),
       }),
     ).toBeInTheDocument();
+  });
+
+  it("says how to get Audible's export and takes its zip", async () => {
+    const { served, user } = renderPage({
+      respond: ({ method }) =>
+        method === "POST"
+          ? Response.json(
+              { ...draftOf([audibleRow()]), service: "audible" },
+              { status: 201 },
+            )
+          : undefined,
+    });
+
+    await screen.findByRole("button", { name: "Upload export" });
+    expect(
+      screen.getByRole("link", { name: "data request page" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.amazon.com/hz/privacy-central/data-requests/preview.html",
+    );
+    expect(screen.getByText(/can take up to a month/)).toBeVisible();
+    expect(
+      screen.getByText(/Shisho reads only the listening history and library/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Export file")).toHaveAttribute(
+      "accept",
+      expect.stringContaining(".zip"),
+    );
+    await chooseFile(user, "Audible.zip");
+
+    expect(
+      await screen.findByRole("heading", { name: "Import from Audible" }),
+    ).toBeVisible();
+    expect(served.find((r) => r.method === "POST")?.path).toBe(
+      "/api/reading/imports",
+    );
+  });
+
+  it("says each Audible book's listening and how Shisho decided it finished", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([
+          audibleRow({
+            group: "confident",
+            listening: {
+              first_day: "2026-01-01",
+              last_day: "2026-05-03",
+              seconds: 23 * 3600,
+              sessions: 9,
+              new_sessions: 9,
+              passes: [
+                {
+                  seconds: 10 * 3600,
+                  sessions: 4,
+                  finish: "reset",
+                  outcome: "finished",
+                  asks: false,
+                  from_shisho: false,
+                },
+                {
+                  seconds: 10 * 3600,
+                  sessions: 3,
+                  finish: "end",
+                  outcome: "finished",
+                  asks: false,
+                  from_shisho: false,
+                },
+              ],
+              extra: { seconds: 3 * 3600, sessions: 2 },
+            },
+            data: {
+              ...audibleRow().data,
+              passes: [
+                {
+                  outcome: "finished",
+                  begin_day: "2026-01-01",
+                  end_day: "2026-01-12",
+                  paused: false,
+                },
+                {
+                  outcome: "finished",
+                  begin_day: "2026-05-01",
+                  end_day: "2026-05-03",
+                  paused: false,
+                },
+              ],
+            },
+          }),
+        ]),
+        service: "audible",
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    // The card's summary says the whole, so there's no line for it.
+    expect(row.queryByText(/^Listened Jan/)).toBeNull();
+    expect(
+      row.getByText(
+        "Finished, Jan 1, 2026 to Jan 12, 2026: 10h 0m in 4 sessions, listened to the end",
+      ),
+    ).toBeVisible();
+    expect(
+      row.getByText(
+        "Finished, May 1, 2026 to May 3, 2026: 10h 0m in 3 sessions, listened to the end",
+      ),
+    ).toBeVisible();
+    expect(
+      row.getByText(
+        "Listened again after finishing: 3h 0m in 2 sessions, with no Read-through of its own",
+      ),
+    ).toBeVisible();
+  });
+
+  it("says a book's listening once, by its pass", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([
+          audibleRow({
+            listening: {
+              ...audibleRow().listening!,
+              new_sessions: 1,
+            },
+          }),
+        ]),
+        service: "audible",
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      row.getByText(
+        "Stopped partway, Mar 1, 2026 to Mar 2, 2026: 3h 20m in 2 sessions",
+      ),
+    ).toBeVisible();
+    expect(row.queryByText(/^Listened /)).toBeNull();
+    expect(row.queryByText(/1 new/)).toBeNull();
+  });
+
+  it("opens a pass's listening sessions, to show where each began and ended", async () => {
+    const { served, user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+      respond: (request) =>
+        request.method === "GET" &&
+        request.path === "/api/reading/imports/draft/rows/1/sessions"
+          ? Response.json([
+              {
+                day: "2026-02-01",
+                seconds: 60,
+                start_percentage: 0,
+                end_percentage: 0.001,
+                pass: 0,
+              },
+              {
+                day: "2026-03-01",
+                seconds: 3600,
+                start_percentage: 0,
+                end_percentage: 0.3,
+                pass: 0,
+              },
+              {
+                day: "2026-03-09",
+                seconds: 600,
+                start_percentage: 0.1,
+                end_percentage: 0.12,
+                pass: -1,
+              },
+            ])
+          : undefined,
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      served.some((r) => r.path.endsWith("/sessions")),
+      "fetched only when opened",
+    ).toBe(false);
+    await user.click(row.getByRole("button", { name: "Show sessions" }));
+
+    const list = await row.findByRole("list", { name: "Listening sessions" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Feb 1, 2026 · 1m · at 0%", "Mar 1, 2026 · 1h 0m · 0% to 30%"]);
+
+    await user.click(row.getByRole("button", { name: "Hide sessions" }));
+    expect(row.queryByRole("list", { name: "Listening sessions" })).toBeNull();
+  });
+
+  it("asks how an Audible book that stopped partway ended before it can be confirmed", async () => {
+    const { served, user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    expect(
+      row.getByText(
+        "Stopped partway, Mar 1, 2026 to Mar 2, 2026: 3h 20m in 2 sessions",
+      ),
+    ).toBeVisible();
+    expect(
+      row.queryByRole("button", { name: "Confirm The Glass Orchard" }),
+    ).toBeNull();
+    expect(
+      row.getByRole("radio", { name: /Did Not Finish/ }),
+    ).not.toBeChecked();
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/1",
+      body: { pass: 0, outcome: "underway" },
+    });
+  });
+
+  it("says an unanswered Audible book waits on the answer, and stays open once answered", async () => {
+    const answered = audibleRow({
+      confirmed: true,
+      ready: true,
+      data: {
+        ...audibleRow().data,
+        passes: [
+          {
+            outcome: "underway",
+            begin_day: "2026-03-01",
+            end_day: null,
+            paused: false,
+          },
+        ],
+      },
+      listening: {
+        ...audibleRow().listening!,
+        passes: [{ ...audibleRow().listening!.passes[0], outcome: "underway" }],
+      },
+    });
+    // Another book left to decide keeps the section open.
+    const other = importRow(2, "Saltwater Hymn", { group: "suggested" });
+    const { user } = renderPage({
+      draft: { ...draftOf([audibleRow(), other]), service: "audible" },
+      respond: (request, replace) => {
+        if (request.method !== "PATCH") return undefined;
+        const next = {
+          ...draftOf([answered, other]),
+          service: "audible" as const,
+        };
+        replace(next);
+        return Response.json(next);
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    expect(
+      screen.getByText("Waits for your answer below about how it ended"),
+    ).toBeVisible();
+    expect(screen.getByText("Adds 2 listening sessions")).toBeVisible();
+    const row = within(rowOf("The Glass Orchard"));
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Waits for your answer below about how it ended"),
+      ).toBeNull(),
+    );
+    // Answering confirms it, but it stays open to show what it brings in.
+    expect(
+      within(rowOf("The Glass Orchard")).getByRole("radio", {
+        name: /Still listening/,
+      }),
+    ).toBeChecked();
+  });
+
+  it("keeps a section open when its last book left to decide is answered", async () => {
+    const answered = audibleRow({
+      confirmed: true,
+      ready: true,
+      data: {
+        ...audibleRow().data,
+        passes: [
+          {
+            outcome: "underway",
+            begin_day: "2026-03-01",
+            end_day: null,
+            paused: false,
+          },
+        ],
+      },
+      listening: {
+        ...audibleRow().listening!,
+        passes: [{ ...audibleRow().listening!.passes[0], outcome: "underway" }],
+      },
+    });
+    const { user } = renderPage({
+      draft: { ...draftOf([audibleRow()]), service: "audible" },
+      respond: (request, replace) => {
+        if (request.method !== "PATCH") return undefined;
+        const next = { ...draftOf([answered]), service: "audible" as const };
+        replace(next);
+        return Response.json(next);
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Audible" });
+    const row = within(rowOf("The Glass Orchard"));
+    await user.click(row.getByRole("radio", { name: /Still listening/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Waits for your answer below about how it ended"),
+      ).toBeNull(),
+    );
+    expect(
+      within(rowOf("The Glass Orchard")).getByRole("radio", {
+        name: /Still listening/,
+      }),
+    ).toBeChecked();
+  });
+
+  it("says Audible's matches without authors were found by title alone", async () => {
+    const authorless = audibleRow({
+      data: { ...audibleRow().data, authors: [] },
+    });
+    renderPage({ draft: { ...draftOf([authorless]), service: "audible" } });
+
+    expect(
+      await screen.findByText(
+        "Check the matches Shisho found by title alone, since the export names no authors.",
+      ),
+    ).toBeVisible();
   });
 
   it("calls StoryGraph's shelves tags", async () => {

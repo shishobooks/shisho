@@ -818,3 +818,27 @@ func TestServerStats_LibraryAccessLimitsLibraryRowsAndFolders(t *testing.T) {
 		}
 	}
 }
+
+// A Session that knows only its day counts in that day's year, whatever
+// the server's time zone (ADR 0039).
+func TestServerStatsReading_ADayOnlySessionCountsInItsDaysYear(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	chicago, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+	f.h.location = chicago
+	reader := f.createUser("reader")
+	day := "2025-01-01"
+	f.insert(&models.ReadingSession{
+		CreatedAt: fixtureNow, UserID: reader.ID, Source: models.ReadingSourceAudible,
+		// Its placeholder times are the day's in UTC, still 2024 in Chicago.
+		StartedAt: time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC),
+		EndedAt:   time.Date(2025, time.January, 1, 0, 30, 0, 0, time.UTC),
+		Measured:  true, Kind: models.ReadingKindListening, Duration: 1800, Day: &day,
+	})
+
+	resp := f.mustGetReading("?year=2025")
+	assert.Equal(t, int64(1800), resp.ListeningSeconds)
+	assert.Equal(t, []int{2026, 2025}, resp.Years)
+	assert.Zero(t, f.mustGetReading("?year=2024").ListeningSeconds)
+}

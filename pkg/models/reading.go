@@ -202,12 +202,15 @@ type UserBook struct {
 // Reading sources: what reported a Reading Position update or a Reading
 // Session.
 const (
-	//tygo:emit export type ReadingSource = typeof ReadingSourceWebReader | typeof ReadingSourceKOReader | typeof ReadingSourceKobo | typeof ReadingSourceShishoApp;
+	//tygo:emit export type ReadingSource = typeof ReadingSourceWebReader | typeof ReadingSourceKOReader | typeof ReadingSourceKobo | typeof ReadingSourceShishoApp | typeof ReadingSourceAudible;
 	ReadingSourceWebReader = "web_reader"
 	ReadingSourceKOReader  = "koreader"
 	ReadingSourceKobo      = "kobo"
 	// ReadingSourceShishoApp is the Shisho app, through its journal (ADR 0024).
 	ReadingSourceShishoApp = "shisho_app"
+	// ReadingSourceAudible is listening a History Import brought from
+	// Audible's export, whose Sessions know only their day (ADR 0039).
+	ReadingSourceAudible = "audible"
 )
 
 // ReadingLocator is where in a File a reader is, in exactly one form: an
@@ -345,4 +348,13 @@ type ReadingSession struct {
 	// File. Nil for any other, and once it has a File or its Read-through a
 	// Book.
 	KOReaderDocument *string `bun:"koreader_document" json:"-"`
+	// Day is the calendar day (YYYY-MM-DD) of a Session that knows only its
+	// day, nil for one whose times are real (ADR 0039). It's the record:
+	// anything that works out which day the Session fell on uses it, and its
+	// StartedAt and EndedAt are placeholders, laid out on the day in UTC
+	// (reading.LayOutDays) and moved into the user's zone when sent.
+	Day *string `bun:"session_day" json:"-"`
+	// ImportKey names the stretch of listening a History Import made this
+	// Session of, so importing it again skips it. Nil for any other.
+	ImportKey *string `json:"-"`
 }

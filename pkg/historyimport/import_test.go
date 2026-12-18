@@ -211,10 +211,10 @@ func TestImport_RefusesAFileThatIsntAnExport(t *testing.T) {
 	} {
 		rec := api.upload(content)
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, name)
-		assert.Contains(t, rec.Body.String(), "isn't a Goodreads or StoryGraph export", name)
+		assert.Contains(t, rec.Body.String(), "isn't a Goodreads, StoryGraph, or Audible export", name)
 	}
 	rec := api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "a refused file leaves no draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "a refused file leaves no draft")
 }
 
 func TestImport_EachUserHasAtMostOneDraft(t *testing.T) {
@@ -234,7 +234,7 @@ func TestImport_EachUserHasAtMostOneDraft(t *testing.T) {
 	rec = api.do(http.MethodDelete, "/imports/draft", nil)
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "Discard deletes the draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "Discard deletes the draft")
 	assert.Equal(t, models.HistoryImportServiceStoryGraph, other.draft().Service)
 	api.mustUpload(fixture(t, "storygraph.csv"))
 }
@@ -285,7 +285,7 @@ func TestImport_ApplyWaitsForEveryRow(t *testing.T) {
 	assert.Equal(t, 1, applied.RowsSkipped)
 	assert.Len(t, api.book(twinA.ID).ReadThroughs, 3)
 	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "applying leaves no draft")
+	assert.Equal(t, http.StatusNoContent, rec.Code, "applying leaves no draft")
 }
 
 func TestImport_OnlyBooksTheUserCanReachAreCandidates(t *testing.T) {
@@ -581,6 +581,20 @@ func TestImport_SearchesUnlinkedReadThroughsByIdentity(t *testing.T) {
 	assert.Len(t, decode[[]HistoryImportUnlinked](t, rec), 2)
 }
 
+// Failing to look up a row of a draft that exists is a server error, not a
+// row that isn't there.
+func TestImport_RowSessionsDatabaseFailureIs500(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	row := api.mustUpload(fixture(t, "goodreads.csv")).Rows[0]
+	_, err := db.ExecContext(context.Background(), `DROP TABLE history_import_rows`)
+	require.NoError(t, err)
+
+	rec := api.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+}
+
 // A database failure is a server error, not one of the refusals.
 func TestImport_DatabaseFailureIs500(t *testing.T) {
 	t.Parallel()
@@ -596,6 +610,7 @@ func TestImport_DatabaseFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, api.applyID(1).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/imports/draft/rows/1/sessions", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError,
 		api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: 1, Skip: true, Today: today}).Code)
 	assert.Equal(t, http.StatusInternalServerError,

@@ -138,17 +138,22 @@ func (h *handler) buildBookReadingResponse(c echo.Context, user *models.User, bo
 	for _, rt := range reading.ReadThroughs {
 		sessionCounts[rt.ID] = counts[rt.ID]
 	}
+	others, err := h.readingService.otherSessionCount(ctx, user.ID, bookID)
+	if err != nil {
+		return BookReadingResponse{}, err
+	}
 	resp := BookReadingResponse{
-		BookID:        bookID,
-		SessionCounts: sessionCounts,
-		Status:        reading.Status,
-		OnToRead:      reading.OnToRead,
-		ToReadPlace:   place,
-		ReadThroughs:  reading.ReadThroughs,
-		PageFlow:      reading.PageFlow,
-		Positions:     reading.Positions,
-		Progress:      reading.Progress,
-		LastReadAt:    reading.LastReadAt,
+		BookID:            bookID,
+		SessionCounts:     sessionCounts,
+		OtherSessionCount: others,
+		Status:            reading.Status,
+		OnToRead:          reading.OnToRead,
+		ToReadPlace:       place,
+		ReadThroughs:      reading.ReadThroughs,
+		PageFlow:          reading.PageFlow,
+		Positions:         reading.Positions,
+		Progress:          reading.Progress,
+		LastReadAt:        reading.LastReadAt,
 	}
 	resp.Rating = RatingStars(reading.RatingUnits)
 	return resp, nil
@@ -536,6 +541,24 @@ func (h *handler) listReadThroughSessions(c echo.Context) error {
 		return err
 	}
 	resp, err := h.readingService.ReadThroughSessions(c.Request().Context(), user.ID, rt.ID)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// listBookOtherSessions lists the caller's Reading Sessions of the :id
+// Book's Files that are on no Read-through.
+func (h *handler) listBookOtherSessions(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := h.requireBook(c)
+	if err != nil {
+		return err
+	}
+	resp, err := h.readingService.BookOtherSessions(c.Request().Context(), user.ID, bookID)
 	if err != nil {
 		return err
 	}

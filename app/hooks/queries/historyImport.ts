@@ -5,10 +5,11 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { API, isNotFoundError, ShishoAPIError } from "@/libraries/api";
+import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   HistoryImport,
   HistoryImportResponse,
+  HistoryImportRowSession,
   HistoryImportUnlinked,
   UpdateHistoryImportRowPayload,
   UpdateHistoryImportRowsPayload,
@@ -29,36 +30,44 @@ export enum QueryKey {
   HistoryImportDraft = "HistoryImportDraft",
   HistoryImports = "HistoryImports",
   HistoryImportUnlinked = "HistoryImportUnlinked",
+  HistoryImportRowSessions = "HistoryImportRowSessions",
 }
 
 // The user's draft History Import, or null when there is none. A user has
 // at most one, so the import page shows it if it's there and the upload
-// otherwise.
+// otherwise. The server answers no content when there's no draft, so any
+// 404, such as one from a proxy in front of it, is a failure to load.
 export const useHistoryImportDraft = () => {
   const queryClient = useQueryClient();
   return useQuery<HistoryImportResponse | null, ShishoAPIError>({
     enabled: useRequires("books:read", true),
     queryKey: [QueryKey.HistoryImportDraft],
-    queryFn: async ({ signal }) => {
-      try {
-        return await API.request<HistoryImportResponse>(
-          "GET",
-          "/reading/imports/draft",
-          null,
-          { today: todayFor(queryClient) },
-          signal,
-        );
-      } catch (error) {
-        // Only the server's own "Import not found" means there's no draft;
-        // a 404 from a proxy in front of it is a failure to load.
-        if (isNotFoundError(error) && error.code === "not_found") {
-          return null;
-        }
-        throw error;
-      }
-    },
+    queryFn: async ({ signal }) =>
+      (await API.request<HistoryImportResponse | undefined>(
+        "GET",
+        "/reading/imports/draft",
+        null,
+        { today: todayFor(queryClient) },
+        signal,
+      )) ?? null,
   });
 };
+
+// The stretches of listening of a row of the draft, each a session
+// applying brings, fetched only when the review opens them.
+export const useHistoryImportRowSessions = (rowId: number, enabled: boolean) =>
+  useQuery<HistoryImportRowSession[], ShishoAPIError>({
+    enabled: useRequires("books:read", enabled),
+    queryKey: [QueryKey.HistoryImportRowSessions, rowId],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/reading/imports/draft/rows/${rowId}/sessions`,
+        null,
+        null,
+        signal,
+      ),
+  });
 
 // The user's applied History Imports, latest first, for Reading History.
 export const useHistoryImports = () =>
@@ -127,7 +136,8 @@ const useDraftMutation = <TVariables>(
   });
 };
 
-// Uploads a Goodreads or StoryGraph export, which becomes the user's draft.
+// Uploads a Goodreads or StoryGraph export or an Audible zip, which becomes
+// the user's draft.
 // The server doesn't keep the file.
 export const useUploadHistoryImport = () =>
   useDraftMutation<globalThis.File>(async (file, today) => {

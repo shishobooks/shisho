@@ -8,9 +8,10 @@ import (
 
 // History Import services: where an export came from.
 const (
-	//tygo:emit export type HistoryImportService = typeof HistoryImportServiceGoodreads | typeof HistoryImportServiceStoryGraph;
+	//tygo:emit export type HistoryImportService = typeof HistoryImportServiceGoodreads | typeof HistoryImportServiceStoryGraph | typeof HistoryImportServiceAudible;
 	HistoryImportServiceGoodreads  = "goodreads"
 	HistoryImportServiceStoryGraph = "storygraph"
+	HistoryImportServiceAudible    = "audible"
 )
 
 // History Import statuses: a draft the user is reviewing, or applied.
@@ -19,7 +20,7 @@ const (
 	HistoryImportStatusApplied = "applied"
 )
 
-// HistoryImport is one upload of a Goodreads or StoryGraph export. See
+// HistoryImport is one upload of a Goodreads, StoryGraph, or Audible export. See
 // "History Import" in CONTEXT.md. While it's a draft its rows hold the
 // export and the user's decisions; once applied it keeps only the service,
 // when it was applied, and counts of what it created. A user has at most
@@ -51,6 +52,9 @@ type HistoryImport struct {
 	ToReadAdded      int `bun:",notnull" json:"to_read_added"`
 	ListsCreated     int `bun:",notnull" json:"lists_created"`
 	ListEntriesAdded int `bun:",notnull" json:"list_entries_added"`
+	// SessionsCreated counts the Reading Sessions applying added, from
+	// Audible's listening history.
+	SessionsCreated int `bun:",notnull" json:"sessions_created"`
 	// ExcludedShelves are the shelves the user unticked in the draft,
 	// lowercased, which applying leaves out.
 	ExcludedShelves []string `bun:",type:json,notnull" json:"-"`
@@ -151,6 +155,25 @@ type HistoryImportRow struct {
 	// place in Data.Passes. A pass past the end has the defaults.
 	PassChoices []HistoryImportRowPassChoice `bun:",type:json,notnull" json:"-"`
 	Reference   *string                      `json:"-"`
+	// Stretches are an Audible title's stretches of listening, which
+	// applying makes Reading Sessions of. Empty for other services.
+	Stretches []HistoryImportStretch `bun:",type:json,notnull" json:"-"`
+}
+
+// HistoryImportStretch is one stretch of listening in Audible's export:
+// from play to pause, on the day it began, with the positions it began and
+// ended at and the time it took, after repeats of it were dropped.
+type HistoryImportStretch struct {
+	Day        string `json:"day"`
+	EndDay     string `json:"end_day"`
+	StartMS    int64  `json:"start_ms"`
+	EndMS      int64  `json:"end_ms"`
+	DurationMS int64  `json:"duration_ms"`
+	// Pass is the place in the row's Passes of the pass it's part of, or -1
+	// for listening after a finish that isn't a pass of its own, which
+	// Holder, the finished pass before it, holds when nothing else can.
+	Pass   int `json:"pass"`
+	Holder int `json:"holder"`
 }
 
 // HistoryImportRowPassChoice is what the user chose for one pass of a row:
@@ -164,6 +187,10 @@ type HistoryImportRowPassChoice struct {
 	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
 	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate"`
 	About     string `json:"about,omitempty"`
+	// Outcome is how a pass the export can't say ended went, chosen by the
+	// user: abandoned (Did Not Finish) or underway (still listening). Empty
+	// until they choose.
+	Outcome string `json:"outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,
@@ -187,7 +214,43 @@ type HistoryImportRowData struct {
 	// on the export's to-read shelf, for To Read and Lists.
 	Shelves     []string `json:"shelves"`
 	ToReadOrder *int     `json:"to_read_order" tstype:"number | null,required"`
+	// Listening is what an Audible title's listening history says, nil for
+	// other services.
+	Listening *HistoryImportListening `json:"listening,omitempty"`
 }
+
+// HistoryImportListening is what Audible's listening history says of one
+// title: how long it is, and how each pass, and the listening after a
+// finish, were worked out.
+type HistoryImportListening struct {
+	ASIN          string `json:"asin"`
+	LengthSeconds int    `json:"length_seconds"`
+	// TitleOnly is a title with no authors, as an export without its
+	// library file has, matched by title alone.
+	TitleOnly bool `json:"title_only"`
+	// Part and Parts are the part the title says it is of a book sold in
+	// numbered parts ("1 of 3"), 0 for none.
+	Part  int `json:"part"`
+	Parts int `json:"parts"`
+	// Finishes say how Shisho decided each pass, by its place in Passes,
+	// ended (a HistoryImportFinish).
+	Finishes []string `json:"finishes" tstype:"HistoryImportFinish[]"`
+}
+
+// History Import finishes: how Shisho decided an Audible pass ended.
+const (
+	//tygo:emit export type HistoryImportFinish = typeof HistoryImportFinishEnd | typeof HistoryImportFinishReset | typeof HistoryImportFinishLibrary | typeof HistoryImportFinishNone;
+	// HistoryImportFinishEnd reached 95% of the title.
+	HistoryImportFinishEnd = "end"
+	// HistoryImportFinishReset ended at position 0 after playing about what
+	// was left, as Audible's apps did until about April 2023.
+	HistoryImportFinishReset = "reset"
+	// HistoryImportFinishLibrary showed no finish, but the library file says
+	// the title is finished.
+	HistoryImportFinishLibrary = "library"
+	// HistoryImportFinishNone stopped partway: the user says how it ended.
+	HistoryImportFinishNone = "none"
+)
 
 // History Import formats: what the export says a book was read as.
 const (
@@ -199,7 +262,7 @@ const (
 
 // HistoryImportPass is one Read-through an export row stands for.
 type HistoryImportPass struct {
-	Outcome  string  `json:"outcome" tstype:"ReadThroughOutcome"`
+	Outcome  string  `json:"outcome" tstype:"ReadThroughOutcome | \"\""`
 	BeginDay *string `json:"begin_day" tstype:"string | null,required"`
 	EndDay   *string `json:"end_day" tstype:"string | null,required"`
 	Paused   bool    `json:"paused"`

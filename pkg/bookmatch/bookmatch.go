@@ -20,6 +20,10 @@
 // (Vol. 3)", nor "Mistborn: The Final Empire" "Mistborn: The Well of
 // Ascension". A Book's subtitle counts as its title's part after a colon.
 //
+// A record that can't know its authors, such as Audible's listening history
+// without its library file, says so (TitleOnly), and matches by title alone.
+// Finding Books that way is never as sure as sharing an identifier.
+//
 // Authors are compared as unordered sets of name words, so "Liu Cixin"
 // matches "Cixin Liu" and "Herbert, Frank" matches "Frank Herbert". A name of
 // two or more words also matches one that adds words to it, such as a middle
@@ -52,6 +56,9 @@ type Identity struct {
 	Subtitle    string
 	Authors     []string
 	Identifiers []Identifier
+	// TitleOnly is a record with no authors to compare, which matches by
+	// its title alone.
+	TitleOnly bool
 }
 
 // Key is an Identity prepared for comparing, which Prepare makes.
@@ -59,11 +66,12 @@ type Key struct {
 	identifiers []string
 	title       title
 	authors     [][]string
+	titleOnly   bool
 }
 
 // Prepare makes the Key of identity.
 func Prepare(identity Identity) Key {
-	key := Key{title: parseTitle(identity.Title, identity.Subtitle)}
+	key := Key{title: parseTitle(identity.Title, identity.Subtitle), titleOnly: identity.TitleOnly && len(identity.Authors) == 0}
 	for _, id := range identity.Identifiers {
 		if k, ok := identifierKey(id.Type, id.Value); ok && !slices.Contains(key.identifiers, k) {
 			key.identifiers = append(key.identifiers, k)
@@ -94,12 +102,20 @@ func (k Key) SharesIdentifier(other Key) bool {
 }
 
 func (k Key) sameTitleAndAuthor(other Key) bool {
-	return k.byTitle() && other.byTitle() && k.title.matches(other.title) && sharesAuthor(k.authors, other.authors)
+	return k.byTitle() && other.byTitle() && k.title.matches(other.title) &&
+		(other.titleOnly || k.authorsAgree(other.authors))
 }
 
-// byTitle reports whether k can match by title: it has one, and an author.
+// byTitle reports whether k can match by title: it has one, and an author
+// or no authors to compare.
 func (k Key) byTitle() bool {
-	return k.title.main != "" && len(k.authors) > 0
+	return k.title.main != "" && (len(k.authors) > 0 || k.titleOnly)
+}
+
+// authorsAgree reports whether k's authors and authors have one in common,
+// or k has none to compare.
+func (k Key) authorsAgree(authors [][]string) bool {
+	return k.titleOnly || sharesAuthor(k.authors, authors)
 }
 
 // matchableTypes are the File identifier types that say which book a File

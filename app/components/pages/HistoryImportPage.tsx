@@ -35,6 +35,7 @@ import {
   useApplyHistoryImport,
   useDiscardHistoryImport,
   useHistoryImportDraft,
+  useHistoryImportRowSessions,
   useUpdateHistoryImportRow,
   useUpdateHistoryImportRows,
   useUpdateHistoryImportShelf,
@@ -69,13 +70,22 @@ import type {
   ReferenceChoice,
   UpdateHistoryImportRowPayload,
 } from "@/types";
-import { formatCount, formatDate, titleWithSubtitle } from "@/utils/format";
+import {
+  formatCount,
+  formatDate,
+  formatDuration,
+  titleWithSubtitle,
+} from "@/utils/format";
 import {
   clipNames,
+  importCounts,
+  listeningLines,
   SERVICE_NAMES,
   SERVICE_POSSESSIVES,
   SHELF_NOUNS,
+  type ListeningLine,
 } from "@/utils/historyImport";
+import { sessionProgressLine } from "@/utils/readingStats";
 import {
   readingStatusLabel,
   readThroughDatesLabel,
@@ -137,16 +147,77 @@ const GROUPS: {
   },
 ];
 
-const passLabel = (pass: HistoryImportPass) =>
-  `${readThroughOutcomeLabel(pass)}, ${readThroughDatesLabel({
-    outcome: pass.outcome,
-    begin_day: pass.begin_day ?? undefined,
-    end_day: pass.end_day ?? undefined,
-  })}`;
+// A line of an Audible entry's listening, which opens the sessions it
+// counts: when each ran and how far it went in the Audible title, so the
+// reader can tell a start that went nowhere from the listening that counted.
+const ListeningLineItem = ({
+  row,
+  line,
+}: {
+  row: HistoryImportRowResponse;
+  line: ListeningLine;
+}) => {
+  const [open, setOpen] = useState(false);
+  const query = useHistoryImportRowSessions(row.id, open);
+  const id = `import-row-${row.id}-sessions-${line.pass}`;
+  const sessions = query.data?.filter((s) => s.pass === line.pass);
+  return (
+    <li>
+      <p>{line.text}</p>
+      <Button
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        className="mt-1 gap-1"
+        onClick={() => setOpen(!open)}
+        size="sm"
+        variant="outline"
+      >
+        {open ? "Hide sessions" : "Show sessions"}
+        <ChevronDown
+          className={cn("h-3 w-3 transition-transform", open && "rotate-180")}
+        />
+      </Button>
+      {open &&
+        (query.error && !query.data ? (
+          <QueryError
+            fallback="Failed to load the listening sessions"
+            query={query}
+          />
+        ) : !sessions ? (
+          <LoadingSpinner className="py-2" />
+        ) : (
+          <ul
+            aria-label="Listening sessions"
+            className="mt-1 max-h-64 space-y-0.5 overflow-y-auto border-l pl-3 text-xs tabular-nums"
+            id={id}
+          >
+            {sessions.map((session, i) => (
+              <li key={i}>
+                {[
+                  formatDate(session.day),
+                  formatDuration(session.seconds),
+                  sessionProgressLine(session),
+                ].join(" · ")}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </li>
+  );
+};
 
-const daysLabel = (outcome: ReadThroughOutcome, days: PassDays) =>
+// A pass whose listening stopped partway has no outcome until the reader
+// answers. Its days read like those of one underway: begun, not ended.
+const passLabel = (pass: HistoryImportPass) =>
+  `${
+    pass.outcome === ""
+      ? "Stopped partway"
+      : readThroughOutcomeLabel({ outcome: pass.outcome, paused: pass.paused })
+  }, ${daysLabel(pass.outcome, pass)}`;
+
+const daysLabel = (outcome: ReadThroughOutcome | "", days: PassDays) =>
   readThroughDatesLabel({
-    outcome,
+    outcome: outcome === "" ? "underway" : outcome,
     begin_day: days.begin_day ?? undefined,
     end_day: days.end_day ?? undefined,
   });
@@ -307,6 +378,16 @@ const cardSummary = (
   const unlinked = live.every((row) => row.target === "unlinked");
   const lines: SummaryLine[] = [];
 
+  // A pass that stopped partway has no outcome until the user says how it
+  // went, so what it brings in isn't known yet.
+  if (
+    live.some((row) =>
+      row.listening?.passes.some((p) => p.asks && p.outcome === ""),
+    )
+  ) {
+    lines.push({ text: "Waits for your answer below about how it ended" });
+  }
+
   if (outcome.created.length > 0) {
     const noun = unlinked ? "unlinked Read-through" : "Read-through";
     // Unlinked ones only come in when confirmed, so say what they're for.
@@ -380,6 +461,18 @@ const cardSummary = (
     lines.push({
       text: `Links ${formatCount(outcome.linked.length, "unlinked Read-through")} of it to the book`,
       items: outcome.linked.map(passLabel),
+    });
+  }
+
+  // Listening comes in as sessions, whether or not it brings a Read-through
+  // with it, as listening after a finish doesn't.
+  const newSessions = live.reduce(
+    (sum, row) => sum + (row.listening?.new_sessions ?? 0),
+    0,
+  );
+  if (newSessions > 0) {
+    lines.push({
+      text: `Adds ${formatCount(newSessions, "listening session")}`,
     });
   }
 
@@ -488,7 +581,23 @@ type RowChange = Partial<{
   keep_days: KeepDays;
   duplicate: HistoryImportDuplicate;
   reference: ReferenceChoice;
+  outcome: ReadThroughOutcome;
 }>;
+
+// The answers to how an Audible pass that stopped partway ended, which its
+// export can't say.
+const STOPPED_CHOICES: Choice<ReadThroughOutcome>[] = [
+  {
+    value: "abandoned",
+    label: "Did Not Finish",
+    description: "You stopped listening to it.",
+  },
+  {
+    value: "underway",
+    label: "Still listening",
+    description: "It stays in progress.",
+  },
+];
 
 // The warning for a pass underway on a Book with a Read-through that
 // ended after it began, naming that Read-through and what to do.
@@ -565,9 +674,15 @@ const EntryChoices = ({
   );
   const duplicates = plan.duplicates.filter((c) => c.existing_row_id === null);
   const id = `import-row-${row.id}`;
+  // Audible passes that stopped partway, which wait for the user to say how
+  // they ended.
+  const stopped = (row.listening?.passes ?? []).flatMap((pass, i) =>
+    pass.asks ? [{ pass, i }] : [],
+  );
   if (
     conflicts.length === 0 &&
     duplicates.length === 0 &&
+    stopped.length === 0 &&
     !plan.needs_reference_choice &&
     !plan.ended
   ) {
@@ -575,6 +690,18 @@ const EntryChoices = ({
   }
   return (
     <div className="space-y-4 border-t p-3">
+      {stopped.map(({ pass, i }) => (
+        <ChoiceGroup
+          choices={STOPPED_CHOICES}
+          disabled={disabled}
+          id={`${id}-outcome-${i}`}
+          inline
+          key={`outcome-${i}`}
+          label={`${service} shows you stopped partway through. Did you give up, or are you still listening?`}
+          onChange={(value) => onChange(row, { pass: i, outcome: value })}
+          value={pass.outcome}
+        />
+      ))}
       {conflicts.map((conflict) => (
         <ChoiceGroup
           choices={[
@@ -610,42 +737,70 @@ const EntryChoices = ({
           value={passChoice(row, conflict.pass).keep_days}
         />
       ))}
-      {duplicates.map((duplicate) => (
-        <ChoiceGroup
-          choices={[
-            {
-              value: "separate",
-              label: "They're separate",
-              description: `Adds another Read-through (${passLabel(duplicate.imported)}).`,
-            },
-            {
-              value: "same_book_days",
-              label: "Same one, keep Shisho's dates",
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.shisho_days,
-              ),
-            },
-            {
-              value: "same_imported_days",
-              label: `Same one, use ${possessive} dates`,
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.imported_days,
-              ),
-            },
-          ]}
-          disabled={disabled}
-          id={`${id}-duplicate-${duplicate.pass}`}
-          inline
-          key={`duplicate-${duplicate.pass}`}
-          label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
-          onChange={(value) =>
-            onChange(row, { pass: duplicate.pass, duplicate: value })
-          }
-          value={passChoice(row, duplicate.pass).duplicate}
-        />
-      ))}
+      {duplicates.map((duplicate) => {
+        const separate = {
+          value: "separate" as const,
+          label: "They're separate",
+          description: `Adds another Read-through (${passLabel(duplicate.imported)}).`,
+        };
+        const keepShisho = daysLabel(
+          duplicate.existing.outcome,
+          duplicate.shisho_days,
+        );
+        const useImported = daysLabel(
+          duplicate.existing.outcome,
+          duplicate.imported_days,
+        );
+        const chosen = passChoice(row, duplicate.pass).duplicate;
+        // Keeping Shisho's dates fills the ones it doesn't know from the
+        // import, so when it knows none they come to the same dates, and
+        // asking whose to keep would offer one result twice.
+        const oneWay =
+          duplicate.shisho_days.begin_day ===
+            duplicate.imported_days.begin_day &&
+          duplicate.shisho_days.end_day === duplicate.imported_days.end_day;
+        return (
+          <ChoiceGroup
+            choices={
+              oneWay
+                ? [
+                    separate,
+                    {
+                      value: "same_book_days",
+                      label: "Same one",
+                      description: keepShisho,
+                    },
+                  ]
+                : [
+                    separate,
+                    {
+                      value: "same_book_days",
+                      label: "Same one, keep Shisho's dates",
+                      description: keepShisho,
+                    },
+                    {
+                      value: "same_imported_days",
+                      label: `Same one, use ${possessive} dates`,
+                      description: useImported,
+                    },
+                  ]
+            }
+            disabled={disabled}
+            id={`${id}-duplicate-${duplicate.pass}`}
+            inline
+            key={`duplicate-${duplicate.pass}`}
+            label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
+            onChange={(value) =>
+              onChange(row, { pass: duplicate.pass, duplicate: value })
+            }
+            value={
+              oneWay && chosen === "same_imported_days"
+                ? "same_book_days"
+                : chosen
+            }
+          />
+        );
+      })}
       {plan.needs_reference_choice && (
         <ChoiceGroup
           choices={REFERENCE_CHOICES}
@@ -853,9 +1008,13 @@ const Entry = ({
             <p className="text-muted-foreground">{byLine(row.data.authors)}</p>
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
-            {row.data.passes.map((pass, i) => (
-              <li key={i}>{passLabel(pass)}</li>
-            ))}
+            {row.listening
+              ? listeningLines(row).map((line) => (
+                  <ListeningLineItem key={line.pass} line={line} row={row} />
+                ))
+              : row.data.passes.map((pass, i) => (
+                  <li key={i}>{passLabel(pass)}</li>
+                ))}
             {row.to_read_place !== null && (
               <li>To Read, #{row.to_read_place.toLocaleString()}</li>
             )}
@@ -908,6 +1067,9 @@ interface ImportCardProps {
   serviceKey: HistoryImportService;
   includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
+  // Called on a choice in the card, so the section holding it stays open
+  // even when that choice decides its last book.
+  onAnswer: () => void;
 }
 
 // One card of the review: a Book, or where its rows go instead, with what
@@ -918,6 +1080,7 @@ const ImportCard = ({
   serviceKey,
   includedShelves,
   onChoose,
+  onAnswer,
 }: ImportCardProps) => {
   const service = SERVICE_NAMES[serviceKey];
   const { card, rows } = cardRows;
@@ -959,8 +1122,13 @@ const ImportCard = ({
     }
   };
 
-  const change = (row: HistoryImportRowResponse, payload: RowChange) =>
-    update(row, payload, "Failed to save the choice");
+  const change = (row: HistoryImportRowResponse, payload: RowChange) => {
+    // Answering how a pass ended confirms the card, which stays open so the
+    // user sees what the answer brings in.
+    if (payload.outcome !== undefined) setOpenedByHand(true);
+    onAnswer();
+    return update(row, payload, "Failed to save the choice");
+  };
 
   const confirm = async () => {
     setOpenedByHand(null);
@@ -1253,6 +1421,15 @@ const GroupSection = ({
   const [skipping, setSkipping] = useState(false);
   const headingId = `import-group-${group.key}`;
   const rows = cards.flatMap((c) => c.rows);
+  // Audible's listening history alone names no authors, so its titles are
+  // matched by title alone.
+  const authorless = rows.filter((row) => row.data.authors.length === 0);
+  const description =
+    group.key !== "suggested" || authorless.length === 0
+      ? group.copy.description
+      : authorless.length === rows.length
+        ? "Check the matches Shisho found by title alone, since the export names no authors."
+        : "Check the matches Shisho found by title and author, or by title alone where the export names no author.";
   // Keeping the books staying unlinked leaves one the user pointed at a
   // book, as the server does.
   const confirmable = rows.filter(
@@ -1334,9 +1511,7 @@ const GroupSection = ({
               </span>
             </Button>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {group.copy.description}
-          </p>
+          <p className="text-sm text-muted-foreground">{description}</p>
         </div>
         <div className="flex shrink-0 gap-2">
           {group.confirmAll && (
@@ -1401,6 +1576,7 @@ const GroupSection = ({
               draftId={draftId}
               includedShelves={includedShelves}
               key={cardRows.card.id}
+              onAnswer={() => setOpenedByHand(true)}
               onChoose={onChoose}
               serviceKey={serviceKey}
             />
@@ -1739,9 +1915,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const handleApply = async () => {
     try {
       const applied = await applyMutation.mutateAsync(draft.id);
-      toast.success(
-        `Imported ${formatCount(applied.read_throughs_created, "Read-through")} from ${service}`,
-      );
+      toast.success(`Imported from ${service}: ${importCounts(applied)}`);
       navigate("/reading-history");
     } catch (error) {
       toastRequestError(error, "Failed to apply the import");
@@ -1878,18 +2052,18 @@ const UploadPanel = () => {
           />
           <div>
             <h2 className="text-lg font-semibold">
-              Upload a Goodreads or StoryGraph CSV
+              Upload a Goodreads or StoryGraph CSV, or your Audible.zip
             </h2>
             <p className="mt-1 max-w-prose text-sm text-muted-foreground">
               Review each book before adding Read-throughs, Ratings, To Read,
-              and shelves as Lists to Shisho. You can keep history for books
-              outside your libraries, too.
+              shelves as Lists, and Audible listening to Shisho. You can keep
+              history for books outside your libraries, too.
             </p>
           </div>
         </div>
         <div className="mt-5 flex flex-wrap items-center gap-3 sm:ml-12">
           <input
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.zip,application/zip"
             aria-label="Export file"
             className="hidden"
             onChange={handleFile}
@@ -1918,8 +2092,8 @@ const UploadPanel = () => {
         )}
       </div>
       <div>
-        <h2 className="text-lg font-semibold">How to get your CSV</h2>
-        <div className="mt-4 grid gap-6 sm:grid-cols-2">
+        <h2 className="text-lg font-semibold">How to get your export</h2>
+        <div className="mt-4 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <h3 className="font-medium">Goodreads</h3>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
@@ -1939,13 +2113,42 @@ const UploadPanel = () => {
               <li>Download the CSV when it's ready.</li>
             </ol>
           </div>
+          <div>
+            <h3 className="font-medium">Audible</h3>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>
+                Open Amazon's{" "}
+                <a
+                  className="underline underline-offset-2 hover:text-foreground"
+                  href="https://www.amazon.com/hz/privacy-central/data-requests/preview.html"
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  data request page
+                </a>{" "}
+                and request your Audible data.
+              </li>
+              <li>Confirm the request from the email Amazon sends.</li>
+              <li>
+                Download Audible.zip when it arrives, which can take up to a
+                month, and upload it as it is.
+              </li>
+            </ol>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Shisho reads only the listening history and library files in it.
+              Audible logs the day of each listening session but not the time.
+              If Safari unzipped the download, zip the folder again or upload
+              Listening History.csv from it.
+            </p>
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-// Imports Read-throughs and Ratings from a Goodreads or StoryGraph export:
+// Imports Read-throughs and Ratings from a Goodreads or StoryGraph export,
+// or Read-throughs and listening from Audible's:
 // the upload, then the review of the user's draft, which they can leave and
 // come back to until they apply or discard it.
 const HistoryImportPage = () => {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -643,4 +644,70 @@ func TestCompareRefs_ReadsTitleNumbersByValue(t *testing.T) {
 		titles = append(titles, ref.Title)
 	}
 	assert.Equal(t, []string{"Apple", "saga v2", "Saga v10"}, titles)
+}
+
+func (f *statsFixture) otherSessions(bookID int) ReadThroughSessionsResponse {
+	f.t.Helper()
+	rec := f.api.do(http.MethodGet, fmt.Sprintf("/books/%d/other-sessions", bookID), nil)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp ReadThroughSessionsResponse
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	return resp
+}
+
+func TestOtherSessions_ListOnlyTheUsersOwnOnTheBookWithNoReadThrough(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	dune := createBook(t, f.db, "Dune")
+	file := f.addFile(dune, models.FileTypeM4B)
+	rt := f.finished(dune, "2026-06-01", "2026-06-02")
+	emmaFile := f.addFile(createBook(t, f.db, "Emma"), models.FileTypeM4B)
+	other := createUser(t, f.db, "other", 2)
+	hour := func(day string) sessionSpec {
+		return sessionSpec{file: file, start: at(t, "UTC", day+" 08:00"), end: at(t, "UTC", day+" 09:00")}
+	}
+
+	f.session(hour("2026-06-10"))
+	inRT := hour("2026-06-01")
+	inRT.readThrough = rt
+	f.session(inRT)
+	seedSession(t, f.db, other, hour("2026-06-11"))
+	emma := hour("2026-06-12")
+	emma.file = emmaFile
+	f.session(emma)
+
+	got := f.otherSessions(dune.ID)
+	require.Len(t, got.Items, 1, "not one on a Read-through, another user's, or another Book's")
+	assert.Equal(t, "2026-06-10", got.Items[0].StartedAt.UTC().Format(time.DateOnly))
+	assert.Equal(t, 1, f.api.get(dune.ID).OtherSessionCount)
+}
+
+func TestOtherSessions_ADayOnlySessionTakesItsPlaceByItsDay(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Pacific/Kiritimati")
+	dune := createBook(t, f.db, "Dune")
+	file := f.addFile(dune, models.FileTypeM4B)
+
+	// 1 AM on January 2 there is 11 AM on January 1 in UTC.
+	f.session(sessionSpec{file: file, start: at(t, "Pacific/Kiritimati", "2026-01-02 01:00"), end: at(t, "Pacific/Kiritimati", "2026-01-02 02:00")})
+	f.daySession(file, nil, "2026-01-01", 30, 0, 0.1)
+
+	got := f.otherSessions(dune.ID)
+	require.Len(t, got.Items, 2)
+	assert.True(t, got.Items[0].DayOnly, "January 1's comes first")
+	assert.False(t, got.Items[1].DayOnly)
+}
+
+// The other-sessions route's 404 is only for a missing Book: a failed
+// lookup is a 500.
+func TestOtherSessions_DatabaseFailureIs500(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newReadingAPI(t, db, createUser(t, db, "reader", 2))
+	book := createBook(t, db, "Dune")
+	_, err := db.Exec("DROP TABLE reading_sessions")
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, fmt.Sprintf("/books/%d/other-sessions", book.ID), nil).Code)
 }

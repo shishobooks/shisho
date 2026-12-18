@@ -7,6 +7,28 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// lanternRoad is "The Lantern Road" by author, or by no one known when
+// author is empty, as Audible's listening history alone names it.
+func lanternRoad(author string) bookmatch.Key {
+	if author == "" {
+		return bookmatch.Prepare(bookmatch.Identity{Title: "The Lantern Road", TitleOnly: true})
+	}
+	return bookmatch.Prepare(bookmatch.Identity{Title: "The Lantern Road", Authors: []string{author}})
+}
+
+// allTogether is partition's answer for n keys all in one group.
+func allTogether(n int) map[[2]int]bool {
+	out := map[[2]int]bool{}
+	for i := range n {
+		for j := range n {
+			if i != j {
+				out[[2]int{i, j}] = true
+			}
+		}
+	}
+	return out
+}
+
 func key(title, subtitle string, ids ...bookmatch.Identifier) bookmatch.Key {
 	return bookmatch.Prepare(bookmatch.Identity{
 		Title:       title,
@@ -169,6 +191,27 @@ func TestGroup_DoesNotDependOnOrder(t *testing.T) {
 			expected: map[[2]int]bool{
 				{0, 1}: true, {1, 0}: true, {2, 3}: true, {3, 2}: true,
 			},
+		},
+		{
+			// With no authors, it could be either author's, so it joins
+			// neither, and doesn't make them one.
+			name: "a title alone between two authors' books of that title",
+			keys: []bookmatch.Key{
+				lanternRoad("Ann Leckie"),
+				lanternRoad(""),
+				lanternRoad("Ida Brook"),
+			},
+			expected: map[[2]int]bool{},
+		},
+		{
+			name: "a title alone with one author's book of that title",
+			keys: []bookmatch.Key{
+				lanternRoad("Ann Leckie"),
+				lanternRoad(""),
+				lanternRoad(""),
+				lanternRoad("Ann Leckie"),
+			},
+			expected: allTogether(4),
 		},
 	}
 	for _, tc := range cases {

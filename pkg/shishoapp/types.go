@@ -1007,15 +1007,19 @@ type StatsDayResponse struct {
 // they started. StartedAt and EndedAt are the whole Session, which may begin
 // the day before or end the day after; Seconds is its time on this day.
 type StatsDaySession struct {
-	ID              int          `json:"id"`
-	Book            StatsBookRef `json:"book"`
-	StartedAt       time.Time    `json:"started_at"`
-	EndedAt         time.Time    `json:"ended_at"`
-	Seconds         int          `json:"seconds"`
-	StartPercentage float64      `json:"start_percentage"`
-	EndPercentage   float64      `json:"end_percentage"`
-	Kind            string       `json:"kind" tstype:"ReadingKind"`
-	Source          string       `json:"source" tstype:"ReadingSource"`
+	ID   int          `json:"id"`
+	Book StatsBookRef `json:"book"`
+	// StartedAt and EndedAt are placeholders, on the day in the user's zone,
+	// when DayOnly says the Session knows only its day (ADR 0039), as an app
+	// from before the field needs a start and an end.
+	StartedAt       time.Time `json:"started_at"`
+	EndedAt         time.Time `json:"ended_at"`
+	DayOnly         bool      `json:"day_only"`
+	Seconds         int       `json:"seconds"`
+	StartPercentage float64   `json:"start_percentage"`
+	EndPercentage   float64   `json:"end_percentage"`
+	Kind            string    `json:"kind" tstype:"ReadingKind"`
+	Source          string    `json:"source" tstype:"ReadingSource"`
 	// Measured is false for a Session its source estimated.
 	Measured bool `json:"measured"`
 	// DeviceID and DeviceName are the user's Device it came from, null for

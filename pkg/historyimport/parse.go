@@ -1,7 +1,6 @@
 package historyimport
 
 import (
-	"bufio"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -17,9 +16,9 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
-// ErrNotAnExport refuses a file that isn't a Goodreads or StoryGraph
-// export, by its header row.
-var ErrNotAnExport = errors.New("not a goodreads or storygraph export")
+// ErrNotAnExport refuses a file that isn't a Goodreads, StoryGraph, or
+// Audible export, by its content.
+var ErrNotAnExport = errors.New("not a goodreads, storygraph, or audible export")
 
 // ErrTooManyPasses refuses an export whose rows stand for more
 // Read-throughs than any reader's history holds, so an upload of a few
@@ -38,10 +37,12 @@ func (e *ReadCountError) Error() string {
 }
 
 // export is a parsed export: the service it came from and its rows, one
-// per book, in the file's order.
+// per book, in the file's order. stretches are each Audible row's stretches
+// of listening, by its place in rows, nil for other services.
 type export struct {
-	service string
-	rows    []models.HistoryImportRowData
+	service   string
+	rows      []models.HistoryImportRowData
+	stretches [][]models.HistoryImportStretch
 }
 
 // parser turns one service's export into rows. Each reads a record by its
@@ -86,31 +87,18 @@ func (r record) get(name string) string {
 	return strings.TrimSpace(r.values[i])
 }
 
-// parseExport reads r as a Goodreads or StoryGraph export, telling which by
-// its header row, and refuses anything else with ErrNotAnExport.
+// parseExport reads r as a CSV export, telling which service's by its
+// header row, and refuses anything else with ErrNotAnExport. Audible's
+// listening history on its own reads with no library file, so its titles
+// match by title alone.
 func parseExport(r io.Reader) (*export, error) {
-	// A byte order mark goes before the CSV reader sees it, so a quoted
-	// first header still reads as its name.
-	buffered := bufio.NewReader(r)
-	if bom, err := buffered.Peek(len(utf8BOM)); err == nil && string(bom) == utf8BOM {
-		if _, err := buffered.Discard(len(utf8BOM)); err != nil {
-			return nil, errors.WithStack(err)
-		}
-	}
-	reader := csv.NewReader(buffered)
-	reader.FieldsPerRecord = -1
-	reader.LazyQuotes = true
-	header, err := reader.Read()
+	header, reader, err := readHeader(r)
 	if err != nil {
-		// An empty file, or one that isn't CSV, isn't an export.
-		return nil, csvError(err)
+		return nil, err
 	}
-	columns := make(map[string]int, len(header))
-	for i, name := range header {
-		name = strings.TrimSpace(name)
-		if _, seen := columns[name]; !seen {
-			columns[name] = i
-		}
+	columns := header.columns
+	if hasColumns(columns, audibleColumns) {
+		return readAudible(header, reader, nil)
 	}
 	var p *parser
 	for i := range parsers {

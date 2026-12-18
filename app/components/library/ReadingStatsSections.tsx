@@ -550,7 +550,12 @@ const paceRows = (pace: ReadingStatsPace): { kind: string; value: string }[] =>
       ? null
       : {
           kind: "Audiobooks",
-          value: `${pace.listening_speed.toLocaleString(undefined, { maximumFractionDigits: 1 })}× real time`,
+          // A speed that rounds to 0 isn't none, so it says it's under the
+          // smallest it shows.
+          value:
+            pace.listening_speed < 0.05
+              ? `Under ${(0.1).toLocaleString()}× real time`
+              : `${pace.listening_speed.toLocaleString(undefined, { maximumFractionDigits: 1 })}× real time`,
         },
   ].filter((row) => row !== null);
 
@@ -642,7 +647,8 @@ export const PlaceList = ({ places }: { places: ReadingStatsPlace[] }) => {
 const FINISHED_COLUMNS =
   "md:grid md:grid-cols-[7rem_4.5rem_5rem_4.5rem] md:gap-4 md:text-right";
 
-// A read's recorded time, or nothing when it recorded none.
+// A Read-through's recorded time, reading or listening, or nothing when it
+// recorded none.
 const readTime = (seconds: number | null) =>
   seconds ? formatDuration(seconds) : null;
 
@@ -686,7 +692,7 @@ const FinishedRow = ({ row }: { row: ReadingStatsFinishedBook }) => {
           {days}
         </span>
         <span>
-          {time && <span className="sr-only">Read for </span>}
+          {time && <span className="sr-only">Time spent </span>}
           {time}
         </span>
         <span>{row.rating !== null && <RatingValue stars={row.rating} />}</span>

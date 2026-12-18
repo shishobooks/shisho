@@ -432,6 +432,7 @@ enum CalendarText {
             case .shishoApp: name = listening ? String(localized: "Shisho app player") : String(localized: "Shisho app reader")
             case .kobo: name = "Kobo"
             case .koreader: name = "KOReader"
+            case .audible: name = "Audible"
             case .unknown(let raw): name = raw
             }
         }

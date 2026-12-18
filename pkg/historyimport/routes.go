@@ -10,8 +10,9 @@ import (
 // import is the caller's own, so every route acts only on the signed-in
 // user's draft and records and needs no further permission; a row's Book is
 // checked against the caller's library access. Upload, decisions, apply,
-// and discard are writes, which Demo Mode rejects; the draft, the applied
-// records, and the Unlinked Read-through search are reads.
+// and discard are writes, which Demo Mode rejects; the draft, a row's
+// sessions, the applied records, and the Unlinked Read-through search are
+// reads.
 func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	h := &handler{service: NewService(db)}
 
@@ -20,6 +21,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	g.GET("/imports/draft", h.retrieve)
 	g.DELETE("/imports/draft", h.discard)
 	g.PATCH("/imports/draft/rows/:rowId", h.updateRow)
+	g.GET("/imports/draft/rows/:rowId/sessions", h.rowSessions)
 	g.POST("/imports/draft/rows/bulk", h.updateRows)
 	g.PATCH("/imports/draft/shelves", h.updateShelf)
 	g.POST("/imports/draft/apply", h.apply)

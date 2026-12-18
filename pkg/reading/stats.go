@@ -102,13 +102,16 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 
 // statsSession is what Reading Stats needs from one Reading Session.
 type statsSession struct {
-	StartedAt      time.Time `bun:"started_at"`
-	EndedAt        time.Time `bun:"ended_at"`
-	Duration       int       `bun:"duration"`
-	Kind           string    `bun:"kind"`
-	Source         string    `bun:"source"`
-	SourceDeviceID *string   `bun:"source_device_id"`
-	Measured       bool      `bun:"measured"`
+	StartedAt time.Time `bun:"started_at"`
+	EndedAt   time.Time `bun:"ended_at"`
+	// Day is the day of a Session that knows only its day, nil for one
+	// whose times are real.
+	Day            *string `bun:"session_day"`
+	Duration       int     `bun:"duration"`
+	Kind           string  `bun:"kind"`
+	Source         string  `bun:"source"`
+	SourceDeviceID *string `bun:"source_device_id"`
+	Measured       bool    `bun:"measured"`
 	// StartPercentage and EndPercentage are how far through its File the
 	// Session began and ended, and the File's length its words, pages, or
 	// seconds of audio, by FileType; all nil once the File is gone.
@@ -125,7 +128,7 @@ func (svc *Service) statsSessions(ctx context.Context, userID int, rng dayRange)
 	var sessions []statsSession
 	q := svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
-		ColumnExpr("rs.started_at, rs.ended_at, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
+		ColumnExpr("rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage").
 		ColumnExpr("f.file_type, f.word_count, f.page_count, f.audiobook_duration_seconds").
 		Join("LEFT JOIN files AS f ON f.id = rs.file_id").
@@ -157,6 +160,21 @@ func (svc *Service) activityYears(ctx context.Context, userID int, loc *time.Loc
 			}
 		}
 	}
+	// A Session that knows only its day is in that day's year.
+	var dayYears []string
+	err := svc.db.NewSelect().
+		TableExpr("reading_sessions AS rs").
+		ColumnExpr("DISTINCT substr(rs.session_day, 1, 4)").
+		Where("rs.user_id = ? AND rs.session_day IS NOT NULL", userID).
+		Scan(ctx, &dayYears)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	for _, y := range dayYears {
+		if n, err := strconv.Atoi(y); err == nil {
+			seen[n] = true
+		}
+	}
 	// Away from New Year in UTC, a Session's UTC years are its local years
 	// in every zone, so SQL can list them from the stored UTC text without
 	// loading each Session. Only Sessions starting or ending within a day of
@@ -165,10 +183,10 @@ func (svc *Service) activityYears(ctx context.Context, userID int, loc *time.Loc
 		StartYear string `bun:"start_year"`
 		EndYear   string `bun:"end_year"`
 	}
-	err := svc.db.NewSelect().
+	err = svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
 		ColumnExpr("DISTINCT substr(rs.started_at, 1, 4) AS start_year, substr(rs.ended_at, 1, 4) AS end_year").
-		Where("rs.user_id = ?", userID).
+		Where("rs.user_id = ? AND rs.session_day IS NULL", userID).
 		Where("substr(rs.started_at, 6, 5) NOT IN (?) AND substr(rs.ended_at, 6, 5) NOT IN (?)", bun.List(newYearDays), bun.List(newYearDays)).
 		Scan(ctx, &spans)
 	if err != nil {
@@ -191,7 +209,7 @@ func (svc *Service) activityYears(ctx context.Context, userID int, loc *time.Loc
 	err = svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
 		ColumnExpr("rs.started_at, rs.ended_at").
-		Where("rs.user_id = ?", userID).
+		Where("rs.user_id = ? AND rs.session_day IS NULL", userID).
 		Where("substr(rs.started_at, 6, 5) IN (?) OR substr(rs.ended_at, 6, 5) IN (?)", bun.List(newYearDays), bun.List(newYearDays)).
 		Scan(ctx, &edges)
 	if err != nil {
@@ -285,7 +303,7 @@ func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsRespon
 	places := map[[2]string]*place{}
 	var deviceIDs []string
 	for _, s := range sessions {
-		if !rng.mayTouch(s.StartedAt, s.EndedAt) {
+		if !rng.mayTouchSession(s.StartedAt, s.EndedAt, s.Day) {
 			continue
 		}
 		key := [2]string{s.Source, ""}
@@ -293,7 +311,7 @@ func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsRespon
 			key[1] = *s.SourceDeviceID
 		}
 		listening := s.Kind == models.ReadingKindListening
-		for _, part := range splitByDay(s.StartedAt, s.EndedAt, s.Duration, loc) {
+		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
 			if !rng.contains(&part.Day) {
 				continue
 			}

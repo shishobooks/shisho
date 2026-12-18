@@ -17,7 +17,8 @@ import (
 
 // maxUploadBytes is the largest upload accepted, the export and the form
 // around it. Goodreads and StoryGraph exports of thousands of books are a
-// few megabytes.
+// few megabytes, and so is Audible's zip, which holds more than the
+// listening history.
 const maxUploadBytes = 50 << 20
 
 type handler struct {
@@ -33,7 +34,13 @@ func refused(err error) error {
 	case errors.Is(err, ErrTooManyPasses):
 		return errcodes.ValidationError(fmt.Sprintf("This export stands for more than %d Read-throughs, more than Shisho imports at once.", maxPasses))
 	case errors.Is(err, ErrNotAnExport):
-		return errcodes.ValidationError("This file isn't a Goodreads or StoryGraph export. Upload the CSV from Goodreads' \"Import and export\" page, or from StoryGraph's \"Export StoryGraph Library\".")
+		return errcodes.ValidationError("This file isn't a Goodreads, StoryGraph, or Audible export. Upload the CSV from Goodreads' \"Import and export\" page or StoryGraph's \"Export StoryGraph Library\", or the Audible.zip Amazon sent you.")
+	case errors.Is(err, ErrNoListeningHistory):
+		return errcodes.ValidationError("This zip has no Audible listening history. Upload the Audible.zip Amazon sent you as it came, or the Listening History.csv inside it.")
+	case errors.Is(err, ErrTooManyStretches):
+		return errcodes.ValidationError(fmt.Sprintf("This listening history logs more than %d stretches of listening, more than Shisho imports at once.", maxStretches))
+	case errors.Is(err, ErrEntryTooLarge):
+		return errcodes.ValidationError("A file in this zip is too large to import. Upload the Audible.zip Amazon sent you as it came.")
 	case errors.Is(err, ErrDraftExists):
 		return errcodes.Conflict("You already have an import to review. Apply or discard it before uploading another.")
 	case errors.Is(err, ErrNoDraft):
@@ -46,6 +53,8 @@ func refused(err error) error {
 		return errcodes.InvalidState("This row needs a choice first: a book, or what to do about a Reference book.")
 	case errors.Is(err, ErrBookRequired):
 		return errcodes.ValidationError("Choose a book for the row.")
+	case errors.Is(err, ErrPassFinished):
+		return errcodes.InvalidState("This book's listening already shows how it ended.")
 	case errors.Is(err, ErrPassNotFound):
 		return errcodes.ValidationError("The row has no such Read-through.")
 	case errors.Is(err, ErrBookNotFound):
@@ -118,14 +127,15 @@ func uploadError(err error) error {
 	case errors.As(err, &tooLarge):
 		return errcodes.ValidationError("This file is too large to be an export. Exports are at most 50 MB.")
 	case errors.Is(err, http.ErrMissingFile), errors.Is(err, http.ErrNotMultipart), errors.Is(err, http.ErrMissingBoundary):
-		return errcodes.ValidationError("Choose a Goodreads or StoryGraph export to upload.")
+		return errcodes.ValidationError("Choose a Goodreads, StoryGraph, or Audible export to upload.")
 	case errors.Is(err, context.Canceled), errors.As(err, &pathErr):
 		return errors.WithStack(err)
 	}
 	return errcodes.MalformedPayload()
 }
 
-// retrieve returns the caller's draft, its plans worked out now.
+// retrieve returns the caller's draft, its plans worked out now, or no
+// content when there is none.
 func (h *handler) retrieve(c echo.Context) error {
 	params := RetrieveHistoryImportQuery{}
 	if err := c.Bind(&params); err != nil {
@@ -134,19 +144,35 @@ func (h *handler) retrieve(c echo.Context) error {
 	if err := reading.CheckDay(params.Today); err != nil {
 		return err
 	}
-	return h.respond(c, params.Today)
-}
-
-func (h *handler) respond(c echo.Context, today string) error {
-	user, err := auth.RequireUser(c)
-	if err != nil {
-		return err
+	resp, err := h.draft(c, params.Today)
+	if errors.Is(err, ErrNoDraft) {
+		// Having no draft is the usual state, not a failure, so it isn't a
+		// 404 the browser logs as one.
+		return errors.WithStack(c.NoContent(http.StatusNoContent))
 	}
-	resp, err := h.service.Draft(c.Request().Context(), user, today)
 	if err != nil {
 		return refused(err)
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// respond answers a change with the draft as it now is. A draft gone since,
+// as another tab discarded it, is a 404, which has the page fetch it again.
+func (h *handler) respond(c echo.Context, today string) error {
+	resp, err := h.draft(c, today)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// draft is the caller's draft with its plans worked out for today.
+func (h *handler) draft(c echo.Context, today string) (HistoryImportResponse, error) {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return HistoryImportResponse{}, err
+	}
+	return h.service.Draft(c.Request().Context(), user, today)
 }
 
 // updateRow changes one row of the caller's draft.
@@ -170,6 +196,24 @@ func (h *handler) updateRow(c echo.Context) error {
 		return refused(err)
 	}
 	return h.respond(c, params.Today)
+}
+
+// rowSessions lists the stretches of listening of one row of the caller's
+// draft.
+func (h *handler) rowSessions(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	rowID, err := httputil.ParamID(c, "rowId", "Import row")
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.RowSessions(c.Request().Context(), user.ID, rowID)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
 
 // updateRows changes every row of a group of the caller's draft.

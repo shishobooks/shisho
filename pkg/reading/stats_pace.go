@@ -191,7 +191,7 @@ func paceOf(sessions []statsSession, norms [paceKinds]paceNorm, rng dayRange, lo
 	wordsRead := 0.0
 	for _, s := range sessions {
 		sample, ok := sampleOf(s)
-		if !ok || !rng.mayTouch(s.StartedAt, s.EndedAt) {
+		if !ok || !rng.mayTouchSession(s.StartedAt, s.EndedAt, s.Day) {
 			continue
 		}
 		share := shareInRange(s, rng, loc)
@@ -229,7 +229,7 @@ func paceOf(sessions []statsSession, norms [paceKinds]paceNorm, rng dayRange, lo
 // shareInRange is the fraction of s's time that falls on days in rng, as
 // reading time is split across days.
 func shareInRange(s statsSession, rng dayRange, loc *time.Location) float64 {
-	parts := splitByDay(s.StartedAt, s.EndedAt, s.Duration, loc)
+	parts := sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc)
 	var in, total float64
 	for _, part := range parts {
 		total += part.Seconds
@@ -240,6 +240,9 @@ func shareInRange(s statsSession, rng dayRange, loc *time.Location) float64 {
 	if total == 0 {
 		// No time to split: the Session counts where it ended.
 		end := s.EndedAt.In(loc).Format(time.DateOnly)
+		if s.Day != nil {
+			end = *s.Day
+		}
 		if rng.contains(&end) {
 			return 1
 		}

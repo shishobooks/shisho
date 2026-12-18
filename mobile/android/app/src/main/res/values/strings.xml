@@ -909,6 +909,7 @@
     <string name="source_app_player">Shisho app player</string>
     <string name="source_kobo" translatable="false">Kobo</string>
     <string name="source_koreader" translatable="false">KOReader</string>
+    <string name="source_audible" translatable="false">Audible</string>
     <string name="stats_place_reading">%1$s reading</string>
     <string name="stats_place_listening">%1$s listening</string>
     <string name="stats_hint_month">Press and hold the chart to see each month.</string>

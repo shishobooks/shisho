@@ -20,7 +20,11 @@ type BookReadingResponse struct {
 	// SessionCounts is how many Reading Sessions each Read-through has, by
 	// its id.
 	SessionCounts map[int]int `json:"session_counts"`
-	PageFlow      *string     `json:"page_flow" tstype:"PageFlow | null"` // The flow chosen for the Page-based reader; null lets the reader pick
+	// OtherSessionCount is how many of the user's Reading Sessions of the
+	// Book's Files are on no Read-through, such as listening again after
+	// finishing it.
+	OtherSessionCount int     `json:"other_session_count"`
+	PageFlow          *string `json:"page_flow" tstype:"PageFlow | null"` // The flow chosen for the Page-based reader; null lets the reader pick
 	// Progress is how far through the Book the user is, from 0 to 1: the
 	// furthest of its main Files' positions, while a Read-through is underway.
 	Progress *float64 `json:"progress" tstype:"number | null"`
@@ -338,9 +342,12 @@ type ReadThroughSessionsResponse struct {
 // ReadThroughSession is one Reading Session of a Read-through. Seconds is
 // the time it recorded, which can be less than its span.
 type ReadThroughSession struct {
-	ID              int       `json:"id"`
+	ID int `json:"id"`
+	// StartedAt and EndedAt are placeholders, on the Session's day in the
+	// user's zone, when DayOnly says it knows only its day (ADR 0039).
 	StartedAt       time.Time `json:"started_at"`
 	EndedAt         time.Time `json:"ended_at"`
+	DayOnly         bool      `json:"day_only"`
 	Seconds         int       `json:"seconds"`
 	StartPercentage float64   `json:"start_percentage"`
 	EndPercentage   float64   `json:"end_percentage"`
@@ -706,15 +713,18 @@ type ReadingStatsDayResponse struct {
 //
 //nolint:revive // named for the Reading Stats page, as generated TS types are global
 type ReadingStatsDaySession struct {
-	ID              int                 `json:"id"`
-	Book            ReadingStatsBookRef `json:"book"`
-	StartedAt       time.Time           `json:"started_at"`
-	EndedAt         time.Time           `json:"ended_at"`
-	Seconds         int                 `json:"seconds"`
-	StartPercentage float64             `json:"start_percentage"`
-	EndPercentage   float64             `json:"end_percentage"`
-	Kind            string              `json:"kind" tstype:"ReadingKind"`
-	Source          string              `json:"source" tstype:"ReadingSource"`
+	ID   int                 `json:"id"`
+	Book ReadingStatsBookRef `json:"book"`
+	// StartedAt and EndedAt are placeholders, on the day in the user's zone,
+	// when DayOnly says the Session knows only its day (ADR 0039).
+	StartedAt       time.Time `json:"started_at"`
+	EndedAt         time.Time `json:"ended_at"`
+	DayOnly         bool      `json:"day_only"`
+	Seconds         int       `json:"seconds"`
+	StartPercentage float64   `json:"start_percentage"`
+	EndPercentage   float64   `json:"end_percentage"`
+	Kind            string    `json:"kind" tstype:"ReadingKind"`
+	Source          string    `json:"source" tstype:"ReadingSource"`
 	// Measured is false for a Session its source estimated.
 	Measured bool `json:"measured"`
 	// DeviceID and DeviceName are the user's Device it came from, null for
