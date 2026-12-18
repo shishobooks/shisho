@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
@@ -196,6 +200,28 @@ describe("PluginDeleteOriginalsSection", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     await vi.waitFor(() => expect(toggle()).toHaveFocus());
+  });
+
+  // An offline save isn't queued for later, which would leave the dialog
+  // stuck open; it's sent, and fails or not, now.
+  it("sends the save even while offline", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const spy = mockServer(2);
+    renderSection(converter());
+    await user.click(toggle());
+    const dialog = await screen.findByRole("dialog");
+
+    onlineManager.setOnline(false);
+    try {
+      await user.click(
+        within(dialog).getByRole("button", { name: "Delete originals" }),
+      );
+      await vi.waitFor(() =>
+        expect(patches(spy)).toEqual([{ delete_originals: true }]),
+      );
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it("just turns on when nothing would be deleted", async () => {

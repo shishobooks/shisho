@@ -66,7 +66,7 @@ describe("PluginDangerZone", () => {
   // A click that doesn't focus the button, as in Safari, still gets focus
   // back to it when the dialog closes, rather than the page.
   it("returns focus to Uninstall when the dialog is cancelled", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<PluginDangerZone canWrite={true} plugin={makePlugin()} />);
     const uninstall = screen.getByRole("button", { name: /uninstall/i });
 

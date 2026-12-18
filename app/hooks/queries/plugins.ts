@@ -345,6 +345,10 @@ export const useUpdatePlugin = () => {
     mutationFn: ({ scope, id, payload }) => {
       return API.request("PATCH", `/plugins/installed/${scope}/${id}`, payload);
     },
+    // Sent even offline, to fail now: a save paused until the connection
+    // returns would leave its confirmation stuck open, and a change such as
+    // deleting originals shouldn't happen later unseen.
+    networkMode: "always",
     // A failed enable still mutates server state (Malfunctioned status +
     // load_error get persisted), so the detail page needs PluginsInstalled
     // refetched on error too; otherwise the error alert doesn't appear

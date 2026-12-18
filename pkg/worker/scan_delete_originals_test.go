@@ -602,3 +602,35 @@ func TestDeleteOriginals_KeepsTheBooksSidecarAtTheOriginalsSidecarPath(t *testin
 	assertNotExists(t, source)
 	assertExists(t, sidecarPath)
 }
+
+// sidecarKept writes a sidecar beside paths[0], as the
+// original's, and runs removeOriginalsSidecar with paths as its aliases.
+// It reports whether the sidecar is still there.
+func (e *convertEnv) sidecarKept(paths ...string) bool {
+	e.t.Helper()
+	for _, path := range paths {
+		require.NoError(e.t, os.MkdirAll(filepath.Dir(path), 0o755))
+	}
+	sidecarPath := sidecar.FileSidecarPath(paths[0])
+	require.NoError(e.t, os.WriteFile(sidecarPath, []byte(`{"version":1}`), 0o644))
+	discard := func(string, logger.Data) {}
+	e.worker.removeOriginalsSidecar(e.ctx, paths, conversionLog{info: discard, warn: discard})
+	_, err := os.Stat(sidecarPath)
+	return err == nil
+}
+
+func TestDeleteOriginals_SidecarsABookMayUse(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	root := t.TempDir()
+
+	assert.False(t, e.sidecarKept(filepath.Join(root, "Saga", "Comic.cbr")), "the original's own")
+	// A folder named like the original, in any case, as a case-insensitive
+	// file system would match it, is a folder Book's sidecar.
+	assert.True(t, e.sidecarKept(filepath.Join(root, "Comic.cbr", "Comic.CBR")))
+	// A file named after the original, such as a copy Comic.cbr.cbz, keys a
+	// Book whose sidecar is Comic.cbr.metadata.json.
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Loose"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Loose", "Comic.cbr.cbz"), nil, 0o644))
+	assert.True(t, e.sidecarKept(filepath.Join(root, "Loose", "Comic.cbr")))
+}

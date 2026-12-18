@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/books"
@@ -83,7 +85,7 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			continue
 		}
 		log.info("deleted converted original", data)
-		w.removeOriginalsSidecar(ctx, record.SourcePath, log)
+		w.removeOriginalsSidecar(ctx, aliases, log)
 		for _, path := range aliases {
 			w.removeSupplementEntries(ctx, path, log)
 		}
@@ -91,19 +93,52 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 }
 
 // removeOriginalsSidecar deletes the deleted original's file sidecar,
-// unless a Book's sidecar has that path: a Book in a folder named like the
-// original (Comic.cbr/Comic.cbr) keeps its sidecar there. One that can't be
-// told apart stays.
-func (w *Worker) removeOriginalsSidecar(ctx context.Context, source string, log conversionLog) {
-	path := sidecar.FileSidecarPath(source)
-	named, err := w.bookService.OtherBookNamesSidecar(ctx, path, 0)
+// unless a Book's sidecar may have that path under any of aliases, the
+// original's paths: a Book in a folder named like the original
+// (Comic.cbr/Comic.cbr) or keyed by a file named after it (Comic.cbr.cbz)
+// keeps its sidecar there. Names compare without case, as a case-insensitive
+// file system matches them. One that can't be told apart stays.
+func (w *Worker) removeOriginalsSidecar(ctx context.Context, aliases []string, log conversionLog) {
+	for _, alias := range aliases {
+		path := sidecar.FileSidecarPath(alias)
+		if mayBeBookSidecar(alias) {
+			return
+		}
+		named, err := w.bookService.OtherBookNamesSidecar(ctx, path, 0)
+		if err != nil {
+			log.warn("failed to check whether a Book uses the deleted original's sidecar; it stays", logger.Data{"path": path, "error": err.Error()})
+			return
+		}
+		if named {
+			return
+		}
+	}
+	removeFileSidecar(aliases[0], log.warn)
+}
+
+// mayBeBookSidecar reports whether the sidecar beside the file at path could
+// be a Book's: its folder is named like the file, or another entry beside it
+// is named after the file plus an extension. One whose folder can't be read
+// counts.
+func mayBeBookSidecar(path string) bool {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	if strings.EqualFold(filepath.Base(dir), name) {
+		return true
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		log.warn("failed to check whether a Book uses the deleted original's sidecar; it stays", logger.Data{"path": path, "error": err.Error()})
-		return
+		return true
 	}
-	if !named {
-		removeFileSidecar(source, log.warn)
+	for _, entry := range entries {
+		other := entry.Name()
+		if strings.EqualFold(other, name) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSuffix(other, filepath.Ext(other)), name) {
+			return true
+		}
 	}
+	return false
 }
 
 // removeSupplementEntries deletes the supplement Files at path, in every

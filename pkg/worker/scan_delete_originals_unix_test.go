@@ -57,3 +57,17 @@ func TestDeleteOriginals_NeverDeletesThroughALinkOutOfTheLibrary(t *testing.T) {
 
 	assertExists(t, filepath.Join(outside, "Comic.cbr"))
 }
+
+// Under another path the original has, through a Library folder that is a
+// link, the sidecar can be a folder Book's.
+func TestDeleteOriginals_KeepsASidecarABookUsesUnderAnotherPath(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	books := t.TempDir()
+	folder := filepath.Join(books, "Comic.cbr")
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.MkdirAll(folder, 0o755))
+	require.NoError(t, os.Symlink(folder, alias))
+
+	assert.True(t, e.sidecarKept(filepath.Join(alias, "Comic.cbr"), filepath.Join(folder, "Comic.cbr")))
+}
