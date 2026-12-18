@@ -4,6 +4,7 @@ import com.shishobooks.shisho.core.ServerAddresses.Answer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Which of an account's Server Addresses the app uses, and how the account is named by them (#1127). */
@@ -112,6 +113,74 @@ class ServerAddressesTest {
         assertEquals(listOf(away, home, tailnet), ServerAddresses.moved(listOf(home, away, tailnet), from = 0, by = 1))
         assertEquals(listOf(home, away), ServerAddresses.moved(listOf(home, away), from = 0, by = -1))
         assertEquals(listOf(home, away), ServerAddresses.moved(listOf(home, away), from = 1, by = 1))
+    }
+
+    // The address shown
+
+    /**
+     * A network change stops using a plain HTTP home address until a check
+     * finds it answering again, which on the same network it does at once:
+     * the Account sheet keeps showing it in use meanwhile, rather than
+     * flashing None answering.
+     */
+    @Test
+    fun theAddressShownStaysWhileACheckAfterANetworkChangeRuns() {
+        val shown = ShownAddress()
+        shown.inUse(home)
+        val change = shown.networkChanged(available = true)
+        shown.inUse(null)
+        assertEquals(home, shown.address)
+        shown.checked(change, inUse = home)
+        assertEquals(home, shown.address)
+    }
+
+    @Test
+    fun theAddressShownMovesWhenTheCheckFindsAnother() {
+        val shown = ShownAddress()
+        shown.inUse(home)
+        val change = shown.networkChanged(available = true)
+        shown.inUse(null)
+        shown.inUse(away)
+        assertEquals(away, shown.address)
+        shown.checked(change, inUse = away)
+        assertEquals(away, shown.address)
+    }
+
+    @Test
+    fun theAddressShownIsNoneOnceTheCheckFindsNone() {
+        val shown = ShownAddress()
+        shown.inUse(home)
+        val change = shown.networkChanged(available = true)
+        shown.inUse(null)
+        shown.checked(change, inUse = null)
+        assertNull(shown.address)
+    }
+
+    /** Only the check after the latest change settles it. */
+    @Test
+    fun onlyTheLatestNetworkChangesCheckSettlesTheAddressShown() {
+        val shown = ShownAddress()
+        shown.inUse(home)
+        val first = shown.networkChanged(available = true)
+        shown.inUse(null)
+        val second = shown.networkChanged(available = true)
+        shown.checked(first, inUse = null)
+        assertEquals(home, shown.address)
+        shown.checked(second, inUse = home)
+        assertEquals(home, shown.address)
+        // Settled: an address dropped now shows at once.
+        shown.inUse(null)
+        assertNull(shown.address)
+    }
+
+    @Test
+    fun withNoNetworkNoAddressShows() {
+        val shown = ShownAddress()
+        shown.inUse(away)
+        shown.networkChanged(available = false)
+        assertNull(shown.address)
+        shown.inUse(null)
+        assertNull(shown.address)
     }
 
     // Naming

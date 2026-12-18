@@ -117,6 +117,67 @@ final class ServerAddressesTests: XCTestCase {
         XCTAssertEqual(ServerAddresses.name([URL(string: "http://[fd00::1]")!]), "fd00::1")
     }
 
+    // MARK: - The address shown
+
+    /// A network change stops using a plain HTTP home address until a check
+    /// finds it answering again, which on the same network it does at once:
+    /// the Account sheet keeps showing it in use meanwhile, rather than
+    /// flashing None answering.
+    func testTheAddressShownStaysWhileACheckAfterANetworkChangeRuns() {
+        var shown = ShownAddress()
+        shown.inUse(home)
+        let change = shown.networkChanged(available: true)
+        shown.inUse(nil)
+        XCTAssertEqual(shown.address, home)
+        shown.checked(change, inUse: home)
+        XCTAssertEqual(shown.address, home)
+    }
+
+    func testTheAddressShownMovesWhenTheCheckFindsAnother() {
+        var shown = ShownAddress()
+        shown.inUse(home)
+        let change = shown.networkChanged(available: true)
+        shown.inUse(nil)
+        shown.inUse(away)
+        XCTAssertEqual(shown.address, away)
+        shown.checked(change, inUse: away)
+        XCTAssertEqual(shown.address, away)
+    }
+
+    func testTheAddressShownIsNoneOnceTheCheckFindsNone() {
+        var shown = ShownAddress()
+        shown.inUse(home)
+        let change = shown.networkChanged(available: true)
+        shown.inUse(nil)
+        shown.checked(change, inUse: nil)
+        XCTAssertNil(shown.address)
+    }
+
+    /// Only the check after the latest change settles it.
+    func testOnlyTheLatestNetworkChangesCheckSettlesTheAddressShown() {
+        var shown = ShownAddress()
+        shown.inUse(home)
+        let first = shown.networkChanged(available: true)
+        shown.inUse(nil)
+        let second = shown.networkChanged(available: true)
+        shown.checked(first, inUse: nil)
+        XCTAssertEqual(shown.address, home)
+        shown.checked(second, inUse: home)
+        XCTAssertEqual(shown.address, home)
+        // Settled: an address dropped now shows at once.
+        shown.inUse(nil)
+        XCTAssertNil(shown.address)
+    }
+
+    func testWithNoNetworkNoAddressShows() {
+        var shown = ShownAddress()
+        shown.inUse(away)
+        _ = shown.networkChanged(available: false)
+        XCTAssertNil(shown.address)
+        shown.inUse(nil)
+        XCTAssertNil(shown.address)
+    }
+
     // MARK: - Diagnostics
 
     /// Diagnostics list every address of an account, and which is in use,

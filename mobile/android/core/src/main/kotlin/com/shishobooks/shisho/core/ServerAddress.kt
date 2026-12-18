@@ -207,3 +207,41 @@ object ServerAddresses {
     /** Whether address is on the local network, as [ServerAddress.isLocal] decides by its host. */
     fun isLocal(address: String): Boolean = ServerAddress.isLocal(address.toHttpUrlOrNull()?.host ?: address)
 }
+
+/**
+ * The address the Account sheet shows in use. A network change stops using a
+ * plain HTTP home address until a check finds it answering again, which on
+ * the same network it does at once, and a phone reports several changes as
+ * it joins Wi-Fi. While the check after a change runs, the sheet keeps
+ * showing the address it last used rather than flashing None answering, and
+ * shows what the check found once it's done.
+ */
+class ShownAddress {
+    var address: String? = null
+        private set
+
+    private var changes = 0
+
+    /** The change whose check is running, or null with none. */
+    private var settling: Int? = null
+
+    /** The address in use changed to inUse. */
+    fun inUse(inUse: String?) {
+        if (inUse != null || settling == null) address = inUse
+    }
+
+    /** The device's network changed. Returns the change, to pass to [checked] once its check is done. */
+    fun networkChanged(available: Boolean): Int {
+        changes++
+        settling = changes.takeIf { available }
+        if (!available) address = null
+        return changes
+    }
+
+    /** The check after change found inUse. */
+    fun checked(change: Int, inUse: String?) {
+        if (settling != change) return
+        settling = null
+        address = inUse
+    }
+}

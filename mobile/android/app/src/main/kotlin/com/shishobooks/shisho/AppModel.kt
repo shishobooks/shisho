@@ -44,6 +44,7 @@ import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.ServerAddresses
+import com.shishobooks.shisho.core.ShownAddress
 import com.shishobooks.shisho.core.SignOutRules
 import com.shishobooks.shisho.core.SyncRunner
 import com.shishobooks.shisho.core.TabNavigation
@@ -512,6 +513,17 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     var addressInUse: String? by mutableStateOf(null)
         private set
 
+    /** The address the Account sheet shows in use, which stays through the check after a network change. */
+    var addressShown: String? by mutableStateOf(null)
+        private set
+
+    private var shownAddress = ShownAddress()
+
+    private fun showAddress(update: ShownAddress.() -> Unit) {
+        shownAddress.update()
+        addressShown = shownAddress.address
+    }
+
     /**
      * Checks again every so often while a less preferred address is in use,
      * so a brief outage at home doesn't leave the app on the slower address
@@ -577,6 +589,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             connection = if (network.available) Connection.Online else Connection.Offline
             addresses = emptyList()
             addressInUse = null
+            shownAddress = ShownAddress()
+            addressShown = null
             return
         }
         // The account's server: reachable until a request or a check says
@@ -593,6 +607,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         connection = session.client.reachability.connection
         addresses = accounts[session.account.id]?.addresses ?: session.account.addresses
         addressInUse = session.client.addressInUse
+        shownAddress = ShownAddress()
+        showAddress { inUse(addressInUse) }
         session.client.observeAddress {
             scope.launch { if (this@AppModel.session === session) addressChanged(session.client.addressInUse) }
         }
@@ -695,6 +711,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private fun networkChanged(now: DeviceNetwork) {
         val before = network
         network = now
+        val change = if (now != before) shownAddress.networkChanged(now.available) else null
+        addressShown = shownAddress.address
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
@@ -712,7 +730,16 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // A quick check says at once whether this network reaches the server,
         // rather than the first request finding out the slow way, and which
         // of its addresses to use on it.
-        if (now.available && now != before) checkServer()
+        if (now.available && change != null) settleAddress(change)
+    }
+
+    /** Checks which address answers after a network change, and then shows what it found. */
+    private fun settleAddress(change: Int) {
+        val session = session ?: return
+        scope.launch {
+            session.client.checkServer()
+            if (this@AppModel.session === session) showAddress { checked(change, session.client.addressInUse) }
+        }
     }
 
     /** Asks the server whether it can be reached, quickly. */
@@ -758,6 +785,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private fun addressChanged(now: String?) {
         if (now != null && now != addressInUse) log(Diagnostics.Category.App, "using address ${addresses.indexOf(now) + 1} of ${addresses.size}")
         addressInUse = now
+        showAddress { inUse(now) }
         // A sync that failed at the address before goes again at this one.
         if (now != null && syncStatus == SyncStatus.Offline) scope.launch { syncNow() }
         // With none, the checks while the server can't be reached take over.

@@ -295,12 +295,15 @@ final class AppModel {
                 }
             }
             addressInUse = session.client.addressInUse
+            addressShown = ShownAddress()
+            addressShown.inUse(addressInUse)
             // Which address answers is found at once, so the first requests
             // don't wait on it.
             if networkAvailable { checkServer() }
         } else {
             connection = networkAvailable ? .online : .offline
             addressInUse = nil
+            addressShown = ShownAddress()
         }
         updatePreferredAddressChecks()
     }
@@ -310,6 +313,9 @@ final class AppModel {
     /// The address the account showing uses now, or nil while none answers
     /// as its server, as the Account sheet shows.
     private(set) var addressInUse: URL?
+    /// The address the Account sheet shows in use, which stays through the
+    /// check after a network change.
+    private(set) var addressShown = ShownAddress()
     /// Checks again now and then while a less preferred address is in use,
     /// so a moment without the preferred one doesn't keep the app on another
     /// until the network next changes.
@@ -323,6 +329,7 @@ final class AppModel {
     }
 
     private func addressChanged(to address: URL?, in session: AccountSession) {
+        addressShown.inUse(address)
         guard address != addressInUse else { return }
         addressInUse = address
         // A sync that failed at the address before goes again at this one.
@@ -417,6 +424,7 @@ final class AppModel {
         accountsChanged += 1
         session.client.setAddresses(list)
         addressInUse = session.client.addressInUse
+        addressShown.inUse(addressInUse)
         updatePreferredAddressChecks()
         checkServer()
     }
@@ -1559,6 +1567,7 @@ final class AppModel {
     /// Coming back online syncs; going offline says so without waiting for
     /// a request to fail.
     private func networkChanged(available: Bool, wifi: Bool = false) {
+        let change = addressShown.networkChanged(available: available)
         // A home address that answered on the last network may be someone
         // else's server on this one, and with no network none answers. This
         // goes first, so a Download woken below doesn't start there.
@@ -1578,7 +1587,7 @@ final class AppModel {
         guard available != networkAvailable else {
             // Another network, as from Wi-Fi to cellular, may reach the
             // server where the last one didn't, or not.
-            if available { checkServer() }
+            if available { settleAddress(after: change) }
             return
         }
         networkAvailable = available
@@ -1588,7 +1597,18 @@ final class AppModel {
         }
         // A quick check says at once whether this network reaches the
         // server, rather than the first request finding out the slow way.
-        if available { checkServer() }
+        if available { settleAddress(after: change) }
+    }
+
+    /// Checks which address answers after a network change, and then shows
+    /// what it found.
+    private func settleAddress(after change: Int) {
+        guard let session else { return }
+        Task { [weak self] in
+            await session.client.checkServer()
+            guard let self, self.session === session else { return }
+            self.addressShown.checked(change, inUse: session.client.addressInUse)
+        }
     }
 
     private func recordCapabilities(_ listed: [String], accountID: String) {

@@ -262,7 +262,7 @@ struct AccountSheet: View {
                     addressRow(address, index: index, count: addresses.count)
                     Divider().overlay(Theme.border)
                 }
-                if model.addressInUse == nil {
+                if model.addressShown.address == nil {
                     Text("None answering")
                         .font(.geist(.subheadline))
                         .foregroundStyle(Theme.mutedForeground)
@@ -310,7 +310,7 @@ struct AccountSheet: View {
     }
 
     private func addressRow(_ address: URL, index: Int, count: Int) -> some View {
-        let inUse = model.addressInUse == address
+        let inUse = model.addressShown.address == address
         let text = Text(verbatim: address.absoluteString)
             .font(.geist(.subheadline))
             .foregroundStyle(Theme.foreground)

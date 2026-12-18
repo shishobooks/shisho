@@ -327,7 +327,7 @@ private fun DetailsCard(account: Account) {
 private fun AddressesCard(unreachableAdded: Boolean, add: () -> Unit) {
     val model = LocalModel.current
     val addresses = model.addresses
-    val inUse = model.addressInUse
+    val inUse = model.addressShown
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text(R.string.addresses), Modifier.padding(horizontal = 16.dp).semantics { heading() }, Theme.mutedForeground, style = Type.subheadline)
         Card(Modifier.fillMaxWidth().testTag("account.addresses")) {

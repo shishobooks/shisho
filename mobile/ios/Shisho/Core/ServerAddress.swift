@@ -198,3 +198,41 @@ enum ServerAddresses {
         ServerAddress.isLocal(host: address.host(percentEncoded: false) ?? "")
     }
 }
+
+/// The address the Account sheet shows in use. A network change stops using a
+/// plain HTTP home address until a check finds it answering again, which on
+/// the same network it does at once, and a phone reports several changes as
+/// it joins Wi-Fi. While the check after a change runs, the sheet keeps
+/// showing the address it last used rather than flashing None answering, and
+/// shows what the check found once it's done.
+struct ShownAddress {
+    private(set) var address: URL?
+    private var changes = 0
+    /// The change whose check is running, or nil with none.
+    private var settling: Int?
+
+    /// The address in use changed to inUse.
+    mutating func inUse(_ inUse: URL?) {
+        if inUse != nil || settling == nil {
+            address = inUse
+        }
+    }
+
+    /// The device's network changed. Returns the change, to pass to
+    /// checked(_:inUse:) once its check is done.
+    mutating func networkChanged(available: Bool) -> Int {
+        changes += 1
+        settling = available ? changes : nil
+        if !available {
+            address = nil
+        }
+        return changes
+    }
+
+    /// The check after change found inUse.
+    mutating func checked(_ change: Int, inUse: URL?) {
+        guard settling == change else { return }
+        settling = nil
+        address = inUse
+    }
+}
