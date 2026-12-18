@@ -39,10 +39,30 @@ func Override(path string) (restore func()) {
 	return func() { binary.Store(old) }
 }
 
-// Available reports whether ffmpeg can be run. It looks it up on each call,
-// so installing ffmpeg takes effect without a restart.
+// lookup is what Available last found.
+type lookup struct {
+	binary string
+	found  bool
+	at     time.Time
+}
+
+var lastLookup atomic.Pointer[lookup]
+
+// lookupFor is how long Available trusts its last lookup. Every audiobook
+// File loaded asks, through the Conversions it reaches, so a listing of
+// thousands looks it up once rather than once each.
+const lookupFor = time.Second
+
+// Available reports whether ffmpeg can be run. It looks it up again a
+// second after it last did, so installing ffmpeg takes effect without a
+// restart.
 func Available() bool {
-	_, err := exec.LookPath(Binary())
+	name := Binary()
+	if last := lastLookup.Load(); last != nil && last.binary == name && time.Since(last.at) < lookupFor {
+		return last.found
+	}
+	_, err := exec.LookPath(name)
+	lastLookup.Store(&lookup{binary: name, found: err == nil, at: time.Now()})
 	return err == nil
 }
 
@@ -121,10 +141,26 @@ func (e *endReader) Read(p []byte) (int, error) {
 // the audio don't take one.
 var transcodes = make(chan struct{}, 2)
 
+// waiting counts the callers of AcquireTranscode waiting for a slot.
+var waiting atomic.Int64
+
+// TranscodesWaiting is how many transcodes are waiting for a slot, which
+// tests wait on to know a transcode got there.
+func TranscodesWaiting() int {
+	return int(waiting.Load())
+}
+
 // AcquireTranscode waits for one of the server's transcode slots, or for ctx
 // to end. The caller holds nothing else while it waits, a database connection
 // least of all, and calls release once its transcode ends.
 func AcquireTranscode(ctx context.Context) (release func(), err error) {
+	select {
+	case transcodes <- struct{}{}:
+		return func() { <-transcodes }, nil
+	default:
+	}
+	waiting.Add(1)
+	defer waiting.Add(-1)
 	select {
 	case transcodes <- struct{}{}:
 		return func() { <-transcodes }, nil
@@ -141,14 +177,15 @@ const yieldAfter = 250 * time.Millisecond
 // slot, and has move send its output to out. While out takes longer than
 // yieldAfter over a write, as when a download reads straight from the
 // transcode and its client stalls, ffmpeg is waiting too, so another
-// transcode may have the slot until then.
+// transcode may have the slot until then. A writer move keeps, such as a
+// zip's, writes straight to out once Transcode returns.
 func Transcode(ctx context.Context, out io.Writer, move func(io.Writer, io.Reader) error, args ...string) error {
 	release, err := AcquireTranscode(ctx)
 	if err != nil {
 		return err
 	}
 	w := &yieldingWriter{ctx: ctx, w: out, release: release}
-	defer func() { w.release() }()
+	defer w.end()
 	return Pipe(ctx, nil, func(r io.Reader) error { return move(w, r) }, args...)
 }
 
@@ -158,21 +195,43 @@ type yieldingWriter struct {
 	w   io.Writer
 	// release gives up the slot, and does nothing while another has it.
 	release func()
+	// ended is set once the transcode ends and its slot is given up.
+	ended bool
+}
+
+// write writes p to w, giving up the slot while it waits longer than
+// yieldAfter, and reports whether it did. Once it has, the slot is no
+// longer the writer's to give up, even when w panics.
+func (y *yieldingWriter) write(p []byte) (n int, yielded bool, err error) {
+	gaveUp := make(chan struct{})
+	timer := time.AfterFunc(yieldAfter, func() {
+		y.release()
+		close(gaveUp)
+	})
+	defer func() {
+		if !timer.Stop() {
+			<-gaveUp
+			y.release = func() {}
+			yielded = true
+		}
+	}()
+	n, err = y.w.Write(p)
+	return n, false, err
+}
+
+// end gives up the slot for good.
+func (y *yieldingWriter) end() {
+	y.release()
+	y.release = func() {}
+	y.ended = true
 }
 
 func (y *yieldingWriter) Write(p []byte) (int, error) {
-	yielded := make(chan struct{})
-	timer := time.AfterFunc(yieldAfter, func() {
-		y.release()
-		close(yielded)
-	})
-	n, err := y.w.Write(p)
-	if timer.Stop() {
-		return n, err
+	if y.ended {
+		return y.w.Write(p)
 	}
-	<-yielded
-	y.release = func() {}
-	if err != nil {
+	n, yielded, err := y.write(p)
+	if !yielded || err != nil {
 		return n, err
 	}
 	release, err := AcquireTranscode(y.ctx)

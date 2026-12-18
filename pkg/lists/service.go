@@ -79,12 +79,12 @@ type ListListsOptions struct {
 }
 
 // DeliverableBooks matches the books a reader can receive: books in
-// LibraryIDs (nil means every library) with a main file of one of
-// MainFileTypes that could be delivered (delivery.BooksWithMainFiles; an
-// empty list matches no book).
+// LibraryIDs (nil means every library) with a main file one of
+// MainFileRules delivers (delivery.BooksWithMainFiles; an empty list
+// matches no book).
 type DeliverableBooks struct {
 	LibraryIDs    []int
-	MainFileTypes []string
+	MainFileRules []delivery.Rule
 }
 
 func (svc *Service) ListListsWithTotal(ctx context.Context, opts ListListsOptions) ([]*models.List, int, error) {
@@ -124,7 +124,7 @@ func (svc *Service) whereDeliverable(q *bun.SelectQuery, d *DeliverableBooks) *b
 	books := svc.db.NewSelect().
 		TableExpr("list_books AS dlb").
 		Column("dlb.list_id").
-		Where("dlb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, d.MainFileTypes))
+		Where("dlb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, d.MainFileRules))
 	if d.LibraryIDs != nil {
 		books = books.Join("JOIN books AS db ON db.id = dlb.book_id").
 			Where("db.library_id IN (?)", bun.List(d.LibraryIDs))
@@ -333,10 +333,10 @@ func (svc *Service) GetListBookCount(ctx context.Context, listID int, libraryIDs
 type ListBooksOptions struct {
 	ListID     int
 	LibraryIDs []int // Filter by user's accessible libraries (nil = all)
-	// MainFileTypes keeps only books with a main file of one of these types
-	// that could be delivered (delivery.BooksWithMainFiles).
+	// MainFileRules keeps only books with a main file one of these rules
+	// delivers (delivery.BooksWithMainFiles).
 	// Nil means no filter; an empty list matches no book.
-	MainFileTypes []string
+	MainFileRules []delivery.Rule
 	// Search keeps only books matching this full-text query. Empty means no
 	// filter.
 	Search string
@@ -396,8 +396,8 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 			Where("b.library_id IN (?)", bun.List(opts.LibraryIDs))
 	}
 
-	if opts.MainFileTypes != nil {
-		q = q.Where("lb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
+	if opts.MainFileRules != nil {
+		q = q.Where("lb.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileRules))
 	}
 
 	if ftsQuery := search.BuildPrefixQuery(opts.Search); ftsQuery != "" {

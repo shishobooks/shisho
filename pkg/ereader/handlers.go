@@ -251,7 +251,7 @@ func (h *handler) LibrarySeries(c echo.Context) error {
 	seriesList, _, err := h.seriesService.ListSeriesWithTotal(ctx, series.ListSeriesOptions{
 		LibraryID:     &libraryIDInt,
 		ListID:        r.ListID(),
-		MainFileTypes: r.SourceFileTypes(),
+		MainFileRules: r.DeliveringRules(),
 	})
 	if err != nil {
 		return errors.WithStack(err)
@@ -372,7 +372,7 @@ func (h *handler) LibraryAuthors(c echo.Context) error {
 	authorsList, _, err := h.peopleService.ListPeopleWithTotal(ctx, people.ListPeopleOptions{
 		LibraryID:     &libraryIDInt,
 		ListID:        r.ListID(),
-		MainFileTypes: r.SourceFileTypes(),
+		MainFileRules: r.DeliveringRules(),
 	})
 	if err != nil {
 		return errors.WithStack(err)
@@ -979,7 +979,7 @@ func typesFilterFor(r *reach.Reach, typesFilter string) string {
 // pagination UI.
 func (h *handler) listBooksPaginated(ctx context.Context, r *reach.Reach, opts books.ListBooksOptions, page int, typesFilter string) ([]*models.Book, int, error) {
 	opts.ListID = r.ListID()
-	opts.MainFileTypes = r.SourceFileTypes()
+	opts.MainFileRules = r.DeliveringRules()
 	opts.ReaderID = r.ReaderID()
 	if typesFilter != "" && typesFilter != "all" {
 		opts.MainFileMatches = reach.DeliveredAs(r.Rules, strings.ToLower(typesFilter))

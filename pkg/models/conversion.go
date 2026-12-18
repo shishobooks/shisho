@@ -1,6 +1,10 @@
 package models
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/shishobooks/shisho/pkg/ffmpeg"
+)
 
 // DeliveredFileTypeExtension returns the extension (no leading dot) of a
 // File delivered as fileType: "kepub.epub" for a KePub, which Kobo and
@@ -42,6 +46,14 @@ type ConversionStep struct {
 	To   string
 }
 
+// NeedsFFmpeg reports whether the step runs ffmpeg, as the audio
+// Conversions do (ADR 0036). Where ffmpeg is missing such a step isn't in
+// the graph: no download menu offers it and no Delivery Rule reaches
+// through it.
+func (s ConversionStep) NeedsFFmpeg() bool {
+	return IsAudiobookFileType(s.From) || IsAudiobookFileType(s.To)
+}
+
 // ConversionSteps are the Conversions Shisho can run. Chains of them are
 // found automatically, so a new step makes every File Type that reaches its
 // From reach its To too. The order breaks ties between chains of the same
@@ -54,6 +66,8 @@ var ConversionSteps = conversionGraph{
 	{From: FileTypeAZW3, To: FileTypeEPUB},
 	{From: FileTypeMOBI, To: FileTypeEPUB},
 	{From: FileTypeEPUB, To: FileTypeAZW3},
+	{From: FileTypeMP3, To: FileTypeM4B},
+	{From: FileTypeM4B, To: FileTypeMP3},
 }
 
 type conversionGraph []ConversionStep
@@ -61,13 +75,26 @@ type conversionGraph []ConversionStep
 // paths walks the graph breadth first, starting at from, and returns, for
 // each File Type reached, the step that first reached it, along with the
 // File Types in the order they were reached.
+// A step that needs ffmpeg is skipped while ffmpeg is missing.
 func (g conversionGraph) paths(from string) (map[string]ConversionStep, []string) {
 	via := map[string]ConversionStep{}
 	order := []string{from}
 	seen := map[string]bool{from: true}
+	// ffmpeg is looked up once per walk, and only when a step needs it.
+	var hasFFmpeg *bool
+	available := func(step ConversionStep) bool {
+		if !step.NeedsFFmpeg() {
+			return true
+		}
+		if hasFFmpeg == nil {
+			found := ffmpeg.Available()
+			hasFFmpeg = &found
+		}
+		return *hasFFmpeg
+	}
 	for i := 0; i < len(order); i++ {
 		for _, step := range g {
-			if step.From != order[i] || seen[step.To] {
+			if step.From != order[i] || seen[step.To] || !available(step) {
 				continue
 			}
 			seen[step.To] = true

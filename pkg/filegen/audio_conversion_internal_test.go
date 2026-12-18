@@ -1,0 +1,59 @@
+package filegen
+
+import (
+	"testing"
+	"time"
+
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/stretchr/testify/assert"
+)
+
+// An audiobook's length counts in samples without overflowing, even for
+// one far longer than any book.
+func TestSamplesDuration(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 1500*time.Millisecond, samplesDuration(66150, 44100))
+	week := 7 * 24 * time.Hour
+	assert.Equal(t, week, samplesDuration(int64(week/time.Second)*48000, 48000))
+}
+
+// An MP3 gets the standard bitrate nearest its source's, from the table of
+// the MPEG version its sample rate makes it.
+func TestMP3Bitrate(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ bitrate, sampleRate, want int }{
+		{70000, 44100, 64000},
+		{100000, 44100, 96000},
+		{500000, 48000, 320000},
+		{1000, 44100, 32000},
+		{0, 44100, 64000},
+		{150000, 22050, 144000},
+		{150000, 11025, 64000},
+	} {
+		assert.Equal(t, tt.want, mp3Bitrate(tt.bitrate, tt.sampleRate), "%d bps at %d Hz", tt.bitrate, tt.sampleRate)
+	}
+}
+
+// A transcode keeps the highest sample rate and up to two channels of its
+// Tracks, at their average bitrate held to 32 to 128 kbps, or 64 kbps when
+// none is known.
+func TestTranscodeTarget(t *testing.T) {
+	t.Parallel()
+	track := func(rate, channels, bitrate int) *models.FileTrack {
+		return &models.FileTrack{SampleRateHz: &rate, Channels: &channels, BitrateBps: &bitrate}
+	}
+	for name, tt := range map[string]struct {
+		tracks                        []*models.FileTrack
+		sampleRate, channels, bitrate int
+	}{
+		"the Tracks' own":       {[]*models.FileTrack{track(22050, 2, 64000)}, 22050, 2, 64000},
+		"the highest rate":      {[]*models.FileTrack{track(22050, 1, 48000), track(44100, 2, 80000)}, 44100, 2, 64000},
+		"a high bitrate capped": {[]*models.FileTrack{track(44100, 1, 320000)}, 44100, 1, 128000},
+		"a low bitrate raised":  {[]*models.FileTrack{track(44100, 1, 8000)}, 44100, 1, 32000},
+		"surround to stereo":    {[]*models.FileTrack{track(48000, 6, 64000)}, 48000, 2, 64000},
+		"nothing known":         {[]*models.FileTrack{{}}, 44100, 1, 64000},
+	} {
+		sampleRate, channels, bitrate := transcodeTarget(tt.tracks)
+		assert.Equal(t, []int{tt.sampleRate, tt.channels, tt.bitrate}, []int{sampleRate, channels, bitrate}, name)
+	}
+}

@@ -243,7 +243,7 @@ func TestResolve_RuleWithNoPathCountsAsUnmatched(t *testing.T) {
 	}, book)
 
 	assert.Equal(t, []delivered{{1, models.FileTypeEPUB}}, deliveredOf(t, result.Ebook))
-	assert.Equal(t, []string{models.FileTypeEPUB}, SourceFileTypes([]Rule{
+	assert.Equal(t, []Rule{{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB}}, DeliveringRules([]Rule{
 		{SourceFileType: models.FileTypePDF, DeliveredFileType: models.FileTypeKePub},
 		{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
 	}))
@@ -263,7 +263,6 @@ func TestService_SaveUserDefault_RefusesInvalidLists(t *testing.T) {
 		}},
 		{name: "a File Type no Conversion reaches", rules: []Rule{{SourceFileType: models.FileTypePDF, DeliveredFileType: models.FileTypeEPUB}}},
 		{name: "an unknown source File Type", rules: []Rule{{SourceFileType: "cbr", DeliveredFileType: "cbr"}}},
-		{name: "an MP3 delivered as M4B", rules: []Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B}}},
 	}
 
 	for _, tt := range tests {
@@ -361,6 +360,11 @@ func TestDeliveredAs_AgreesWithResolve(t *testing.T) {
 			{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeKePub},
 			{SourceFileType: models.FileTypeM4B, DeliveredFileType: models.FileTypeM4B},
 		},
+		"the audio Conversions": {
+			{SourceFileType: models.FileTypeM4B, DeliveredFileType: models.FileTypeMP3},
+			{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B},
+			{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
+		},
 		"a rule with no chain first": {
 			{SourceFileType: models.FileTypePDF, DeliveredFileType: models.FileTypeKePub},
 			{SourceFileType: models.FileTypeKePub, DeliveredFileType: models.FileTypeKePub},
@@ -374,6 +378,9 @@ func TestDeliveredAs_AgreesWithResolve(t *testing.T) {
 		{{fileType: models.FileTypeEPUB}, {fileType: models.FileTypeM4B}},
 		{{fileType: models.FileTypePDF}, {fileType: models.FileTypeCBZ, supplement: true}},
 		{{fileType: models.FileTypeMOBI}, {fileType: models.FileTypeAZW3}},
+		{{fileType: models.FileTypeM4B}, {fileType: models.FileTypeMP3}},
+		{{fileType: models.FileTypeM4B}},
+		{{fileType: models.FileTypeMP3}, {fileType: models.FileTypeEPUB}},
 	}
 	for name, rules := range ruleLists {
 		for i, files := range books {
@@ -391,7 +398,7 @@ func TestDeliveredAs_AgreesWithResolve(t *testing.T) {
 			for _, fileType := range models.BuiltInFileTypes {
 				meets := false
 				for _, m := range DeliveredAs(rules, fileType) {
-					if has[m.SourceFileType] && !slices.ContainsFunc(m.Unless, func(u string) bool { return has[u] }) {
+					if has[m.Rule.SourceFileType] && !slices.ContainsFunc(m.Unless, func(u Rule) bool { return has[u.SourceFileType] }) {
 						meets = true
 					}
 				}

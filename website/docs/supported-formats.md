@@ -33,7 +33,7 @@ Accented letters become plain ones, so `Les Misérables` downloads as `Les Miser
 
 ## First Downloads
 
-The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. The same goes for an MP3 or M4B audiobook of several files. An AZW3 converted from another file type shows its size, but its first download starts only once the whole file is built. Only a few audiobooks are re-encoded at once, so on a busy server an M4B whose files need it (see [Audiobooks of Several Files](#audiobooks-of-several-files)) can wait for others to finish before its download starts. Later downloads of the same file show their size while it stays in the download cache.
+The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. The same goes for an MP3 or M4B audiobook of several files, and for an audiobook converted to M4B or MP3. An AZW3 converted from another file type shows its size, but its first download starts only once the whole file is built. Only a few audiobooks are re-encoded at once, so on a busy server an audiobook conversion, or an M4B whose files need re-encoding (see [Audiobooks of Several Files](#audiobooks-of-several-files)), can wait for others to finish before its download starts. Later downloads of the same file show their size while it stays in the download cache.
 
 ## KePub
 
@@ -155,14 +155,19 @@ A file can be downloaded as its own file type or converted to another while the 
 | **AZW3** | **EPUB** | An EPUB 3 with the book's metadata, for readers that open EPUB but not Kindle files |
 | **MOBI** | **EPUB** | The same |
 | **EPUB** | **AZW3** | A Kindle book (KF8) with the book's metadata, for Kindles and the Kindle apps |
+| **MP3** | **M4B** | One M4B of all the book's files, with its metadata, cover, and chapters, for players that handle M4B better than MP3 |
+| **M4B** | **MP3** | One MP3 of all the book's files, with its metadata and chapters, for players that don't open M4B |
 
-Conversions chain, so an AZW3 or MOBI also reaches KePub through EPUB, and a KePub, CBZ, or MOBI reaches AZW3 through EPUB. M4B, MP3, and PDF files download only as themselves.
+Conversions chain, so an AZW3 or MOBI also reaches KePub through EPUB, and a KePub, CBZ, or MOBI reaches AZW3 through EPUB. PDF files download only as themselves.
+
+The audiobook conversions re-encode the audio with FFmpeg, which [the Docker image includes](./deployment-and-maintenance.md). If you run Shisho outside the image, install `ffmpeg` on its `PATH`; without it, they aren't offered and no Delivery Rule can name them.
 
 What each conversion keeps:
 
 - **AZW3 or MOBI to EPUB** keeps the text, images, stylesheets, embedded fonts, internal links, and table of contents. A file that cannot be converted, such as a damaged one, fails with an error instead of sending a broken EPUB.
 - **EPUB to AZW3** keeps the text, images, stylesheets, cover, table of contents, footnotes and other internal links, TrueType and OpenType fonts, a right-to-left direction, and a writing mode such as vertical Japanese text. Kindles show no WOFF fonts, so text in a WOFF font uses the Kindle's own font. It carries the metadata a [MOBI or AZW3 download](#mobi-and-azw3) writes, except the ASIN. A comic converted from CBZ becomes a fixed-layout AZW3 that shows one whole page per screen.
 - **KePub to EPUB** keeps the text, images, and internal links.
+- **MP3 to M4B** keeps the channels and sample rate, at a bitrate close to the source's. **M4B to MP3** picks the standard MP3 bitrate nearest the source's.
 - **CBZ to EPUB or KePub** keeps every page in reading order, uses the file's cover page as its cover, lists its chapters in the table of contents, and runs right to left when the file's [Reading Direction](./metadata.md#reading-direction) does. Pages are resized to fit an e-reader screen, and PNG pages become JPEG.
 
 In the web app, the **Download as** menu beside each file's download button lists every file type the file can become, and the button itself follows your [Delivery Rules](#delivery-rules). [Share Links](./sharing.md#what-recipients-see) offer the same menu. See [Kobo Sync](./kobo-sync.md), [eReader Browser](./ereader-browser.md), and [OPDS Catalog](./opds.md) for the file types each device receives.

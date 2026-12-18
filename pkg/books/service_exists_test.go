@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/appsettings"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
@@ -42,11 +43,11 @@ func TestService_ExistenceQueriesUseTheListFilters(t *testing.T) {
 	person := seedPerson(t, db, comics, "Artist")
 	seedAuthor(t, db, comic, person)
 
-	cbz := []string{models.FileTypeCBZ}
-	has, err := svc.HasBooks(ctx, ListBooksOptions{MainFileTypes: cbz})
+	cbz := delivery.AsItself(models.FileTypeCBZ)
+	has, err := svc.HasBooks(ctx, ListBooksOptions{MainFileRules: cbz})
 	require.NoError(t, err)
 	assert.True(t, has)
-	has, err = svc.HasBooks(ctx, ListBooksOptions{LibraryID: &novels.ID, MainFileTypes: cbz})
+	has, err = svc.HasBooks(ctx, ListBooksOptions{LibraryID: &novels.ID, MainFileRules: cbz})
 	require.NoError(t, err)
 	assert.False(t, has)
 	has, err = svc.HasBooks(ctx, ListBooksOptions{PersonID: &person.ID})
@@ -59,7 +60,7 @@ func TestService_ExistenceQueriesUseTheListFilters(t *testing.T) {
 	ids, err := svc.LibraryIDsWithBooks(ctx, ListBooksOptions{})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []int{novels.ID, comics.ID}, ids)
-	ids, err = svc.LibraryIDsWithBooks(ctx, ListBooksOptions{MainFileTypes: cbz})
+	ids, err = svc.LibraryIDsWithBooks(ctx, ListBooksOptions{MainFileRules: cbz})
 	require.NoError(t, err)
 	assert.Equal(t, []int{comics.ID}, ids)
 }

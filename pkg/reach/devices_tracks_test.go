@@ -7,6 +7,7 @@ import (
 
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/delivery"
+	"github.com/shishobooks/shisho/pkg/ffmpeg/ffmpegtest"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +102,32 @@ func TestPreview_TrackZipIsNotReceived(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, preview.ReceivedBooks)
 	assert.Equal(t, []NotReceivedCount{{SourceFileType: models.FileTypeMP3, Books: 1}}, preview.NotReceived)
+}
+
+// With "MP3 as M4B", every Track of an MP3 File goes into one M4B, so a book
+// of several Tracks is listed and delivered like any other. It overrides
+// ffmpeg for the whole process, so it doesn't run in parallel.
+func TestListings_MP3AsM4BListsBooksOfTracks(t *testing.T) {
+	ffmpegtest.Use(t, true)
+	f := newFixture(t)
+	ctx := context.Background()
+	lib := f.library("Audio")
+	parts := f.mp3Book(lib, "Parts", 2)
+	f.mp3Book(lib, "Whole", 1)
+	reader := f.device([]delivery.Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeM4B}}, nil)
+	r, err := f.svc.Resolve(ctx, f.user, reader)
+	require.NoError(t, err)
+
+	_, total, err := f.svc.ListBooks(ctx, r, books.ListBooksOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, total)
+	types, err := f.svc.DeliveredFileTypesWithBooks(ctx, r, books.ListBooksOptions{LibraryID: &lib.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []string{models.FileTypeM4B}, types)
+
+	lines, err := f.svc.BookDevices(ctx, f.user, f.loadBook(parts))
+	require.NoError(t, err)
+	line := lineFor(t, lines, reader.ID)
+	require.Len(t, line.Deliveries, 1)
+	assert.Equal(t, models.FileTypeM4B, line.Deliveries[0].DeliveredFileType)
 }
