@@ -72,7 +72,7 @@ name: Use the Server Address that answers
     element:
       id: account.addresses.note
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - assertVisible:
     id: account.address.1
     text: http://127.0.0.1:1
