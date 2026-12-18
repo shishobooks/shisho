@@ -62,13 +62,14 @@ final class TransferKeyTests: XCTestCase {
         let first = TransferKey(fileID: 12, track: "0001-1-1000")
         let second = TransferKey(fileID: 12, track: "0002-2-2000")
         let other = TransferKey(fileID: 13)
+        let request = URL(string: "https://shisho.test/mobile/files/12/download")!
         for key in [whole, first, second, other] {
-            DownloadResume.save(Data(key.tag.utf8), key, in: folder)
+            DownloadResume.save(Data(key.tag.utf8), key, madeAt: request, in: folder)
         }
         DownloadResume.prune(fileID: 12, keeping: [first, second], in: folder)
-        XCTAssertNil(DownloadResume.take(whole, in: folder), "the whole File's, from before it had Tracks")
-        XCTAssertEqual(DownloadResume.take(second, in: folder), Data(second.tag.utf8))
-        XCTAssertEqual(DownloadResume.take(first, in: folder), Data(first.tag.utf8))
-        XCTAssertNotNil(DownloadResume.take(other, in: folder), "another File's")
+        XCTAssertNil(DownloadResume.take(whole, in: folder, at: request), "the whole File's, from before it had Tracks")
+        XCTAssertEqual(DownloadResume.take(second, in: folder, at: request), Data(second.tag.utf8))
+        XCTAssertEqual(DownloadResume.take(first, in: folder, at: request), Data(first.tag.utf8))
+        XCTAssertNotNil(DownloadResume.take(other, in: folder, at: request), "another File's")
     }
 }

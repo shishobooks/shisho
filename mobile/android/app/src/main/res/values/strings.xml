@@ -131,6 +131,24 @@
     <string name="sign_in_again_hint">sign in to this account again</string>
     <string name="previous_field">Previous field</string>
     <string name="next_field">Next field</string>
+    <string name="add_address_offer_title">Add this address to %1$s on %2$s?</string>
+    <string name="add_address_offer_message">%1$s is already on this device for this server. Adding the address lets it use this one too, without signing in again.</string>
+    <string name="sign_in_separately">Sign In Separately</string>
+
+    <!-- Server Addresses -->
+    <string name="addresses">Addresses</string>
+    <string name="address">Address</string>
+    <string name="address_in_use">In use</string>
+    <string name="addresses_none_answering">None answering</string>
+    <string name="address_options">Address options</string>
+    <string name="address_move_up">Move Up</string>
+    <string name="address_move_down">Move Down</string>
+    <string name="add_address">Add Address</string>
+    <string name="add">Add</string>
+    <string name="address_refused">That address is a different Shisho server, so it can\'t be added to this account.</string>
+    <string name="address_unreachable_note">Added, but it couldn\'t be reached just now. The app uses it whenever it answers.</string>
+    <string name="address_duplicate">This account already has that address.</string>
+    <string name="addresses_hint">The app uses the first address in this list that answers. Put the one for your home network first.</string>
 
     <!-- Notices -->
     <string name="ended_sign_in">This device was signed out of %1$s on %2$s. Its library is still on this device; sign in again to keep syncing it.</string>

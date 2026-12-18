@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,23 +63,27 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.SheetDrag
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.launch
 
 /**
  * A bottom sheet in the app's colors, as tall as its content, without
@@ -283,5 +289,42 @@ fun SheetHeading(title: String, modifier: Modifier = Modifier, actions: @Composa
     ) {
         Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.title3.semibold)
         actions()
+    }
+}
+
+/**
+ * A sheet's bar as iOS's form sheets have it: Cancel, in the primary color,
+ * on the left, the title in the middle, and any action on the right. The
+ * title is centered on the sheet when it fits between the two sides, and
+ * moves aside as far as it must when it doesn't, as iOS's does.
+ */
+@Composable
+fun SheetBar(title: String, cancel: () -> Unit, cancelTag: String, action: @Composable () -> Unit = {}) {
+    val density = LocalDensity.current
+    // Cancel's own padding takes it nearer the edge than the action, which
+    // lines up with the content below.
+    val (start, end, gap) = with(density) { Triple(12.dp.roundToPx(), 20.dp.roundToPx(), 8.dp.roundToPx()) }
+    Layout(
+        {
+            TextButton(cancel, Modifier.testTag(cancelTag)) { Text(text(R.string.cancel), color = Theme.primary, style = Type.subheadline.medium) }
+            Box { action() }
+            Text(title, Modifier.semantics { heading() }, style = Type.headline.semibold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    ) { (cancelling, acting, titled), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val left = cancelling.measure(loose)
+        val right = acting.measure(loose)
+        val from = start + left.width + gap
+        val to = constraints.maxWidth - end - right.width - (if (right.width > 0) gap else 0)
+        val heading = titled.measure(loose.copy(maxWidth = (to - from).coerceAtLeast(0)))
+        val height = maxOf(left.height, right.height, heading.height)
+        layout(constraints.maxWidth, height) {
+            left.place(start, (height - left.height) / 2)
+            // Centered when it fits there, else as near the center as it fits.
+            val x = ((constraints.maxWidth - heading.width) / 2).coerceIn(from, maxOf(from, to - heading.width))
+            heading.place(x, (height - heading.height) / 2)
+            right.place(constraints.maxWidth - end - right.width, (height - right.height) / 2)
+        }
     }
 }

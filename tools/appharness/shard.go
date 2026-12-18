@@ -28,6 +28,7 @@ var flowSeconds = map[string]struct{ ios, android float64 }{
 	"reader_settings.yaml":                  {ios: 288.5, android: 156},
 	"reading_record_offline.yaml":           {ios: 236, android: 114},
 	"reading_stats_offline.yaml":            {ios: 287, android: 155.5},
+	"server_addresses.yaml":                 {ios: 90, android: 55},
 	"server_set_up_again.yaml":              {ios: 122, android: 54.5},
 	"sign_out_sends_changes.yaml":           {ios: 263.5, android: 141.5},
 	"sleep_timer_end_of_chapter.yaml":       {ios: 137, android: 76.5},

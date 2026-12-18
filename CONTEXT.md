@@ -106,6 +106,10 @@ _Avoid_: Shisho plugin, sync plugin (a plugin in Shisho runs on the server)
 Shisho's own app for phones and tablets. A user signs in with the same username and password as on the web, and each sign-in on an installation creates a **Device** of that user on that server. One installation can be signed into several servers and accounts at once and switches between them, but never shows them as one combined library.
 _Avoid_: mobile app, client, companion app
 
+**Server Address**:
+One of the addresses a **Shisho app** account reaches its server at, such as a home network address and one for away from home. An account has one or more, in order of preference, and uses the most preferred one that answers as the same server. Whichever is in use, it's the same account, with the same **Downloads** and unsent changes.
+_Avoid_: URL, server URL, internal/external URL, connection
+
 **Download**:
 A copy of a **File** kept on a **Shisho app** installation so it can be read or listened to offline, kept until the user removes it, a rule they turned on removes it, or the File leaves the Libraries the user can access. Opening an ebook that isn't downloaded downloads it, since the reader needs the whole File, and that copy is a Download like any other; an audiobook streamed without downloading isn't one.
 _Avoid_: offline copy

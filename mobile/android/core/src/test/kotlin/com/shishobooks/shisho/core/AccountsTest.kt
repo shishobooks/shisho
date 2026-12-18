@@ -62,6 +62,96 @@ class AccountMatchingTest {
         val current = account("b", instanceId = "two")
         assertEquals(AccountMatch.Same(current), match(listOf(account("a"), current), "two"))
     }
+
+    /** Signing in again to a signed-out account finds it at any of its addresses, so its journal is kept. */
+    @Test
+    fun anAccountIsFoundAtAnyOfItsAddresses() {
+        val stored = account("a", server = "http://192.168.1.20:8080").withAddresses(listOf("http://192.168.1.20:8080", "https://shisho.example.com"))
+        assertEquals(AccountMatch.Same(stored), match(listOf(stored), "one"))
+    }
+
+    /**
+     * Another server at a home address of an account with an internet one is
+     * someone else's on this network, so signing in to it there makes another
+     * account rather than deleting this one. One with only home addresses is
+     * still replaced.
+     */
+    @Test
+    fun anotherInstanceAtAHomeAddressOfAnAccountWithAnInternetOneIsAnotherAccount() {
+        val home = "http://192.168.1.20:8080"
+        val stored = account("a", server = home).withAddresses(listOf(home, "https://shisho.example.com"))
+        assertEquals(AccountMatch.New, AccountStore.match(listOf(stored), home, 1, "two"))
+        assertEquals(AccountMatch.Replaced(stored), match(listOf(stored), "two"))
+        val local = account("b", server = home)
+        assertEquals(AccountMatch.Replaced(local), AccountStore.match(listOf(local), home, 1, "two"))
+    }
+}
+
+/**
+ * Before signing in, an address of an account already on this device is
+ * offered to that account instead, so no second Device is made for it.
+ */
+class AddressOfferTest {
+    private val signedIn = setOf("a", "b")
+    private fun offer(stored: List<Account>, address: String = "https://away.example.com", instance: String = "one", username: String = "Robin") =
+        AccountStore.addressOffer(stored, address, instance, username) { it in signedIn }
+
+    @Test
+    fun theSameUserOnTheSameServerIsOffered() {
+        val home = account("a", server = "http://192.168.1.20:8080")
+        assertEquals(home, offer(listOf(home)))
+    }
+
+    @Test
+    fun anotherServerUserOrAddressAlreadyThereIsNot() {
+        val home = account("a", server = "http://192.168.1.20:8080")
+        assertNull(offer(listOf(home), instance = "two"))
+        assertNull(offer(listOf(home), username = "sam"))
+        assertNull(offer(listOf(home), address = "http://192.168.1.20:8080"))
+        // An account from before servers had an instance id can't be told apart.
+        assertNull(offer(listOf(account("a", instanceId = "")), instance = ""))
+    }
+
+    /** Signing in again at the address of an account signed out is to that account, not an offer to another of the user. */
+    @Test
+    fun anAddressAnotherAccountOfTheUserHasIsNot() {
+        val signedOut = account("c", server = "https://away.example.com")
+        assertNull(offer(listOf(account("a"), signedOut)))
+    }
+
+    /** A signed-out account is signed in to again instead, which finds it at any address. */
+    @Test
+    fun aSignedOutAccountIsNot() {
+        assertNull(offer(listOf(account("a", signedOut = true))))
+        assertNull(offer(listOf(account("c"))))
+    }
+}
+
+class AccountAddressesTest {
+    private val root: File = TempFiles.folder("accounts")
+
+    /** An account saved before it could have several addresses opens with its one. */
+    @Test
+    fun anAccountFromBeforeAddressesHasItsOne() {
+        root.mkdirs()
+        File(root, "accounts.json").writeText(
+            """{"accounts":[{"id":"a","server":"http://nas:8080","username":"robin","userId":1,"deviceId":"d","serverVersion":"v",""" +
+                """"thumbnailRenderKey":"r","capabilities":[],"instanceId":"one"}],"currentId":"a"}""",
+        )
+        val store = AccountStore(root, MemoryCredentials(), MemorySettings(), inBackground = {})
+        assertEquals(listOf("http://nas:8080"), store.current?.addresses)
+    }
+
+    /** The first address is also kept where an older build reads it, so going back to one loses nothing. */
+    @Test
+    fun addressesAreKeptAndTheFirstIsTheServer() {
+        val store = AccountStore(root, MemoryCredentials(), MemorySettings(), inBackground = {})
+        store.save(account("a").withAddresses(listOf("http://nas:8080", "https://shisho.example.com")))
+        val again = AccountStore(root, MemoryCredentials(), MemorySettings(), inBackground = {})
+        assertEquals(listOf("http://nas:8080", "https://shisho.example.com"), again["a"]?.addresses)
+        assertEquals("http://nas:8080", again["a"]?.server)
+        assertTrue(File(root, "accounts.json").readText().contains(""""server":"http://nas:8080""""))
+    }
 }
 
 class AccountStoreTest {

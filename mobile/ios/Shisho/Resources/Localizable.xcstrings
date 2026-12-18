@@ -71,6 +71,9 @@
     "%@ in your Libraries appear here." : {
 
     },
+    "%@ is already on this device for this server. Adding the address lets it use this one too, without signing in again." : {
+
+    },
     "%@ is downloaded" : {
 
     },
@@ -353,6 +356,12 @@
     "Acknowledgements" : {
 
     },
+    "Add" : {
+
+    },
+    "Add Address" : {
+
+    },
     "Add Bookmark" : {
 
     },
@@ -371,6 +380,16 @@
     "Add tags…" : {
 
     },
+    "Add this address to %@ on %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Add this address to %1$@ on %2$@?"
+          }
+        }
+      }
+    },
     "Add to List" : {
 
     },
@@ -378,6 +397,18 @@
 
     },
     "Added" : {
+
+    },
+    "Added, but it couldn't be reached just now. The app uses it whenever it answers." : {
+
+    },
+    "Address" : {
+
+    },
+    "Address options" : {
+
+    },
+    "Addresses" : {
 
     },
     "AirPlay" : {
@@ -1041,6 +1072,9 @@
     "Imported" : {
 
     },
+    "In use" : {
+
+    },
     "Include titles" : {
 
     },
@@ -1237,6 +1271,12 @@
     "Mountain" : {
 
     },
+    "Move Down" : {
+
+    },
+    "Move Up" : {
+
+    },
     "Move down" : {
 
     },
@@ -1400,6 +1440,9 @@
 
     },
     "None" : {
+
+    },
+    "None answering" : {
 
     },
     "Not Signed In" : {
@@ -1999,6 +2042,9 @@
     "Sign In" : {
 
     },
+    "Sign In Separately" : {
+
+    },
     "Sign Out" : {
 
     },
@@ -2163,6 +2209,9 @@
     "Teal" : {
 
     },
+    "That address is a different Shisho server, so it can't be added to this account." : {
+
+    },
     "That doesn't look like a server address. Try something like https://shisho.example.com." : {
 
     },
@@ -2182,6 +2231,9 @@
 
     },
     "The app couldn't tell whether every change made on this device reached the server. Any that didn't will be lost." : {
+
+    },
+    "The app uses the first address in this list that answers. Put the one for your home network first." : {
 
     },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
@@ -2247,6 +2299,9 @@
 
     },
     "This List isn't available anymore" : {
+
+    },
+    "This account already has that address." : {
 
     },
     "This audiobook couldn't be played. Check your connection to the server and try again." : {

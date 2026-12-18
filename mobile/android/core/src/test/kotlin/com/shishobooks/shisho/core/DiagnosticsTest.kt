@@ -33,6 +33,28 @@ class DiagnosticsTest {
         )
     }
 
+    /**
+     * Each account lists its addresses by place and kind, never by the
+     * address itself, and the account showing says which is in use.
+     */
+    @Test
+    fun eachAccountListsItsAddresses() {
+        val home = "http://192.168.1.20:8080"
+        val away = "https://books.example.com"
+        val text = diagnostics.export(
+            listOf(
+                Diagnostics.AccountSummary("0.12.0", emptyList(), 0, addresses = listOf(home, away), showing = true, addressInUse = away),
+                Diagnostics.AccountSummary("0.12.0", emptyList(), 0, addresses = listOf(away), showing = true, addressInUse = null),
+                Diagnostics.AccountSummary("0.12.0", emptyList(), 0, addresses = listOf(home)),
+            ),
+            listOf(home, away), titles = null, appVersion = "0.1.0 (1)", device = "Pixel", system = "Android 16",
+        )
+        assertTrue("changes waiting to sync: 0, addresses: address 1 (local), address 2 (internet), in use: address 2\n" in text, text)
+        assertTrue("addresses: address 1 (internet), in use: none answering\n" in text, text)
+        assertTrue("Account 3: server 0.12.0, protocol ${Installation.APP_PROTOCOL}, capabilities: none beyond the protocol's, changes waiting to sync: 0, addresses: address 1 (local)\n" in text, text)
+        assertFalse("books.example.com" in text)
+    }
+
     @Test
     fun titlesAreIncludedOnlyWhenGiven() {
         diagnostics.log(Diagnostics.Category.App, "book 3 and file 12 and book 3")

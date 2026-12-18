@@ -1,0 +1,129 @@
+# An account with an address that doesn't answer ahead of one that does
+# keeps working over the second, which the Account sheet marks "In use"
+# (#1127). The address that doesn't answer is a closed port on the device
+# itself, refused at once, and is added with the note that it couldn't be
+# reached. A relaunch checks both again, and a change on the server reaches
+# the app over the second.
+appId: ${APP_ID}
+name: Use the Server Address that answers
+---
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runScript:
+    file: scripts/reader_access.js
+    env:
+      CONTROL: ${CONTROL}
+      ACCESS: all
+- runFlow:
+    file: subflows/launch_signed_in.yaml
+    env:
+      USERNAME: ${READER_USERNAME}
+      PASSWORD: ${READER_PASSWORD}
+- extendedWaitUntil:
+    visible: The Harness Novel
+    timeout: 30000
+
+# Add the address that doesn't answer. It goes at the end of the list.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- scrollUntilVisible:
+    element:
+      id: account.address.add
+    direction: DOWN
+    timeout: 60000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.address.add
+      UNTIL_ID: address.field
+# A stall can drop the tap that focuses the field, or typed text, so the
+# address is typed again, over what's there, until adding it closes the
+# sheet.
+- evalScript: ${output.addressAdded = false}
+- repeat:
+    while:
+      true: ${!output.addressAdded}
+    times: 3
+    commands:
+      - tapOn:
+          id: address.field
+      - eraseText
+      - inputText: http://127.0.0.1:1
+      - tapOn:
+          id: address.save
+      - extendedWaitUntil:
+          notVisible:
+            id: address.field
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            notVisible:
+              id: address.field
+          commands:
+            - evalScript: ${output.addressAdded = true}
+# The new row pushes the note below it down, perhaps off screen.
+- scrollUntilVisible:
+    element:
+      id: account.addresses.note
+    direction: DOWN
+    timeout: 60000
+- assertVisible:
+    id: account.address.1
+    text: http://127.0.0.1:1
+- assertVisible:
+    id: account.address.0.inUse
+
+# Moved first, it's tried first, and the working address stays in use.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.address.1.menu
+      UNTIL_ID: account.address.moveUp
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.address.moveUp
+      UNTIL_ID: account.address.0
+      UNTIL_TEXT: http://127.0.0.1:1
+- extendedWaitUntil:
+    visible:
+      id: account.address.1.inUse
+    timeout: 30000
+- assertNotVisible:
+    id: account.address.0.inUse
+
+# A change on the server reaches the app after a relaunch, which checks
+# every address again: losing access to the Library empties it.
+- runScript:
+    file: scripts/reader_access.js
+    env:
+      CONTROL: ${CONTROL}
+      ACCESS: none
+- stopApp
+- launchApp:
+    stopApp: false
+    permissions: {}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_TEXT: No Books yet
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- scrollUntilVisible:
+    element:
+      id: account.address.1.inUse
+    direction: DOWN
+    timeout: 60000
+- assertVisible:
+    id: account.address.0
+    text: http://127.0.0.1:1

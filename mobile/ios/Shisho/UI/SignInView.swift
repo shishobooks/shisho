@@ -11,6 +11,9 @@ struct SignInView: View {
     @State private var error: SignInError?
     @State private var failures = 0
     @State private var removal: AccountRemoval?
+    /// A sign-in at a new address of an account on this device, which is
+    /// asked whether to add the address to it instead.
+    @State private var addressOffer: AddressOffer?
     @FocusState private var focus: Field?
     /// Signing in to another account, from the Account sheet: the screen
     /// opens as a sheet that can be cancelled.
@@ -46,14 +49,14 @@ struct SignInView: View {
                             // account can still be removed when signing in
                             // to it fails.
                             NoticeCard(
-                                text: String(localized: "The server at \(account.serverURL.host() ?? account.serverURL.absoluteString) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
+                                text: String(localized: "The server at \(account.serverNameInText) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
                                 icon: .server,
                                 tint: Theme.primary
                             ) { removeLink(account) }
                             .accessibilityIdentifier("signin.serverReplaced")
                         } else if let account = model.signedOutAccount {
                             NoticeCard(
-                                text: String(localized: "This device was signed out of \(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString). Sign in again to keep syncing. Everything on this device is still here."),
+                                text: String(localized: "This device was signed out of \(account.username) on \(account.serverNameInText). Sign in again to keep syncing. Everything on this device is still here."),
                                 icon: .userX,
                                 tint: Theme.primary
                             ) { removeLink(account) }
@@ -200,7 +203,7 @@ struct SignInView: View {
         .sensoryFeedback(.error, trigger: failures)
         .onAppear {
             if let account = model.signedOutAccount {
-                server = account.serverURL.absoluteString
+                server = account.addresses.first?.absoluteString ?? ""
                 username = account.username
             }
         }
@@ -209,12 +212,34 @@ struct SignInView: View {
         // it, as they were never there.
         .onChange(of: model.signedOutAccount?.id) { _, _ in
             guard !addingAccount else { return }
-            server = model.signedOutAccount?.serverURL.absoluteString ?? ""
+            server = model.signedOutAccount?.addresses.first?.absoluteString ?? ""
             username = model.signedOutAccount?.username ?? ""
             password = ""
             error = nil
         }
         .confirmingRemoval($removal)
+        .confirmationDialog(addressOfferTitle, isPresented: Binding(get: { addressOffer != nil }, set: { if !$0 { addressOffer = nil } }),
+                            titleVisibility: .visible, presenting: addressOffer) { offer in
+            Button("Add Address") {
+                addressOffer = nil
+                model.acceptAddressOffer(offer)
+            }
+            .accessibilityIdentifier("signin.addAddress.confirm")
+            Button("Sign In Separately") {
+                addressOffer = nil
+                signIn(offeringAddress: false)
+            }
+            .accessibilityIdentifier("signin.addAddress.separate")
+            Button("Cancel", role: .cancel) { addressOffer = nil }
+                .accessibilityIdentifier("signin.addAddress.cancel")
+        } message: { offer in
+            Text("\(offer.account.username) is already on this device for this server. Adding the address lets it use this one too, without signing in again.")
+        }
+    }
+
+    private var addressOfferTitle: String {
+        guard let offer = addressOffer else { return "" }
+        return String(localized: "Add this address to \(offer.account.username) on \(offer.account.serverNameInText)?")
     }
 
     /// Asks before removing a signed-out account from this device, with how
@@ -283,12 +308,20 @@ struct SignInView: View {
     }
 
     private func submit() {
+        signIn(offeringAddress: true)
+    }
+
+    private func signIn(offeringAddress: Bool) {
         guard canSubmit else { return }
         busy = true
         error = nil
         Task {
             do {
-                try await model.signIn(server: server, username: username, password: password)
+                let outcome = try await model.signIn(server: server, username: username, password: password,
+                                                     offeringAddress: offeringAddress)
+                if case .offersAddress(let offer) = outcome {
+                    addressOffer = offer
+                }
             } catch let signInError as SignInError {
                 error = signInError
                 failures += 1
@@ -330,7 +363,7 @@ private struct OtherAccounts: View {
     }
 
     private func row(_ account: Account, signedOut: Bool) -> some View {
-        let host = account.serverURL.host() ?? account.serverURL.absoluteString
+        let host = account.serverName
         return Button { model.switchAccount(to: account.id) } label: {
             HStack(spacing: 12) {
                 AccountAvatar(account: account, size: 32)

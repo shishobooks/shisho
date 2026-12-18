@@ -56,7 +56,25 @@ class Diagnostics(folder: File) {
         val capabilities: List<String>,
         /** The changes in its journal not yet taken in by the server. */
         val pendingEvents: Int,
-    )
+        /** Its Server Addresses, in order, listed by place and kind only. */
+        val addresses: List<String> = emptyList(),
+        /** It's the account showing, whose address in use is known. */
+        val showing: Boolean = false,
+        /** The address it uses now, or null with none answering. */
+        val addressInUse: String? = null,
+    ) {
+        /** Its addresses as the export lists them, with no address in it: "address 1 (local), address 2 (internet), in use: address 2". */
+        val addressesLine: String?
+            get() {
+                if (addresses.isEmpty()) return null
+                val listed = addresses.mapIndexed { index, address ->
+                    "address ${index + 1} (${if (ServerAddresses.isLocal(address)) "local" else "internet"})"
+                }.joinToString(", ")
+                if (!showing) return listed
+                val inUse = addresses.indexOf(addressInUse).takeIf { it >= 0 }?.let { "address ${it + 1}" } ?: "none answering"
+                return "$listed, in use: $inUse"
+            }
+    }
 
     /**
      * The export as text: versions, then the log, with server addresses and
@@ -77,7 +95,8 @@ class Diagnostics(folder: File) {
                 val capabilities = account.capabilities.ifEmpty { listOf("none beyond the protocol's") }.joinToString(", ")
                 append(
                     "Account ${index + 1}: server ${account.serverVersion}, protocol ${Installation.APP_PROTOCOL}, " +
-                        "capabilities: $capabilities, changes waiting to sync: ${account.pendingEvents}\n",
+                        "capabilities: $capabilities, changes waiting to sync: ${account.pendingEvents}" +
+                        (account.addressesLine?.let { ", addresses: $it" } ?: "") + "\n",
                 )
             }
             append("\nLog\n\n").append(contents())

@@ -15,8 +15,9 @@ enum Connection: Equatable, Sendable {
 /// What's known of whether one account's server can be reached, shared by
 /// every request on it, from any thread. The device's network comes from
 /// network changes; whether the server answers comes from the requests
-/// themselves and from a quick check (`APIClient.checkServer`). While either
-/// says no, requests fail at once rather than each waiting out a timeout.
+/// themselves and from a quick check of the account's addresses
+/// (`APIClient.checkServer`). While either says no, requests fail at once
+/// rather than each waiting out a timeout.
 final class ServerReachability: Sendable {
     private struct State: Sendable {
         var network = true
@@ -45,6 +46,11 @@ final class ServerReachability: Sendable {
     /// The server answered, with anything, even an error.
     func answered() {
         update { $0.answers = true }
+    }
+
+    /// A check found no address that answers as the server.
+    func noneAnswer() {
+        update { $0.answers = false }
     }
 
     /// A request got no answer: when it says the server can't be reached,

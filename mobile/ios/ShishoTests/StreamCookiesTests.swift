@@ -6,7 +6,7 @@ import XCTest
 final class StreamCookiesTests: XCTestCase {
     private func cookies(_ server: String, appProtocol: Int = 1) -> [String: HTTPCookie] {
         let client = APIClient(baseURL: URL(string: server)!, credential: "secret-credential", appProtocol: appProtocol)
-        return Dictionary(uniqueKeysWithValues: client.streamCookies.map { ($0.name, $0) })
+        return Dictionary(uniqueKeysWithValues: client.streamCookies(at: URL(string: server)!).map { ($0.name, $0) })
     }
 
     func testCarriesTheCredentialAndProtocolForTheServer() throws {
@@ -34,18 +34,21 @@ final class StreamCookiesTests: XCTestCase {
 
         // A server under a path with a space: the cookie goes with its
         // streams as the system sends them.
-        let client = APIClient(baseURL: URL(string: "https://example.com/my%20books")!, credential: "secret-credential")
+        let server = URL(string: "https://example.com/my%20books")!
+        let client = APIClient(baseURL: server, credential: "secret-credential")
+        let stream = client.streamURL(fileID: 3, at: server)
         let storage = HTTPCookieStorage.sharedCookieStorage(forGroupContainerIdentifier: UUID().uuidString)
-        storage.setCookies(client.streamCookies, for: client.streamURL(fileID: 3), mainDocumentURL: nil)
-        XCTAssertEqual(storage.cookies(for: client.streamURL(fileID: 3))?.map(\.name).contains("shisho_app_credential"), true)
+        storage.setCookies(client.streamCookies(at: server), for: stream, mainDocumentURL: nil)
+        XCTAssertEqual(storage.cookies(for: stream)?.map(\.name).contains("shisho_app_credential"), true)
     }
 
     /// The stream's cookies and every request's headers come from one list
     /// (`APIClient.identity`), so a field added to one reaches the other.
     func testEveryHeaderARequestCarriesHasACookieForTheStream() throws {
-        let client = APIClient(baseURL: URL(string: "https://books.example.com")!, credential: "secret-credential", instanceID: "instance-1")
-        let request = client.downloadRequest(fileID: 3)
-        let cookies = Dictionary(uniqueKeysWithValues: client.streamCookies.map { ($0.name, $0.value) })
+        let server = URL(string: "https://books.example.com")!
+        let client = APIClient(baseURL: server, credential: "secret-credential", instanceID: "instance-1")
+        let request = client.downloadRequest(fileID: 3, at: server)
+        let cookies = Dictionary(uniqueKeysWithValues: client.streamCookies(at: server).map { ($0.name, $0.value) })
         XCTAssertFalse(client.identity.isEmpty)
         for field in client.identity {
             XCTAssertEqual(request.value(forHTTPHeaderField: field.header), field.headerValue, field.header)
@@ -58,8 +61,22 @@ final class StreamCookiesTests: XCTestCase {
     }
 
     func testAnEmptyInstanceIsntSent() throws {
-        let client = APIClient(baseURL: URL(string: "https://books.example.com")!, credential: "secret-credential")
-        XCTAssertNil(client.downloadRequest(fileID: 3).value(forHTTPHeaderField: "X-Shisho-Instance"))
-        XCTAssertFalse(client.streamCookies.contains { $0.name == "shisho_app_instance" })
+        let server = URL(string: "https://books.example.com")!
+        let client = APIClient(baseURL: server, credential: "secret-credential")
+        XCTAssertNil(client.downloadRequest(fileID: 3, at: server).value(forHTTPHeaderField: "X-Shisho-Instance"))
+        XCTAssertFalse(client.streamCookies(at: server).contains { $0.name == "shisho_app_instance" })
+    }
+
+    /// A stream and a download go to the address asked for, with cookies
+    /// for that address.
+    func testGoToTheAddressAskedFor() throws {
+        let home = URL(string: "http://192.168.1.20:3789")!
+        let away = URL(string: "https://books.example.com")!
+        let client = APIClient(addresses: [home, away], inUse: away, credential: "secret-credential")
+        XCTAssertEqual(client.streamURL(fileID: 3, at: away).host(), "books.example.com")
+        XCTAssertEqual(client.trackStreamURL(fileID: 3, trackID: 4, at: away).host(), "books.example.com")
+        XCTAssertEqual(client.streamCookies(at: away).first { $0.name == "shisho_app_credential" }?.domain, "books.example.com")
+        XCTAssertEqual(client.downloadRequest(fileID: 3, at: away).url?.host(), "books.example.com")
+        XCTAssertEqual(client.trackDownloadRequest(fileID: 3, trackID: 4, at: away).url?.host(), "books.example.com")
     }
 }

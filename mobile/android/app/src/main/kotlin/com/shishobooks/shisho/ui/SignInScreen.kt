@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,10 +47,12 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -104,6 +107,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.doAfterTextChanged
+import com.shishobooks.shisho.AddressOffer
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.SignInProblem
 import com.shishobooks.shisho.core.Account
@@ -203,12 +207,12 @@ fun SignInScreen(adding: Boolean = false) {
                                 }
                                 if (model.serverReplacedAccountId == signedOut.id) {
                                     NoticeCard(
-                                        text(R.string.server_replaced_notice, signedOut.host, signedOut.username), Lucide.Server,
+                                        text(R.string.server_replaced_notice, signedOut.serverNameInText, signedOut.username), Lucide.Server,
                                         Modifier.testTag("signin.serverReplaced"), Theme.primary, remove,
                                     )
                                 } else {
                                     NoticeCard(
-                                        text(R.string.signed_out_notice, signedOut.username, signedOut.host), Lucide.UserX,
+                                        text(R.string.signed_out_notice, signedOut.username, signedOut.serverNameInText), Lucide.UserX,
                                         Modifier.testTag("signin.signedOut"), Theme.primary, remove,
                                     )
                                 }
@@ -266,6 +270,13 @@ fun SignInScreen(adding: Boolean = false) {
                 }
             }
             removal?.let { RemoveAccountDialog(it) { removal = null } }
+            model.addressOffer?.let { offer ->
+                AddressOfferDialog(offer) {
+                    model.dismissAddressOffer()
+                    submittedAt.intValue = model.signIns
+                    model.signIn(server, username, password, offersAddress = false)
+                }
+            }
             if (focused != null) {
                 KeyboardBar(
                     first = focused == Field.entries.first(), last = focused == Field.entries.last(),
@@ -281,6 +292,40 @@ fun SignInScreen(adding: Boolean = false) {
             }
         }
     }
+}
+
+/**
+ * Asks, before signing in, whether to add the address to the account already
+ * on this device for the same user on the same server, rather than making a
+ * second account. separately signs in as asked, making one.
+ */
+@Composable
+private fun AddressOfferDialog(offer: AddressOffer, separately: () -> Unit) {
+    val model = LocalModel.current
+    val account = offer.account
+    AlertDialog(
+        model::dismissAddressOffer,
+        modifier = Modifier.testIds(),
+        title = { Text(text(R.string.add_address_offer_title, account.username, account.serverNameInText), style = Type.title3.semibold) },
+        text = { Text(text(R.string.add_address_offer_message, account.username), style = Type.subheadline, color = Theme.mutedForeground) },
+        confirmButton = {
+            TextButton(model::acceptAddressOffer, Modifier.testTag("signin.addAddress.confirm")) {
+                Text(text(R.string.add_address), color = Theme.primary, style = Type.subheadline.semibold)
+            }
+        },
+        dismissButton = {
+            // Wraps at large text sizes, where three buttons don't fit a line.
+            FlowRow(horizontalArrangement = Arrangement.End) {
+                TextButton(model::dismissAddressOffer, Modifier.testTag("signin.addAddress.cancel")) {
+                    Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium)
+                }
+                TextButton(separately, Modifier.testTag("signin.addAddress.separate")) {
+                    Text(text(R.string.sign_in_separately), color = Theme.foreground, style = Type.subheadline.medium)
+                }
+            }
+        },
+        shape = Theme.cardShape, containerColor = Theme.card, titleContentColor = Theme.foreground, tonalElevation = 0.dp,
+    )
 }
 
 /** Removes the signed-out account from this device, dimmed while a sign-in is under way. */
@@ -496,7 +541,7 @@ private fun OtherAccounts(enabled: Boolean, remove: (Account) -> Unit) {
                 if (index > 0) Hairline()
                 val signedOut = model.isSignedOut(account)
                 var menu by remember(account.id) { mutableStateOf(false) }
-                val name = text(R.string.open_account, account.username, account.host)
+                val name = text(R.string.open_account, account.username, account.serverName)
                 val spoken = if (signedOut) text(R.string.signed_out_spoken, name) else name
                 Box {
                     CardRow(
@@ -521,7 +566,7 @@ private fun OtherAccounts(enabled: Boolean, remove: (Account) -> Unit) {
                         Column(Modifier.weight(1f).clearAndSetSemantics {}, Arrangement.spacedBy(2.dp)) {
                             OneLine(account.username, style = Type.subheadline.semibold)
                             OneLine(
-                                if (signedOut) text(R.string.signed_out_account, account.host) else account.host,
+                                if (signedOut) text(R.string.signed_out_account, account.serverName) else account.serverName,
                                 color = Theme.mutedForeground, style = Type.footnote,
                             )
                         }

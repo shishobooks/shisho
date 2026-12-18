@@ -63,6 +63,9 @@ class ServerReachability {
         if (ConnectionRules.meansUnreachable(error)) update { answers = false }
     }
 
+    /** A check found no address answering as the account's server. */
+    fun notAnswering() = update { answers = false }
+
     private fun update(change: () -> Unit) {
         val told = synchronized(lock) {
             val before = current()

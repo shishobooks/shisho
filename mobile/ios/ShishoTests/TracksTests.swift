@@ -142,7 +142,7 @@ final class AppProtocolTests: XCTestCase {
     }
 
     func testEachAccountKeepsItsOwnProtocol() throws {
-        var upgraded = Account(id: "a", serverURL: URL(string: "https://a.example")!, username: "u", userID: 1, deviceID: "d",
+        var upgraded = Account(id: "a", addresses: [URL(string: "https://a.example")!], username: "u", userID: 1, deviceID: "d",
                                serverVersion: "v", thumbnailRenderKey: "", capabilities: [], signedOut: false, instanceID: "")
         var older = upgraded
         upgraded.protocolMin = 1
@@ -174,7 +174,7 @@ final class AppProtocolTests: XCTestCase {
         XCTAssertEqual(client.speaks, 1)
         client.speak(2)
         XCTAssertEqual(client.speaks, 2)
-        XCTAssertTrue(client.streamCookies.contains { $0.value == "2" })
+        XCTAssertTrue(client.streamCookies(at: URL(string: "https://a.example")!).contains { $0.value == "2" })
     }
 }
 
@@ -295,7 +295,7 @@ final class TrackDownloadTests: XCTestCase {
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
-        let account = Account(id: "test-\(UUID().uuidString)", serverURL: missing, username: "u", userID: 1,
+        let account = Account(id: "test-\(UUID().uuidString)", addresses: [missing], username: "u", userID: 1,
                               deviceID: "me", serverVersion: "dev", thumbnailRenderKey: "", capabilities: [], signedOut: false,
                               instanceID: "")
         session = try AccountSession(account: account, credential: "credential") { _ in }

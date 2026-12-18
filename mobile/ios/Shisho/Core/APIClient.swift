@@ -61,8 +61,12 @@ struct RequestNotSent: Error {
 /// skip the URL cache, so every response the app reads capabilities from
 /// came from the server (ADR 0020). The system's trust store, including
 /// root certificates the user installed and trusted, checks HTTPS.
+///
+/// An account has one or more Server Addresses, in order of preference, and
+/// requests go to the address in use: the most preferred one that last
+/// answered as the account's server (`checkServer`). The credential never
+/// goes to an address before it has answered so.
 final class APIClient: Sendable {
-    let baseURL: URL
     private let credential: String?
     private let session: URLSession
     /// Called with each capability list a server response carries. It's
@@ -74,6 +78,9 @@ final class APIClient: Sendable {
     private let instance: OSAllocatedUnfairLock<String>
     /// Called once with the instance an account without one learns.
     private let onInstance: (@Sendable (String) -> Void)?
+    /// Called when a check finds the account's server was set up again from
+    /// scratch (`ServerAddresses.choose`).
+    private let onServerReplaced: (@Sendable () -> Void)?
     /// Whether the server can be reached, which every request reads and
     /// updates.
     let reachability = ServerReachability()
@@ -82,16 +89,46 @@ final class APIClient: Sendable {
     /// server's range does.
     private let appProtocol: OSAllocatedUnfairLock<Int>
 
+    private struct Addresses: Sendable {
+        var list: [URL]
+        var inUse: URL?
+        /// Counts changes to the list and to the device's network, so a check
+        /// of an older list, or made on the network before, changes nothing.
+        var generation = 0
+        /// The check running, which another joins, and the list it's of.
+        var checking: Task<Bool, Never>?
+        var checkingGeneration = -1
+        /// Why the most preferred address didn't answer, while none does,
+        /// so a request says that rather than only that it couldn't.
+        var failure: APIError?
+    }
+
+    private let addresses: OSAllocatedUnfairLock<Addresses>
+    private let onAddress: OSAllocatedUnfairLock<(@Sendable (URL?) -> Void)?> = OSAllocatedUnfairLock(initialState: nil)
+    private let onOtherServer: OSAllocatedUnfairLock<(@Sendable (URL) -> Void)?> = OSAllocatedUnfairLock(initialState: nil)
+
+    /// A client for one address that's known to answer as the server, as a
+    /// sign-in's is, and the tests'.
     /// protocolClasses answer requests before the network, for tests.
-    init(baseURL: URL, credential: String?, instanceID: String = "", appProtocol: Int = AppProtocol.first,
+    convenience init(baseURL: URL, credential: String?, instanceID: String = "", appProtocol: Int = AppProtocol.first,
+                     onCapabilities: (@Sendable ([String]) -> Void)? = nil, onInstance: (@Sendable (String) -> Void)? = nil,
+                     protocolClasses: [AnyClass] = []) {
+        self.init(addresses: [baseURL], inUse: baseURL, credential: credential, instanceID: instanceID, appProtocol: appProtocol,
+                  onCapabilities: onCapabilities, onInstance: onInstance, protocolClasses: protocolClasses)
+    }
+
+    /// An account's client, which uses none of addresses until a check finds
+    /// which answers, unless inUse is one known to have just answered.
+    init(addresses: [URL], inUse: URL? = nil, credential: String?, instanceID: String = "", appProtocol: Int = AppProtocol.first,
          onCapabilities: (@Sendable ([String]) -> Void)? = nil, onInstance: (@Sendable (String) -> Void)? = nil,
-         protocolClasses: [AnyClass] = []) {
-        self.baseURL = baseURL
+         onServerReplaced: (@Sendable () -> Void)? = nil, protocolClasses: [AnyClass] = []) {
+        self.addresses = OSAllocatedUnfairLock(initialState: Addresses(list: addresses, inUse: inUse))
         self.credential = credential
         self.appProtocol = OSAllocatedUnfairLock(initialState: appProtocol)
         self.onCapabilities = onCapabilities
         instance = OSAllocatedUnfairLock(initialState: instanceID)
         self.onInstance = onInstance
+        self.onServerReplaced = onServerReplaced
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -115,6 +152,326 @@ final class APIClient: Sendable {
     /// Names appProtocol on every request from now on, streams included.
     func speak(_ appProtocol: Int) {
         self.appProtocol.withLock { $0 = appProtocol }
+    }
+
+    // MARK: - Server Addresses
+
+    /// The address requests go to now, or nil while none answers as the
+    /// account's server.
+    var addressInUse: URL? {
+        addresses.withLock { $0.inUse }
+    }
+
+    /// Called with the address in use whenever it changes, from any thread.
+    func observeAddress(_ handler: @escaping @Sendable (URL?) -> Void) {
+        onAddress.withLock { $0 = handler }
+    }
+
+    private func notifyAddress(_ address: URL?) {
+        onAddress.withLock { $0 }?(address)
+    }
+
+    /// Called with an address that a check or a request heard another
+    /// server answer at, from any thread: transfers made outside the client,
+    /// as background downloads and streams, stop going there.
+    func observeOtherServer(_ handler: @escaping @Sendable (URL) -> Void) {
+        onOtherServer.withLock { $0 = handler }
+    }
+
+    private func notifyOtherServer(_ address: URL) {
+        onOtherServer.withLock { $0 }?(address)
+    }
+
+    /// Replaces the account's addresses. The one in use stays while it's
+    /// listed; the caller checks again to settle which is used.
+    func setAddresses(_ list: [URL]) {
+        let (changed, inUse) = addresses.withLock { state -> (Bool, URL?) in
+            state.list = list
+            state.generation += 1
+            let before = state.inUse
+            if let current = state.inUse, !list.contains(current) {
+                state.inUse = nil
+            }
+            return (before != state.inUse, state.inUse)
+        }
+        if changed {
+            notifyAddress(inUse)
+        }
+    }
+
+    /// How one address answered a check: the instance it named, or why it
+    /// didn't answer as a Shisho server. answered says something did answer,
+    /// such as a proxy in front of the server, or with a certificate the
+    /// device doesn't trust, rather than nothing at all.
+    struct Probe: Sendable {
+        let instance: String?
+        let failure: APIError?
+        var answered = true
+    }
+
+    /// Asks address which Shisho server it is, quickly, carrying neither the
+    /// credential nor the account's instance, since it may be another
+    /// server.
+    func probe(_ address: URL, timeout: TimeInterval = APIClient.probeTimeout) async -> Probe {
+        var request = URLRequest(url: address.appendingPathComponent("mobile/server"))
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        for field in identity where field.header != "Authorization" && field.header != "X-Shisho-Instance" {
+            request.setValue(field.headerValue, forHTTPHeaderField: field.header)
+        }
+        request.timeoutInterval = timeout
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            return Probe(instance: nil, failure: APIClient.transportError(error),
+                         answered: !ConnectionRules.meansUnreachable(error))
+        }
+        guard let http = response as? HTTPURLResponse else {
+            return Probe(instance: nil, failure: .unreachable("No response"), answered: false)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            return Probe(instance: nil, failure: APIClient.probeError(status: http.statusCode, response: http, body: data))
+        }
+        struct Shape: Decodable {
+            let instance_id: String
+        }
+        guard let shape = try? JSONDecoder().decode(Shape.self, from: data), !shape.instance_id.isEmpty else {
+            return Probe(instance: nil, failure: http.mimeType == "text/html" ? .blockedByProxy : .serverPredatesApp)
+        }
+        return Probe(instance: shape.instance_id, failure: nil)
+    }
+
+    /// Why an address refused a check. Shisho answers it without a
+    /// credential, so a refusal that would end the account's sign-in, or say
+    /// it was set up again, came from whatever is at the address, which
+    /// hasn't said it's the account's server: it says only that something
+    /// is in the way.
+    static func probeError(status: Int, response: HTTPURLResponse, body: Data) -> APIError {
+        switch error(status: status, response: response, body: body) {
+        case .signedOut, .serverReplaced, .noAccess, .passwordResetRequired, .wrongPassword:
+            return .blockedByProxy
+        case let other:
+            return other
+        }
+    }
+
+    /// How long a check waits for each address. An address that doesn't
+    /// answer in this time, as a home address away from home, isn't used.
+    static let probeTimeout: TimeInterval = 2
+    /// How long a check waits for an account's only address, which has no
+    /// other to give way to, so a slow connection isn't taken for none.
+    static let onlyAddressTimeout: TimeInterval = 5
+
+    /// Checks every address at once and uses the most preferred that answers
+    /// as the account's server, or none, and whether one does. A check while
+    /// one runs joins it, unless the addresses changed since it started.
+    ///
+    /// The address is picked by which answers as the same server, not by
+    /// the Wi-Fi network's name, as some apps do. Reading the network's name
+    /// needs the Access WiFi Information entitlement and precise location,
+    /// and NEHotspotNetwork.fetchCurrent can still return nil, and gives
+    /// nothing in the background, as when an audiobook plays on leaving
+    /// home. Asking each address needs no permission, works in the
+    /// background, and treats a VPN's address as just another address. The
+    /// cost: after a network change, up to probeTimeout passes before an
+    /// address that no longer answers is ruled out.
+    @discardableResult
+    func checkServer() async -> Bool {
+        while true {
+            let (task, generation) = addresses.withLock { state -> (Task<Bool, Never>, Int) in
+                if let running = state.checking, state.checkingGeneration == state.generation {
+                    return (running, state.generation)
+                }
+                let generation = state.generation
+                let list = state.list
+                let task = Task { await self.choose(from: list, generation: generation) }
+                state.checking = task
+                state.checkingGeneration = generation
+                return (task, generation)
+            }
+            let found = await task.value
+            // The addresses changed while it ran: the new ones are checked.
+            if addresses.withLock({ $0.generation }) == generation {
+                return found
+            }
+        }
+    }
+
+    private func choose(from list: [URL], generation: Int) async -> Bool {
+        let account = instance.withLock { $0 }
+        var answers: [URL: ServerAddresses.Answer] = [:]
+        var probes: [URL: Probe] = [:]
+        await withTaskGroup(of: (URL, Probe).self) { group in
+            let timeout = list.count > 1 ? APIClient.probeTimeout : APIClient.onlyAddressTimeout
+            for address in list {
+                group.addTask { (address, await self.probe(address, timeout: timeout)) }
+            }
+            for await (address, probe) in group {
+                answers[address] = ServerAddresses.answer(instance: probe.instance, account: account)
+                probes[address] = probe
+                if ServerAddresses.settled(list, answers: answers) {
+                    group.cancelAll()
+                    break
+                }
+            }
+        }
+        let choice = ServerAddresses.choose(list, answers: answers)
+        let chosen: URL? = if case .use(let address) = choice { address } else { nil }
+        let replaced = choice == .none(replaced: true)
+        // Why none answers: as the most preferred address that answered
+        // with anything says it, or else the most preferred's failure.
+        let failed = list.compactMap { probes[$0] }.filter { $0.failure != nil }
+        let failure = chosen == nil ? (failed.first(where: \.answered) ?? failed.first)?.failure : nil
+        // An answer that isn't the server's, as from a proxy in front of
+        // it, is said as a request would say it, not as no answer.
+        let answered = chosen != nil || (!replaced && failed.contains(where: \.answered))
+        let (current, changed) = addresses.withLock { state -> (Bool, Bool) in
+            if state.checkingGeneration == generation {
+                state.checking = nil
+            }
+            guard state.generation == generation else { return (false, false) }
+            let changed = state.inUse != chosen
+            state.inUse = chosen
+            state.failure = failure
+            return (true, changed)
+        }
+        // Whatever this check decides, nothing more goes where another
+        // server answered.
+        for address in list where answers[address] == .other {
+            notifyOtherServer(address)
+        }
+        // A check of addresses since changed decides nothing.
+        guard current else { return chosen != nil }
+        if answered {
+            reachability.answered()
+        } else {
+            reachability.noneAnswer()
+        }
+        if changed {
+            notifyAddress(chosen)
+        }
+        if replaced {
+            onServerReplaced?()
+        }
+        return chosen != nil
+    }
+
+    /// The address a request goes to: the one in use, or, with none, the
+    /// one a check finds. Nil when none answers as the server.
+    private func addressForRequest() async -> URL? {
+        if let inUse = addressInUse {
+            return inUse
+        }
+        await checkServer()
+        return addressInUse
+    }
+
+    /// Why a request found no address to go to.
+    private var noAddress: APIError {
+        addresses.withLock { $0.failure } ?? .unreachable("offline")
+    }
+
+    /// A request to address got no answer. Only one to the address in use
+    /// says the server can't be reached: a stream or download still on an
+    /// address used before says nothing about the one in use now. One that
+    /// says so looks for an address that answers.
+    /// With other addresses, the check says whether the server can be
+    /// reached, so switching to another doesn't first say it can't.
+    private func requestFailed(_ error: Error, at address: URL) {
+        let (current, only) = addresses.withLock { state -> (Bool, Bool) in
+            guard state.inUse == address else { return (false, false) }
+            if ConnectionRules.meansUnreachable(error) {
+                state.failure = APIClient.transportError(error)
+            }
+            return (true, state.list.count == 1)
+        }
+        guard current, ConnectionRules.meansUnreachable(error) else { return }
+        if only {
+            reachability.failed(error)
+        }
+        Task { await self.checkServer() }
+    }
+
+    /// What a request at address does about an answer from another server
+    /// there. At a local address of an account with one on the internet,
+    /// that's someone else's server on this network: the address stops being
+    /// used, and another is looked for. Elsewhere, the account's server was
+    /// set up again.
+    /// An answer from an address no longer in use, as one removed, or left
+    /// for another while the request waited, says nothing of the account's
+    /// server.
+    private func anotherServer(at address: URL) -> APIError {
+        notifyOtherServer(address)
+        let (replaced, dropped) = addresses.withLock { state -> (Bool, Bool) in
+            guard state.inUse == address else { return (false, false) }
+            if ServerAddresses.replacedAt(address, addresses: state.list) {
+                return (true, false)
+            }
+            state.inUse = nil
+            // A check running may have heard it answer as the account's
+            // server, before this.
+            state.generation += 1
+            return (false, true)
+        }
+        if replaced {
+            return .serverReplaced
+        }
+        if dropped {
+            notifyAddress(nil)
+        }
+        Task { await self.checkServer() }
+        return .unreachable("another server answers at this address")
+    }
+
+    /// The device's network changed, to none when available is false. A
+    /// plain HTTP local address in use answered on the network before, and
+    /// on this one can be someone else's server, so it isn't used again
+    /// until it answers again; the caller checks. An HTTPS address stays,
+    /// its certificate saying whose it is, unless there's no network at
+    /// all. A check running was made on the network before, so it decides
+    /// nothing.
+    ///
+    /// Transfers the client doesn't make, as background downloads and
+    /// streams, are the caller's to stop.
+    func networkChanged(available: Bool = true) {
+        let dropped = addresses.withLock { state -> Bool in
+            state.generation += 1
+            guard let inUse = state.inUse, !available || !APIClient.trusted(inUse) else { return false }
+            state.inUse = nil
+            return true
+        }
+        if dropped {
+            notifyAddress(nil)
+        }
+    }
+
+    /// Whether address says whose server answers there on any network: one
+    /// on the internet, or one with a certificate.
+    static func trusted(_ address: URL) -> Bool {
+        address.scheme != "http" || !ServerAddresses.isLocal(address)
+    }
+
+    /// A transfer made outside the client, as a background download or a
+    /// stream, failed at url. At the address in use, another address may
+    /// answer, so a check looks; one at an address used before says nothing
+    /// of the one in use now.
+    func transferFailed(at url: URL) {
+        guard let inUse = addressInUse, APIClient.url(url, isAt: inUse) else { return }
+        Task { await self.checkServer() }
+    }
+
+    /// Whether url goes to address.
+    static func url(_ url: URL, isAt address: URL) -> Bool {
+        let base = address.path().hasSuffix("/") ? String(address.path().dropLast()) : address.path()
+        return url.scheme == address.scheme && url.host() == address.host() && url.port == address.port
+            && (url.path() == base || url.path().hasPrefix(base + "/"))
+    }
+
+    /// A request to address got an answer, with anything.
+    private func requestAnswered(at address: URL) {
+        guard addressInUse == address else { return }
+        reachability.answered()
     }
 
     // MARK: - Requests
@@ -141,19 +498,6 @@ final class APIClient: Sendable {
             throw APIError.serverPredatesApp
         } catch APIError.signedOut {
             throw APIError.wrongPassword
-        }
-    }
-
-    /// Whether the server answers now, asked quickly: a few seconds at most,
-    /// so finding the server again never keeps a screen waiting. It's how a
-    /// server marked unreachable is found again.
-    @discardableResult
-    func checkServer() async -> Bool {
-        do {
-            _ = try await data("mobile/server", readsCapabilities: false, timeout: 5, check: true)
-            return true
-        } catch {
-            return reachability.allowsRequests
         }
     }
 
@@ -403,15 +747,17 @@ final class APIClient: Sendable {
         ], readsCapabilities: false)
     }
 
-    /// Where an audiobook File streams from, with Range support.
-    func streamURL(fileID: Int) -> URL {
-        baseURL.appendingPathComponent("mobile/files/\(fileID)/stream")
+    /// Where an audiobook File streams from at address, with Range support.
+    /// A stream stays on the address in use when it starts while that keeps
+    /// working, with the cookies for it (`streamCookies`).
+    func streamURL(fileID: Int, at address: URL) -> URL {
+        address.appendingPathComponent("mobile/files/\(fileID)/stream")
     }
 
-    /// Where one of an audiobook File's Tracks streams from, with Range
-    /// support, from a server speaking app protocol 2 (ADR 0037).
-    func trackStreamURL(fileID: Int, trackID: Int) -> URL {
-        baseURL.appendingPathComponent("mobile/files/\(fileID)/tracks/\(trackID)/stream")
+    /// Where one of an audiobook File's Tracks streams from at address, with
+    /// Range support, from a server speaking app protocol 2 (ADR 0037).
+    func trackStreamURL(fileID: Int, trackID: Int, at address: URL) -> URL {
+        address.appendingPathComponent("mobile/files/\(fileID)/tracks/\(trackID)/stream")
     }
 
     /// One field that says who's asking, sent with every request: as a
@@ -456,15 +802,15 @@ final class APIClient: Sendable {
     /// requests and takes cookies but no headers. They go only with requests
     /// for Files, so a redirect elsewhere on the host doesn't carry the
     /// credential.
-    var streamCookies: [HTTPCookie] {
+    func streamCookies(at address: URL) -> [HTTPCookie] {
         // As the stream's URL spells it, so a path with spaces still matches.
-        let files = baseURL.appendingPathComponent("mobile/files")
+        let files = address.appendingPathComponent("mobile/files")
         let path = (URLComponents(url: files, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? files.path) + "/"
         return identity.compactMap { field in
             var properties: [HTTPCookiePropertyKey: Any] = [
-                .name: field.cookie, .value: field.cookieValue, .path: path, .originURL: baseURL,
+                .name: field.cookie, .value: field.cookieValue, .path: path, .originURL: address,
             ]
-            if baseURL.scheme == "https" {
+            if address.scheme == "https" {
                 properties[.secure] = "TRUE"
             }
             return HTTPCookie(properties: properties)
@@ -488,8 +834,7 @@ final class APIClient: Sendable {
     /// progress hears how far it has got, from 0 to 1, when the server
     /// says how big the File is.
     func download(fileID: Int, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
-        try await fetchFile(request("mobile/files/\(fileID)/download", accept: "*/*"), session: session,
-                            progress: progress.map(TransferProgress.init(report:))).0
+        try await fetchFile("mobile/files/\(fileID)/download", progress: progress.map(TransferProgress.init(report:))).0
     }
 
     /// A File's Generated File, which carries Shisho's current metadata, for
@@ -499,9 +844,7 @@ final class APIClient: Sendable {
     /// It's named as the server names it, in a folder of its own the
     /// caller deletes when done.
     func shareFile(fileID: Int) async throws -> URL {
-        var request = request("mobile/files/\(fileID)/share", accept: "*/*")
-        request.timeoutInterval = 15 * 60
-        let (file, response) = try await fetchFile(request, session: session)
+        let (file, response) = try await fetchFile("mobile/files/\(fileID)/share", timeout: 15 * 60)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -516,19 +859,22 @@ final class APIClient: Sendable {
         }
     }
 
-    private func fetchFile(_ request: URLRequest, session: URLSession,
+    private func fetchFile(_ path: String, timeout: TimeInterval? = nil,
                            progress: TransferProgress? = nil) async throws -> (URL, URLResponse) {
-        guard reachability.allowsRequests else { throw APIError.unreachable("offline") }
+        defer { progress?.stop() }
+        guard reachability.allowsRequests else { throw noAddress }
+        guard let address = await addressForRequest() else { throw noAddress }
+        var request = request(path, at: address, accept: "*/*")
+        if let timeout { request.timeoutInterval = timeout }
         let file: URL
         let response: URLResponse
-        defer { progress?.stop() }
         do {
             (file, response) = try await session.download(for: request, delegate: progress)
         } catch {
-            reachability.failed(error)
+            requestFailed(error, at: address)
             throw APIClient.transportError(error)
         }
-        reachability.answered()
+        requestAnswered(at: address)
         do {
             try APIClient.checkDownloaded(file, response: response)
         } catch {
@@ -585,21 +931,21 @@ final class APIClient: Sendable {
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
-    /// The request for a File's Original File in a background session,
-    /// whose own configuration says which networks it may use.
-    func downloadRequest(fileID: Int) -> URLRequest {
-        request("mobile/files/\(fileID)/download", accept: "*/*")
+    /// The request for a File's Original File in a background session at
+    /// address, whose own configuration says which networks it may use.
+    func downloadRequest(fileID: Int, at address: URL) -> URLRequest {
+        request("mobile/files/\(fileID)/download", at: address, accept: "*/*")
     }
 
     /// The request for one of an audiobook File's Tracks, for a background
-    /// transfer, from a server speaking app protocol 2 (ADR 0037).
-    func trackDownloadRequest(fileID: Int, trackID: Int) -> URLRequest {
-        request("mobile/files/\(fileID)/tracks/\(trackID)/download", accept: "*/*")
+    /// transfer at address, from a server speaking app protocol 2 (ADR 0037).
+    func trackDownloadRequest(fileID: Int, trackID: Int, at address: URL) -> URLRequest {
+        request("mobile/files/\(fileID)/tracks/\(trackID)/download", at: address, accept: "*/*")
     }
 
-    private func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
+    private func request(_ path: String, at address: URL, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
                          accept: String = "application/json") -> URLRequest {
-        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        var components = URLComponents(url: address.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
             components.queryItems = query
         }
@@ -623,11 +969,11 @@ final class APIClient: Sendable {
                       flagsUnsent: Bool = false) async throws -> Data {
         // Known not to answer: fail at once rather than wait out a timeout.
         // A check is how it's found again.
-        guard check || reachability.allowsRequests else {
-            let error = APIError.unreachable("offline")
+        guard check || reachability.allowsRequests, let address = await addressForRequest() else {
+            let error = noAddress
             throw flagsUnsent ? RequestNotSent(error: error) : error
         }
-        var request = self.request(path, method: method, query: query, body: body)
+        var request = self.request(path, at: address, method: method, query: query, body: body)
         if let timeout { request.timeoutInterval = timeout }
 
         let data: Data
@@ -635,11 +981,11 @@ final class APIClient: Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            reachability.failed(error)
+            requestFailed(error, at: address)
             let failure = APIClient.transportError(error)
             throw flagsUnsent && APIClient.neverSent(error) ? RequestNotSent(error: failure) : failure
         }
-        reachability.answered()
+        requestAnswered(at: address)
         guard let http = response as? HTTPURLResponse else {
             throw APIError.unreachable("No response")
         }
@@ -666,7 +1012,7 @@ final class APIClient: Sendable {
                 return (false, true)
             }
             if other {
-                throw APIError.serverReplaced
+                throw anotherServer(at: address)
             }
             if adopted {
                 onInstance?(served)
@@ -675,7 +1021,11 @@ final class APIClient: Sendable {
         if (200..<300).contains(http.statusCode) {
             return data
         }
-        throw APIClient.error(status: http.statusCode, response: http, body: data)
+        let error = APIClient.error(status: http.statusCode, response: http, body: data)
+        if error == .serverReplaced {
+            throw anotherServer(at: address)
+        }
+        throw error
     }
 
     private struct ErrorBody: Decodable {

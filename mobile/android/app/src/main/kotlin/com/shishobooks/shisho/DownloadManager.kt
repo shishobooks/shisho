@@ -206,6 +206,9 @@ class DownloadManager(
     @Volatile
     private var asked = 0
 
+    /** Counts addresses taking over, each a fresh start for Files that stopped at the one before. */
+    @Volatile private var addressesTaken = 0
+
     /** Finds the Downloads on the device and carries on with any on their way, once the account shows. */
     fun start() {
         folder.mkdirs()
@@ -682,6 +685,17 @@ class DownloadManager(
         pump()
     }
 
+    /**
+     * Another of the account's addresses is in use, or one is again: what
+     * waited for one goes on there at once, as does a File that stopped at
+     * the address before, which a worker running would otherwise leave
+     * until the rest are done.
+     */
+    fun addressChanged() {
+        addressesTaken++
+        resume()
+    }
+
     /** Wi-Fi only changed: the worker starts again under the new rule. */
     fun wifiOnlyChanged() = pump(replace = true)
 
@@ -746,7 +760,12 @@ class DownloadManager(
         val jobs = mutableMapOf<Long, Job>()
         val ended = Channel<Pair<Long, Boolean>>(Channel.UNLIMITED)
         var left: Boolean? = null
+        var addressesSeen = addressesTaken
         while (left == null) {
+            if (addressesTaken != addressesSeen) {
+                addressesSeen = addressesTaken
+                later.clear()
+            }
             val askedBefore = asked
             val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
             val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing + fetching)

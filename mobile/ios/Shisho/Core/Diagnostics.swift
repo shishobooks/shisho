@@ -86,6 +86,32 @@ actor Diagnostics {
         let appProtocol: Int
         let capabilities: [String]
         let pendingEvents: Int
+        var addresses: AddressSummary?
+    }
+
+    /// One account's Server Addresses, told apart without naming them: which
+    /// are local, and which is in use, for the account showing.
+    struct AddressSummary: Sendable {
+        let local: [Bool]
+        let showing: Bool
+        /// The index of the address in use, while showing.
+        let inUse: Int?
+
+        init(addresses: [URL], showing: Bool, inUse: URL?) {
+            local = addresses.map(ServerAddresses.isLocal)
+            self.showing = showing
+            self.inUse = inUse.flatMap { addresses.firstIndex(of: $0) }
+        }
+    }
+
+    /// An account's addresses as the export lists them, with no address in
+    /// it: "address 1 (local), address 2 (internet), in use: address 2".
+    static func addressesLine(_ account: AddressSummary) -> String {
+        let listed = account.local.enumerated()
+            .map { "address \($0.offset + 1) (\($0.element ? "local" : "internet"))" }
+            .joined(separator: ", ")
+        guard account.showing else { return listed }
+        return listed + ", in use: " + (account.inUse.map { "address \($0 + 1)" } ?? "none answering")
     }
 
     /// The export as text: versions, then the log, with server addresses
@@ -103,7 +129,8 @@ actor Diagnostics {
             // A protocol's baseline features aren't listed, so a server with
             // nothing beyond it lists none.
             let capabilities = account.capabilities.isEmpty ? "none beyond the protocol's" : account.capabilities.joined(separator: ", ")
-            text += "Account \(index + 1): server \(account.serverVersion), protocol \(account.appProtocol), capabilities: \(capabilities), changes waiting to sync: \(account.pendingEvents)\n"
+            text += "Account \(index + 1): server \(account.serverVersion), protocol \(account.appProtocol), capabilities: \(capabilities), changes waiting to sync: \(account.pendingEvents)"
+                + (account.addresses.map { ", addresses: " + Diagnostics.addressesLine($0) } ?? "") + "\n"
         }
         text += "\nLog\n\n" + contents()
         if let titles, !titles.isEmpty {

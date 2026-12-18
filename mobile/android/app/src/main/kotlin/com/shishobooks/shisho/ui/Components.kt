@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -213,6 +215,31 @@ fun PrimaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
     }
 }
 
+/**
+ * A labeled text field in the web app's input style, with an icon, around a
+ * Compose field. Sign-in's fields are its own, on native views for autofill.
+ */
+@Composable
+fun LabeledInput(label: String, icon: Lucide, focused: Boolean, field: @Composable () -> Unit) {
+    val outline by animateColorAsState(if (focused) Theme.primary else Theme.input, label = "outline")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // The field says its own name.
+        Text(label, Modifier.clearAndSetSemantics {}, style = Type.subheadline.medium)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .background(Theme.card, Theme.controlShape)
+                .border(if (focused) 1.5.dp else 1.dp, outline, Theme.controlShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Icon(icon, 18.dp, tint = if (focused) Theme.primary else Theme.mutedForeground)
+            Box(Modifier.weight(1f)) { field() }
+        }
+    }
+}
+
 /** The outlined button, full width, for secondary actions. */
 @Composable
 fun OutlineButton(
@@ -254,16 +281,21 @@ fun SmallOutlineButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
     }
 }
 
-/** The small primary button, for a sheet's Done. */
+/**
+ * The small primary button, for a sheet's Done. busy turns its words into a
+ * spinner, the same size, while what it started runs.
+ */
 @Composable
-fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
     Compact {
         Surface(
-            onClick, modifier, enabled = enabled, shape = Theme.shape, color = Theme.primary.copy(alpha = if (enabled) 1f else 0.45f),
-            contentColor = Theme.primaryForeground,
+            onClick, modifier, enabled = enabled && !busy, shape = Theme.shape,
+            color = Theme.primary.copy(alpha = if (enabled || busy) 1f else 0.45f), contentColor = Theme.primaryForeground,
         ) {
             Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
-                Text(label, style = Type.footnote.semibold)
+                // Laid out and read still, so the button keeps its width and name.
+                Text(label, Modifier.alpha(if (busy) 0f else 1f), style = Type.footnote.semibold)
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Theme.primaryForeground, strokeWidth = 2.dp)
             }
         }
     }

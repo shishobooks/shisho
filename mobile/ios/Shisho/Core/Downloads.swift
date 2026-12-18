@@ -799,6 +799,34 @@ final class DownloadManager {
         pump()
     }
 
+    /// Another of the account's addresses is in use, or one is again: what
+    /// waited for one starts there, at once, as a failure at the address
+    /// before says nothing of this one. Transfers running stay where they
+    /// are while that keeps working.
+    func addressChanged() {
+        failures = [:]
+        notBefore = [:]
+        pump()
+    }
+
+    /// Transfers going to a URL that matches stop before they ask there for
+    /// more, keeping what to carry on from, and go on at the address in use
+    /// once one answers, starting over at another: on a new network, those
+    /// at plain HTTP home addresses, which may be someone else's server on
+    /// it, and those at an address another server answered at.
+    ///
+    /// Only while the app runs: iOS carries on a transfer itself while the
+    /// app is suspended, on whatever network the device joins meanwhile,
+    /// until the app next hears of the change. One found at launch is
+    /// stopped the same way when its address isn't confirmed (attach).
+    func stopTransfers(where matches: (URL) -> Bool, because reason: String) {
+        for key in transfers.runningKeys {
+            guard let id = transfers.id(key: key), let url = tasks[id]?.originalRequest?.url, matches(url) else { continue }
+            log("file \(key.fileID): \(reason), so it stops until an address answers")
+            pause(key)
+        }
+    }
+
     /// Tries the queue again, as when the app comes back to the front.
     func resume() {
         backgroundEventsArrived = []
@@ -874,6 +902,15 @@ final class DownloadManager {
         replaying = false
         // One in the session the setting doesn't ask for moves.
         moveToPolicySession()
+        // One going to a plain HTTP home address waits until that address
+        // answers as the server on this network, which it may not be.
+        let confirmed = client.addressInUse
+        for key in transfers.runningKeys {
+            guard let id = transfers.id(key: key), let url = tasks[id]?.originalRequest?.url,
+                  !APIClient.trusted(url), !(confirmed.map { APIClient.url(url, isAt: $0) } ?? false) else { continue }
+            log("file \(key.fileID): found going to an address not yet confirmed on this network, so it stops until an address answers")
+            pause(key)
+        }
     }
 
     /// Starts every queued Download that isn't running, when the network
@@ -892,6 +929,9 @@ final class DownloadManager {
         if let soonest = waits.min() {
             scheduleRetry(after: soonest.timeIntervalSince(now))
         }
+        // Only to an address that answers as the server now: with none, the
+        // queue waits for one (`addressChanged`).
+        let address = client.addressInUse
         // A File with any transfer running or stopping waits for them. One
         // of several Tracks starts a transfer for each Track still missing,
         // all at once, so iOS carries them all on with the app suspended.
@@ -908,19 +948,23 @@ final class DownloadManager {
             failedThisRound.remove(row.fileID)
             switch next {
             case .whole:
+                guard let address else { continue }
                 let key = TransferKey(fileID: row.fileID)
                 // What a transfer of a Track left, from when the File had
                 // several, isn't wanted.
                 DownloadResume.prune(fileID: row.fileID, keeping: [key], in: folder)
-                start(key, expecting: row.sizeBytes, in: session) { $0.downloadRequest(fileID: row.fileID) }
+                start(key, expecting: row.sizeBytes, in: session, at: address) { $0.downloadRequest(fileID: row.fileID, at: $1) }
             case .tracks(let missing, let gathered):
+                guard let address else { continue }
                 let keys = missing.map { TransferKey(fileID: row.fileID, track: TrackList.name($0)) }
                 // Nor is what a whole File's transfer left, from when it was
                 // one file, or a Track's it doesn't have anymore.
                 DownloadResume.prune(fileID: row.fileID, keeping: Set(keys), in: folder)
                 self.gathered[row.fileID] = gathered
                 for (key, track) in zip(keys, missing) {
-                    start(key, expecting: track.sizeBytes, in: session) { $0.trackDownloadRequest(fileID: row.fileID, trackID: track.id) }
+                    start(key, expecting: track.sizeBytes, in: session, at: address) {
+                        $0.trackDownloadRequest(fileID: row.fileID, trackID: track.id, at: $1)
+                    }
                 }
                 updateProgress(row.fileID)
             case .placed:
@@ -931,16 +975,20 @@ final class DownloadManager {
         }
     }
 
-    /// Hands a transfer to iOS, carrying on from what an interrupted one
-    /// left when there is some.
-    private func start(_ key: TransferKey, expecting bytes: Int, in session: URLSession,
-                       request: (APIClient) -> URLRequest) {
+    /// Hands a transfer to iOS, at address, carrying on from what an
+    /// interrupted one left when there is some.
+    private func start(_ key: TransferKey, expecting bytes: Int, in session: URLSession, at address: URL,
+                       request: (APIClient, URL) -> URLRequest) {
+        let fresh = request(client, address)
         let task: URLSessionDownloadTask
-        if let resumeData = DownloadResume.take(key, in: folder) {
+        // What it carries on from holds the address it started at, so it's
+        // used only while that's the address in use; at another, the
+        // transfer starts over.
+        if let url = fresh.url, let resumeData = DownloadResume.take(key, in: folder, at: url) {
             task = session.downloadTask(withResumeData: resumeData)
             resumed.insert(TransferID(task, in: session))
         } else {
-            task = session.downloadTask(with: request(client))
+            task = session.downloadTask(with: fresh)
         }
         task.taskDescription = key.tag
         task.countOfBytesClientExpectsToReceive = Int64(bytes)
@@ -1006,8 +1054,9 @@ final class DownloadManager {
         }
         awaitingResume.insert(key)
         let folder = folder
+        let made = task.originalRequest?.url
         task.cancel(byProducingResumeData: { [weak self] data in
-            if let data { DownloadResume.save(data, key, in: folder) }
+            if let data { DownloadResume.save(data, key, madeAt: made, in: folder) }
             Task { @MainActor in
                 self?.awaitingResume.remove(key)
                 self?.pump()
@@ -1065,7 +1114,7 @@ final class DownloadManager {
             log("file \(key.fileID): the server refused the download: \(Diagnostics.describe(error))")
             dropTransfers(of: key.fileID)
             try? store.markDownloadFailed(fileID: key.fileID, message: DownloadManager.refusal(error))
-        case .stopped(let key, let id, let error, let resumeData):
+        case .stopped(let key, let id, let error, let resumeData, let made):
             let fileID = key.fileID
             let ending = transfers.ended(key: key, id: id)
             settle(key, id: id, ending: ending)
@@ -1079,18 +1128,30 @@ final class DownloadManager {
                     _ = transfers.drop(key: key)
                     tasks.removeValue(forKey: current)?.cancel()
                     settle(key, id: current, ending: .current)
-                    DownloadResume.save(resumeData, key, in: folder)
+                    DownloadResume.save(resumeData, key, madeAt: made, in: folder)
                     pump()
                 }
                 return
             }
             if let resumeData {
-                DownloadResume.save(resumeData, key, in: folder)
+                DownloadResume.save(resumeData, key, madeAt: made, in: folder)
             }
             guard ending == .current else {
                 // Paused on purpose, or ended by iOS before this launch.
                 pump()
                 return
+            }
+            // Failed at an address since left for another, which says
+            // nothing of the server: it goes on at the one in use.
+            if let made, let inUse = client.addressInUse, !APIClient.url(made, isAt: inUse) {
+                log("file \(fileID): stopped at an address no longer in use, going on at the one in use: \(Diagnostics.describe(error))")
+                pump()
+                return
+            }
+            // The server may have stopped answering at the address the
+            // download went to, and another may answer.
+            if let made, ConnectionRules.meansUnreachable(error) {
+                client.transferFailed(at: made)
             }
             if DownloadRules.catalogStale(key, error) {
                 log("file \(fileID): the server's Tracks aren't the catalog's, so the next sync brings them as they are")
@@ -1202,8 +1263,9 @@ final class DownloadManager {
                         task.cancel()
                         continue
                     }
+                    let made = download.originalRequest?.url
                     download.cancel(byProducingResumeData: { data in
-                        if let data { DownloadResume.save(data, key, in: folder) }
+                        if let data { DownloadResume.save(data, key, madeAt: made, in: folder) }
                     })
                 }
             }
@@ -1529,8 +1591,9 @@ struct DownloadCopies: Sendable {
 }
 
 /// What an interrupted transfer carries on from, one file per transfer
-/// (`TransferKey`) in the Downloads folder. It holds the request, sign-in
-/// included, so it stays out of the database and out of backups.
+/// (`TransferKey`) in the Downloads folder, beside the request's URL it was
+/// made for. It holds the request, sign-in included, so it stays out of the
+/// database and out of backups.
 enum DownloadResume {
     private static func resumeFolder(_ folder: URL) -> URL {
         folder.appendingPathComponent("Resume", isDirectory: true)
@@ -1540,23 +1603,44 @@ enum DownloadResume {
         resumeFolder(folder).appendingPathComponent("\(key.tag).resume")
     }
 
-    /// The transfer a file in the Resume folder is for.
+    private static func requestURL(_ key: TransferKey, in folder: URL) -> URL {
+        url(key, in: folder).appendingPathExtension("request")
+    }
+
+    /// The transfer a file in the Resume folder is for, what it carries on
+    /// from or the URL that was made for.
     static func key(name: String) -> TransferKey? {
+        let name = name.hasSuffix(".request") ? String(name.dropLast(".request".count)) : name
         guard name.hasSuffix(".resume") else { return nil }
         return TransferKey(tag: String(name.dropLast(".resume".count)))
     }
 
-    static func save(_ data: Data, _ key: TransferKey, in folder: URL) {
+    /// Keeps data, made for a request to made.
+    static func save(_ data: Data, _ key: TransferKey, madeAt made: URL?, in folder: URL) {
         let url = url(key, in: folder)
         try? DownloadSessionDelegate.prepare(folder)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: false)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let request = requestURL(key, in: folder)
+        if let made {
+            try? Data(made.absoluteString.utf8).write(to: request, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else {
+            try? FileManager.default.removeItem(at: request)
+        }
     }
 
     /// The transfer's, used once: if it's no good, the next try starts over.
-    static func take(_ key: TransferKey, in folder: URL) -> Data? {
+    /// Only when it was made for a request to the same URL as request: iOS
+    /// carries a transfer on at the address it was made against, which may
+    /// not be the address in use, or may be another server now.
+    static func take(_ key: TransferKey, in folder: URL, at request: URL) -> Data? {
         let url = url(key, in: folder)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let made = requestURL(key, in: folder)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: made)
+        }
+        guard let madeFor = try? String(contentsOf: made, encoding: .utf8), madeFor == request.absoluteString else { return nil }
         return try? Data(contentsOf: url)
     }
 
@@ -1618,8 +1702,8 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
         /// The server answered with an error that trying again won't fix.
         case refused(TransferKey, TransferID, APIError)
         /// The transfer stopped before it finished, with what to carry on
-        /// from.
-        case stopped(TransferKey, TransferID, Error, Data?)
+        /// from and the request's address, which it holds.
+        case stopped(TransferKey, TransferID, Error, Data?, URL?)
         /// iOS handed over every event of a background launch for the
         /// session named.
         case backgroundEventsFinished(String)
@@ -1657,10 +1741,10 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
             // A Track the server doesn't have by its id may have a new one
             // after a Scan, which the next sync brings: it's tried again.
             sink.send(DownloadRules.retries(error) || DownloadRules.catalogStale(key, error)
-                      ? .stopped(key, id, error, nil) : .refused(key, id, error))
+                      ? .stopped(key, id, error, nil, nil) : .refused(key, id, error))
             return
         } catch {
-            sink.send(.stopped(key, id, error, nil))
+            sink.send(.stopped(key, id, error, nil, nil))
             return
         }
         do {
@@ -1681,7 +1765,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
                                                mimeType: downloadTask.response?.mimeType) != nil
             sink.send(.finished(key, id, kept: kept))
         } catch {
-            sink.send(.stopped(key, id, error, nil))
+            sink.send(.stopped(key, id, error, nil, nil))
         }
     }
 
@@ -1723,7 +1807,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let key = TransferKey(tag: task.taskDescription) else { return }
         let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-        current.send(.stopped(key, TransferID(task, in: session), error, resumeData))
+        current.send(.stopped(key, TransferID(task, in: session), error, resumeData, task.originalRequest?.url))
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

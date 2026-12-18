@@ -34,6 +34,7 @@ import com.shishobooks.shisho.core.ListeningRules
 import com.shishobooks.shisho.core.ListeningSitting
 import com.shishobooks.shisho.core.PlaceRules
 import com.shishobooks.shisho.core.PlaybackSpeed
+import com.shishobooks.shisho.core.ServerAddresses
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.SleepTimer
@@ -216,6 +217,19 @@ class AudioPlayer(
 
     /** The media loaded is the File's Download, not a stream. */
     private var playingDownload = false
+
+    /**
+     * The Server Address the stream loaded is from. It plays on from there
+     * while that keeps working, and once it fails with another address in
+     * use, it loads again from that one.
+     */
+    private var streamAddress: String? = null
+
+    /** The address a stream failed at while playing, which plays on once another takes over ([addressChanged]). */
+    private var failedPlayingAt: String? = null
+
+    /** Counts pauses, so a play waiting on a check doesn't undo one made meanwhile. */
+    private var halts = 0
     private var sitting: ListeningSitting? = null
     private var lastSave = 0.0
 
@@ -331,10 +345,24 @@ class AudioPlayer(
         override fun onPlayerError(error: PlaybackException) {
             if (!loaded || !owns) return
             val described = "${error.errorCodeName}: ${error.message}"
-            if (!playingDownload && !client.reachability.allowsRequests) {
+            val inUse = client.addressInUse
+            if (!playingDownload && client.reachability.allowsRequests && inUse != null && inUse != streamAddress) {
+                // The address the stream came from went; another is in use now.
+                log("file ${file?.fileId ?: 0}: the stream failed at an address no longer in use, loading it again: $described")
+                val wasPlaying = isPlaying
+                placeAt(currentPosition())
+                teardownItem()
+                if (wasPlaying) play()
+            } else if (!playingDownload && !client.reachability.allowsRequests) {
                 log("file ${file?.fileId ?: 0}: the stream failed without a connection: $described")
                 showNeedsConnection(client.reachability.connection)
             } else {
+                // The server may have stopped answering there, and another
+                // address may answer for the stream loaded again.
+                if (!playingDownload) {
+                    if (isPlaying) failedPlayingAt = streamAddress
+                    streamAddress?.let(client::streamFailed)
+                }
                 couldNotPlay(described)
             }
         }
@@ -533,15 +561,22 @@ class AudioPlayer(
         if (autoplay) play()
     }
 
-    /** Loads the open File into ExoPlayer: its Download when there is one, or else streamed. */
+    /**
+     * Loads the open File into ExoPlayer: its Download when there is one, or
+     * else streamed from the address in use. With no address in use yet,
+     * nothing loads; playing finds one first.
+     */
     private fun prepareItem() {
         val file = file ?: return
         if (loaded) return
         val local = downloads.localFile(file.fileId)
+        // Read once, so the stream and the address it's noted at agree.
+        val address = client.addressInUse
         val source = if (local != null) {
             ProgressiveMediaSource.Factory(FileDataSource.Factory())
                 .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(Uri.fromFile(local)).build())
         } else {
+            val stream = client.fileUrl(file.fileId, "stream", address) ?: return
             // ExoPlayer makes its own range requests, on the account's
             // connections, with the headers that say who's asking.
             val factory = OkHttpDataSource.Factory(client.callFactory).setDefaultRequestProperties(client.identity())
@@ -549,14 +584,49 @@ class AudioPlayer(
                 // A network gone for a few seconds, as when the phone locks,
                 // is waited out rather than shown as a failed stream.
                 .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(STREAM_RETRIES))
-                .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(client.fileUrl(file.fileId, "stream").toUri()).build())
+                .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(stream.toUri()).build())
         }
         playingDownload = local != null
+        streamAddress = if (local == null) address else null
         exo.setPlaybackSpeed(rate.toFloat())
         exo.volume = SleepTimerRules.volume(sleepTimer)
         exo.setMediaSource(source, (exactPosition * 1000).toLong())
         exo.prepare()
         loaded = true
+    }
+
+    /**
+     * Another address is in use: a stream still waiting at the one before
+     * loads again from there, and one that failed while playing from it
+     * plays on, from where it was, as iOS's does.
+     */
+    fun addressChanged(address: String) {
+        if (!owns || playingDownload) return
+        if (loaded && isPlaying && (isBuffering || waitingSince != null) && streamAddress != null && streamAddress != address) {
+            log("file ${file?.fileId ?: 0}: the stream waits at an address no longer in use, loading it again")
+            placeAt(currentPosition())
+            teardownItem()
+            play()
+        } else if (problem == PlayerProblem.CouldNotPlay && ServerAddresses.playAgain(failedPlayingAt, address)) {
+            log("file ${file?.fileId ?: 0}: the stream failed at an address no longer in use, playing on at the one in use")
+            play()
+        }
+    }
+
+    /**
+     * The device joined another network, on which a plain HTTP home address
+     * the stream may come from may be someone else's server: a stream from
+     * one stops before asking it for more, and loads again from where it was
+     * at the address in use once one answers.
+     */
+    fun networkChanged() {
+        val from = streamAddress
+        if (!loaded || !owns || playingDownload || from == null || ServerAddresses.trusted(from)) return
+        log("file ${file?.fileId ?: 0}: the network changed under the stream's address, loading it again")
+        val wasPlaying = isPlaying
+        placeAt(currentPosition())
+        teardownItem()
+        if (wasPlaying) play()
     }
 
     /** The connection changed: back, the message that it's needed goes; gone while a stream waits, playback stops and says why. */
@@ -625,9 +695,25 @@ class AudioPlayer(
             showNeedsConnection(client.reachability.connection)
             return
         }
+        // No Server Address answers yet, as when the app has just started:
+        // found first, then played.
+        if (!loaded && downloads.localFile(file.fileId) == null && client.fileUrl(file.fileId, "stream") == null) {
+            isBuffering = true
+            updateNowPlaying()
+            // Not if it's paused meanwhile, or another File opened.
+            val halts = halts
+            scope.launch {
+                val found = client.checkServer()
+                if (this@AudioPlayer.file?.fileId != file.fileId || !owns || this@AudioPlayer.halts != halts) return@launch
+                isBuffering = false
+                if (found && client.fileUrl(file.fileId, "stream") != null) play() else showNeedsConnection(client.reachability.connection)
+            }
+            return
+        }
         // ExoPlayer's requests skip the client's own check, so a stream
         // keeps to the same rule: plain HTTP only on the local network.
-        if (!loaded && downloads.localFile(file.fileId) == null && !client.allows(client.fileUrl(file.fileId, "stream"))) {
+        val stream = client.fileUrl(file.fileId, "stream")
+        if (!loaded && downloads.localFile(file.fileId) == null && stream != null && !client.allows(stream)) {
             couldNotPlay("plain HTTP to a server off the local network")
             return
         }
@@ -671,6 +757,8 @@ class AudioPlayer(
     /** Pauses, keeping an interruption underway, whose end plays again. */
     private fun halt() {
         if (file == null) return
+        halts++
+        failedPlayingAt = null
         if (owns) exo.pause()
         val wasPlaying = isPlaying
         isPlaying = false
@@ -996,7 +1084,13 @@ class AudioPlayer(
             waitingSince = since
             if (!checkedWhileWaiting && !playingDownload && now - since >= 5) {
                 checkedWhileWaiting = true
-                scope.launch { client.checkServer() }
+                // Another address may have taken over while the stream played
+                // what it had, which says nothing new to the app: the stream
+                // loads again there all the same.
+                scope.launch {
+                    client.checkServer()
+                    client.addressInUse?.let(::addressChanged)
+                }
             }
             if (!waitingLogged && now - since >= 3) {
                 waitingLogged = true
@@ -1218,6 +1312,7 @@ class AudioPlayer(
 
     private fun teardownItem() {
         loaded = false
+        failedPlayingAt = null
         interruption.forget()
         waitingSince = null
         waitingLogged = false

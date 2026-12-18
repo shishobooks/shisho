@@ -6,7 +6,7 @@ import XCTest
 /// reach.
 final class AccountSwitchingTests: XCTestCase {
     private func account(_ id: String, signedOut: Bool = false) -> Account {
-        Account(id: id, serverURL: URL(string: "https://\(id).example.com")!, username: "robin", userID: 1, deviceID: "d",
+        Account(id: id, addresses: [URL(string: "https://\(id).example.com")!], username: "robin", userID: 1, deviceID: "d",
                 serverVersion: "0.10.0", thumbnailRenderKey: "", capabilities: [], signedOut: signedOut, instanceID: "i")
     }
 

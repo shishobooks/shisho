@@ -7,7 +7,7 @@ final class PrimaryAccountTests: XCTestCase {
     private let server = URL(string: "https://shisho.example.com")!
 
     private func account(_ id: String, userID: Int = 1, signedOut: Bool = false, instanceID: String = "one") -> Account {
-        Account(id: id, serverURL: server, username: "robin", userID: userID, deviceID: "device",
+        Account(id: id, addresses: [server], username: "robin", userID: userID, deviceID: "device",
                 serverVersion: "v1.0.0", thumbnailRenderKey: "r", capabilities: [], signedOut: signedOut,
                 instanceID: instanceID)
     }
