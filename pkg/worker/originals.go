@@ -50,7 +50,8 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 		if ctx.Err() != nil {
 			return
 		}
-		// The files may have changed while earlier ones were deleted.
+		// The files, the setting, or the plugin may have changed while
+		// earlier ones were deleted.
 		if !plugins.OriginalStillDeletable(record, roots) {
 			continue
 		}
@@ -58,6 +59,20 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			"path":   record.SourcePath,
 			"output": *record.OutputPath,
 		})
+		if on, err := w.pluginManager.DeletesOriginals(ctx, record.Scope, record.PluginID); err != nil || !on {
+			if err != nil {
+				data["error"] = err.Error()
+				log.warn("failed to check the plugin's setting; the original stays", data)
+			}
+			continue
+		}
+		// Found before the file goes, since finding them follows it.
+		aliases, err := w.pluginManager.SourceAliases(ctx, record.SourcePath)
+		if err != nil {
+			data["error"] = err.Error()
+			log.warn("failed to find the original's other paths; it stays", data)
+			continue
+		}
 		if ignore != nil {
 			ignore(record.SourcePath)
 		}
@@ -67,7 +82,9 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 			continue
 		}
 		log.info("deleted converted original", data)
-		w.removeSupplementEntries(ctx, record.SourcePath, log)
+		for _, path := range aliases {
+			w.removeSupplementEntries(ctx, path, log)
+		}
 	}
 }
 

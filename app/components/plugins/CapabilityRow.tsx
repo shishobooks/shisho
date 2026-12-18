@@ -44,7 +44,10 @@ export const CapabilityRow = ({
           </p>
         ))}
       {note?.map((line) => (
-        <p className="mt-1 text-xs text-muted-foreground" key={line}>
+        <p
+          className="mt-1 text-xs break-words text-muted-foreground"
+          key={line}
+        >
           {line}
         </p>
       ))}

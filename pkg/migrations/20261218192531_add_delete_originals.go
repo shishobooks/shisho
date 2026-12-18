@@ -15,9 +15,14 @@ func init() {
 	// place itself (true) or found a file of that name already there
 	// (false). Existing records get NULL, unknown, so their sources are
 	// never deleted.
+	// plugin_conversions.output_size and output_modified_at: the output as
+	// Shisho placed it, so a different file put at its path later never
+	// counts as the copy.
 	columns := []struct{ table, name, definition string }{
 		{"plugins", "delete_originals", "BOOLEAN NOT NULL DEFAULT false"},
 		{"plugin_conversions", "output_placed", "BOOLEAN"},
+		{"plugin_conversions", "output_size", "INTEGER"},
+		{"plugin_conversions", "output_modified_at", "TIMESTAMP"},
 	}
 
 	// The schema can be ahead of Bun's record of applied migrations when

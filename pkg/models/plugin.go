@@ -188,6 +188,10 @@ type PluginConversion struct {
 	// (true) or found a file of that name already there (false). It is nil
 	// on records made before Shisho kept track, which count as unknown.
 	OutputPlaced *bool `json:"output_placed"`
+	// OutputSize and OutputModifiedAt are the output's when Shisho placed
+	// it, so a different file put at OutputPath later isn't taken for it.
+	OutputSize       *int64     `json:"output_size"`
+	OutputModifiedAt *time.Time `json:"output_modified_at"`
 	// Reason is why the converter declined or gave up, for the user: the
 	// plugin's own reason, or Shisho's.
 	Reason *string `json:"reason"`
@@ -213,6 +217,20 @@ func (c *PluginConversion) SourceUnchanged(info os.FileInfo) bool {
 // from before Shisho kept track doesn't count.
 func (c *PluginConversion) MadeOutput() bool {
 	return c.OutputPath != nil && c.OutputPlaced != nil && *c.OutputPlaced
+}
+
+// SetOutput records info, the output's as Shisho placed it.
+func (c *PluginConversion) SetOutput(info os.FileInfo) {
+	size, modifiedAt := info.Size(), info.ModTime()
+	c.OutputSize, c.OutputModifiedAt = &size, &modifiedAt
+}
+
+// OutputUnchanged reports whether info, the file now at OutputPath, has
+// the size and modification time the output had when Shisho placed it.
+func (c *PluginConversion) OutputUnchanged(info os.FileInfo) bool {
+	// The database keeps times to the microsecond.
+	return c.OutputSize != nil && c.OutputModifiedAt != nil && *c.OutputSize == info.Size() &&
+		c.OutputModifiedAt.Truncate(time.Microsecond).Equal(info.ModTime().Truncate(time.Microsecond))
 }
 
 // FoundOutput reports whether the record's output is a file that was

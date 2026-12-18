@@ -559,16 +559,16 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	record.Outcome = models.PluginConversionConverted
 	record.OutputPath = &destPath
 
-	if _, err := os.Stat(destPath); err == nil {
+	if existing, err := os.Stat(destPath); err == nil {
 		p.log.info("converter output already exists, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 		// A file there is found rather than made, unless it's the copy this
-		// converter made from an earlier version of the source. That one is
-		// still its output, so it isn't offered back to it, but it isn't a
-		// copy of this version either: unknown, so the source isn't deleted
-		// for it.
+		// converter made from an earlier version of the source, as Shisho
+		// placed it, or one from before Shisho kept track. That one is still
+		// its output, so it isn't offered back to it, but it isn't a copy of
+		// this version either: unknown, so the source isn't deleted for it.
 		record.OutputPlaced = new(false)
-		if previous := p.records.get(c.key, path); previous != nil && previous.OutputPath != nil &&
-			*previous.OutputPath == destPath && !previous.FoundOutput() {
+		if previous := p.records.get(c.key, path); previous != nil && previous.OutputPath != nil && *previous.OutputPath == destPath &&
+			(previous.OutputPlaced == nil || (previous.MadeOutput() && previous.OutputUnchanged(existing))) {
 			record.OutputPlaced = nil
 		}
 		p.save(ctx, record)
@@ -590,6 +590,9 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 
 	record.OutputPlaced = new(true)
+	if placed, err := os.Stat(destPath); err == nil {
+		record.SetOutput(placed)
+	}
 	p.save(ctx, record)
 	p.claim(path, destPath)
 	p.log.info("converter produced file", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
@@ -604,6 +607,7 @@ func (p *conversionPass) saveUnconverted(ctx context.Context, record *models.Plu
 	if previous := p.records.get(conversionKey(record.Scope, record.PluginID), record.SourcePath); previous != nil {
 		record.OutputPath = previous.OutputPath
 		record.OutputPlaced = previous.OutputPlaced
+		record.OutputSize, record.OutputModifiedAt = previous.OutputSize, previous.OutputModifiedAt
 	}
 	p.save(ctx, record)
 }

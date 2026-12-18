@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/stretchr/testify/assert"
@@ -198,6 +200,29 @@ func TestDeleteOriginals_KeepsAnOriginalWhoseCopyIsGone(t *testing.T) {
 	require.NoError(t, e.runScan())
 	require.NoError(t, os.Remove(output))
 	assert.Empty(t, e.deletableOriginals("qa-comic"))
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+	assertExists(t, source)
+}
+
+// A file put at the copy's path later, which imports as well, isn't taken
+// for the copy, even with the same contents as another comic's.
+func TestDeleteOriginals_KeepsAnOriginalWhoseCopyWasReplaced(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	_, otherOutput := e.convertedComic("Paper Girls")
+	require.NoError(t, e.runScan())
+	require.True(t, e.hasFileAt(output))
+
+	other, err := os.ReadFile(otherOutput)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(output, other, 0o644))
+	require.NoError(t, e.runScan())
+	require.True(t, e.hasFileAt(output))
+	assert.Len(t, e.deletableOriginals("qa-comic"), 1, "only Paper Girls")
 
 	e.turnOnDeleteOriginals("qa-comic")
 	require.NoError(t, e.runScan())
@@ -414,4 +439,99 @@ func TestMonitor_DeletesAnOriginalMadeEarlierInTheChain(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(e.library, "Saga", "book.epub")}, e.importedPaths())
 	assertNotExists(t, middle)
 	assertExists(t, source)
+}
+
+// deleteOriginalsWith runs the deletion pass of a Scan of the first Library,
+// calling each with the source before it's deleted.
+func (e *convertEnv) deleteOriginalsWith(each func(source string)) {
+	e.t.Helper()
+	libraryID := e.listLibraryIDs()[0]
+	library, err := e.worker.libraryService.RetrieveLibrary(e.ctx, libraries.RetrieveLibraryOptions{ID: &libraryID})
+	require.NoError(e.t, err)
+	discard := func(string, logger.Data) {}
+	e.worker.deleteConvertedOriginals(e.ctx, library, nil, conversionLog{info: discard, warn: discard}, each)
+}
+
+// twoConvertedComics converts two comics with the setting off and returns
+// their sources.
+func (e *convertEnv) twoConvertedComics() (string, string) {
+	e.t.Helper()
+	e.installQAPlugin("qa-comic")
+	first, _ := e.convertedComic("One")
+	second, _ := e.convertedComic("Two")
+	require.NoError(e.t, e.runScan())
+	require.Len(e.t, e.deletableOriginals("qa-comic"), 2)
+	e.turnOnDeleteOriginals("qa-comic")
+	return first, second
+}
+
+// Turning the setting off part way through stops the deletions not yet made.
+func TestDeleteOriginals_StopsWhenTheSettingIsTurnedOffPartWay(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	first, second := e.twoConvertedComics()
+
+	var deleted []string
+	e.deleteOriginalsWith(func(source string) {
+		deleted = append(deleted, source)
+		plugin, err := e.worker.pluginService.RetrievePlugin(e.ctx, convertTestScope, "qa-comic")
+		require.NoError(t, err)
+		plugin.DeleteOriginals = false
+		require.NoError(t, e.worker.pluginService.UpdatePluginColumns(e.ctx, plugin, "delete_originals"))
+	})
+
+	require.Len(t, deleted, 1)
+	kept := first
+	if deleted[0] == first {
+		kept = second
+	}
+	assertExists(t, kept)
+}
+
+// An original that changes after the pass found it is kept.
+func TestDeleteOriginals_KeepsAnOriginalThatChangesPartWay(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	first, second := e.twoConvertedComics()
+
+	var deleted []string
+	e.deleteOriginalsWith(func(source string) {
+		deleted = append(deleted, source)
+		other := first
+		if source == first {
+			other = second
+		}
+		f, err := os.OpenFile(other, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = f.WriteString("more")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	})
+
+	require.Len(t, deleted, 1)
+}
+
+// An original that is a supplement in two Libraries sharing a folder loses
+// its entry in both.
+func TestDeleteOriginals_RemovesTheSupplementEntryInEveryLibrary(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.createLibrary([]string{e.library})
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	var entries int
+	for _, f := range e.listFiles() {
+		if f.Filepath == source {
+			entries++
+		}
+	}
+	require.Equal(t, 2, entries, "a supplement in each Library")
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, source)
+	assert.False(t, e.hasFileAt(source))
+	assert.True(t, e.hasFileAt(output))
 }

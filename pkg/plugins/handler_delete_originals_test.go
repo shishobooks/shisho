@@ -125,10 +125,16 @@ func (e *originalsEnv) convert(plugin, source string, placed bool) string {
 	require.NoError(e.t, os.WriteFile(output, []byte("output"), 0o644))
 	info, err := os.Stat(source)
 	require.NoError(e.t, err)
-	require.NoError(e.t, e.svc.SaveConversion(e.t.Context(), &models.PluginConversion{
+	record := &models.PluginConversion{
 		Scope: "test", PluginID: plugin, SourcePath: source, SourceSize: info.Size(), SourceModifiedAt: info.ModTime(),
 		PluginVersion: "1.0.0", Outcome: models.PluginConversionConverted, OutputPath: &output, OutputPlaced: &placed,
-	}))
+	}
+	if placed {
+		outputInfo, err := os.Stat(output)
+		require.NoError(e.t, err)
+		record.SetOutput(outputInfo)
+	}
+	require.NoError(e.t, e.svc.SaveConversion(e.t.Context(), record))
 	return output
 }
 
@@ -217,6 +223,9 @@ func TestDeletableOriginals_AnotherConvertersCopyCounts(t *testing.T) {
 	require.Len(t, record, 1)
 	second := *record[0]
 	second.ID, second.PluginID, second.OutputPath = 0, "second", &other
+	otherInfo, err := os.Stat(other)
+	require.NoError(t, err)
+	second.SetOutput(otherInfo)
 	require.NoError(t, e.svc.SaveConversion(t.Context(), &second))
 	e.importFile(library, other)
 	for _, id := range []string{"first", "second"} {

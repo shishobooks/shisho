@@ -44,8 +44,8 @@ type DeletableOriginalsQuery struct {
 //     that was already there under that name never counts as the copy
 //   - the source and the output are on disk (OriginalStillDeletable)
 //   - the output is a main File in the Library whose last scan parsed it
-//   - the source itself isn't a main File or a Track in any Library, whose
-//     Book would lose it
+//   - the source itself isn't a main File or a Track in any Library, under
+//     any path it has there (SourceAliases), whose Book would lose it
 func (m *Manager) DeletableOriginals(ctx context.Context, q DeletableOriginalsQuery) ([]*models.PluginConversion, error) {
 	runtimes, err := m.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, q.LibraryID)
 	if err != nil {
@@ -110,10 +110,16 @@ func (m *Manager) DeletableOriginals(ctx context.Context, q DeletableOriginalsQu
 		return nil, nil
 	}
 
-	sources := make([]string, 0, len(candidates))
+	allRoots, err := m.allLibraryRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	aliases := make(map[string][]string, len(candidates))
+	var sources []string
 	outputs := make([]string, 0, len(candidates))
 	for _, record := range candidates {
-		sources = append(sources, record.SourcePath)
+		aliases[record.SourcePath] = aliasesOf(record.SourcePath, allRoots)
+		sources = append(sources, aliases[record.SourcePath]...)
 		outputs = append(outputs, *record.OutputPath)
 	}
 	imported, err := m.service.importedFilePaths(ctx, q.LibraryID, outputs)
@@ -127,22 +133,104 @@ func (m *Manager) DeletableOriginals(ctx context.Context, q DeletableOriginalsQu
 	var deletable []*models.PluginConversion
 	seen := map[string]struct{}{}
 	for _, record := range candidates {
-		_, outputImported := imported[*record.OutputPath]
-		_, sourceInBook := inBooks[record.SourcePath]
-		_, dup := seen[record.SourcePath]
-		if !outputImported || sourceInBook || dup {
+		if _, ok := imported[*record.OutputPath]; !ok {
 			continue
 		}
-		seen[record.SourcePath] = struct{}{}
+		// One file can be at several paths, through a root that is a link to
+		// a folder another root holds; it goes once, and stays when it's in a
+		// Book under any of them.
+		sourceInBook, dup := false, false
+		for _, alias := range aliases[record.SourcePath] {
+			_, in := inBooks[alias]
+			_, again := seen[alias]
+			sourceInBook, dup = sourceInBook || in, dup || again
+		}
+		if sourceInBook || dup {
+			continue
+		}
+		for _, alias := range aliases[record.SourcePath] {
+			seen[alias] = struct{}{}
+		}
 		deletable = append(deletable, record)
 	}
 	return deletable, nil
 }
 
+// DeletesOriginals reports whether the plugin's "Delete originals after
+// converting" setting is on now and its loaded version still declares that
+// its output can replace the source. A deletion pass asks before each
+// original, since an admin can turn the setting off or disable the plugin
+// while it runs.
+func (m *Manager) DeletesOriginals(ctx context.Context, scope, pluginID string) (bool, error) {
+	rt := m.GetRuntime(scope, pluginID)
+	if rt == nil {
+		return false, nil
+	}
+	if c := rt.Manifest().Capabilities.InputConverter; c == nil || !c.ReplacesSource {
+		return false, nil
+	}
+	plugin, err := m.service.RetrievePlugin(ctx, scope, pluginID)
+	if err != nil {
+		return false, err
+	}
+	return plugin.DeleteOriginals && plugin.Status == models.PluginStatusActive, nil
+}
+
+// SourceAliases returns path and every other path the file has inside a
+// Library's folders, through a folder that is a link to one another Library
+// holds. The file must still be there to be found under the others.
+func (m *Manager) SourceAliases(ctx context.Context, path string) ([]string, error) {
+	roots, err := m.allLibraryRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return aliasesOf(path, roots), nil
+}
+
+// allLibraryRoots returns every Library's folders.
+func (m *Manager) allLibraryRoots(ctx context.Context) ([]string, error) {
+	libs, err := libraries.NewService(m.service.db).ListLibraries(ctx, libraries.ListLibrariesOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, library := range libs {
+		for _, lp := range library.LibraryPaths {
+			roots = append(roots, lp.Filepath)
+		}
+	}
+	return roots, nil
+}
+
+// aliasesOf returns path and, for each of roots that holds the file once
+// links are followed, the path to it through that root.
+func aliasesOf(path string, roots []string) []string {
+	result := []string{path}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return result
+	}
+	for _, root := range roots {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil || !fileutils.IsWithin(resolved, realRoot) {
+			continue
+		}
+		rel, err := filepath.Rel(realRoot, resolved)
+		if err != nil {
+			continue
+		}
+		if alias := filepath.Join(root, rel); !slices.Contains(result, alias) {
+			result = append(result, alias)
+		}
+	}
+	return result
+}
+
 // OriginalStillDeletable checks what DeletableOriginals checks on disk,
 // again right before a source is deleted: the source is a regular file,
 // unchanged since it was converted, and the output is a regular file, not a
-// link. Both must still be inside one of roots once links are followed, so
+// link, unchanged since Shisho placed it, so a different file put there
+// later never counts as the copy. Both must still be inside one of roots once links are followed, so
 // a folder replaced by a link never sends a deletion outside the Library.
 func OriginalStillDeletable(record *models.PluginConversion, roots []string) bool {
 	if record.OutputPath == nil {
@@ -153,7 +241,7 @@ func OriginalStillDeletable(record *models.PluginConversion, roots []string) boo
 		return false
 	}
 	output, err := os.Lstat(*record.OutputPath)
-	if err != nil || !output.Mode().IsRegular() {
+	if err != nil || !output.Mode().IsRegular() || !record.OutputUnchanged(output) {
 		return false
 	}
 	return insideRoots(record.SourcePath, roots) && insideRoots(*record.OutputPath, roots)
@@ -200,7 +288,11 @@ func (m *Manager) CountDeletableOriginals(ctx context.Context, scope, pluginID s
 			return 0, err
 		}
 		for _, record := range records {
-			sources[record.SourcePath] = struct{}{}
+			source := record.SourcePath
+			if resolved, err := filepath.EvalSymlinks(source); err == nil {
+				source = resolved
+			}
+			sources[source] = struct{}{}
 		}
 	}
 	return len(sources), nil
