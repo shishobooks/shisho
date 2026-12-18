@@ -62,7 +62,7 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 
 ## Checks
 
-Run only the checks relevant to the change locally. CI handles both platforms for changes that can affect the app, including server changes (`scripts/app-changes.sh`). Reserve `mise mobile:check` for reproducing the full mobile suite locally.
+Run only the checks relevant to the change locally. For changes that can affect the app, including server changes (`scripts/app-changes.sh`), CI runs Android and requires the iOS checks below. Reserve `mise mobile:check` for reproducing the full mobile suite locally.
 
 - Generated types → `mise lint:apptypes`. For iOS decoding, `mise ios:test:api` runs on the host without a simulator.
 - App code → `mise ios:test`, which builds the app first, or `mise android:test`, which runs Android lint too.
@@ -76,24 +76,24 @@ The app's unit tests (`ShishoTests`) run in one time zone on every machine, the 
 
 A unit test makes its folders and databases through `temporaryFolder()` and `temporaryStore()` (`ios/ShishoTests/TemporaryFiles.swift`) or Android's `TempFiles`, which close and delete them when it ends; left behind, they fill the Mac's disk. Android's `:core` test task fails a run that leaves anything in its temp folder.
 
-## iOS checks and optional local signoff
+## iOS signoff
 
-GitHub runs the unit tests, the Maestro flows against the checkout, and the release check. The release check runs flows tagged `release-check` against the latest published server with the app's Device surface (`mise ios:harness -- -server release`). This catches problems for people who upgrade the app first. Either run also fails when the app sends something its server doesn't know, even if every flow passes. Keep the release check small (`releaseCheckTag` in `tools/appharness/capabilities.go` says which flows to pick). To run every flow against the release, add `-every-flow`.
+The iOS checks cover the unit tests, the Maestro flows against the checkout, and the release check. The release check runs flows tagged `release-check` against the latest published server with the app's Device surface (`mise ios:harness -- -server release`). This catches problems for people who upgrade the app first. Either run also fails when the app sends something its server doesn't know, even if every flow passes. Keep the release check small (`releaseCheckTag` in `tools/appharness/capabilities.go` says which flows to pick). To run every flow against the release, add `-every-flow`.
 
-Only use local signoff when the maintainer asks for it, for example when GitHub's macOS runners are backed up.
+When `scripts/app-changes.sh origin/master` prints `true` for a PR from this repository, `CI OK` waits for local signoff by default. Forks and Dependabot use GitHub's runners automatically.
 
-- On a branch in this repository, add `ios-local` **before the next push**. Adding or removing the label alone leaves the current run unchanged. Even when creating a PR with the label, check which jobs started before running a local signoff. Forks and Dependabot always use GitHub. Android stays on GitHub too.
-- Run `mise ios:signoff` on the pushed commit with a clean working tree. Each new commit needs its own signoff while the label is on. The command runs the unit tests and flows and skips the release check only when the server inputs match the release. On a busy Mac, use `mise ios:signoff -- -parallel 1`.
+- Run `mise ios:signoff` on each new pushed commit with a clean working tree. It tests the commit itself, so bring in changes from master that affect the app first. The release check is skipped only when the server inputs match the release.
+- Signoffs wait for one another across worktrees to keep the Mac responsive. Run the command in the background and leave the checkout clean and on that commit until it finishes, including while queued. Use `mise ios:signoff -- -parallel 1` on a busy Mac or `-parallel 3` for speed on an idle one.
+- To use GitHub's runners instead, add `ios-on-github` **before the next push**. Remove it before pushing to return to local signoff. Changing the label alone leaves the current run unchanged. Even when creating a PR with the label, check which jobs started. If CI skipped hosted iOS for an app change, that run still needs a signoff.
 - Only `mise ios:signoff` may post the status `CI OK` waits for. Never post it with `gh api` or touch the passes the signoff records.
 - **Investigate a failed flow before retrying it.** The signoff prints where it kept the failed shard's server log, report and Maestro screenshots. Use `-keep` to retain a run beyond automatic cleanup. When it offers `mise ios:signoff -- -retry-failed`, that command rebuilds the app, reruns the failed flows on a fresh server, then runs any remaining release check in full. The earlier passes count only for the same clean commit and release. A plain `mise ios:signoff` after a failure starts over.
-- To return to hosted checks, remove `ios-local` before pushing again.
 
 ## Keeping runs fast
 
 Agents run these checks many times a ticket, so a few seconds in every flow add up to minutes.
 
 - **A new flow needs a time for each platform it runs on in `flowSeconds`** (`tools/appharness/shard.go`), which splits the flows into shards; `TestFlowSecondsNameEveryFlow` fails until each has one.
-- **What's reused between runs**: the worktree's simulators, kept booted, each run removing the app and its Keychain first; and the harness's fixtures, cached under the user's cache folder and keyed by the files they're made from (`fixtureSources` in `tools/appharness/fixtures.go`), so neither needs clearing when something changes. `SHISHO_HARNESS_FRESH=1` reuses neither, for a run from a clean slate. CI clones a fresh simulator each run and caches the fixtures by the same key.
+- **What's reused between runs**: the worktree's simulators, each run removing the app and its Keychain first (signoff shuts them down before letting the next worktree start); and the harness's fixtures, cached under the user's cache folder and keyed by the files they're made from (`fixtureSources` in `tools/appharness/fixtures.go`), so neither needs clearing when something changes. `SHISHO_HARNESS_FRESH=1` reuses neither, for a run from a clean slate. CI clones a fresh simulator each run and caches the fixtures by the same key.
 - **Sign in with `subflows/launch_signed_in.yaml`**, which signs a debug build in as it launches, not with the sign-in screen, which costs each flow around 20 seconds of typing. Only flows about the sign-in screen itself use `subflows/sign_in.yaml`. The shortcut is `#if DEBUG` (`HarnessSignIn`), so release builds don't have it.
 - **Launch as the other flows do**: without `permissions: {}` Maestro grants the app every permission on each launch, which is slow on CI. `TestFlowLaunchesSkipPermissionsAndASecondStop` (`tools/appharness`) checks every flow's launches.
 - **Move through the app's screens rather than relaunching it**, unless the flow checks what survives a relaunch: launches are slow on CI.

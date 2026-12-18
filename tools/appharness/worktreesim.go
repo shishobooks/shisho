@@ -326,7 +326,7 @@ func readyWorktreeSimulator(ctx context.Context, paths worktreeSimulatorFiles, r
 	now := time.Now()
 	_ = os.Chtimes(paths.state, now, now)
 	if device.State != "Booted" {
-		fmt.Fprintln(logOut(ctx), "appharness: booting this worktree's simulator, which stays booted for later runs")
+		fmt.Fprintln(logOut(ctx), "appharness: booting this worktree's simulator")
 		if _, err := simctl(ctx, "boot", state.UDID); err != nil {
 			return "", false, err
 		}
@@ -347,8 +347,8 @@ func resetSimulator(ctx context.Context, udid, bundleID string) error {
 	return err
 }
 
-// shutdownWorktreeSimulator shuts down the worktree's simulator for purpose,
-// unless a run holds it; the next run boots it again.
+// shutdownWorktreeSimulator shuts down the worktree's simulator for purpose
+// once idle. The next run boots it again.
 func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
 	dir, err := simulatorStateDir()
 	if err != nil {
@@ -360,14 +360,38 @@ func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
 	if _, err := os.Stat(paths.state); err != nil {
 		return
 	}
-	lock, err := lockFile(paths.lock)
+	unlock, err := lockForShutdown(ctx, paths.lock, purpose)
 	if err != nil {
 		return
 	}
-	defer unlockFile(lock)
+	defer unlock()
 	if state := readSimulatorState(paths.state); state.UDID != "" {
-		_, _ = simctl(ctx, "shutdown", state.UDID)
+		shutdownSimulator(ctx, state.UDID)
 	}
+}
+
+func lockForShutdown(ctx context.Context, path, purpose string) (func(), error) {
+	// On cancellation mise can exit before its simulator task finishes
+	// stopping xcodebuild. Give the task time to release the tests lock
+	// before the next signoff starts. Leave unrelated busy devices alone.
+	if purpose == "tests" && ctx.Err() != nil {
+		stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		return waitForLock(stopping, path)
+	}
+	lock, err := lockFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return func() { unlockFile(lock) }, nil
+}
+
+// Give even a cancelled run time to free its simulator without a stalled
+// shutdown holding the signoff lock indefinitely.
+func shutdownSimulator(ctx context.Context, udid string) {
+	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	_, _ = simctl(stopping, "shutdown", udid)
 }
 
 // discardWorktreeSimulator deletes the worktree's simulator for purpose,

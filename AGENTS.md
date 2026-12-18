@@ -77,8 +77,10 @@ Choose checks by what changed. Separate mise tasks with `:::` (`mise lint test` 
 - Scripts under `scripts/` → `mise test:scripts`.
 - Migrations → also `mise db:rollback && mise db:migrate`. `db:rollback` rolls back the last migration group, so the round trip only checks your migration when it is alone in its group. Run `mise db:migrate` before adding the migration so it lands in a group of its own. If `mise start` applied every migration as one group, the rollback runs every down, including the initial schema's, which drops every table.
 - KOReader sync (`pkg/koreader`, document hashes) → also `mise test:koreader`, which needs Docker.
-- The Shisho app, its Device surface (`pkg/shishoapp`), or API types → see “Checks” in `mobile/AGENTS.md`. CI runs the mobile suites when needed. Leave iOS on GitHub unless the maintainer requests local signoff.
+- The Shisho app, its Device surface (`pkg/shishoapp`), or API types → see “Checks” in `mobile/AGENTS.md`. CI runs Android when needed.
 - Web or documentation theme E2E flows → `pnpm e2e:chromium <spec>` or `pnpm e2e:docs <spec>` for the affected specs.
+
+After pushing a PR from this repository, check `scripts/app-changes.sh origin/master` even for server or tooling changes. If it prints `true`, start `mise ios:signoff` on the pushed commit on macOS while CI runs. See “iOS signoff” in `mobile/AGENTS.md` for the hosted alternative and exceptions.
 
 **`package.json` dependency split is for Docker, not Node semantics**: `dependencies` holds everything `pnpm build` needs, including build tools and `@types/*`; `devDependencies` holds only test and lint tools, so the Dockerfile can `pnpm install --prod`. Place new packages by that rule.
 

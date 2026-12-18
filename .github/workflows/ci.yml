@@ -479,14 +479,15 @@ jobs:
       - run: mise test:koreader
 
   # Use the same app filter on pull requests and fast-forward pushes to
-  # master. A release always gets the full suite. Only a maintainer's
-  # explicit choice before a push moves the iOS checks to a local Mac.
+  # master. A release always gets the full suite. Same-repo PRs use
+  # local signoff unless the maintainer chooses hosted iOS before a push.
+  # Forks and Dependabot always run on GitHub.
   app-changes:
     name: Shisho app changes
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.paths.outputs.changed }}
-      signoff: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'ios-local') }}
+      signoff: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && !contains(github.event.pull_request.labels.*.name, 'ios-on-github') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -634,20 +635,20 @@ jobs:
               or (.value.result == "skipped" and $signoff == "true" and .key == "app-ios")
             )' <<< "$NEEDS"
       # `mise ios:signoff` posts this status once every unit test and flow
-      # passes on the commit. A run started after the push often lands after
-      # the other jobs, so this waits for it rather than failing, which would
-      # send a failure email for nearly every pull request. A signoff that comes
+      # passes on the commit. Allow for a signoff queued behind two others
+      # on the same Mac, even after the other jobs finish. A signoff that comes
       # later still reruns this job. Polled once a minute: a signoff takes
       # far longer, and every job's GITHUB_TOKEN shares one hourly budget.
       - name: Wait for the iOS signoff
         if: needs.app-changes.outputs.changed == 'true' && needs.app-changes.outputs.signoff == 'true'
-        timeout-minutes: 50
+        timeout-minutes: 80
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          echo "::notice::Waiting up to 45 minutes for \`mise ios:signoff\` on $SHA (ios-local)."
-          deadline=$((SECONDS + 45 * 60))
+          echo "::notice::Waiting up to 75 minutes for \`mise ios:signoff\` on $SHA."
+          deadline=$((SECONDS + 75 * 60))
           while :; do
             if state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
               --jq '.statuses[] | select(.context == "iOS signoff") | .state'); then
@@ -657,8 +658,15 @@ jobs:
             else
               echo "Couldn't read the commit's statuses; trying again."
             fi
+            # This always() job can survive cancellation and block the
+            # newer push in the same concurrency group.
+            if head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.sha') &&
+               [ -n "$head" ] && [ "$head" != "$SHA" ]; then
+              echo "::notice::A newer commit superseded $SHA. Stopping the wait."
+              exit 1
+            fi
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::No iOS signoff on $SHA. Run \`mise ios:signoff\` on this commit, on a Mac; it posts the signoff and reruns this job. To use GitHub's runners, remove ios-local before the next push."
+              echo "::error::No iOS signoff on $SHA. Run \`mise ios:signoff\` on this commit, on a Mac; it posts the signoff and reruns this job. To use GitHub's runners, add ios-on-github before the next push."
               exit 1
             fi
             sleep 60

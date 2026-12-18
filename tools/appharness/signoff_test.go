@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,6 +45,89 @@ func TestRecordingASignoffPassPrunesOldOnes(t *testing.T) {
 	require.NoError(t, recordSignoffPass(dir, "new", "rel", time.Now()))
 	assert.False(t, hasSignoffPass(dir, "old", "rel"))
 	assert.True(t, hasSignoffPass(dir, "new", "rel"))
+}
+
+func TestSignoffsShareOneLockAcrossCheckouts(t *testing.T) {
+	t.Parallel()
+	passes := filepath.Join(t.TempDir(), "cache", "signoffs")
+	checkout := func() (string, string) {
+		t.Helper()
+		root := t.TempDir()
+		_, err := git(t.Context(), root, "init", "-q", ".")
+		require.NoError(t, err)
+		_, err = git(t.Context(), root, "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", root)
+		require.NoError(t, err)
+		sha, err := cleanHead(t.Context(), root)
+		require.NoError(t, err)
+		return root, sha
+	}
+	// Bound the wait if a failing check ever leaks the lock.
+	deadline, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	a, first := checkout()
+	b, second := checkout()
+	unlock, err := lockSignoff(deadline, passes, a, first)
+	require.NoError(t, err)
+	// The waiter can be cancelled, and cannot start while the first holds the lock.
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = lockSignoff(ctx, passes, b, second)
+	unlock()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// Reject a checkout whose HEAD moved before its turn, and let the next one through.
+	_, err = lockSignoff(deadline, passes, b, first)
+	require.ErrorContains(t, err, "HEAD moved")
+	untracked := filepath.Join(b, "dirty")
+	require.NoError(t, os.WriteFile(untracked, nil, 0o600))
+	_, err = lockSignoff(deadline, passes, b, second)
+	require.ErrorContains(t, err, "must hold nothing else")
+	require.NoError(t, os.Remove(untracked))
+	unlock, err = lockSignoff(deadline, passes, b, second)
+	require.NoError(t, err)
+	unlock()
+}
+
+// A signoff interrupted during mise ios:test must stop the test runner
+// under mise before another worktree starts its build.
+func TestCancellingSignoffStopsTheBuildsChild(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- runCommand(ctx, root, "sh", "-c", "sleep 10 & echo $! > child; wait")
+	}()
+	var pid int
+	require.Eventually(t, func() bool {
+		data, _ := os.ReadFile(filepath.Join(root, "child"))
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return pid > 0
+	}, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.Error(t, <-done)
+	require.Eventually(t, func() bool {
+		return syscall.Kill(pid, 0) == syscall.ESRCH
+	}, time.Second, 10*time.Millisecond)
+}
+
+// mise can return on cancellation while the test runner in another
+// process group is still stopping xcodebuild and holds its simulator.
+func TestCancelledSignoffWaitsForTestSimulatorCleanup(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "tests.lock")
+	release, err := waitForLock(t.Context(), path)
+	require.NoError(t, err)
+	_, err = lockForShutdown(t.Context(), path, "tests")
+	require.ErrorIs(t, err, errBusy)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	time.AfterFunc(50*time.Millisecond, release)
+	unlock, err := lockForShutdown(ctx, path, "tests")
+	require.NoError(t, err)
+	unlock()
 }
 
 func TestASignoffSaysWhenMasterHasMovedOn(t *testing.T) {
@@ -187,17 +274,30 @@ func TestCIRunsTheIOSChecksOrWaitsForTheSignoffNeverNeither(t *testing.T) {
 			Steps   []struct {
 				Name string `yaml:"name"`
 				If   string `yaml:"if"`
+				Run  string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
 	require.NoError(t, yaml.Unmarshal(data, &workflow))
-	assert.Equal(t, "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'ios-local') }}", workflow.Jobs["app-changes"].Outputs["signoff"])
+	assert.Equal(t, "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && !contains(github.event.pull_request.labels.*.name, 'ios-on-github') }}", workflow.Jobs["app-changes"].Outputs["signoff"])
 	const changed = "needs.app-changes.outputs.changed == 'true'"
 	assert.Equal(t, changed+" && needs.app-changes.outputs.signoff != 'true'", workflow.Jobs["app-ios"].If)
 	var wait string
 	for _, step := range workflow.Jobs["ci-ok"].Steps {
 		if step.Name == "Wait for the iOS signoff" {
 			wait = step.If
+			// A superseded CI OK must free the concurrency group for the next
+			// push without passing the old commit or sleeping for a signoff.
+			cmd := exec.CommandContext(t.Context(), "bash", "-ec", `
+gh() { case "$2" in */pulls/1) echo newer ;; esac; }
+sleep() { exit 42; }
+GITHUB_REPOSITORY=owner/repo PR=1 SHA=old
+`+step.Run)
+			output, err := cmd.CombinedOutput()
+			require.Error(t, err)
+			require.NotNil(t, cmd.ProcessState)
+			assert.Equal(t, 1, cmd.ProcessState.ExitCode(), "%s", output)
+			assert.Contains(t, string(output), "superseded")
 		}
 	}
 	assert.Equal(t, changed+" && needs.app-changes.outputs.signoff == 'true'", wait)
