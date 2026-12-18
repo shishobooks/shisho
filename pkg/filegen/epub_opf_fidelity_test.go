@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -424,4 +425,75 @@ func TestEPUBGenerator_RefinedSubtitle(t *testing.T) {
 			assert.Contains(t, string(readFileFromEPUB(t, destPath, "content.opf")), "Source Collection")
 		})
 	}
+}
+
+// ncxUniqueOPF points unique-identifier at an ISBN and has an NCX that
+// repeats it, as epubcheck requires.
+const ncxUniqueOPF = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="pub-id">urn:isbn:9780316769488</dc:identifier>
+    <dc:title>Source Title</dc:title>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="chapter1"/>
+  </spine>
+</package>`
+
+const ncxUniqueNCX = `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="urn:isbn:9780316769488"/><meta name="dtb:depth" content="1"/></head>
+  <docTitle><text>Source Title</text></docTitle>
+  <navMap><navPoint id="n1" playOrder="1"><navLabel><text>One</text></navLabel><content src="chapter1.xhtml"/></navPoint></navMap>
+</ncx>`
+
+// The NCX names the package's unique identifier, so when Shisho's ISBN
+// replaces it the NCX takes the new value; otherwise the NCX is untouched.
+func TestEPUBGenerator_NCXFollowsUniqueIdentifier(t *testing.T) {
+	t.Parallel()
+
+	generate := func(t *testing.T, file *models.File) (string, string) {
+		t.Helper()
+		tmpDir := t.TempDir()
+		srcPath := filepath.Join(tmpDir, "source.epub")
+		createEPUBWithOPF(t, srcPath, ncxUniqueOPF, map[string]string{
+			"nav.xhtml":      epub3FidelityNav,
+			"toc.ncx":        ncxUniqueNCX,
+			"chapter1.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One</p></body></html>`,
+		})
+		destPath := filepath.Join(tmpDir, "dest.epub")
+		require.NoError(t, (&EPUBGenerator{}).Generate(context.Background(), srcPath, destPath, &models.Book{Title: "T"}, file))
+		var pkg fidelityPackage
+		require.NoError(t, xml.Unmarshal(readFileFromEPUB(t, destPath, "content.opf"), &pkg))
+		unique := ""
+		for _, id := range pkg.Identifiers {
+			if id.ID == pkg.UniqueIdentifier {
+				unique = id.Text
+			}
+		}
+		return unique, string(readFileFromEPUB(t, destPath, "toc.ncx"))
+	}
+
+	t.Run("replaced", func(t *testing.T) {
+		t.Parallel()
+		unique, ncx := generate(t, &models.File{
+			FileType:    models.FileTypeEPUB,
+			Identifiers: []*models.FileIdentifier{{Type: "isbn_13", Value: "9780306406157"}},
+		})
+		assert.Equal(t, "9780306406157", unique)
+		assert.Contains(t, ncx, `<meta name="dtb:uid" content="9780306406157"/>`)
+		assert.Equal(t, strings.Replace(ncxUniqueNCX, "urn:isbn:9780316769488", "9780306406157", 1), ncx, "nothing else in the NCX changes")
+	})
+	t.Run("unchanged", func(t *testing.T) {
+		t.Parallel()
+		unique, ncx := generate(t, &models.File{FileType: models.FileTypeEPUB})
+		assert.Equal(t, "urn:isbn:9780316769488", unique)
+		assert.Equal(t, ncxUniqueNCX, ncx)
+	})
 }

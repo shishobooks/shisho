@@ -267,6 +267,7 @@ func assertEPUBCheckClean(t *testing.T, path string) {
 }
 
 // assertEPUBCheck runs epubcheck on the generated file when it is installed.
+// path is generateVersioned's output, whose source sits beside it.
 func assertEPUBCheck(t *testing.T, path string) {
 	t.Helper()
 
@@ -274,16 +275,41 @@ func assertEPUBCheck(t *testing.T, path string) {
 		return
 	}
 	out, err := exec.CommandContext(t.Context(), "epubcheck", path).CombinedOutput()
-	// The fixtures are minimal packages, so only check that epubcheck does
-	// not flag the attributes this generator writes.
-	if err != nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			for _, needle := range []string{"opf:role", "opf:file-as", "opf:scheme", "\"role\"", "\"file-as\"", "\"scheme\"", "cover-image"} {
-				assert.NotContains(t, line, needle, "epubcheck output:\n%s", out)
-			}
+	if err == nil {
+		return
+	}
+	// The fixtures are minimal packages, some with attributes their own
+	// version doesn't allow, such as opf:file-as on an EPUB 2 title, so only
+	// check that epubcheck does not flag the attributes this generator
+	// writes: ones it flags in the source too were carried over.
+	sourceOut, _ := exec.CommandContext(t.Context(), "epubcheck", filepath.Join(filepath.Dir(path), "source.epub")).CombinedOutput()
+	inSource := map[string]int{}
+	for _, line := range strings.Split(string(sourceOut), "\n") {
+		inSource[epubcheckMessage(line)]++
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if msg := epubcheckMessage(line); inSource[msg] > 0 {
+			inSource[msg]--
+			continue
+		}
+		for _, needle := range []string{"opf:role", "opf:file-as", "opf:scheme", "\"role\"", "\"file-as\"", "\"scheme\"", "cover-image"} {
+			assert.NotContains(t, line, needle, "epubcheck output:\n%s", out)
 		}
 	}
 }
+
+// epubcheckMessage is an epubcheck output line without the file and
+// position it names, so the same problem in two files compares equal.
+func epubcheckMessage(line string) string {
+	if m := epubcheckLine.FindStringSubmatch(line); m != nil {
+		return m[1] + ": " + m[2]
+	}
+	return line
+}
+
+// epubcheckLine matches an epubcheck message, "ERROR(ID): file(line,col):
+// message", with its severity and ID in group 1 and message in group 2.
+var epubcheckLine = regexp.MustCompile(`^(\w+\([^)]*\)): .*?\(-?\d+,-?\d+\): (.*)$`)
 
 func coverBook() *models.Book {
 	return &models.Book{

@@ -67,7 +67,8 @@ import (
 //     (pkg/filegen/cbz.go).
 //   - 14: EPUB downloads keep a subtitle the source marks with a title-type
 //     refinement, and write Shisho's subtitle over it rather than over the
-//     second title (pkg/filegen/epub.go); CBZ downloads keep the ComicInfo
+//     second title, and their NCX names the unique identifier when Shisho's
+//     ISBN replaces it (pkg/filegen/epub.go); CBZ downloads keep the ComicInfo
 //     elements and page attributes the generator has no field for, such as
 //     Notes and Bookmark (pkg/filegen/cbz.go).
 const GeneratorVersion = 14

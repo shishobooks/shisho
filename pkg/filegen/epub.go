@@ -264,7 +264,7 @@ func planEPUB(ctx context.Context, src Source, book *models.Book, file *models.F
 	title := file.ResolveTitle(book.Title)
 	addedNavPath, addedNav := addNavDocument(pkg, opfPath, navPath, srcNames, title, file.Chapters)
 
-	idsBefore, _ := opfPackageIdentifiers(pkg)
+	idsBefore, uniqueBefore := opfPackageIdentifiers(pkg)
 	opfContent, err := modifyOPF(pkg, book, file, coverInfo, newCoverMimeType)
 	if err != nil {
 		return nil, NewGenerationError(models.FileTypeEPUB, err, "failed to modify OPF metadata")
@@ -293,6 +293,19 @@ func planEPUB(ctx context.Context, src Source, book *models.Book, file *models.F
 		}
 	}
 	tocFiles := rewriteTOCs(ctx, navPath, navData, ncxPath, ncxData, file.Chapters)
+	// The NCX repeats the unique identifier, so it follows a new one.
+	if uniqueAfter != uniqueBefore && uniqueAfter != "" && ncxPath != "" {
+		ncx := ncxData
+		if rewritten, ok := tocFiles[ncxPath]; ok {
+			ncx = rewritten
+		}
+		if synced := syncNCXUID(ncx, uniqueAfter); synced != nil {
+			if tocFiles == nil {
+				tocFiles = map[string][]byte{}
+			}
+			tocFiles[ncxPath] = synced
+		}
+	}
 
 	plan := &epubPlan{entries: []epubEntry{{name: "mimetype", content: []byte(epubMimetype), method: zip.Store}}}
 	for _, f := range srcZip.File {

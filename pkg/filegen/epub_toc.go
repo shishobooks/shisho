@@ -718,3 +718,42 @@ func rewriteTOCs(ctx context.Context, navPath string, navData []byte, ncxPath st
 	}
 	return out
 }
+
+// contentAttr matches a start tag's unprefixed content attribute, with its
+// value in group 2.
+var contentAttr = regexp.MustCompile(`\scontent\s*=\s*(["'])([^"']*)["']`)
+
+// syncNCXUID returns the NCX with its dtb:uid meta naming uid, or nil when
+// it has no such meta or the meta already names uid.
+func syncNCXUID(data []byte, uid string) []byte {
+	root, err := parseXMLNodes(data)
+	if err != nil || root.name != "ncx" {
+		return nil
+	}
+	head := root.child("head")
+	if head == nil {
+		return nil
+	}
+	for _, meta := range head.children {
+		if meta.name != "meta" || meta.attr("name") != "dtb:uid" {
+			continue
+		}
+		if strings.TrimSpace(meta.attr("content")) == uid {
+			return nil
+		}
+		loc := contentAttr.FindSubmatchIndex(data[meta.start:meta.innerStart])
+		if loc == nil {
+			return nil
+		}
+		var escaped bytes.Buffer
+		if err := xml.EscapeText(&escaped, []byte(uid)); err != nil {
+			return nil
+		}
+		start, end := meta.start+int64(loc[4]), meta.start+int64(loc[5])
+		out := make([]byte, 0, len(data)+escaped.Len())
+		out = append(out, data[:start]...)
+		out = append(out, escaped.Bytes()...)
+		return append(out, data[end:]...)
+	}
+	return nil
+}
