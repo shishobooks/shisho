@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/robinjoseph08/golib/logger"
@@ -38,6 +39,18 @@ func fileNamed(t *testing.T, book *models.Book, name string) *models.File {
 	}
 	require.Failf(t, "no such file", "book %d has no file %s", book.ID, name)
 	return nil
+}
+
+// splitIntoOwnBook moves the File at path into a new Book of its own.
+func splitIntoOwnBook(t *testing.T, f *metadataFileFixture, path string) {
+	t.Helper()
+	for _, file := range f.tc.listFiles() {
+		if file.Filepath == path {
+			f.moveFiles(t, file.BookID, nil, file.ID)
+			return
+		}
+	}
+	require.Failf(t, "no such file", "no File at %s", path)
 }
 
 // orphanCleanup runs a library scan's orphan cleanup with existing as the
@@ -175,14 +188,16 @@ func TestCleanupOrphanedFiles_FileStillOnDiskKeepsItsCoverAndSidecar(t *testing.
 	}
 }
 
-// Two Books at a library path's top level whose files share a name share a
-// sidecar, so removing one Book's file leaves the sidecar to the other.
+// Two Books at a library path's top level whose files share a name, as a
+// split or an older Shisho leaves them, share a sidecar, so removing one
+// Book's file leaves the sidecar to the other.
 func TestScan_MissingRootFileKeepsASidecarAnotherBookShares(t *testing.T) {
 	t.Parallel()
 	f := newMetadataFileFixture(t, false)
 	testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
 	testgen.GeneratePDF(t, f.libraryPath, "Story.pdf", testgen.PDFOptions{})
 	require.NoError(t, f.tc.runScan())
+	splitIntoOwnBook(t, f, filepath.Join(f.libraryPath, "Story.pdf"))
 	require.Len(t, f.tc.listBooks(), 2)
 	shared := filepath.Join(f.libraryPath, "Story.metadata.json")
 	require.FileExists(t, shared)
@@ -330,6 +345,9 @@ func TestScan_RecognizedRootRenameTakesTheBookSidecar(t *testing.T) {
 				testgen.GeneratePDF(t, root, "Old.pdf", testgen.PDFOptions{})
 			}
 			require.NoError(t, f.tc.runScan())
+			if shared {
+				splitIntoOwnBook(t, f, filepath.Join(root, "Old.pdf"))
+			}
 			var moved *models.File
 			for _, file := range f.tc.listFiles() {
 				if filepath.Base(file.Filepath) == "Old.epub" {
@@ -412,5 +430,49 @@ func TestScan_BookFollowingItsFilesTakesItsSidecar(t *testing.T) {
 		assert.FileExists(t, filepath.Join(folder, "Solo Folder.metadata.json"))
 		assert.NoFileExists(t, filepath.Join(folder, "Solo.metadata.json"))
 		assert.NoFileExists(t, filepath.Join(f.libraryPath, "Solo.metadata.json"))
+	})
+}
+
+// Files at a library path's top level that share a name without the
+// extension are one Book in several formats, as the files of a Book folder
+// are, whatever their metadata says, so they share one sidecar. A file added
+// later joins the Book and keeps the Book's details.
+func TestScan_TopLevelFilesSharingANameAreOneBook(t *testing.T) {
+	t.Parallel()
+
+	t.Run("in one scan", func(t *testing.T) {
+		t.Parallel()
+		f := newMetadataFileFixture(t, false)
+		testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+		testgen.GeneratePDF(t, f.libraryPath, "Story.pdf", testgen.PDFOptions{})
+		testgen.GenerateEPUB(t, f.libraryPath, "Other.epub", testgen.EPUBOptions{Title: "Beta", Authors: []string{"Bo"}, HasCover: true})
+		require.NoError(t, f.tc.runScan())
+
+		require.Len(t, f.tc.listBooks(), 2)
+		assert.Len(t, f.bookTitled(t, "Beta").Files, 1)
+		var storyBooks []int
+		for _, file := range f.tc.listFiles() {
+			if strings.HasPrefix(filepath.Base(file.Filepath), "Story.") {
+				storyBooks = append(storyBooks, file.BookID)
+			}
+		}
+		require.Len(t, storyBooks, 2)
+		assert.Equal(t, storyBooks[0], storyBooks[1])
+	})
+
+	t.Run("added later", func(t *testing.T) {
+		t.Parallel()
+		f := newMetadataFileFixture(t, false)
+		testgen.GenerateEPUB(t, f.libraryPath, "Story.epub", testgen.EPUBOptions{Title: "Alpha", Authors: []string{"Ann"}, HasCover: true})
+		require.NoError(t, f.tc.runScan())
+		book := f.bookTitled(t, "Alpha")
+
+		testgen.GeneratePDF(t, f.libraryPath, "Story.pdf", testgen.PDFOptions{})
+		require.NoError(t, f.tc.runScan())
+
+		require.Len(t, f.tc.listBooks(), 1)
+		joined := f.book(t, book.ID)
+		assert.Len(t, joined.Files, 2)
+		assert.Equal(t, "Alpha", joined.Title)
 	})
 }

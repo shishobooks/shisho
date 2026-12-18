@@ -2868,6 +2868,23 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	// Determine book path
 	var bookPath string
 	if isRootLevelFile {
+		// A file that shares its name without the extension with a main file
+		// beside it joins that file's Book, as the files of a Book folder
+		// share one: "Story.epub" and "Story.pdf" are one Book in two formats,
+		// whatever their metadata says, and the Book's sidecar is named after
+		// that shared name. Holding the name's lock while looking keeps two
+		// such files scanned at once from making a Book each.
+		if cache != nil {
+			unlock := cache.LockBookPath(stemLockKey(path), opts.LibraryID)
+			defer unlock()
+		}
+		siblingBookPath, err := w.bookPathOfSameNamedFile(ctx, opts.LibraryID, path)
+		if err != nil {
+			return nil, err
+		}
+		bookPath = siblingBookPath
+	}
+	if isRootLevelFile && bookPath == "" {
 		// For root-level files, compute the expected organized folder path so that
 		// multiple root-level files with the same title/author will share a book.
 		// This ensures "Wind and Truth.epub" and "Wind and Truth.m4b" become one book.
@@ -2882,7 +2899,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 			FileType:    fileType,
 		})
 		bookPath = filepath.Join(containingLibraryPath, organizedFolderName)
-	} else {
+	} else if !isRootLevelFile {
 		// For directory-based files, use the directory path
 		bookPath = tempBookPath
 	}
@@ -3189,6 +3206,44 @@ func (w *Worker) discoverAndCreateSupplements(
 			}
 		}
 	}
+}
+
+// stemLockKey is the ScanCache lock key for the name path shares with other
+// files beside it, without the extension. The trailing NUL keeps it apart
+// from any Book path, which can't contain one.
+func stemLockKey(path string) string {
+	base := filepath.Base(path)
+	return filepath.Join(filepath.Dir(path), strings.TrimSuffix(base, filepath.Ext(base))) + "\x00"
+}
+
+// bookPathOfSameNamedFile returns the path of the Book of a main File beside
+// path whose name without the extension is path's, or "" when there is none.
+func (w *Worker) bookPathOfSameNamedFile(ctx context.Context, libraryID int, path string) (string, error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	// Paths from "dir/stem." up to "dir/stem/", the next byte after ".", so
+	// the range uses the filepath index.
+	stemPath := filepath.Join(dir, stem)
+	var siblings []*models.File
+	err := w.db.NewSelect().Model(&siblings).
+		Relation("Book").
+		Where("f.library_id = ?", libraryID).
+		Where("f.file_role = ?", models.FileRoleMain).
+		Where("f.filepath != ?", path).
+		Where("f.filepath >= ?", stemPath+".").
+		Where("f.filepath < ?", stemPath+"/").
+		Order("f.id ASC").
+		Scan(ctx)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to look for a file sharing the new file's name")
+	}
+	for _, f := range siblings {
+		name := filepath.Base(f.Filepath)
+		if filepath.Dir(f.Filepath) == dir && strings.TrimSuffix(name, filepath.Ext(name)) == stem && f.Book != nil {
+			return f.Book.Filepath, nil
+		}
+	}
+	return "", nil
 }
 
 // deriveInitialTitle determines the initial title for a new book from the filepath or metadata.
