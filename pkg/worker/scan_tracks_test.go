@@ -1488,7 +1488,7 @@ func TestRegroupAudioBookDir_PlansHoldNoParsedTracks(t *testing.T) {
 	for _, track := range groups[0].tracks {
 		assert.Nil(t, track.parsed, track.path)
 	}
-	assert.Len(t, audioPlansFrom(ctx).parsed, 2, "the cache has both")
+	assert.Len(t, audioPlansFrom(ctx).parsed.byPath, 2, "the cache has both")
 }
 
 // A Track Shisho already has stays its File's when it can't be read for a
@@ -1690,4 +1690,16 @@ func TestSharedTrackTitle_IgnoresCase(t *testing.T) {
 	t.Parallel()
 	parsed := []*mediafile.ParsedMetadata{{TrackTitle: "Tidewater"}, {TrackTitle: " TIDEWATER "}}
 	assert.True(t, sharedTrackTitle(parsed))
+}
+
+// Reading a Track again replaces what was held for it, cover bytes included.
+func TestParsedTracks_KeepReplacesAnEntry(t *testing.T) {
+	t.Parallel()
+	c := newParsedTracks()
+	cover := &mediafile.ParsedMetadata{CoverData: make([]byte, 10)}
+	c.keep("/a.mp3", &parsedTrack{md: cover}, 100)
+	c.keep("/a.mp3", &parsedTrack{md: cover}, 100)
+	assert.Equal(t, 10, c.coverBytes)
+	c.keep("/a.mp3", &parsedTrack{md: &mediafile.ParsedMetadata{}}, 100)
+	assert.Equal(t, 0, c.coverBytes)
 }

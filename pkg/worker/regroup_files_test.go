@@ -241,7 +241,13 @@ func TestSplitFileNames(t *testing.T) {
 		{"a colon typed as a dash", []string{"/b/Dune - Part One - 01.mp3", "/b/Dune - Part One - 02.mp3"}, []string{"Dune: Part One", "Dune: Part One"}, []string{"Dune: Part One - 01", "Dune: Part One - 02"}, ""},
 		{"a curly apostrophe", []string{"/b/Ender's Game Part 1.m4b", "/b/Ender's Game Part 2.m4b"}, []string{"Ender’s Game", "Ender’s Game"}, []string{"Ender’s Game Part 1", "Ender’s Game Part 2"}, ""},
 		{"a decomposed accent", []string{"/b/Café - 1.m4b", "/b/Café - 2.m4b"}, []string{"Café", "Café"}, []string{"Café - 1", "Café - 2"}, ""},
-		{"a long title that organizing cuts short", []string{"/b/1.m4b", "/b/2.m4b"}, []string{strings.Repeat("日", 67), strings.Repeat("日", 67)}, []string{strings.Repeat("日", 67) + " - 1", strings.Repeat("日", 67) + " - 2"}, ""},
+		{"a long title that organizing cuts short", []string{"/b/" + strings.Repeat("日", 66) + " - 01.m4b", "/b/" + strings.Repeat("日", 66) + " - 02.m4b"}, []string{strings.Repeat("日", 67), strings.Repeat("日", 67)}, []string{strings.Repeat("日", 67) + " - 01", strings.Repeat("日", 67) + " - 02"}, ""},
+		{"a title organizing took characters out of", []string{"/b/Catch-2212 - 01.mp3", "/b/Catch-2212 - 02.mp3"}, []string{"Catch-22:1/2", "Catch-22:1/2"}, []string{"Catch-22:1/2 - 01", "Catch-22:1/2 - 02"}, ""},
+		{"a title ending in punctuation", []string{"/b/Tidewater (Unabridged) - 01.m4b", "/b/Tidewater (Unabridged) - 02.m4b"}, []string{"Tidewater (Unabridged)", "Tidewater (Unabridged)"}, []string{"Tidewater (Unabridged) - 01", "Tidewater (Unabridged) - 02"}, ""},
+		{"a title ending in more punctuation than the name", []string{"/b/Stop! - 01.m4b", "/b/Stop! - 02.m4b"}, []string{"Stop!!", "Stop!!"}, []string{"Stop!! - 01", "Stop!! - 02"}, ""},
+		{"a title of punctuation alone", []string{"/b/!!! - 01.m4b", "/b/!!! - 02.m4b"}, []string{"!!!", "!!!"}, []string{"!!! - 01", "!!! - 02"}, ""},
+		{"a title ending in a vowel sign", []string{"/b/किताबे - 01.m4b", "/b/किताबे - 02.m4b"}, []string{"किताबे", "किताबे"}, []string{"किताबे - 01", "किताबे - 02"}, ""},
+		{"titles that differ in case alone", []string{"/b/a.m4b", "/b/b.m4b"}, []string{"ΦΩΣ", "φως"}, []string{"ΦΩΣ - a", "φως - b"}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -683,4 +689,33 @@ func TestSplitAndCombine_TheUsersNameForTheWhole(t *testing.T) {
 	files = tc.mainAudioFiles()
 	require.Len(t, files, 1)
 	assert.Equal(t, "Lantern Road: Deluxe", deref(files[0].Name), "a name every File has is the whole's")
+}
+
+// Each File a Split makes is scanned with what is on disk now, even after
+// the scan of another moved the Book's folder.
+func TestSplitAudioFile_OrganizedFilesScanAfterTheFolderMoves(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibraryWithOptions([]string{libraryPath}, true)
+	dir := testgen.CreateSubDir(t, libraryPath, "Duology")
+	testgen.GenerateM4B(t, dir, "a.m4b", testgen.M4BOptions{Title: "Book One", Album: "Duology", Artist: "Ann Author", Composer: "Narrator", Duration: 2})
+	testgen.GenerateM4B(t, dir, "b.m4b", testgen.M4BOptions{Title: "Book Two", Album: "Duology", Artist: "Ann Author", Composer: "Narrator", Duration: 2})
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+
+	rec := postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(files[0].ID)+"/split", nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 2)
+	for _, f := range files {
+		assert.Nil(t, f.ScanError, "file %s: %s", f.Filepath, deref(f.ScanError))
+		assert.FileExists(t, f.Filepath)
+		require.Len(t, f.Tracks, 1)
+		assert.Equal(t, f.Filepath, f.Tracks[0].Filepath)
+	}
 }

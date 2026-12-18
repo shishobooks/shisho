@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -48,7 +49,7 @@ func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) 
 	}
 
 	// What is read to name the Files is kept for their scans.
-	ctx = withAudioPlans(ctx)
+	ctx = withParsedTracks(ctx)
 	names, err := w.namesForSplit(ctx, file)
 	if err != nil {
 		return nil, err
@@ -176,7 +177,7 @@ func (w *Worker) namesForSplit(ctx context.Context, file *models.File) ([]string
 			logger.FromContext(ctx).Warn("failed to read the title of a Track to split", logger.Data{"file_id": file.ID, "path": t.Filepath, "error": err.Error()})
 		}
 		embedded[i] = title
-		same = same && strings.EqualFold(embedded[i], embedded[0])
+		same = same && titleKey(embedded[i]) == titleKey(embedded[0])
 	}
 	bookTitle := ""
 	if file.Book != nil {
@@ -202,10 +203,12 @@ func (w *Worker) splitTrackTitle(ctx context.Context, fileType, path string) (st
 	if err != nil {
 		return "", err
 	}
-	if plans := audioPlansFrom(ctx); plans != nil {
-		plans.mu.Lock()
-		plans.keepParsedLocked(path, &parsedTrack{md: md, size: stat.Size(), modTime: stat.ModTime()}, w.coverBudget())
-		plans.mu.Unlock()
+	// Not every parser stops when ctx does.
+	if err := ctx.Err(); err != nil {
+		return "", errors.WithStack(err)
+	}
+	if parsed, _ := ctx.Value(parsedTracksKey{}).(*parsedTracks); parsed != nil {
+		parsed.keep(path, &parsedTrack{md: md, size: stat.Size(), modTime: stat.ModTime()}, w.coverBudget())
 	}
 	row := &models.FileTrack{Filepath: path}
 	return strings.TrimSpace(combineAudioMetadata(fileType, []*models.FileTrack{row}, []*mediafile.ParsedMetadata{md}).Title), nil
@@ -226,7 +229,7 @@ var bracedNarratorRE = regexp.MustCompile(`\s*\{[^}]*\}`)
 func splitFileNames(paths, embedded []string, bookTitle string) []string {
 	titles := make(map[string]int, len(embedded))
 	for _, t := range embedded {
-		titles[strings.ToLower(t)]++
+		titles[titleKey(t)]++
 	}
 	names := make([]string, len(paths))
 	titleOf := func(i int) string {
@@ -235,8 +238,8 @@ func splitFileNames(paths, embedded []string, bookTitle string) []string {
 	used := map[string]bool{}
 	clash := false
 	for i, p := range paths {
-		if embedded[i] != "" && titles[strings.ToLower(embedded[i])] == 1 {
-			used[strings.ToLower(embedded[i])] = true
+		if embedded[i] != "" && titles[titleKey(embedded[i])] == 1 {
+			used[titleKey(embedded[i])] = true
 			continue
 		}
 		stem := strings.TrimSuffix(filepath.Base(p), models.FileExtensionForPath(p))
@@ -246,8 +249,8 @@ func splitFileNames(paths, embedded []string, bookTitle string) []string {
 		if name == "" {
 			continue
 		}
-		clash = clash || used[strings.ToLower(name)]
-		used[strings.ToLower(name)] = true
+		clash = clash || used[titleKey(name)]
+		used[titleKey(name)] = true
 	}
 	if !clash {
 		return names
@@ -262,32 +265,75 @@ func splitFileNames(paths, embedded []string, bookTitle string) []string {
 }
 
 // titledStem returns a file name without its extension that holds title,
-// or the Book's, as whole words, adding title in front when it holds
-// neither. Words are runs of letters and digits, so "Dune - Part One" holds
-// "Dune: Part One". A name that starts with the title gets it back as
-// written, with the characters a file name can't hold, such as a colon.
+// or the Book's, adding title in front when it holds neither. The name may
+// hold a title as written, as organizing spelled it, or by its words alone,
+// so "Dune - Part One" holds "Dune: Part One". A name that starts with the
+// title gets it back as written, with the characters a file name can't
+// hold, such as a colon.
 func titledStem(stem, title, bookTitle string) string {
 	if title == "" || stem == "" {
 		return cmp.Or(stem, title)
 	}
 	stem = norm.NFC.String(stem)
-	have := words(stem)
 	for _, t := range []string{title, bookTitle} {
-		want := words(norm.NFC.String(t))
-		if len(want) == 0 {
+		if t == "" {
 			continue
 		}
-		for k := 0; k+len(want) <= len(have); k++ {
-			if !slices.EqualFunc(have[k:k+len(want)], want, func(a, b word) bool { return strings.EqualFold(a.text, b.text) }) {
-				continue
+		t = norm.NFC.String(t)
+		for _, spelling := range []string{t, fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{Title: t})} {
+			if rest, ok := afterTitle(stem, spelling); ok {
+				return t + rest
 			}
-			if have[k].start == 0 {
-				return t + stem[have[k+len(want)-1].end:]
+			if holdsWords(stem, spelling) {
+				return stem
 			}
-			return stem
 		}
 	}
 	return title + " - " + stem
+}
+
+// afterTitle returns what follows spelling at the start of stem, if stem
+// starts with it as written or by its words.
+func afterTitle(stem, spelling string) (string, bool) {
+	if n := len(spelling); len(stem) >= n && strings.EqualFold(stem[:n], spelling) {
+		if r, _ := utf8.DecodeRuneInString(stem[n:]); n == len(stem) || !isWordRune(r) {
+			return stem[n:], true
+		}
+	}
+	have, want := words(stem), words(spelling)
+	if len(want) == 0 || len(have) < len(want) || have[0].start != 0 || !wordsMatch(have[:len(want)], want) {
+		return "", false
+	}
+	// What follows the title's last word, such as a closing parenthesis,
+	// goes as far as the name has it too.
+	rest := stem[have[len(want)-1].end:]
+	tail := spelling[want[len(want)-1].end:]
+	for _, r := range tail {
+		next, size := utf8.DecodeRuneInString(rest)
+		if size == 0 || next != r {
+			break
+		}
+		rest = rest[size:]
+	}
+	return rest, true
+}
+
+// holdsWords reports whether stem holds spelling's words in a row.
+func holdsWords(stem, spelling string) bool {
+	have, want := words(stem), words(spelling)
+	if len(want) == 0 {
+		return false
+	}
+	for k := 0; k+len(want) <= len(have); k++ {
+		if wordsMatch(have[k:k+len(want)], want) {
+			return true
+		}
+	}
+	return false
+}
+
+func wordsMatch(a, b []word) bool {
+	return slices.EqualFunc(a, b, func(x, y word) bool { return titleKey(x.text) == titleKey(y.text) })
 }
 
 // word is a run of letters and digits in a string, with where it starts
@@ -297,11 +343,17 @@ type word struct {
 	start, end int
 }
 
+// isWordRune reports whether r is part of a word: a letter, a digit, or a
+// mark such as a vowel sign.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
 func words(s string) []word {
 	var out []word
 	start := -1
 	for i, r := range s {
-		inWord := unicode.IsLetter(r) || unicode.IsNumber(r)
+		inWord := isWordRune(r)
 		switch {
 		case inWord && start < 0:
 			start = i
