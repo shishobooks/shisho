@@ -65,6 +65,12 @@ struct BookDownloads: Equatable, Sendable {
     /// File's new copy, whose old one stays usable until it arrives.
     var cancellable: [Int] { files.filter { $0.state == .queued && !$0.replacing }.map(\.fileID) }
 
+    /// What Pause Download pauses: everything on its way and not paused.
+    var pausable: [Int] { files.filter { $0.state == .queued && !$0.paused }.map(\.fileID) }
+
+    /// What Resume Download resumes: everything paused.
+    var resumable: [Int] { files.filter { $0.state == .queued && $0.paused }.map(\.fileID) }
+
     /// Something is on its way and all of it is paused.
     var isPaused: Bool { isDownloading && !files.contains { $0.state == .queued && !$0.paused } }
 
@@ -74,19 +80,23 @@ struct BookDownloads: Equatable, Sendable {
     /// A Download item in a press-and-hold menu, for a Book or one of its
     /// Files.
     enum MenuItem: Hashable, Sendable {
-        case download, cancel, remove
+        case download, pause, resume, cancel, remove
     }
 
     /// The Download items a press-and-hold menu offers, from a Book's or a
     /// File's entry in `CatalogStore.booksDownloads`, nil when nothing of it
     /// is on the device, in which case canDownload says whether it has
-    /// anything this version can download. Cancel while it's on its way,
-    /// otherwise Download while some is missing, and Remove once something
-    /// is here. A replaced File's new copy alone on its way can't be
-    /// cancelled, since that would leave it going, so it offers Remove.
+    /// anything this version can download. Pause while something is on its
+    /// way and Resume while something is paused, as each File's menu does,
+    /// then Cancel while it's on its way, otherwise Download while some is
+    /// missing, and Remove once something is here. A replaced File's new
+    /// copy alone on its way can't be cancelled, since that would leave it
+    /// going, so it offers Remove.
     static func menu(_ downloads: BookDownloads?, canDownload: Bool) -> [MenuItem] {
         guard let downloads else { return canDownload ? [.download] : [] }
         var items: [MenuItem] = []
+        if !downloads.pausable.isEmpty { items.append(.pause) }
+        if !downloads.resumable.isEmpty { items.append(.resume) }
         if !downloads.cancellable.isEmpty {
             items.append(.cancel)
         } else if !downloads.missing.isEmpty {

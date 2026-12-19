@@ -257,6 +257,12 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
     /** What stopping stops: everything on its way except a replaced File's new copy. */
     val cancellable: List<Long> get() = files.filter { it.state == DownloadState.Queued && !it.replacing }.map { it.fileId }
 
+    /** What Pause Download pauses: everything on its way and not paused. */
+    val pausable: List<Long> get() = files.filter { it.state == DownloadState.Queued && !it.paused }.map { it.fileId }
+
+    /** What Resume Download resumes: everything paused. */
+    val resumable: List<Long> get() = files.filter { it.state == DownloadState.Queued && it.paused }.map { it.fileId }
+
     /** Something is on its way and all of it is paused. */
     val isPaused: Boolean get() = isDownloading && files.none { it.state == DownloadState.Queued && !it.paused }
 

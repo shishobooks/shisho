@@ -58,16 +58,20 @@ enum class DownloadMenuItem { Download, Pause, Resume, Cancel, Remove }
 object DownloadMenu {
     /**
      * A Book's, from its entry in [booksDownloads], null when nothing of it
-     * is on the device: Cancel while its Files are on their way, otherwise
-     * Download while some are missing, and Remove once something is here. A
-     * replaced File's new copy alone on its way can't be cancelled, since
-     * that would leave it going, so it offers Remove.
+     * is on the device: Pause while some of its Files are on their way and
+     * Resume while some are paused, as each File's menu does, then Cancel
+     * while they're on their way, otherwise Download while some are missing,
+     * and Remove once something is here. A replaced File's new copy alone on
+     * its way can't be cancelled, since that would leave it going, so it
+     * offers Remove.
      */
     fun book(downloads: BookDownloads?, fileTypes: List<String>): List<DownloadMenuItem> = buildList {
         if (downloads == null) {
             if (fileTypes.any(FileTypes::isKnown)) add(DownloadMenuItem.Download)
             return@buildList
         }
+        if (downloads.pausable.isNotEmpty()) add(DownloadMenuItem.Pause)
+        if (downloads.resumable.isNotEmpty()) add(DownloadMenuItem.Resume)
         if (downloads.cancellable.isNotEmpty()) {
             add(DownloadMenuItem.Cancel)
         } else if (downloads.missing.isNotEmpty()) {

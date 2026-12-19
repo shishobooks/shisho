@@ -354,12 +354,12 @@ final class DownloadWordsTests: XCTestCase {
     func testADownloadUnderwaySaysItsSize() {
         let percent = 0.42.formatted(.percent.precision(.fractionLength(0)))
         let size = NoBreak.spaces(FileFacts.size(180_000_000)) // on one line
-        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 180_000_000), "Downloading · \(percent) of \(size)")
+        XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 180_000_000), "Downloading · \(percent) of\u{00A0}\(size)")
         XCTAssertEqual(DownloadWords.status(.running(nil), sizeBytes: 180_000_000), "Downloading", "a size alone would read as what arrived")
         XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 0), "Downloading · \(percent)", "a size the catalog doesn't know")
         XCTAssertEqual(DownloadWords.status(.running(0.42)), "Downloading · \(percent)")
         XCTAssertEqual(DownloadWords.status(.waiting(.wifi), sizeBytes: 180_000_000), "Waiting for Wi-Fi")
-        XCTAssertEqual(DownloadWords.status(.paused(0.42), sizeBytes: 180_000_000), "Paused · \(percent) of \(size)", "with how far it got")
+        XCTAssertEqual(DownloadWords.status(.paused(0.42), sizeBytes: 180_000_000), "Paused · \(percent) of\u{00A0}\(size)", "with how far it got")
         XCTAssertEqual(DownloadWords.status(.paused(0.42)), "Paused · \(percent)")
         XCTAssertEqual(DownloadWords.status(.paused(nil), sizeBytes: 180_000_000), "Paused")
     }

@@ -473,8 +473,9 @@ private fun Modifier.outlined(shape: androidx.compose.ui.graphics.Shape = Theme.
 
 /**
  * A Book's Download items for its press-and-hold menu, in a grid or on a
- * shelf: Download its Files, supplements included, Stop Download while
- * they're on their way, and Remove Download once something is here.
+ * shelf: Download its Files, supplements included, Pause, Resume and Stop
+ * Download while they're on their way, and Remove Download once something
+ * is here.
  * downloads is the Book's entry from [booksDownloads], null when it has
  * none. Each item closes the menu.
  */
@@ -490,6 +491,22 @@ fun BookDownloadMenuItems(book: BookSummary, downloads: BookDownloads?, close: (
                     manager?.downloadBook(book.id)
                 },
                 Lucide.Download, enabled = online(),
+            )
+            DownloadMenuItem.Pause -> MenuItem(
+                text(R.string.pause_download), "book.menu.pauseDownload",
+                {
+                    close()
+                    manager?.pauseDownloads(downloads?.pausable.orEmpty())
+                },
+                Lucide.Pause,
+            )
+            DownloadMenuItem.Resume -> MenuItem(
+                text(R.string.resume_download), "book.menu.resumeDownload",
+                {
+                    close()
+                    manager?.resumeDownloads(downloads?.resumable.orEmpty())
+                },
+                Lucide.Download,
             )
             DownloadMenuItem.Cancel -> MenuItem(
                 text(R.string.stop_download), "book.menu.cancelDownload",
@@ -507,8 +524,6 @@ fun BookDownloadMenuItems(book: BookSummary, downloads: BookDownloads?, close: (
                 },
                 Lucide.Trash, destructive = true,
             )
-            // A Book's menu offers neither: each File pauses on its own.
-            DownloadMenuItem.Pause, DownloadMenuItem.Resume -> {}
         }
     }
 }

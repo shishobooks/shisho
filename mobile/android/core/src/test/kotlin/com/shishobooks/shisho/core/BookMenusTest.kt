@@ -67,18 +67,29 @@ class BookMenusTest {
     @Test
     fun aBooksDownloadMenuOffersWhatItsFilesNeed() {
         fun book(vararg files: BookDownloads.File) = BookDownloads(1, files.toList())
-        fun file(id: Long, state: DownloadState?, replacing: Boolean = false) = BookDownloads.File(id, 100, state, supplement = false, replacing = replacing)
+        fun file(id: Long, state: DownloadState?, replacing: Boolean = false, paused: Boolean = false) =
+            BookDownloads.File(id, 100, state, supplement = false, replacing = replacing, paused = paused)
         // Nothing of it on the device: Download when it has a File this version knows.
         assertEquals(listOf(DownloadMenuItem.Download), DownloadMenu.book(null, listOf("epub")))
         assertEquals(emptyList(), DownloadMenu.book(null, listOf("djvu")))
-        assertEquals(listOf(DownloadMenuItem.Cancel), DownloadMenu.book(book(file(1, DownloadState.Queued), file(2, null)), emptyList()))
+        assertEquals(listOf(DownloadMenuItem.Pause, DownloadMenuItem.Cancel), DownloadMenu.book(book(file(1, DownloadState.Queued), file(2, null)), emptyList()))
         assertEquals(
             listOf(DownloadMenuItem.Download, DownloadMenuItem.Remove),
             DownloadMenu.book(book(file(1, DownloadState.Done), file(2, DownloadState.Failed)), emptyList()),
         )
         assertEquals(listOf(DownloadMenuItem.Remove), DownloadMenu.book(book(file(1, DownloadState.Done)), emptyList()))
         // Only a replaced File's new copy on its way: Cancel would leave it going, so it offers Remove.
-        assertEquals(listOf(DownloadMenuItem.Remove), DownloadMenu.book(book(file(1, DownloadState.Queued, replacing = true)), emptyList()))
+        assertEquals(
+            listOf(DownloadMenuItem.Pause, DownloadMenuItem.Remove), DownloadMenu.book(book(file(1, DownloadState.Queued, replacing = true)), emptyList()),
+        )
+        // Pauses what's on its way and resumes what's paused, as each File's menu does.
+        assertEquals(listOf(DownloadMenuItem.Resume, DownloadMenuItem.Cancel), DownloadMenu.book(book(file(1, DownloadState.Queued, paused = true)), emptyList()))
+        val mixed = book(file(1, DownloadState.Queued, paused = true), file(2, DownloadState.Queued), file(3, DownloadState.Done))
+        assertEquals(
+            listOf(DownloadMenuItem.Pause, DownloadMenuItem.Resume, DownloadMenuItem.Cancel, DownloadMenuItem.Remove), DownloadMenu.book(mixed, emptyList()),
+        )
+        assertEquals(listOf(2L), mixed.pausable)
+        assertEquals(listOf(1L), mixed.resumable)
     }
 
     @Test

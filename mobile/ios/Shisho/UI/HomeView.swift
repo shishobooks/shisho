@@ -469,6 +469,16 @@ private struct ResumeDownloadMenu: View {
         // A Book's rules give one File's answer when it's the only one there.
         ForEach(BookDownloads.menu(downloads, canDownload: FileTypes.isKnown(fileType)), id: \.self) { item in
             switch item {
+            case .pause:
+                Button { manager?.pauseDownloads([fileID]) } label: {
+                    Label("Pause Download", menuIcon: .pause)
+                }
+                .accessibilityIdentifier("file.menu.pauseDownload.\(fileID)")
+            case .resume:
+                Button { manager?.resumeDownloads([fileID]) } label: {
+                    Label("Resume Download", menuIcon: .download)
+                }
+                .accessibilityIdentifier("file.menu.resumeDownload.\(fileID)")
             case .cancel:
                 Button { manager?.remove([fileID]) } label: {
                     Label("Stop Download", menuIcon: .x)

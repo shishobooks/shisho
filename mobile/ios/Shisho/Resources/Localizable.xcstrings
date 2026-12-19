@@ -873,12 +873,12 @@
     "Downloading · %@" : {
 
     },
-    "Downloading · %@ of %@" : {
+    "Downloading · %@ of %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Downloading · %1$@ of %2$@"
+            "value" : "Downloading · %1$@ of %2$@"
           }
         }
       }
@@ -1651,12 +1651,12 @@
     "Paused · %@" : {
 
     },
-    "Paused · %@ of %@" : {
+    "Paused · %@ of %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Paused · %1$@ of %2$@"
+            "value" : "Paused · %1$@ of %2$@"
           }
         }
       }

@@ -25,13 +25,14 @@ enum DownloadWords {
         case .running(let fraction?):
             let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
             guard let size else { return String(localized: "Downloading · \(percent)") }
-            return String(localized: "Downloading · \(percent) of \(size)")
+            // "of" stays with the size, as on Android.
+            return String(localized: "Downloading · \(percent) of\u{00A0}\(size)")
         // A size alone would read as what has arrived.
         case .running(nil): return String(localized: "Downloading")
         case .paused(let fraction?):
             let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
             guard let size else { return String(localized: "Paused · \(percent)") }
-            return String(localized: "Paused · \(percent) of \(size)")
+            return String(localized: "Paused · \(percent) of\u{00A0}\(size)")
         case .paused(nil): return String(localized: "Paused")
         case .downloaded: return String(localized: "Downloaded")
         case .failed(let message): return String(localized: "Download failed: \(message)")
