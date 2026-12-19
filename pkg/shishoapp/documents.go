@@ -233,7 +233,7 @@ func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads, pro
 
 // bookDocument is book as an app speaking protocol keeps it. The triggers
 // move a Book's entry when anything read here changes. A File of several
-// Tracks is left out for an app that can't open one (opensMultiTrack), and
+// Tracks is left out for an app that can't open one (OpensMultiTrack), and
 // a Book left with no Files is still sent, as one without any would be.
 func bookDocument(book *models.Book, reads *fileReads, protocol int) *FeedBook {
 	doc := &FeedBook{
@@ -288,7 +288,7 @@ func bookDocument(book *models.Book, reads *fileReads, protocol int) *FeedBook {
 		})
 	}
 	for _, file := range book.Files {
-		if file.IsMultiTrack() && !opensMultiTrack(protocol) {
+		if file.IsMultiTrack() && !OpensMultiTrack(protocol) {
 			continue
 		}
 		narrators := []FeedNarrator{}
@@ -310,7 +310,7 @@ func bookDocument(book *models.Book, reads *fileReads, protocol int) *FeedBook {
 		}
 		var tracks []FeedTrack
 		var requires []string
-		if opensMultiTrack(protocol) {
+		if OpensMultiTrack(protocol) {
 			tracks = trackDocuments(file)
 			requires = []string{}
 		}

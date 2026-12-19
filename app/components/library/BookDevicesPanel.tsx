@@ -9,6 +9,7 @@ import { useBookDevices } from "@/hooks/queries/devices";
 import { cn } from "@/libraries/utils";
 import {
   NotDeliveredNeedsFFmpeg,
+  NotDeliveredNeedsNewerApp,
   NotDeliveredOutsideScope,
   NotDeliveredTrackZip,
   type Book,
@@ -55,6 +56,9 @@ const whyNot = (line: BookDevice, mainFiles: File[]): string => {
   }
   if (line.not_delivered_reason === NotDeliveredNeedsFFmpeg) {
     return "Its rule converts audio, which needs ffmpeg on the server";
+  }
+  if (line.not_delivered_reason === NotDeliveredNeedsNewerApp) {
+    return "Its audiobook is in several files, which need a newer version of the app";
   }
   const types = [...new Set(mainFiles.map((f) => fileTypeLabel(f.file_type)))];
   return types.length > 0

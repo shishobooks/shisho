@@ -283,13 +283,18 @@ func TestSignIn_CreatesAnAppDevice(t *testing.T) {
 	assert.Equal(t, devices.DeviceTypeShishoApp, device.DeviceType)
 	assert.Equal(t, "install-1", *device.InstallationID)
 	assert.Equal(t, "1.0.0 (1)", *device.AppVersion)
+	require.NotNil(t, device.AppProtocol)
+	assert.Equal(t, Protocol, *device.AppProtocol)
 
-	// The credential signs in, and reports the app's version as it changes.
-	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential, version: "1.1.0 (2)"})
+	// The credential signs in, and reports the app's version and protocol
+	// as they change.
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential, version: "1.1.0 (2)", protocol: "1"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0 (2)", *device.AppVersion)
+	require.NotNil(t, device.AppProtocol)
+	assert.Equal(t, 1, *device.AppProtocol)
 }
 
 // The Device list names the app's platform, from what each request says.

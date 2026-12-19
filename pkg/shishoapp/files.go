@@ -21,7 +21,7 @@ import (
 // is made of: a stream asks for many ranges and names nothing. A File
 // outside the user's Libraries, or missing from disk, is a 404, never a 403,
 // so its id reveals nothing, and so is a File of several Tracks for an app
-// that can't open one (opensMultiTrack).
+// that can't open one (OpensMultiTrack).
 func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) {
 	ctx := c.Request().Context()
 	user, err := auth.RequireUser(c)
@@ -47,7 +47,7 @@ func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) 
 	if !user.HasLibraryAccess(file.LibraryID) || named && file.Book == nil {
 		return nil, errcodes.NotFound("File")
 	}
-	if file.IsMultiTrack() && !opensMultiTrack(requestProtocol(c)) {
+	if file.IsMultiTrack() && !OpensMultiTrack(requestProtocol(c)) {
 		return nil, errcodes.NotFound("File")
 	}
 	if err := books.RequireFileOnDisk(c, file); err != nil {

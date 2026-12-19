@@ -104,6 +104,8 @@ type AppDeviceOptions struct {
 	// AppPlatform is AppPlatformIOS or AppPlatformAndroid, or empty when
 	// the app doesn't say.
 	AppPlatform string
+	// AppProtocol is the app protocol it signs in with, or 0 for none.
+	AppProtocol int
 }
 
 // CreateAppDevice adds a Shisho app Device for userID, made when an
@@ -122,6 +124,7 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 		InstallationID:    &opts.InstallationID,
 		AppVersion:        &opts.AppVersion,
 		AppPlatform:       nilIfEmpty(opts.AppPlatform),
+		AppProtocol:       nilIfZero(opts.AppProtocol),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -131,13 +134,14 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 	return device, nil
 }
 
-// RecordApp stores the app version and platform a Shisho app Device
-// reports, each only when it differs from the one stored, in one write. An
-// empty value changes nothing.
-func (s *Service) RecordApp(ctx context.Context, device *Device, version, platform string) error {
+// RecordApp stores the app version, platform, and protocol a Shisho app
+// Device reports, each only when it differs from the one stored, in one
+// write. An empty version or platform, or a protocol of 0, changes nothing.
+func (s *Service) RecordApp(ctx context.Context, device *Device, version, platform string, protocol int) error {
 	newVersion := version != "" && (device.AppVersion == nil || *device.AppVersion != version)
 	newPlatform := platform != "" && (device.AppPlatform == nil || *device.AppPlatform != platform)
-	if !newVersion && !newPlatform {
+	newProtocol := protocol > 0 && (device.AppProtocol == nil || *device.AppProtocol != protocol)
+	if !newVersion && !newPlatform && !newProtocol {
 		return nil
 	}
 	update := s.db.NewUpdate().Model((*Device)(nil)).Where("id = ?", device.ID)
@@ -146,6 +150,9 @@ func (s *Service) RecordApp(ctx context.Context, device *Device, version, platfo
 	}
 	if newPlatform {
 		update = update.Set("app_platform = ?", platform)
+	}
+	if newProtocol {
+		update = update.Set("app_protocol = ?", protocol)
 	}
 	if _, err := update.Exec(ctx); err != nil {
 		return errors.WithStack(err)
@@ -156,11 +163,21 @@ func (s *Service) RecordApp(ctx context.Context, device *Device, version, platfo
 	if newPlatform {
 		device.AppPlatform = &platform
 	}
+	if newProtocol {
+		device.AppProtocol = &protocol
+	}
 	return nil
 }
 
 func nilIfEmpty(value string) *string {
 	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func nilIfZero(value int) *int {
+	if value == 0 {
 		return nil
 	}
 	return &value

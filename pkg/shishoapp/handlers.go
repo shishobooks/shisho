@@ -108,8 +108,9 @@ func (h *handler) requireProtocol(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// recordApp stores the app version and platform a signed-in request
-// reports on its Device, so the Device list shows what's in use.
+// recordApp stores the app version, platform, and protocol a signed-in
+// request reports on its Device, so the Device list shows what's in use and
+// the book page what the Device sees (ADR 0037).
 func (h *handler) recordApp(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		device, err := devices.RequireDevice(c)
@@ -120,7 +121,7 @@ func (h *handler) recordApp(next echo.HandlerFunc) echo.HandlerFunc {
 		if runes := []rune(version); len(runes) > 64 {
 			version = string(runes[:64])
 		}
-		if err := h.devices.RecordApp(c.Request().Context(), device, version, requestPlatform(c)); err != nil {
+		if err := h.devices.RecordApp(c.Request().Context(), device, version, requestPlatform(c), requestProtocol(c)); err != nil {
 			return err
 		}
 		return next(c)
@@ -158,7 +159,8 @@ func (h *handler) signIn(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if protocol := requestProtocol(c); !h.contract.accepts(protocol) {
+	protocol := requestProtocol(c)
+	if !h.contract.accepts(protocol) {
 		return h.contract.refuseProtocol(c, protocol, h.opts.ServerVersion)
 	}
 	// The password signs in only once it's changed, and a Device made now
@@ -174,6 +176,7 @@ func (h *handler) signIn(c echo.Context) error {
 		InstallationID: payload.InstallationID,
 		AppVersion:     payload.AppVersion,
 		AppPlatform:    requestPlatform(c),
+		AppProtocol:    protocol,
 	})
 	if err != nil {
 		return err

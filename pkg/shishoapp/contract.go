@@ -71,9 +71,9 @@ const (
 // it out of its Book, and the File routes refuse it as missing.
 const ProtocolTracks = 2
 
-// opensMultiTrack reports whether an app speaking protocol can open a File
+// OpensMultiTrack reports whether an app speaking protocol can open a File
 // of several Tracks.
-func opensMultiTrack(protocol int) bool {
+func OpensMultiTrack(protocol int) bool {
 	return protocol >= ProtocolTracks
 }
 

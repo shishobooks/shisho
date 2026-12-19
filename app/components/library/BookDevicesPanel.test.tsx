@@ -113,6 +113,13 @@ describe("BookDevicesPanel", () => {
         device_type: "opds",
         not_delivered_reason: "needs_ffmpeg",
       }),
+      line({
+        device_id: "old-app",
+        device_name: "Old iPhone",
+        device_type: "shisho_app",
+        app_platform: "ios",
+        not_delivered_reason: "needs_newer_app",
+      }),
     ]);
 
     const kobo = await row("Kobo");
@@ -134,6 +141,11 @@ describe("BookDevicesPanel", () => {
     );
     expect((await row("Player")).getByText(/Not delivered/)).toHaveTextContent(
       "Not delivered · Its rule converts audio, which needs ffmpeg on the server",
+    );
+    expect(
+      (await row("Old iPhone")).getByText(/Not delivered/),
+    ).toHaveTextContent(
+      "Not delivered · Its audiobook is in several files, which need a newer version of the app",
     );
     expect(
       screen.getByRole("link", { name: "Manage Devices" }),

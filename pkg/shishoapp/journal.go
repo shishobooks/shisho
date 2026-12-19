@@ -408,7 +408,7 @@ const (
 // as finishing what was then Part 1, which would finish the whole File.
 func (h *handler) readableFile(ctx context.Context, user *models.User, protocol, fileID int) (bool, error) {
 	reachable, multiTrack, err := h.reachableFile(ctx, user, fileID)
-	return reachable && (!multiTrack || opensMultiTrack(protocol)), err
+	return reachable && (!multiTrack || OpensMultiTrack(protocol)), err
 }
 
 // reachableFile reports whether user can reach fileID, whatever the app's
@@ -512,7 +512,7 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 	if err != nil || !reachable {
 		return eventOutcome{refused: refusedFile}, err
 	}
-	if multiTrack && !opensMultiTrack(protocol) {
+	if multiTrack && !OpensMultiTrack(protocol) {
 		// Listened to before a Scan made the File one of several Tracks,
 		// which this app can't see (readableFile). The time still counts,
 		// but how far it went is of the file the app had, such as Part 1,

@@ -1,7 +1,7 @@
 package reach
 
 const (
-	//tygo:emit export type NotDeliveredReason = typeof NotDeliveredOutsideScope | typeof NotDeliveredNoRule | typeof NotDeliveredTrackZip | typeof NotDeliveredNeedsFFmpeg;
+	//tygo:emit export type NotDeliveredReason = typeof NotDeliveredOutsideScope | typeof NotDeliveredNoRule | typeof NotDeliveredTrackZip | typeof NotDeliveredNeedsFFmpeg | typeof NotDeliveredNeedsNewerApp;
 	// NotDeliveredOutsideScope is a book outside the Device's scope.
 	NotDeliveredOutsideScope = "outside_scope"
 	// NotDeliveredNoRule is a book in scope none of whose main Files the
@@ -14,6 +14,10 @@ const (
 	// a main File through a Conversion that needs ffmpeg, which isn't
 	// installed (ADR 0036).
 	NotDeliveredNeedsFFmpeg = "needs_ffmpeg"
+	// NotDeliveredNeedsNewerApp is a book in scope whose main Files are all
+	// of several Tracks, which a Shisho app Device on an older app protocol
+	// can't see (ADR 0037).
+	NotDeliveredNeedsNewerApp = "needs_newer_app"
 )
 
 // BookDevice is what one of the current user's Devices gets of a book, for

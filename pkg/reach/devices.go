@@ -9,6 +9,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/devices"
 	"github.com/shishobooks/shisho/pkg/kobo"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/shishoapp"
 	"github.com/uptrace/bun"
 )
 
@@ -54,7 +55,7 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 		}
 
 		if device.DeviceType == devices.DeviceTypeShishoApp {
-			line.Deliveries = appDeliveries(book)
+			line.Deliveries, line.NotDeliveredReason = appDeliveries(device, book)
 			result = append(result, line)
 			continue
 		}
@@ -208,17 +209,28 @@ func booksOf(files []*models.File) []*models.Book {
 
 // appDeliveries is what a Shisho app Device gets of book: every main File as
 // it is, since the app follows no Delivery Rules (ADR 0022) and downloads a
-// File of several Tracks one Track at a time rather than as a zip of them
-// (ADR 0037).
-func appDeliveries(book *models.Book) []BookDelivery {
+// File of several Tracks one Track at a time rather than as a zip of them,
+// or none of those when the app last spoke an older protocol, or never
+// said, and so can't see them (ADR 0037). With nothing it gets but such
+// Files, it says why.
+func appDeliveries(device *devices.Device, book *models.Book) ([]BookDelivery, string) {
+	opensMultiTrack := device.AppProtocol != nil && shishoapp.OpensMultiTrack(*device.AppProtocol)
 	deliveries := []BookDelivery{}
+	hidden := false
 	for _, file := range book.Files {
 		if file.FileRole != models.FileRoleMain {
 			continue
 		}
+		if file.IsMultiTrack() && !opensMultiTrack {
+			hidden = true
+			continue
+		}
 		deliveries = append(deliveries, BookDelivery{FileID: file.ID, SourceFileType: file.FileType, DeliveredFileType: file.FileType})
 	}
-	return deliveries
+	if len(deliveries) == 0 && hidden {
+		return deliveries, NotDeliveredNeedsNewerApp
+	}
+	return deliveries, ""
 }
 
 // needsMissingFFmpeg reports whether a rule for one of the book's main Files

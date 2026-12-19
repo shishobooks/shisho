@@ -22,7 +22,7 @@ func TestCreateAppDevice_RecordsTheInstallation(t *testing.T) {
 	insertTestUser(t, db, 1, "reader")
 
 	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{
-		Name: "iPhone", InstallationID: "install-1", AppVersion: "1.0.0 (3)",
+		Name: "iPhone", InstallationID: "install-1", AppVersion: "1.0.0 (3)", AppProtocol: 2,
 	})
 	require.NoError(t, err)
 
@@ -35,6 +35,8 @@ func TestCreateAppDevice_RecordsTheInstallation(t *testing.T) {
 	assert.Equal(t, "install-1", *stored.InstallationID)
 	require.NotNil(t, stored.AppVersion)
 	assert.Equal(t, "1.0.0 (3)", *stored.AppVersion)
+	require.NotNil(t, stored.AppProtocol)
+	assert.Equal(t, 2, *stored.AppProtocol)
 	assert.Len(t, stored.Credential, appCredentialLength)
 	assert.Equal(t, []string{ConnectionShishoApp}, stored.ConnectionNames())
 }
@@ -47,25 +49,46 @@ func TestRecordApp_UpdatesOnlyWhatChanged(t *testing.T) {
 	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 
-	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", ""))
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", "", 0))
 	stored, err := service.Retrieve(context.Background(), 1, device.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", *stored.AppVersion)
 	assert.Nil(t, stored.AppPlatform)
-	require.NoError(t, service.RecordApp(context.Background(), stored, "1.1.0", AppPlatformIOS))
+	require.NoError(t, service.RecordApp(context.Background(), stored, "1.1.0", AppPlatformIOS, 0))
 	stored, err = service.Retrieve(context.Background(), 1, device.ID)
 	require.NoError(t, err)
 	assert.Equal(t, AppPlatformIOS, *stored.AppPlatform)
 	// Empty values, as a request without the headers sends, keep both.
-	require.NoError(t, service.RecordApp(context.Background(), stored, "", ""))
+	require.NoError(t, service.RecordApp(context.Background(), stored, "", "", 0))
 	stored, err = service.Retrieve(context.Background(), 1, device.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", *stored.AppVersion)
 	assert.Equal(t, AppPlatformIOS, *stored.AppPlatform)
 }
 
-// The middleware calls RecordApp on every app request, so a new version and
-// platform together are one write, and a repeat is none.
+// The protocol a Device's app last spoke is kept, as what it can see of the
+// catalog depends on it (ADR 0037): an app that moves up to a newer one, or
+// back, is stored at that one, and a request naming none keeps it.
+func TestRecordApp_KeepsTheProtocolTheAppLastSpoke(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0", AppProtocol: 1})
+	require.NoError(t, err)
+
+	for _, step := range []struct{ sent, kept int }{{2, 2}, {0, 2}, {1, 1}} {
+		require.NoError(t, service.RecordApp(context.Background(), device, "", "", step.sent))
+		stored, err := service.Retrieve(context.Background(), 1, device.ID)
+		require.NoError(t, err)
+		require.NotNil(t, stored.AppProtocol)
+		assert.Equal(t, step.kept, *stored.AppProtocol, "after a request naming %d", step.sent)
+		device = stored
+	}
+}
+
+// The middleware calls RecordApp on every app request, so a new version,
+// platform, and protocol together are one write, and a repeat is none.
 func TestRecordApp_WritesOnceForBothAndNotAtAllForARepeat(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
@@ -76,9 +99,9 @@ func TestRecordApp_WritesOnceForBothAndNotAtAllForARepeat(t *testing.T) {
 	counter := &queryCounter{}
 	testdb.AddQueryHook(t, db, counter)
 
-	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid))
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid, 2))
 	assert.Equal(t, int64(1), counter.n.Load())
-	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid))
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid, 2))
 	assert.Equal(t, int64(1), counter.n.Load())
 }
 
