@@ -1,6 +1,8 @@
 package com.shishobooks.shisho.core
 
 import com.shishobooks.shisho.api.ShishoJson
+import com.shishobooks.shisho.api.models.ReadingKind
+import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.JournalBookPayload
 import com.shishobooks.shisho.api.shishoapp.JournalEventType
 import com.shishobooks.shisho.api.shishoapp.JournalPositionPayload
@@ -9,8 +11,10 @@ import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
+import com.shishobooks.shisho.api.shishoapp.StatsBookRef
 import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
 import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDaySession
 import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
@@ -221,6 +225,48 @@ class ReadingCalendarRefreshStoreTest {
         store.listen("sit-1", 600, assertNotNull(timestamp("2027-01-15T05:40:00Z")))
         val shown = store.read { calendarDay(it, "2027-01-14", "me", "Pixel") }
         assertEquals(1, shown.value.response.sessions.size)
+    }
+
+    @Test
+    fun aDayCopyKeepsWhichSessionsKnowOnlyTheirDay() = runTest {
+        // A Session imported from Audible knows only its day (ADR 0039), and
+        // the day saved for offline use still says so.
+        val store = store()
+        val imported = StatsDaySession(
+            id = 1, book = StatsBookRef(key = "book-1", title = "Dune"), startedAt = "2027-01-14T18:00:00Z", endedAt = "2027-01-14T18:21:00Z",
+            dayOnly = true, seconds = 1260, kind = ReadingKind.Listening, source = ReadingSource.Audible, measured = true,
+        )
+        val timed = StatsDaySession(
+            id = 2, book = StatsBookRef(key = "book-1", title = "Dune"), startedAt = "2027-01-14T14:00:00Z", endedAt = "2027-01-14T14:30:00Z",
+            seconds = 1800, kind = ReadingKind.Listening, source = ReadingSource.WebReader, measured = true,
+        )
+        store.saveCalendar(StatsDayResponse(day = "2027-01-14", timeZone = "UTC", sessions = listOf(imported, timed)), CalendarCacheKey.Day("2027-01-14"), start)
+        val shown = store.read { calendarDay(it, "2027-01-14", "me", "Pixel") }
+        assertEquals(listOf(1L, 2L), shown.value.response.sessions.map { it.id })
+        assertEquals(listOf(true, false), shown.value.response.sessions.map { it.dayOnly })
+    }
+
+    @Test
+    fun aDayAnOlderAppSavedStillShowsAudiblesSessionsWithNoTime() = runTest {
+        // An app from before day_only saved the day without the field, but
+        // kept Audible as the source, and every Audible Session knows only
+        // its day (ADR 0039).
+        val store = store()
+        val body = """
+            {"day":"2027-01-14","time_zone":"UTC","finished":[],"sessions":[
+              {"id":1,"book":{"key":"book-1","title":"Dune"},"started_at":"2027-01-14T12:00:00Z",
+               "ended_at":"2027-01-14T12:21:00Z","seconds":1260,"start_percentage":0.07,"end_percentage":0.12,
+               "kind":"listening","source":"audible","measured":true},
+              {"id":2,"book":{"key":"book-1","title":"Dune"},"started_at":"2027-01-14T14:00:00Z",
+               "ended_at":"2027-01-14T14:30:00Z","seconds":1800,"start_percentage":0.12,"end_percentage":0.2,
+               "kind":"listening","source":"web_reader","measured":true}]}
+        """.trimIndent()
+        store.saveCalendar(ShishoJson.decodeFromString(StatsDayResponse.serializer(), body), CalendarCacheKey.Day("2027-01-14"), start)
+        val sessions = store.read { calendarDay(it, "2027-01-14", "me", "Pixel") }.value.response.sessions
+        assertEquals(listOf(true, false), sessions.map(CalendarLayout::knowsOnlyItsDay))
+        val lanes = CalendarLayout.dayLanes(sessions, "2027-01-14", ZoneId.of("UTC"))
+        assertEquals(listOf(2L), CalendarLayout.timedLanes(lanes).flatMap { it.sessions }.map { it.session.id })
+        assertEquals("21m", CalendarLayout.sessionLine(sessions[0], "12:00 PM to 12:21 PM", listOf("21m")))
     }
 
     @Test

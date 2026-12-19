@@ -259,6 +259,67 @@ final class ReadingCalendarLayoutTests: XCTestCase {
         XCTAssertEqual(after.to, 20, accuracy: 0.001)
     }
 
+    // MARK: - Sessions that know only their day
+
+    /// A Session imported from Audible, which knows only its day (ADR 0039):
+    /// the server still sends placeholder times on the day.
+    private func dayOnly(_ id: Int, _ key: String, _ start: String, _ end: String, _ seconds: Int) -> Shishoapp.StatsDaySession {
+        Shishoapp.StatsDaySession(id: id, book: Shishoapp.StatsBookRef(key: key, title: key), startedAt: start, endedAt: end,
+                                  dayOnly: true, seconds: seconds, startPercentage: 0.07, endPercentage: 0.12,
+                                  kind: .listening, source: .audible, measured: true)
+    }
+
+    func testADayOfOnlySessionsThatKnowTheirDayListsThemWithNoStrip() {
+        let sessions = [
+            dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260),
+            dayOnly(2, "book-1", "2026-11-08T18:21:00Z", "2026-11-08T18:30:00Z", 540),
+            dayOnly(3, "book-2", "2026-11-08T18:30:00Z", "2026-11-08T19:30:00Z", 3600),
+        ]
+        let lanes = CalendarLayout.dayLanes(sessions, day: "2026-11-08", zone: chicago)
+        XCTAssertEqual(lanes.map(\.book.key), ["book-1", "book-2"])
+        XCTAssertEqual(lanes.map(\.seconds), [1800, 3600])
+        XCTAssertEqual(lanes.flatMap(\.sessions).map(\.id), [1, 2, 3])
+        XCTAssertEqual(CalendarLayout.timedLanes(lanes), [])
+    }
+
+    func testTheStripHoldsOnlySessionsWithATimeOfDay() {
+        let lanes = CalendarLayout.dayLanes([
+            dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260),
+            session(2, "book-1", "2026-11-08T13:15:00Z", "2026-11-08T13:40:00Z", 1500),
+            dayOnly(3, "book-2", "2026-11-08T18:21:00Z", "2026-11-08T18:30:00Z", 540),
+        ], day: "2026-11-08", zone: chicago)
+        // The day's list and its total keep every Session.
+        XCTAssertEqual(lanes.map(\.seconds), [2760, 540])
+        XCTAssertEqual(lanes.flatMap(\.sessions).map(\.id), [2, 1, 3])
+        let timed = CalendarLayout.timedLanes(lanes)
+        XCTAssertEqual(timed.map(\.book.key), ["book-1"])
+        XCTAssertEqual(timed.flatMap(\.sessions).map(\.id), [2])
+    }
+
+    func testASessionThatKnowsOnlyItsDayShowsNoTime() {
+        let rest = ["21m", "7% to 12%", "Audible"]
+        let imported = dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260)
+        XCTAssertEqual(CalendarLayout.sessionLine(imported, times: "12:00 PM to 12:21 PM", rest: rest), "21m · 7% to 12% · Audible")
+        let timed = session(2, "book-1", "2026-11-08T13:15:00Z", "2026-11-08T13:40:00Z", 1500)
+        XCTAssertEqual(CalendarLayout.sessionLine(timed, times: "7:15 AM to 7:40 AM", rest: rest),
+                       "7:15 AM to 7:40 AM · 21m · 7% to 12% · Audible")
+    }
+
+    func testADayFromAServerWithoutTheFieldShowsItsSessionsAsBefore() throws {
+        let body = Data("""
+            {"day":"2026-11-08","time_zone":"America/Chicago","finished":[],"sessions":[
+              {"id":1,"book":{"key":"book-1","title":"Dune"},"started_at":"2026-11-08T13:15:00Z",
+               "ended_at":"2026-11-08T13:40:00Z","seconds":1500,"start_percentage":0.1,"end_percentage":0.2,
+               "kind":"listening","source":"web_reader","measured":true}]}
+            """.utf8)
+        let response = try makeShishoDecoder().decode(Shishoapp.StatsDayResponse.self, from: body)
+        XCTAssertEqual(response.sessions.map(\.dayOnly), [false])
+        let lanes = CalendarLayout.dayLanes(response.sessions, day: "2026-11-08", zone: chicago)
+        XCTAssertEqual(CalendarLayout.timedLanes(lanes), lanes)
+        XCTAssertEqual(CalendarLayout.sessionLine(response.sessions[0], times: "7:15 AM to 7:40 AM", rest: ["25m"]),
+                       "7:15 AM to 7:40 AM · 25m")
+    }
+
     // MARK: - Browsing the heatmap
 
     func testBrowsingTheHeatmapMovesByDaysAndStaysInsideIt() {

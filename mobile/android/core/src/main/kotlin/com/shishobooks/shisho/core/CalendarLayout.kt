@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.core
 
+import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.StatsBookRef
 import com.shishobooks.shisho.api.shishoapp.StatsCalendarDay
 import com.shishobooks.shisho.api.shishoapp.StatsDaySession
@@ -333,6 +334,30 @@ object CalendarLayout {
         }
         return lanes
     }
+
+    /**
+     * Whether a Session knows only its day (ADR 0039), so its start and end
+     * are placeholders. Every Audible Session does, which also covers a day
+     * an app from before day_only saved without the field.
+     */
+    fun knowsOnlyItsDay(session: StatsDaySession): Boolean = session.dayOnly || session.source == ReadingSource.Audible
+
+    /**
+     * The lanes the day's strip draws: each Book's Sessions with a time of
+     * day. A Session that knows only its day has no place on it, and a lane
+     * left with none is dropped.
+     */
+    fun timedLanes(lanes: List<DayLane>): List<DayLane> =
+        lanes.map { lane -> lane.copy(sessions = lane.sessions.filterNot { knowsOnlyItsDay(it.session) }) }.filter { it.sessions.isNotEmpty() }
+
+    /**
+     * A Session's line in the day's list, its parts joined with " · ": its
+     * times, then rest. A Session that knows only its day leaves its times
+     * out, as its start and end are placeholders and the day's heading
+     * already says its day.
+     */
+    fun sessionLine(session: StatsDaySession, times: String, rest: List<String>): String =
+        (if (knowsOnlyItsDay(session)) rest else listOf(times) + rest).joinToString(" · ")
 }
 
 /** A calendar month, 1 to 12. */

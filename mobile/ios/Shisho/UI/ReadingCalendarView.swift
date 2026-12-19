@@ -1122,6 +1122,7 @@ private struct DayDetail: View {
             let detail = shown.response
             let zone = TimeZone(identifier: detail.timeZone) ?? .gmt
             let lanes = CalendarLayout.dayLanes(detail.sessions, day: day, zone: zone)
+            let timed = CalendarLayout.timedLanes(lanes)
             if deviceOnly { DeviceOnlyNote() }
             if detail.sessions.isEmpty, detail.finished.isEmpty {
                 Text("No reading on this day.")
@@ -1147,7 +1148,9 @@ private struct DayDetail: View {
                     }
                 }
                 if !lanes.isEmpty {
-                    DayTimeline(lanes: lanes, colors: colors)
+                    if !timed.isEmpty {
+                        DayTimeline(lanes: timed, colors: colors)
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(lanes) { lane in
                             laneCard(lane, zone: zone, pending: shown.pendingSessions)
@@ -1191,11 +1194,14 @@ private struct DayDetail: View {
     }
 
     /// A Session's times, time on the day, progress, and where it was
-    /// read, marked when it's this device's and not synced yet.
+    /// read, marked when it's this device's and not synced yet. One that
+    /// knows only its day shows no times.
     private func sessionRow(_ session: Shishoapp.StatsDaySession, zone: TimeZone, pending: Bool) -> some View {
-        let when = String(localized: "\(CalendarText.time(session.startedAt, day: day, zone: zone)) to \(CalendarText.time(session.endedAt, day: day, zone: zone))")
-        let text = [when, FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), CalendarText.source(session)]
-            .joined(separator: " · ")
+        let text = CalendarLayout.sessionLine(
+            session,
+            times: String(localized: "\(CalendarText.time(session.startedAt, day: day, zone: zone)) to \(CalendarText.time(session.endedAt, day: day, zone: zone))"),
+            rest: [FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), CalendarText.source(session)]
+        )
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(text)
                 .font(.geist(.caption))

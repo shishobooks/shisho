@@ -309,4 +309,71 @@ class ReadingCalendarLayoutTest {
         assertEquals(0.0, after.from, 0.001)
         assertEquals(20.0, after.to, 0.001)
     }
+
+    // Sessions that know only their day
+
+    /**
+     * A Session imported from Audible, which knows only its day (ADR 0039):
+     * the server still sends placeholder times on the day.
+     */
+    private fun dayOnly(id: Long, key: String, start: String, end: String, seconds: Long) = StatsDaySession(
+        id = id, book = StatsBookRef(key = key, title = key), startedAt = start, endedAt = end, dayOnly = true, seconds = seconds,
+        startPercentage = 0.07, endPercentage = 0.12, kind = ReadingKind.Listening, source = ReadingSource.Audible, measured = true,
+    )
+
+    @Test
+    fun aDayOfOnlySessionsThatKnowTheirDayListsThemWithNoStrip() {
+        val sessions = listOf(
+            dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260),
+            dayOnly(2, "book-1", "2026-11-08T18:21:00Z", "2026-11-08T18:30:00Z", 540),
+            dayOnly(3, "book-2", "2026-11-08T18:30:00Z", "2026-11-08T19:30:00Z", 3600),
+        )
+        val lanes = CalendarLayout.dayLanes(sessions, "2026-11-08", chicago)
+        assertEquals(listOf("book-1", "book-2"), lanes.map { it.book.key })
+        assertEquals(listOf(1800L, 3600L), lanes.map { it.seconds })
+        assertEquals(listOf(1L, 2L, 3L), lanes.flatMap { it.sessions }.map { it.session.id })
+        assertEquals(emptyList(), CalendarLayout.timedLanes(lanes))
+    }
+
+    @Test
+    fun theStripHoldsOnlySessionsWithATimeOfDay() {
+        val lanes = CalendarLayout.dayLanes(
+            listOf(
+                dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260),
+                session(2, "book-1", "2026-11-08T13:15:00Z", "2026-11-08T13:40:00Z", 1500),
+                dayOnly(3, "book-2", "2026-11-08T18:21:00Z", "2026-11-08T18:30:00Z", 540),
+            ),
+            "2026-11-08", chicago,
+        )
+        // The day's list and its total keep every Session.
+        assertEquals(listOf(2760L, 540L), lanes.map { it.seconds })
+        assertEquals(listOf(2L, 1L, 3L), lanes.flatMap { it.sessions }.map { it.session.id })
+        val timed = CalendarLayout.timedLanes(lanes)
+        assertEquals(listOf("book-1"), timed.map { it.book.key })
+        assertEquals(listOf(2L), timed.flatMap { it.sessions }.map { it.session.id })
+    }
+
+    @Test
+    fun aSessionThatKnowsOnlyItsDayShowsNoTime() {
+        val rest = listOf("21m", "7% to 12%", "Audible")
+        val imported = dayOnly(1, "book-1", "2026-11-08T18:00:00Z", "2026-11-08T18:21:00Z", 1260)
+        assertEquals("21m · 7% to 12% · Audible", CalendarLayout.sessionLine(imported, "12:00 PM to 12:21 PM", rest))
+        val timed = session(2, "book-1", "2026-11-08T13:15:00Z", "2026-11-08T13:40:00Z", 1500)
+        assertEquals("7:15 AM to 7:40 AM · 21m · 7% to 12% · Audible", CalendarLayout.sessionLine(timed, "7:15 AM to 7:40 AM", rest))
+    }
+
+    @Test
+    fun aDayFromAServerWithoutTheFieldShowsItsSessionsAsBefore() {
+        val body = """
+            {"day":"2026-11-08","time_zone":"America/Chicago","finished":[],"sessions":[
+              {"id":1,"book":{"key":"book-1","title":"Dune"},"started_at":"2026-11-08T13:15:00Z",
+               "ended_at":"2026-11-08T13:40:00Z","seconds":1500,"start_percentage":0.1,"end_percentage":0.2,
+               "kind":"listening","source":"web_reader","measured":true}]}
+        """.trimIndent()
+        val response = ApiClient.statsDayResponse(body.toByteArray())
+        assertEquals(listOf(false), response.sessions.map { it.dayOnly })
+        val lanes = CalendarLayout.dayLanes(response.sessions, "2026-11-08", chicago)
+        assertEquals(lanes, CalendarLayout.timedLanes(lanes))
+        assertEquals("7:15 AM to 7:40 AM · 25m", CalendarLayout.sessionLine(response.sessions[0], "7:15 AM to 7:40 AM", listOf("25m")))
+    }
 }

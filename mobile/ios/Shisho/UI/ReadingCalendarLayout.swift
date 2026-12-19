@@ -423,6 +423,32 @@ enum CalendarLayout {
         }
         return lanes
     }
+
+    /// Whether a Session knows only its day (ADR 0039), so its start and
+    /// end are placeholders. Every Audible Session does, which also covers
+    /// a day an app from before day_only saved without the field.
+    static func knowsOnlyItsDay(_ session: Shishoapp.StatsDaySession) -> Bool {
+        session.dayOnly || session.source == .audible
+    }
+
+    /// The lanes the day's strip draws: each Book's Sessions with a time of
+    /// day. A Session that knows only its day has no place on it, and a
+    /// lane left with none is dropped.
+    static func timedLanes(_ lanes: [DayLane]) -> [DayLane] {
+        lanes.compactMap { lane in
+            var timed = lane
+            timed.sessions = lane.sessions.filter { !knowsOnlyItsDay($0.session) }
+            return timed.sessions.isEmpty ? nil : timed
+        }
+    }
+
+    /// A Session's line in the day's list, its parts joined with " · ": its
+    /// times, then rest. A Session that knows only its day leaves its times
+    /// out, as its start and end are placeholders and the day's heading
+    /// already says its day.
+    static func sessionLine(_ session: Shishoapp.StatsDaySession, times: @autoclosure () -> String, rest: [String]) -> String {
+        ((knowsOnlyItsDay(session) ? [] : [times()]) + rest).joined(separator: " · ")
+    }
 }
 
 /// A calendar month, 1 to 12.
