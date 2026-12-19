@@ -379,8 +379,8 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 		sim.combine(c, c.Conflict && item.keepsImported(c.Pass), known, i)
 	}
 	for _, c := range applied.Duplicates {
-		if choice := item.duplicate(c.Pass); choice != models.HistoryImportDuplicateSeparate {
-			sim.combine(c, choice == models.HistoryImportDuplicateSameImportedDays, known, i)
+		if same, keepImported := item.sameAs(c); same {
+			sim.combine(c, keepImported, known, i)
 		}
 	}
 	for _, pass := range applied.Creates {
@@ -553,6 +553,11 @@ func (sim *importSim) stepUnlinked(i int) ImportPlan {
 	sim.markOrigins(&plan)
 	for _, c := range plan.Combines {
 		sim.combine(c, c.Conflict && item.keepsImported(c.Pass), nil, i)
+	}
+	for _, c := range plan.Duplicates {
+		if same, keepImported := item.sameAs(c); same {
+			sim.combine(c, keepImported, nil, i)
+		}
 	}
 	rating := item.RatingUnits
 	if plan.RatingApplies {

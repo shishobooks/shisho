@@ -705,7 +705,7 @@ func TestImport_DayChoicesFollowTheirConflicts(t *testing.T) {
 	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
 	rows = rowsByTitle(api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID}))
 	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].PassChoices[0].KeepDays)
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, rows["The Glass Orchard"].PassChoices[0].Duplicate)
+	assert.Empty(t, rows["The Glass Orchard"].PassChoices[0].Duplicate, "back to Shisho's call")
 }
 
 func TestImport_ReadsAnExportThatStartsWithAByteOrderMarkAndQuotedHeaders(t *testing.T) {
@@ -1019,7 +1019,7 @@ func TestImport_SkipAllForgetsChoicesMadeForTheOldTarget(t *testing.T) {
 	api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Skip: true})
 	got := api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Unskip: true}).Rows[0]
 	assert.Equal(t, reading.KeepDaysBook, got.PassChoices[0].KeepDays)
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, got.PassChoices[0].Duplicate)
+	assert.Empty(t, got.PassChoices[0].Duplicate, "back to Shisho's call")
 }
 
 // A bulk change names the draft the page shows, so a page left open on a

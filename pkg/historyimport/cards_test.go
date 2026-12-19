@@ -564,7 +564,7 @@ func TestImport_SkippingARowResetsAChoiceAnotherMadeAboutIt(t *testing.T) {
 
 	draft = api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
 	last := draft.Rows[2]
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, last.PassChoices[0].Duplicate)
+	assert.Empty(t, last.PassChoices[0].Duplicate, "back to Shisho's call")
 	assert.False(t, last.Confirmed)
 	api.confirmAll()
 	api.mustApply()
@@ -659,7 +659,7 @@ func TestImport_AChoiceWhosePassPairsWithAnotherSinceIsSetAside(t *testing.T) {
 	draft = api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
 	last := draft.Rows[2]
 	require.Equal(t, rows[0].ID, *last.Plan.Duplicates[0].ExistingRowID)
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, last.PassChoices[0].Duplicate)
+	assert.Empty(t, last.PassChoices[0].Duplicate, "back to Shisho's call")
 	assert.False(t, last.Confirmed)
 	assert.Equal(t, 1, draft.Undecided)
 	assert.Equal(t, http.StatusUnprocessableEntity, api.applyID(draft.ID).Code, "a row to confirm again holds up applying")

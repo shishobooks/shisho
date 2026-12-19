@@ -818,6 +818,7 @@ func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 		Imported:      passOf(c.Imported),
 		Pass:          c.Pass,
 		Conflict:      c.Conflict,
+		Undated:       c.Undated,
 		ShishoDays:    c.ShishoDays,
 		ImportedDays:  c.ImportedDays,
 	}
@@ -1034,11 +1035,12 @@ func resetChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassCho
 }
 
 // defaultChoices are the choices for each pass of data before the user
-// makes any: Shisho's days, and separate.
+// makes any: Shisho's days, and Shisho's call on a possible duplicate,
+// which is separate unless one of the two has no days.
 func defaultChoices(data models.HistoryImportRowData) []models.HistoryImportRowPassChoice {
 	choices := make([]models.HistoryImportRowPassChoice, len(data.Passes))
 	for i := range choices {
-		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook, Duplicate: models.HistoryImportDuplicateSeparate}
+		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook}
 	}
 	return choices
 }
@@ -1051,7 +1053,9 @@ func passChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoi
 		if c := row.PassChoices[i]; c.KeepDays != "" {
 			choices[i].KeepDays = c.KeepDays
 		}
-		if c := row.PassChoices[i]; c.Duplicate != "" {
+		// A draft from before Shisho made the call kept "separate" as the
+		// default, about no pass in particular.
+		if c := row.PassChoices[i]; c.Duplicate != "" && (c.Duplicate != models.HistoryImportDuplicateSeparate || c.About != "") {
 			choices[i].Duplicate = c.Duplicate
 		}
 		choices[i].About = row.PassChoices[i].About

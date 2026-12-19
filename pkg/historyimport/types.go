@@ -322,6 +322,9 @@ type HistoryImportCombine struct {
 	Pass int `json:"pass"`
 	// Conflict is true when a day both know differs.
 	Conflict bool `json:"conflict"`
+	// Undated is a possible duplicate where one of the two has no days,
+	// which pairs unless the user keeps them separate (the note on ADR 0034).
+	Undated bool `json:"undated"`
 	// ShishoDays and ImportedDays are the combined pass's days keeping the
 	// Read-through's or the imported pass's.
 	ShishoDays   reading.PassDays `json:"shisho_days" tstype:"PassDays"`

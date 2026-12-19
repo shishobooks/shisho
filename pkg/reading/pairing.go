@@ -237,3 +237,36 @@ func pairKnown(existing []Pass, merged [][]models.ReadThroughPass, incoming []Pa
 	}
 	return pairings, known
 }
+
+// pairUndated pairs, once the pairing rule has paired all it can, each of
+// incoming at the places unpaired that ended with no days with the
+// earliest of existing that has days, the same outcome, and nothing paired
+// with it (paired), and each that has days with the first such of existing
+// with none (the note on ADR 0034). The earliest incoming pass pairs first,
+// and each pairs with at most one. It returns, for each incoming pass that
+// pairs, existing's place.
+func pairUndated(existing []Pass, paired []bool, incoming []Pass, unpaired []int) map[int]int {
+	out := map[int]int{}
+	taken := slices.Clone(paired)
+	existingOrder := earliestFirst(existing)
+	for _, k := range earliestFirst(incoming) {
+		if !slices.Contains(unpaired, k) || !ended(incoming[k]) {
+			continue
+		}
+		_, _, dated := span(incoming[k])
+		for _, j := range existingOrder {
+			if _, _, hasDays := span(existing[j]); taken[j] || hasDays == dated || existing[j].Outcome != incoming[k].Outcome {
+				continue
+			}
+			out[k] = j
+			taken[j] = true
+			break
+		}
+	}
+	return out
+}
+
+// ended reports whether p is finished or abandoned.
+func ended(p Pass) bool {
+	return p.Outcome == models.ReadThroughOutcomeFinished || p.Outcome == models.ReadThroughOutcomeAbandoned
+}
