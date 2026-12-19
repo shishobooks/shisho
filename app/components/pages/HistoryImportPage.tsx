@@ -618,16 +618,29 @@ const STOPPED_CHOICES: Choice<ReadThroughOutcome>[] = [
   },
 ];
 
-// The ways a finish Shisho worked out can go instead. Only the last pass
-// can still be going, as a book has one Read-through in progress at most.
-const finishChoices = (last: boolean): Choice<ReadThroughOutcome>[] => [
+// Whether the pass at i can still be going. A book has one Read-through in
+// progress at most, and only a finish ends a pass, so only the last can,
+// and only while none before it, as one in Shisho, is.
+const canStillGo = (passes: HistoryImportListeningPass[], i: number) =>
+  i === passes.length - 1 &&
+  !passes.slice(0, i).some((p) => p.outcome === "underway");
+
+const stoppedChoices = (stillGo: boolean) =>
+  stillGo ? STOPPED_CHOICES : STOPPED_CHOICES.slice(0, 1);
+
+const stoppedQuestion = (stillGo: boolean) =>
+  stillGo
+    ? "Did you give up, or are you still listening?"
+    : "Did you give up on it?";
+
+// The ways a finish Shisho worked out can go instead.
+const finishChoices = (stillGo: boolean): Choice<ReadThroughOutcome>[] => [
   {
     value: "finished",
     label: "Finished",
     description: "As Shisho worked it out.",
   },
-  STOPPED_CHOICES[0],
-  ...(last ? [STOPPED_CHOICES[1]] : []),
+  ...stoppedChoices(stillGo),
 ];
 
 // How a pass with a finish Shisho worked out ended, folded behind a button
@@ -635,14 +648,14 @@ const finishChoices = (last: boolean): Choice<ReadThroughOutcome>[] => [
 const FinishChoice = ({
   id,
   pass,
-  last,
+  stillGo,
   label,
   disabled,
   onChange,
 }: {
   id: string;
   pass: HistoryImportListeningPass;
-  last: boolean;
+  stillGo: boolean;
   label: string;
   disabled: boolean;
   onChange: (outcome: ReadThroughOutcome | "") => void;
@@ -662,7 +675,7 @@ const FinishChoice = ({
   }
   return (
     <ChoiceGroup
-      choices={finishChoices(last)}
+      choices={finishChoices(stillGo)}
       disabled={disabled}
       id={id}
       inline
@@ -787,9 +800,9 @@ const EntryChoices = ({
               ? `Change how the Read-through (${passLabel({ ...pass, paused: false })}) ended`
               : "Change how it ended"
           }
-          last={i === passes.length - 1}
           onChange={(outcome) => onChange(row, { pass: i, outcome })}
           pass={pass}
+          stillGo={canStillGo(passes, i)}
         />
       ))}
       {hasExtra && (
@@ -809,15 +822,15 @@ const EntryChoices = ({
       )}
       {stopped.map(({ pass, i }) => (
         <ChoiceGroup
-          choices={STOPPED_CHOICES}
+          choices={stoppedChoices(canStillGo(passes, i))}
           disabled={disabled}
           id={`${id}-outcome-${i}`}
           inline
           key={`outcome-${i}`}
           label={
             pass.extra
-              ? "You stopped partway through listening again. Did you give up, or are you still listening?"
-              : `${service} shows you stopped partway through. Did you give up, or are you still listening?`
+              ? `You stopped partway through listening again. ${stoppedQuestion(canStillGo(passes, i))}`
+              : `${service} shows you stopped partway through. ${stoppedQuestion(canStillGo(passes, i))}`
           }
           onChange={(value) => onChange(row, { pass: i, outcome: value })}
           value={pass.outcome}
@@ -1239,20 +1252,15 @@ const PartsChoices = ({
         parts.passes.map((pass, k) =>
           pass.asks ? (
             <ChoiceGroup
-              // Only the last can still be going.
-              choices={
-                k === parts.passes.length - 1
-                  ? STOPPED_CHOICES
-                  : STOPPED_CHOICES.slice(0, 1)
-              }
+              choices={stoppedChoices(canStillGo(parts.passes, k))}
               disabled={disabled}
               id={`${id}-outcome-${k}`}
               inline
               key={`outcome-${k}`}
               label={
                 parts.passes.length > 1
-                  ? `Not every part of the Read-through (${passLabel({ ...pass, paused: false })}) was finished. Did you give up, or are you still listening?`
-                  : "Not every part was finished. Did you give up, or are you still listening?"
+                  ? `Not every part of the Read-through (${passLabel({ ...pass, paused: false })}) was finished. ${stoppedQuestion(canStillGo(parts.passes, k))}`
+                  : `Not every part was finished. ${stoppedQuestion(canStillGo(parts.passes, k))}`
               }
               onChange={(value) => onAnswer(value, k)}
               value={pass.outcome}
@@ -1267,9 +1275,9 @@ const PartsChoices = ({
                   ? `Change how the combined Read-through (${passLabel({ ...pass, paused: false })}) ended`
                   : "Change how the combined Read-through ended"
               }
-              last={k === parts.passes.length - 1}
               onChange={(outcome) => onAnswer(outcome, k)}
               pass={pass}
+              stillGo={canStillGo(parts.passes, k)}
             />
           ) : null,
         )}

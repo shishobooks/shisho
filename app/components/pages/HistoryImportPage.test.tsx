@@ -2790,6 +2790,41 @@ describe("HistoryImportPage", () => {
       expect(last(served)?.body).toMatchObject({ extra_pass: true });
     });
 
+    it("doesn't offer still listening after a Read-through Shisho has still going", async () => {
+      const going = {
+        ...finished,
+        listening: {
+          ...finished.listening!,
+          passes: [
+            {
+              ...finished.listening!.passes[0],
+              outcome: "underway" as const,
+              from_shisho: true,
+            },
+            {
+              ...finished.listening!.passes[0],
+              finish: "none" as const,
+              outcome: "" as const,
+              extra: true,
+              asks: true,
+            },
+          ],
+          extra: { seconds: 0, sessions: 0 },
+        },
+      };
+      renderPage({ draft: { ...draftOf([going]), service: "audible" } });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const row = within(rowOf("The Glass Orchard"));
+      expect(
+        row.getByRole("radiogroup", {
+          name: "You stopped partway through listening again. Did you give up on it?",
+        }),
+      ).toBeVisible();
+      expect(row.getByRole("radio", { name: /Did Not Finish/ })).toBeVisible();
+      expect(row.queryByRole("radio", { name: /Still listening/ })).toBeNull();
+    });
+
     it("lists the titles left out apart, and brings one in", async () => {
       const brief = importRow(2, "A Short Walk", {
         left_out: true,
@@ -2911,6 +2946,40 @@ describe("HistoryImportPage", () => {
         path: "/api/reading/imports/draft/rows/bulk",
         body: { id: 1, card: 1, row_ids: [1, 2], combine_parts: false },
       });
+    });
+
+    it("offers still listening only for the last combined Read-through", async () => {
+      const [first] = parts().passes;
+      renderPage({
+        draft: {
+          ...draftOf(rows, [
+            {
+              rows: [1, 2],
+              parts: parts({
+                passes: [
+                  first,
+                  { ...first, begin_day: "2026-09-01", end_day: "2026-09-04" },
+                ],
+              }),
+            },
+          ]),
+          service: "audible",
+        },
+      });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const card = within(rowOf("The Glass Orchard"));
+      expect(
+        card.getByRole("radiogroup", {
+          name: /2026\) was finished\. Did you give up on it\?$/,
+        }),
+      ).toBeVisible();
+      expect(
+        card.getAllByRole("radio", { name: /Did Not Finish/ }),
+      ).toHaveLength(2);
+      expect(
+        card.getAllByRole("radio", { name: /Still listening/ }),
+      ).toHaveLength(1);
     });
 
     it("asks about each part on its own once they're separate", async () => {

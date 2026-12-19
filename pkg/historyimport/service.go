@@ -28,28 +28,29 @@ import (
 // The service returns these for requests the draft's state refuses, which
 // the handlers render as 403, 404, 409, or 422.
 var (
-	ErrNoDraft       = errors.New("no draft import")
-	ErrDraftExists   = errors.New("a draft import exists")
-	ErrDraftChanged  = errors.New("the draft isn't the one reviewed")
-	ErrCardChanged   = errors.New("the card's rows aren't the ones reviewed")
-	ErrRowChanged    = errors.New("the row changed since it was read")
-	ErrRowsChanged   = errors.New("the draft's rows changed while it was applied")
-	ErrRowNotFound   = errors.New("import row not found")
-	ErrUndecidedRows = errors.New("rows are undecided")
-	ErrRowNotReady   = errors.New("the row needs a choice")
-	ErrBookRequired  = errors.New("a book target needs a book")
-	ErrPassNotFound  = errors.New("the row has no such pass")
-	ErrPassInShisho  = errors.New("the pass is a read-through the user has")
-	ErrPassNotLast   = errors.New("only the last pass can be underway")
-	ErrRowNotAudible = errors.New("the row has no listening history")
-	ErrNotBrief      = errors.New("only a title too brief to count can be left out")
-	ErrNoParts       = errors.New("the card has no titles that can combine")
-	ErrPartsNoCard   = errors.New("combining parts needs a card")
-	ErrBookNotFound  = errors.New("the book doesn't exist")
-	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
-	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
-	ErrShelfNotFound = errors.New("the export has no such shelf")
-	ErrShelfChanged  = errors.New("the draft's shelves changed since they were read")
+	ErrNoDraft          = errors.New("no draft import")
+	ErrDraftExists      = errors.New("a draft import exists")
+	ErrDraftChanged     = errors.New("the draft isn't the one reviewed")
+	ErrCardChanged      = errors.New("the card's rows aren't the ones reviewed")
+	ErrRowChanged       = errors.New("the row changed since it was read")
+	ErrRowsChanged      = errors.New("the draft's rows changed while it was applied")
+	ErrRowNotFound      = errors.New("import row not found")
+	ErrUndecidedRows    = errors.New("rows are undecided")
+	ErrRowNotReady      = errors.New("the row needs a choice")
+	ErrBookRequired     = errors.New("a book target needs a book")
+	ErrPassNotFound     = errors.New("the row has no such pass")
+	ErrPassInShisho     = errors.New("the pass is a read-through the user has")
+	ErrPassNotLast      = errors.New("only the last pass can be underway")
+	ErrUnderwayInShisho = errors.New("a read-through of the book is already underway")
+	ErrRowNotAudible    = errors.New("the row has no listening history")
+	ErrNotBrief         = errors.New("only a title too brief to count can be left out")
+	ErrNoParts          = errors.New("the card has no titles that can combine")
+	ErrPartsNoCard      = errors.New("combining parts needs a card")
+	ErrBookNotFound     = errors.New("the book doesn't exist")
+	ErrBookNoAccess     = errors.New("the book isn't in a library the user can reach")
+	ErrNotUnlinked      = errors.New("the read-through isn't one of the user's unlinked read-throughs")
+	ErrShelfNotFound    = errors.New("the export has no such shelf")
+	ErrShelfChanged     = errors.New("the draft's shelves changed since they were read")
 )
 
 // maxUnlinkedResults is how many Unlinked Read-throughs the picker lists.
@@ -691,6 +692,20 @@ func (v *view) leftOut(i int) bool {
 	return l != nil && l.leftOut
 }
 
+// bookRows are row and the draft's rows going to the same Book, in the
+// draft's order: titles going to one Book combine, so a row is worked out
+// among them, with the first of them leading ones without part numbers.
+func (v *view) bookRows(row *models.HistoryImportRow) []*models.HistoryImportRow {
+	book := rowBook(row)
+	var rows []*models.HistoryImportRow
+	for _, other := range v.rows {
+		if other.ID == row.ID || (book != nil && rowBook(other) != nil && *rowBook(other) == *book) {
+			rows = append(rows, other)
+		}
+	}
+	return rows
+}
+
 func (v *view) confirmed(i int) bool {
 	return v.rows[i].Confirmed && v.ready(i) && !v.stale[v.rows[i].ID]
 }
@@ -960,6 +975,15 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		// A title brought in is reviewed like any other.
 		confirm = false
 	}
+	// Where the row goes and what the user chose about its listening change
+	// its passes, so the rest of the request is about them as they are now.
+	if l != nil && (payload.Target != nil || payload.ExtraPass != nil || payload.LeftOut != nil) {
+		listenings, err := s.listenings(ctx, user.ID, v.bookRows(row))
+		if err != nil {
+			return err
+		}
+		l = listenings[row.ID]
+	}
 	if payload.KeepDays != nil || payload.Duplicate != nil {
 		choices := choicesFor(row, l)
 		if payload.Pass != nil && *payload.Pass >= len(choices) {
@@ -1005,6 +1029,9 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		if *payload.Outcome == models.ReadThroughOutcomeUnderway && pass != n-1 {
 			return ErrPassNotLast
 		}
+		if *payload.Outcome == models.ReadThroughOutcomeUnderway && slices.Contains(l.choiceOutcomes()[:pass], models.ReadThroughOutcomeUnderway) {
+			return ErrUnderwayInShisho
+		}
 		// Reading History changes how a Read-through the user has ended.
 		if l.passFromShisho(pass) {
 			return ErrPassInShisho
@@ -1030,17 +1057,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		if err != nil {
 			return err
 		}
-		// Titles going to one Book combine, so the row is worked out among
-		// the others going there.
-		rows := []*models.HistoryImportRow{row}
-		if book := rowBook(row); book != nil {
-			for _, other := range v.rows {
-				if other.ID != row.ID && rowBook(other) != nil && *rowBook(other) == *book {
-					rows = append(rows, other)
-				}
-			}
-		}
-		listenings, err := s.listenings(ctx, user.ID, rows)
+		listenings, err := s.listenings(ctx, user.ID, v.bookRows(row))
 		if err != nil {
 			return err
 		}

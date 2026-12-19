@@ -57,6 +57,8 @@ func refused(err error) error {
 		return errcodes.InvalidState("This Read-through is already in Shisho. Change how it ended in Reading History.")
 	case errors.Is(err, ErrPassNotLast):
 		return errcodes.ValidationError("Only the latest Read-through of a book can still be going.")
+	case errors.Is(err, ErrUnderwayInShisho):
+		return errcodes.InvalidState("Shisho already has a Read-through of this book that's still going. End it in Reading History first.")
 	case errors.Is(err, ErrRowNotAudible):
 		return errcodes.InvalidState("This entry has no listening history.")
 	case errors.Is(err, ErrNotBrief):

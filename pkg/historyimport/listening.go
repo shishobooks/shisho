@@ -100,6 +100,15 @@ func (l *rowListening) choicePasses() int {
 	return len(l.passes)
 }
 
+// choiceOutcomes are the outcomes of the passes the row's choices are
+// for.
+func (l *rowListening) choiceOutcomes() []string {
+	if l.combined() {
+		return l.parts.outcomes
+	}
+	return l.outcomes
+}
+
 // passFromShisho reports whether the outcome of pass, by the place its
 // choices are at, is a Read-through's of Shisho's.
 func (l *rowListening) passFromShisho(pass int) bool {
@@ -191,7 +200,7 @@ func (s *Service) listenings(ctx context.Context, userID int, rows []*models.His
 		for p, pass := range passes {
 			choice := ""
 			if p < len(choices) {
-				choice = lastUnderway(choices[p].Outcome, p, len(passes))
+				choice = lastUnderway(choices[p].Outcome, p, len(passes), l.outcomes[:p])
 			}
 			// A Read-through an earlier import made of the pass keeps its
 			// outcome until there's new listening, and one finished since
@@ -233,12 +242,14 @@ func (s *Service) listenings(ctx context.Context, userID int, rows []*models.His
 }
 
 // lastUnderway is choice for the pass at p of n, unless it's underway and
-// p isn't the last: a Book has one Read-through underway at most, and
-// only a finish ends a pass, so one with another after it has ended. A
-// pass can gain one after it when listening after a finish becomes a pass
-// of its own, or titles combine.
-func lastUnderway(choice string, p, n int) string {
-	if choice == models.ReadThroughOutcomeUnderway && p != n-1 {
+// p isn't the last, or a pass before it, with outcomes before, is
+// underway: a Book has one Read-through underway at most, and only a
+// finish ends a pass, so one with another after it has ended. A pass can
+// gain one after it when listening after a finish becomes a pass of its
+// own, or titles combine, and one before it can be a Read-through Shisho
+// has underway.
+func lastUnderway(choice string, p, n int, before []string) string {
+	if choice == models.ReadThroughOutcomeUnderway && (p != n-1 || slices.Contains(before, models.ReadThroughOutcomeUnderway)) {
 		return ""
 	}
 	return choice
@@ -367,9 +378,11 @@ func (s *Service) combineParts(ctx context.Context, userID int, rows []*models.H
 		}
 		g.combine(members, out)
 		// The Book's ended Read-through over the same days says how
-		// combined listening that isn't finished went, as for one title.
+		// combined listening that isn't finished went, as for one title,
+		// and not how listening after a finish went.
 		for k, pass := range g.passes {
-			if !g.asks[k] || g.identified[k] != 0 {
+			extra := slices.ContainsFunc(members, func(r *models.HistoryImportRow) bool { return out[r.ID].extra == k })
+			if !g.asks[k] || g.identified[k] != 0 || extra {
 				continue
 			}
 			outcome, err := s.endedOverlapping(ctx, userID, members[0], pass)
@@ -479,7 +492,7 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 		}
 		choice := ""
 		if k < len(choices) {
-			choice = lastUnderway(choices[k].PartsOutcome, k, n)
+			choice = lastUnderway(choices[k].PartsOutcome, k, n, g.outcomes[:k])
 		}
 		g.finishes[k] = models.HistoryImportFinishNone
 		if finished {
