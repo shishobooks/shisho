@@ -219,3 +219,65 @@ func TestImport_AReadThroughThatTookInAnUndatedFinishPairsFirstWithDays(t *testi
 		assert.Equal(t, want, got, "order %d", i)
 	}
 }
+
+// A book read twice, with days for a different time in each export, is two
+// Read-throughs whatever order the exports come in: each export's finish
+// with no days is the one the other has days for.
+func TestImport_EachExportsUndatedFinishIsTheOneTheOtherHasDaysFor(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	lib := newLibrary(t, db)
+	book := lib.add("The Lighthouse Keeper", []string{"Nell Ash"}, models.FileTypeM4B)
+	exports := map[string]string{
+		"StoryGraph": storyGraph(t, map[string]string{
+			"Title": "The Lighthouse Keeper", "Authors": "Nell Ash", "Read Status": "read", "Dates Read": "2024/01/01-2024/01/09", "Read Count": "2",
+		}),
+		"Goodreads": goodreads(t, map[string]string{
+			"Book Id": "1", "Title": "The Lighthouse Keeper", "Author": "Nell Ash", "Exclusive Shelf": "read", "Date Read": "2024/02/09", "Read Count": "2",
+		}),
+		"Audible": audibleZip(t,
+			audibleCSV(t, lighthouse.listen("2024-01-01", 0, 300), lighthouse.listen("2024-01-09", 300, 600)),
+			audibleLibraryCSV(t, lighthouse.shelf("The Lighthouse Keeper", "Nell Ash", true)),
+		),
+	}
+	want := []string{"finished 2024-01-01..2024-01-09", "finished ?..2024-02-09"}
+	orders := [][]string{
+		{"StoryGraph", "Goodreads"}, {"Goodreads", "StoryGraph"},
+		{"StoryGraph", "Goodreads", "Audible"}, {"StoryGraph", "Audible", "Goodreads"},
+		{"Goodreads", "StoryGraph", "Audible"}, {"Goodreads", "Audible", "StoryGraph"},
+		{"Audible", "StoryGraph", "Goodreads"}, {"Audible", "Goodreads", "StoryGraph"},
+	}
+	for n, order := range orders {
+		api := newImportAPI(t, db, newUser(t, db, fmt.Sprintf("reader%d", n)))
+		for _, name := range order {
+			api.importAll(exports[name])
+		}
+		assert.Equal(t, want, passes(api.book(book.ID).ReadThroughs), "%v", order)
+	}
+}
+
+// A finish with no days the user keeps apart from the dated one it paired
+// with can still pair with one with no days, and the review still asks
+// about both pairings.
+func TestImport_AnUndatedFinishKeptApartFromADatedOnePairsWithOneWithout(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("The Lighthouse Keeper", []string{"Nell Ash"}, models.FileTypeM4B)
+	api.importAll(storyGraph(t, map[string]string{
+		"Title": "The Lighthouse Keeper", "Authors": "Nell Ash", "Read Status": "read", "Dates Read": "2024/01/01-2024/01/09", "Read Count": "2",
+	}))
+
+	row := api.mustUpload(goodreads(t, map[string]string{
+		"Book Id": "1", "Title": "The Lighthouse Keeper", "Author": "Nell Ash", "Exclusive Shelf": "read", "Date Read": "2024/02/09", "Read Count": "2",
+	})).Rows[0]
+	require.Len(t, row.Plan.Duplicates, 2, "each pairs with the other export's time")
+	for pass := range 2 {
+		row = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(pass), Duplicate: strp(models.HistoryImportDuplicateSeparate)}).Rows[0]
+	}
+	assert.Len(t, row.Plan.Duplicates, 2, "both are still asked")
+	assert.Equal(t, []string{"finished ?..2024-02-09"}, planPasses(row.Plan.Creates), "the one with no days pairs with StoryGraph's")
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2024-01-01..2024-01-09", "finished ?..2024-02-09", "finished ?..?"}, passes(api.book(book.ID).ReadThroughs))
+}

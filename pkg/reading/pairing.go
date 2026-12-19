@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"maps"
 	"slices"
 	"sort"
 
@@ -200,19 +201,11 @@ func mergePass(merged []models.ReadThroughPass, p, kept Pass) ([]models.ReadThro
 // the same (merged[j] are existing[j]'s MergedPasses). known says which
 // pairings that is, which change nothing.
 func pairKnown(existing []Pass, merged [][]models.ReadThroughPass, incoming []Pass) ([]Pairing, []bool) {
-	pairings := make([]Pairing, len(incoming))
-	known := make([]bool, len(incoming))
+	pairings, known := pairRemembered(existing, merged, incoming)
 	taken := make([]bool, len(existing))
-	for _, k := range earliestFirst(incoming) {
-		pairings[k] = Pairing{Existing: -1}
-		for j := range existing {
-			// Only while it has the outcome it had then: a pass underway
-			// the reader has since finished is a pass of its own.
-			if !taken[j] && existing[j].Outcome == incoming[k].Outcome && hasMergedPass(merged[j], incoming[k]) {
-				pairings[k] = Pairing{Existing: j, Match: PassesSame}
-				known[k], taken[j] = true, true
-				break
-			}
+	for _, p := range pairings {
+		if p.Existing >= 0 {
+			taken[p.Existing] = true
 		}
 	}
 	var restExisting, restIncoming []Pass
@@ -238,32 +231,115 @@ func pairKnown(existing []Pass, merged [][]models.ReadThroughPass, incoming []Pa
 	return pairings, known
 }
 
-// pairUndated pairs, once the pairing rule has paired all it can, each of
-// incoming at the places unpaired that ended with no days with the
-// earliest of existing that has days, the same outcome, and nothing paired
-// with it (paired), and each that has days with the first such of existing
-// with none (the note on ADR 0034). The earliest incoming pass pairs first,
-// and each pairs with at most one. It returns, for each incoming pass that
-// pairs, existing's place.
-func pairUndated(existing []Pass, paired []bool, incoming []Pass, unpaired []int) map[int]int {
-	out := map[int]int{}
-	taken := slices.Clone(paired)
-	existingOrder := earliestFirst(existing)
+// pairRemembered pairs each of incoming with the one of existing the user
+// said once is the same (merged[j] are existing[j]'s MergedPasses), and
+// says which it paired (known).
+func pairRemembered(existing []Pass, merged [][]models.ReadThroughPass, incoming []Pass) ([]Pairing, []bool) {
+	pairings := make([]Pairing, len(incoming))
+	known := make([]bool, len(incoming))
+	taken := make([]bool, len(existing))
 	for _, k := range earliestFirst(incoming) {
-		if !slices.Contains(unpaired, k) || !ended(incoming[k]) {
-			continue
-		}
-		_, _, dated := span(incoming[k])
-		for _, j := range existingOrder {
-			if _, _, hasDays := span(existing[j]); taken[j] || hasDays == dated || existing[j].Outcome != incoming[k].Outcome {
-				continue
+		pairings[k] = Pairing{Existing: -1}
+		for j := range existing {
+			// Only while it has the outcome it had then: a pass underway
+			// the reader has since finished is a pass of its own.
+			if !taken[j] && existing[j].Outcome == incoming[k].Outcome && hasMergedPass(merged[j], incoming[k]) {
+				pairings[k] = Pairing{Existing: j, Match: PassesSame}
+				known[k], taken[j] = true, true
+				break
 			}
-			out[k] = j
-			taken[j] = true
-			break
 		}
 	}
-	return out
+	return pairings, known
+}
+
+// pairUndated pairs the ended passes of incoming at the places unpaired,
+// once the pairing rule has paired the rest, with those of existing
+// nothing paired with (paired) of the same outcome (the note on ADR 0034):
+// one with no days with one that has days (undated), or two with no days
+// (same).
+//
+// Two with no days pair first, unless pairing each with one that has days
+// first pairs more. A book read twice, whose export has days for one time
+// and another export's for the other, is two Read-throughs: each export's
+// with no days is the one the other has days for. A Read-through with no
+// days the export brought before is that export's again. Which way pairs
+// more doesn't depend on the user's choices, so it doesn't change as they
+// make them, and one the user keeps apart from the pass with days it pairs
+// with (separate) can still pair with one with no days.
+//
+// The earliest incoming pass pairs first, and each pairs with at most one.
+// Both say, for each incoming pass that pairs, existing's place.
+func pairUndated(existing []Pass, paired []bool, incoming []Pass, unpaired []int, separate func(k int) bool) (undated, same map[int]int) {
+	undated, same = map[int]int{}, map[int]int{}
+	never := func(int) bool { return false }
+	for _, outcome := range []string{models.ReadThroughOutcomeFinished, models.ReadThroughOutcomeAbandoned} {
+		var places []int
+		for _, k := range unpaired {
+			if incoming[k].Outcome == outcome {
+				places = append(places, k)
+			}
+		}
+		count := func(crossFirst bool) int {
+			u, s := pairEnded(existing, paired, incoming, places, crossFirst, never)
+			return len(u) + len(s)
+		}
+		u, s := pairEnded(existing, paired, incoming, places, count(true) > count(false), separate)
+		maps.Copy(undated, u)
+		maps.Copy(same, s)
+	}
+	return undated, same
+}
+
+// pairEnded pairs incoming at places with existing as pairUndated does,
+// pairing one with no days with one that has days first when crossFirst
+// and two with no days first otherwise. One the user keeps apart from the
+// pass with days it pairs with (separate) can pair again with one with no
+// days.
+func pairEnded(existing []Pass, paired []bool, incoming []Pass, places []int, crossFirst bool, separate func(k int) bool) (undated, same map[int]int) {
+	undated, same = map[int]int{}, map[int]int{}
+	taken := slices.Clone(paired)
+	// The passes the user keeps apart from the one they pair with, which
+	// two with no days can still pair with.
+	kept := make([]bool, len(existing))
+	existingOrder := earliestFirst(existing)
+	pair := func(cross bool) {
+		for _, k := range earliestFirst(incoming) {
+			if !slices.Contains(places, k) {
+				continue
+			}
+			if _, ok := same[k]; ok {
+				continue
+			}
+			if _, ok := undated[k]; ok && (cross || !separate(k)) {
+				continue
+			}
+			_, _, dated := span(incoming[k])
+			for _, j := range existingOrder {
+				_, _, hasDays := span(existing[j])
+				free := !taken[j] || !cross && kept[j]
+				if !free || existing[j].Outcome != incoming[k].Outcome || cross && dated == hasDays || !cross && (dated || hasDays) {
+					continue
+				}
+				taken[j] = true
+				if !cross {
+					same[k], kept[j] = j, false
+					break
+				}
+				undated[k], kept[j] = j, separate(k)
+				break
+			}
+		}
+	}
+	if crossFirst {
+		pair(true)
+		pair(false)
+	} else {
+		pair(false)
+		pair(true)
+		pair(false)
+	}
+	return undated, same
 }
 
 // ended reports whether p is finished or abandoned.
