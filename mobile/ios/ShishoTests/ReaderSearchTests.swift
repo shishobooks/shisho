@@ -23,6 +23,10 @@ final class ReaderSearchTests: XCTestCase {
             return tokens
         }
 
+        func token(at index: Int) throws -> Int {
+            try XCTUnwrap(started.dropFirst(index).first?.token, "Search \(index + 1) did not start")
+        }
+
         func cancelSearch() { cancels += 1 }
         func markResult(_ cfi: String?) { marks.append(cfi) }
         func goToResult(_ cfi: String, group: Int) { moves.append((cfi, group)) }
@@ -36,19 +40,13 @@ final class ReaderSearchTests: XCTestCase {
         ReaderSearch(engine: engine, delay: .zero)
     }
 
-    /// Waits for the pause after typing, which is zero here.
-    private func settle() async {
-        for _ in 0..<5 { await Task.yield() }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
-
     func testAQuerySearchesOnceTypingPauses() async {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("l")
         search.changeQuery("la")
         search.changeQuery("lam")
-        await settle()
+        await search.pause?.value
         XCTAssertEqual(engine.started.map(\.query), ["lam"])
         XCTAssertTrue(search.searching)
     }
@@ -59,7 +57,7 @@ final class ReaderSearchTests: XCTestCase {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("a")
-        await settle()
+        await search.pause?.value
         XCTAssertEqual(engine.started.count, 0)
         XCTAssertTrue(search.waiting)
         search.submit()
@@ -69,18 +67,18 @@ final class ReaderSearchTests: XCTestCase {
 
     /// Results from a search that a new query replaced are dropped, and
     /// spaces typed between words don't search again.
-    func testOnlyTheLatestSearchsResultsCount() async {
+    func testOnlyTheLatestSearchsResultsCount() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("harbor")
-        await settle()
-        let first = engine.started[0].token
+        await search.pause?.value
+        let first = try engine.token(at: 0)
         search.changeQuery("harbor ")
-        await settle()
+        await search.pause?.value
         XCTAssertEqual(engine.started.count, 1)
         search.changeQuery("harbor wall")
-        await settle()
-        let second = engine.started[1].token
+        await search.pause?.value
+        let second = try engine.token(at: 1)
         search.received([result("a", "One")], token: first)
         search.received([result("b", "One")], token: second)
         XCTAssertEqual(search.results.map(\.cfi), ["b"])
@@ -91,12 +89,12 @@ final class ReaderSearchTests: XCTestCase {
     }
 
     /// Neighbouring results in one chapter share a heading.
-    func testResultsGroupByChapter() async {
+    func testResultsGroupByChapter() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
-        let token = engine.started[0].token
+        await search.pause?.value
+        let token = try engine.token(at: 0)
         search.received([result("a", "One"), result("b", "One")], token: token)
         search.received([result("c", "Two")], token: token)
         XCTAssertEqual(search.groups.map(\.chapter), ["One", "Two"])
@@ -106,12 +104,12 @@ final class ReaderSearchTests: XCTestCase {
     /// Going to a result marks it and moves there; one search's moves share
     /// a group, one jump in the reader's history, and stepping wraps at the
     /// ends.
-    func testSteppingMovesThroughTheResultsAsOneJump() async {
+    func testSteppingMovesThroughTheResultsAsOneJump() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
-        let token = engine.started[0].token
+        await search.pause?.value
+        let token = try engine.token(at: 0)
         search.received([result("a", "One"), result("b", "One"), result("c", "Two")], token: token)
         search.goToResult(1)
         XCTAssertEqual(search.current, 1)
@@ -126,33 +124,33 @@ final class ReaderSearchTests: XCTestCase {
         // A new query is a new jump.
         let firstGroup = engine.moves[0].group
         search.changeQuery("other")
-        await settle()
-        search.received([result("d", "One")], token: engine.started[1].token)
+        await search.pause?.value
+        search.received([result("d", "One")], token: try engine.token(at: 1))
         search.next()
         XCTAssertEqual(engine.moves.last?.cfi, "d")
         XCTAssertNotEqual(engine.moves.last?.group, firstGroup)
     }
 
     /// Next before any result is found goes to the first one found.
-    func testNextBeforeResultsGoesToTheFirstFound() async {
+    func testNextBeforeResultsGoesToTheFirstFound() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
+        await search.pause?.value
         search.next()
         XCTAssertTrue(engine.moves.isEmpty)
-        search.received([result("a", "One"), result("b", "One")], token: engine.started[0].token)
+        search.received([result("a", "One"), result("b", "One")], token: try engine.token(at: 0))
         XCTAssertEqual(engine.moves.map(\.cfi), ["a"])
         XCTAssertEqual(search.current, 0)
     }
 
     /// Closing the search stops it and takes its mark off the page.
-    func testClosingStopsTheSearchAndUnmarks() async {
+    func testClosingStopsTheSearchAndUnmarks() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
-        search.received([result("a", "One")], token: engine.started[0].token)
+        await search.pause?.value
+        search.received([result("a", "One")], token: try engine.token(at: 0))
         search.goToResult(0)
         let cancels = engine.cancels
         search.close()
@@ -164,34 +162,34 @@ final class ReaderSearchTests: XCTestCase {
     }
 
     /// What the status line says, as the web's panel does.
-    func testTheStatusSaysWhereTheSearchIs() async {
+    func testTheStatusSaysWhereTheSearchIs() async throws {
         let engine = Engine()
         let search = search(engine)
         XCTAssertNil(search.status)
         search.changeQuery("a")
         XCTAssertEqual(search.status, "Tap Search on the keyboard")
         search.changeQuery("word")
-        await settle()
+        await search.pause?.value
         XCTAssertEqual(search.status, "Searching…")
-        let token = engine.started[0].token
+        let token = try engine.token(at: 0)
         search.received([result("a", "One"), result("b", "One")], token: token)
         XCTAssertEqual(search.status, "2 results")
         search.goToResult(0)
         XCTAssertEqual(search.status, "1 of 2")
         search.changeQuery("nothing")
-        await settle()
-        search.finished(token: engine.started[1].token)
+        await search.pause?.value
+        search.finished(token: try engine.token(at: 1))
         XCTAssertEqual(search.status, "No results")
     }
 
     /// A page that ends mid-search, as when iOS ends its web process, runs
     /// the search again from the start rather than calling it done.
-    func testAnInterruptedSearchRunsAgain() async {
+    func testAnInterruptedSearchRunsAgain() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
-        let first = engine.started[0].token
+        await search.pause?.value
+        let first = try engine.token(at: 0)
         search.received([result("a", "One")], token: first)
         search.goToResult(0)
         search.interrupted(token: first)
@@ -211,7 +209,7 @@ final class ReaderSearchTests: XCTestCase {
         engine.opened = false
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
+        await search.pause?.value
         XCTAssertFalse(search.searching)
         XCTAssertEqual(search.status, "No results")
     }
@@ -219,14 +217,14 @@ final class ReaderSearchTests: XCTestCase {
     /// A second interruption, as when searching the book is what ends the
     /// page, stops with what was found, and the keyboard's Search tries
     /// again.
-    func testASecondInterruptionStopsAndCanBeTriedAgain() async {
+    func testASecondInterruptionStopsAndCanBeTriedAgain() async throws {
         let engine = Engine()
         let search = search(engine)
         search.changeQuery("word")
-        await settle()
-        search.interrupted(token: engine.started[0].token)
-        search.received([result("a", "One")], token: engine.started[1].token)
-        search.interrupted(token: engine.started[1].token)
+        await search.pause?.value
+        search.interrupted(token: try engine.token(at: 0))
+        search.received([result("a", "One")], token: try engine.token(at: 1))
+        search.interrupted(token: try engine.token(at: 1))
         XCTAssertEqual(engine.started.count, 2)
         XCTAssertFalse(search.searching)
         XCTAssertEqual(search.results.map(\.cfi), ["a"])
