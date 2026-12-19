@@ -89,11 +89,17 @@ final class AudioPlayerTests: XCTestCase {
     /// changed while the File was paused, as by a Scan finding one more,
     /// arrive while it plays and it plays on into them rather than ending
     /// where the old ones did.
-    func testPlayingAsksForASync() throws {
+    ///
+    /// It asks once audio plays, not at the tap: a sync that fails while the
+    /// stream is still starting, as against a server just gone, would stop
+    /// it and say there's no connection, though what's loaded could play.
+    /// This stream never starts, so it asks for none.
+    func testPlayingAsksForASyncOnceAudioPlays() async throws {
         player.open(fileID: 5, autoplay: false)
         let before = syncs
         player.play()
-        XCTAssertEqual(syncs, before + 1)
+        try await wait("the stream to fail") { player.error != nil }
+        XCTAssertEqual(syncs, before, "nothing played")
     }
 
     /// Trying a failed stream again keeps following the File, so a File

@@ -261,6 +261,9 @@ class AudioPlayer(
     /** The address a stream failed at while playing, which plays on once another takes over ([addressChanged]). */
     private var failedPlayingAt: String? = null
 
+    /** Whether a play still asks for a sync, once its audio plays. */
+    private var syncOncePlaying = false
+
     /** Counts pauses, so a play waiting on a check doesn't undo one made meanwhile. */
     private var halts = 0
     private var sitting: ListeningSitting? = null
@@ -666,10 +669,12 @@ class AudioPlayer(
         // before they do, whatever they are.
         // One file loaded before the catalog listed its Tracks, as from a
         // server speaking protocol 1, is keyed as one Track is, so Tracks
-        // that arrive later are told apart from it.
+        // that arrive later are told apart from it, and its stream as one of
+        // no Tracks, so a paused one loads again from them rather than
+        // asking for a file the server no longer has.
         val built = tracks ?: file.tracks.takeIf { it.size == 1 }
         builtTracks = built?.let(TrackList::key) ?: if (file.isMultiTrack) ONE_FILE else TrackList.key(emptyList())
-        builtStream = if (built != null && !playingDownload) TrackList.stream(built) else null
+        builtStream = if (!playingDownload) TrackList.stream(built.orEmpty()) else null
         exo.setPlaybackSpeed(rate.toFloat())
         exo.volume = SleepTimerRules.volume(sleepTimer)
         if (timeline != null) {
@@ -866,8 +871,11 @@ class AudioPlayer(
         updateNowPlaying()
         // Tracks the server changed while it was paused, as by a Scan
         // finding one more, arrive while it plays, so it plays on into them
-        // rather than ending where the old ones did (reachedEnd).
-        requestSync()
+        // rather than ending where the old ones did (reachedEnd). Asked for
+        // once audio plays (tick): a sync that failed while the stream
+        // started would stop it for want of a connection, though what it
+        // has loaded could play.
+        syncOncePlaying = true
     }
 
     override fun pause() {
@@ -882,6 +890,7 @@ class AudioPlayer(
         if (file == null) return
         halts++
         failedPlayingAt = null
+        syncOncePlaying = false
         if (owns) exo.pause()
         val wasPlaying = isPlaying
         isPlaying = false
@@ -1164,6 +1173,10 @@ class AudioPlayer(
         if (this.file == null) return
         if (isPlaying) {
             val buffering = !owns || !exo.isPlaying
+            if (!buffering && syncOncePlaying) {
+                syncOncePlaying = false
+                requestSync()
+            }
             noteWaiting(buffering, now)
             if (buffering != isBuffering) {
                 isBuffering = buffering

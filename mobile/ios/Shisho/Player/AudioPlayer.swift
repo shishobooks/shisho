@@ -114,9 +114,11 @@ final class AudioPlayer {
     @ObservationIgnored private var retriedStop = false
     /// When the player played again after a failure, until it plays.
     @ObservationIgnored private var retriedAt: Date?
-    /// The stream that failed while playing, which plays on once another
-    /// address takes over (addressChanged).
+    /// The address of the stream that failed while playing, which plays on
+    /// once another address takes over (addressChanged).
     @ObservationIgnored private var failedPlayingAt: URL?
+    /// Whether a play still asks for a sync, once its audio plays.
+    @ObservationIgnored private var syncOncePlaying = false
     /// Counts pauses, so a play waiting on a check doesn't undo one made
     /// meanwhile.
     @ObservationIgnored private var halts = 0
@@ -286,10 +288,12 @@ final class AudioPlayer {
             // now ends before they do, whatever they are.
             // One file loaded before the catalog listed its Tracks, as from
             // a server speaking protocol 1, is keyed as one Track is, so
-            // Tracks that arrive later are told apart from it.
+            // Tracks that arrive later are told apart from it, and its
+            // stream as one of no Tracks, so a paused one loads again from
+            // them rather than asking for a file the server no longer has.
             let one = file.tracks.count == 1 ? file.tracks : nil
             builtTracks = one.map(TrackList.key) ?? (file.isMultiTrack ? Self.oneFile : TrackList.key([]))
-            builtStream = local == nil ? one.map(TrackList.stream) : nil
+            builtStream = local == nil ? TrackList.stream(one ?? []) : nil
         }
         if let parts {
             let cookies = address.map { session.client.streamCookies(at: $0) }
@@ -392,7 +396,7 @@ final class AudioPlayer {
     /// while playing plays on. One still playing goes on where it is.
     func addressChanged(to address: URL?) {
         guard let address, !playingDownload else { return }
-        if isPlaying, isBuffering || waitingSince != nil, player != nil, let streamURL, !APIClient.url(streamURL, isAt: address) {
+        if isPlaying, isBuffering || waitingSince != nil, player != nil, let streamAddress, streamAddress != address {
             log("file \(file?.fileID ?? 0): the stream waits at an address no longer in use, loading it again")
             pendingSeek = currentPosition()
             teardownItem()
@@ -433,14 +437,14 @@ final class AudioPlayer {
         // Failed at an address since left for another: it plays on at the
         // one in use, as the stream it was would have.
         if isPlaying, !playingDownload, session.client.reachability.allowsRequests,
-           ServerAddresses.playAgain(failedPlayingAt: streamURL, inUse: session.client.addressInUse) {
+           ServerAddresses.playAgain(failedPlayingAt: streamAddress, inUse: session.client.addressInUse) {
             log("file \(file?.fileID ?? 0): the stream failed at an address no longer in use, loading it again: \(failure)")
             pendingSeek = currentPosition()
             teardownItem()
             play()
             return
         }
-        failedPlayingAt = isPlaying && !playingDownload ? streamURL : nil
+        failedPlayingAt = isPlaying && !playingDownload ? streamAddress : nil
         streamFailed()
         // Or the server turned the stream away for what the app knows of
         // it: the protocol, which it may accept no more, or a Track whose id
@@ -541,8 +545,11 @@ final class AudioPlayer {
         updateNowPlaying()
         // Tracks the server changed while it was paused, as by a Scan
         // finding one more, arrive while it plays, so it plays on into them
-        // rather than ending where the old ones did (reachedEnd).
-        requestSync()
+        // rather than ending where the old ones did (reachedEnd). Asked for
+        // once audio plays (tick): a sync that failed while the stream
+        // started would stop it for want of a connection, though what it
+        // has loaded could play.
+        syncOncePlaying = true
     }
 
     func pause() {
@@ -557,6 +564,7 @@ final class AudioPlayer {
         guard file != nil else { return }
         halts += 1
         failedPlayingAt = nil
+        syncOncePlaying = false
         player?.pause()
         retriedAt = nil
         let wasPlaying = isPlaying
@@ -864,6 +872,10 @@ final class AudioPlayer {
         retryAfterStop(player, at: now)
         if isPlaying {
             let buffering = player.timeControlStatus != .playing
+            if !buffering, syncOncePlaying {
+                syncOncePlaying = false
+                requestSync()
+            }
             noteWaiting(buffering, player: player, at: now)
             if buffering != isBuffering {
                 isBuffering = buffering

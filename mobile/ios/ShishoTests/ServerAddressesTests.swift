@@ -46,11 +46,11 @@ final class ServerAddressesTests: XCTestCase {
     /// takes over. One that wasn't playing, or with the same address or
     /// none in use, stays.
     func testAStreamThatFailedWhilePlayingPlaysOnAtAnotherAddress() {
-        let stream = home.appending(path: "mobile/files/4/stream")
-        XCTAssertTrue(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: away))
-        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: home))
-        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: stream, inUse: nil))
+        XCTAssertTrue(ServerAddresses.playAgain(failedPlayingAt: home, inUse: away))
+        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: home, inUse: home))
+        XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: home, inUse: nil))
         XCTAssertFalse(ServerAddresses.playAgain(failedPlayingAt: nil, inUse: away))
+        XCTAssertTrue(ServerAddresses.playAgain(failedPlayingAt: home.appending(path: "remote"), inUse: home))
     }
 
     /// A paused stream loaded from an address no longer in use, as after a

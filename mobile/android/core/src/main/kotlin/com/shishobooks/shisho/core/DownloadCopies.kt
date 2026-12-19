@@ -80,10 +80,11 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
      * Track's throw [StaleTracks].
      */
     suspend fun publishTrack(fileId: Long, name: String, file: File): Next {
-        // The catalog may have changed since the last Track, giving back one
-        // the old copy holds.
-        reuseUnchanged(fileId)
-        return keepTrack(fileId, name, file)
+        // Kept first, so copies stopped partway don't cost the Track just
+        // downloaded. The catalog may have changed since the last Track,
+        // giving back one the old copy holds.
+        val kept = keepTrack(fileId, name, file)
+        return if (kept is Next.Tracks) next(fileId) else kept
     }
 
     private suspend fun keepTrack(fileId: Long, name: String, file: File): Next = keepingReplaced { db, replaced ->
