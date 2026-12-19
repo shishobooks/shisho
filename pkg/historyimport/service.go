@@ -974,6 +974,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		row.LeftOut = payload.LeftOut
 		// A title brought in is reviewed like any other.
 		confirm = false
+		row.CombineParts = nil
 	}
 	// Where the row goes and what the user chose about its listening change
 	// its passes, so the rest of the request is about them as they are now.
@@ -1069,6 +1070,34 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 	}
 	row.Confirmed = confirm
+	// A title joining or leaving the titles going to a Book changes what
+	// they are, which whether they combine and how combined ones ended were
+	// about.
+	var regrouped []int
+	before, after := partOf(&read, v.listenings[row.ID]), partOf(row, l)
+	if before != after {
+		if before != nil {
+			regrouped = append(regrouped, *before)
+		}
+		if after != nil {
+			regrouped = append(regrouped, *after)
+		}
+		row.PassChoices = withoutPartsOutcomes(row.PassChoices)
+	}
+	if len(regrouped) == 0 {
+		return writeRow(ctx, s.db, row, &read)
+	}
+	return s.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		if err := writeRow(ctx, tx, row, &read); err != nil {
+			return err
+		}
+		return regroup(ctx, tx, v.imp.ID, regrouped)
+	})
+}
+
+// writeRow writes row, as long as it's still as read, which UpdateRow
+// worked it out from.
+func writeRow(ctx context.Context, db bun.IDB, row, read *models.HistoryImportRow) error {
 	// Planning the row takes several statements, between which another
 	// request can change it, such as a Skip all from another tab. The write
 	// holds only while the row is as it was read, so it can't undo that.
@@ -1076,7 +1105,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	if err != nil {
 		return err
 	}
-	res, err := s.db.NewUpdate().Model(row).
+	res, err := db.NewUpdate().Model(row).
 		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference", "extra_pass", "left_out", "combine_parts").
 		WherePK().
 		Where("target IS ?", read.Target).
@@ -1100,6 +1129,56 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		return errors.WithStack(err)
 	} else if n == 0 {
 		return ErrRowChanged
+	}
+	return nil
+}
+
+// partOf is the Book whose titles row's title is one of, as it combines
+// with them (l is its listening): nil for a row with no listening, left
+// out, or going to no Book.
+func partOf(row *models.HistoryImportRow, l *rowListening) *int {
+	if l == nil || l.leftOut {
+		return nil
+	}
+	return rowBook(row)
+}
+
+// withoutPartsOutcomes are choices with no answer about how combined
+// titles ended.
+func withoutPartsOutcomes(choices []models.HistoryImportRowPassChoice) []models.HistoryImportRowPassChoice {
+	choices = slices.Clone(choices)
+	for i := range choices {
+		choices[i].PartsOutcome = ""
+	}
+	return choices
+}
+
+// regroup puts the titles of import importID going to books back to
+// whether they combine by default, with no answer about how combined ones
+// ended: a title joined or left them, and both were about the titles as
+// they were.
+func regroup(ctx context.Context, tx bun.Tx, importID int, books []int) error {
+	if len(books) == 0 {
+		return nil
+	}
+	var rows []*models.HistoryImportRow
+	err := tx.NewSelect().Model(&rows).
+		Where("history_import_id = ?", importID).
+		Where("target = ?", models.HistoryImportTargetBook).
+		Where("target_book_id IN (?)", bun.List(books)).
+		Scan(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, row := range rows {
+		choices := withoutPartsOutcomes(row.PassChoices)
+		if row.CombineParts == nil && slices.Equal(choices, row.PassChoices) {
+			continue
+		}
+		row.PassChoices, row.CombineParts = choices, nil
+		if _, err := tx.NewUpdate().Model(row).Column("pass_choices", "combine_parts").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
 	}
 	return nil
 }
@@ -1321,6 +1400,9 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 			}
 		}
+		// The Books a title is skipped from or goes back to, whose titles
+		// regroup.
+		var regrouped []int
 		for i, row := range v.rows {
 			// A title left out is on no card, and no bulk change takes it in.
 			if v.cardOf[i] < 0 {
@@ -1376,6 +1458,9 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if err != nil {
 					return err
 				}
+				if target != nil && *target == models.HistoryImportTargetBook && v.listenings[row.ID] != nil {
+					regrouped = append(regrouped, *bookID)
+				}
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", target).
 					Set("target_book_id = ?", bookID).
@@ -1393,6 +1478,9 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				defaults, err := choicesJSON(resetChoices(row))
 				if err != nil {
 					return err
+				}
+				if book := partOf(row, v.listenings[row.ID]); book != nil {
+					regrouped = append(regrouped, *book)
 				}
 				// A row skipped from a Book stays on its card.
 				var keep *int
@@ -1441,7 +1529,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 			}
 		}
-		return nil
+		return regroup(ctx, tx, v.imp.ID, regrouped)
 	})
 }
 

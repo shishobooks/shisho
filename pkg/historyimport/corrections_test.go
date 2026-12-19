@@ -472,3 +472,56 @@ func TestAudible_StillListeningIsRefusedOnAPassListeningAfterItsFinishFollows(t 
 	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{ExtraPass: new(true), Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeUnderway)})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 }
+
+func TestAudible_APartComingBackClearsTheAnswerAboutTheOthers(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	lib := newLibrary(t, db)
+	book := lib.add("Tidewater", []string{"Mara Quill"}, models.FileTypeM4B)
+	content := audibleCSV(t, tidewater[0].listen("2026-07-01", 0, 60), tidewater[1].listen("2026-07-06", 0, 60), tidewater[2].listen("2026-07-12", 0, 60))
+
+	for _, by := range []string{"row", "card"} {
+		api := newImportAPI(t, db, newUser(t, db, by))
+		api.mustUpload(content)
+		draft := api.toBook(book)
+		second := rowsByTitle(draft)["Tidewater (2 of 3)"]
+		draft = api.mustUpdateRow(second.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
+		lead := cardWith(t, draft, draft.Rows[0].ID).Parts.RowID
+		draft = api.mustUpdateRow(lead, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeAbandoned)})
+		require.Equal(t, models.ReadThroughOutcomeAbandoned, cardWith(t, draft, lead).Parts.Passes[0].Outcome, by)
+
+		if by == "row" {
+			draft = api.mustUpdateRow(second.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+		} else {
+			c := cardWith(t, draft, second.ID)
+			draft = api.bulk(UpdateHistoryImportRowsPayload{ID: draft.ID, Card: &c.ID, RowIDs: c.RowIDs, CardBookID: c.BookID, Unskip: true})
+		}
+		pass := cardWith(t, draft, lead).Parts.Passes[0]
+		assert.Equal(t, models.ReadThroughOutcomeFinished, pass.Outcome, "%s: the answer was about the parts without it", by)
+	}
+}
+
+func TestAudible_TitlesCombinedByHandSeparateWhenOneLeaves(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B)
+	fullCast := audiobook{asin: "B0TESTORC2", product: "The Glass Orchard: Full Cast (Unabridged)", minutes: 500}
+	dramatized := audiobook{asin: "B0TESTORC3", product: "The Glass Orchard: Dramatized (Unabridged)", minutes: 400}
+	api.mustUpload(audibleCSV(t, orchard.listen("2026-03-01", 0, 300), fullCast.listen("2026-05-01", 0, 200), dramatized.listen("2026-06-01", 0, 400)))
+	byTitle := rowsByTitle(api.draft())
+	for _, title := range []string{"The Glass Orchard", "The Glass Orchard: Full Cast"} {
+		api.mustUpdateRow(byTitle[title].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	}
+	draft := api.combineParts(byTitle["The Glass Orchard"].ID, true)
+	lead := cardWith(t, draft, byTitle["The Glass Orchard"].ID).Parts.RowID
+	api.mustUpdateRow(lead, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeAbandoned)})
+
+	api.mustUpdateRow(byTitle["The Glass Orchard: Full Cast"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	draft = api.mustUpdateRow(byTitle["The Glass Orchard: Dramatized"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	parts := cardWith(t, draft, lead).Parts
+	require.NotNil(t, parts)
+	assert.False(t, parts.Combined, "the titles combined were another pair")
+	assert.True(t, rowsByTitle(draft)["The Glass Orchard"].Listening.Passes[0].Asks, "the answer went with the pair")
+}
