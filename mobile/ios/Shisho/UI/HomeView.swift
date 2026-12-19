@@ -471,7 +471,7 @@ private struct ResumeDownloadMenu: View {
             switch item {
             case .cancel:
                 Button { manager?.remove([fileID]) } label: {
-                    Label("Cancel Download", menuIcon: .x)
+                    Label("Stop Download", menuIcon: .x)
                 }
                 .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
             case .download:

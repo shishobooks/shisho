@@ -603,9 +603,6 @@
     "Cancel" : {
 
     },
-    "Cancel Download" : {
-
-    },
     "Cat" : {
 
     },
@@ -1650,6 +1647,19 @@
     },
     "Paused" : {
 
+    },
+    "Paused · %@" : {
+
+    },
+    "Paused · %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused · %1$@ of %2$@"
+          }
+        }
+      }
     },
     "Penciller" : {
 

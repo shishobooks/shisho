@@ -61,7 +61,7 @@ struct BookDownloads: Equatable, Sendable {
     /// what Download starts.
     var missing: [File] { files.filter { $0.state == nil || $0.state == .failed } }
 
-    /// What Cancel Download stops: everything on its way except a replaced
+    /// What Stop Download stops: everything on its way except a replaced
     /// File's new copy, whose old one stays usable until it arrives.
     var cancellable: [Int] { files.filter { $0.state == .queued && !$0.replacing }.map(\.fileID) }
 

@@ -449,7 +449,7 @@ private fun ResumeDownloadMenuItems(item: ContinueItem, downloads: BookDownloads
             DownloadMenuItem.Download -> MenuItem(
                 text(R.string.download), "file.menu.download.$fileId", { act { manager?.download(listOf(fileId)) } }, Lucide.Download, enabled = online(),
             )
-            DownloadMenuItem.Cancel -> MenuItem(text(R.string.cancel_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
+            DownloadMenuItem.Cancel -> MenuItem(text(R.string.stop_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
             DownloadMenuItem.Remove -> MenuItem(
                 text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
             )

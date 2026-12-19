@@ -243,7 +243,7 @@ struct FileView: View {
         VStack(spacing: 10) {
             layout {
                 if onItsWay {
-                    let paused = status == .paused
+                    let paused = status.isPaused
                     Button {
                         if paused {
                             downloads?.resumeDownloads([file.id])

@@ -72,6 +72,8 @@ data class StoredDownload(
     /** The File's size in the catalog, which a queued Download counts against, though sizeBytes was taken when it was queued. */
     val fileSizeBytes: Long = 0,
     val paused: Boolean = false,
+    /** How far a paused one had got ([DownloadRow.pausedFraction]). */
+    val pausedFraction: Double? = null,
 )
 
 /** The network a Download would use, as [DownloadRules] weighs it. */
@@ -93,13 +95,21 @@ sealed interface DownloadStatus {
     /** Transferring, with how far it's got from 0 to 1, or null before the size is known. */
     data class Running(val fraction: Double?) : DownloadStatus
 
-    /** Queued, and paused by the user until resumed. */
-    data object Paused : DownloadStatus
+    /** Queued, and paused by the user until resumed, with how far it had got, or null when that isn't known. */
+    data class Paused(val fraction: Double?) : DownloadStatus
     data object Downloaded : DownloadStatus
 
     /** Failed, with why, or null when nothing said. */
     data class Failed(val message: String?) : DownloadStatus
 }
+
+/** How far a Download has got from 0 to 1, transferring or paused, or null when that isn't known. */
+val DownloadStatus.fractionSoFar: Double?
+    get() = when (this) {
+        is DownloadStatus.Running -> fraction
+        is DownloadStatus.Paused -> fraction
+        else -> null
+    }
 
 /** When Downloads may transfer, as pure rules. */
 object DownloadRules {
@@ -127,7 +137,7 @@ object DownloadRules {
         DownloadState.Done -> DownloadStatus.Downloaded
         DownloadState.Failed -> DownloadStatus.Failed(row.error)
         DownloadState.Queued -> when {
-            row.paused -> DownloadStatus.Paused
+            row.paused -> DownloadStatus.Paused(row.pausedFraction)
             wait != null -> DownloadStatus.Waiting(wait)
             running -> DownloadStatus.Running(progress)
             else -> DownloadStatus.Waiting(Wait.Turn)
@@ -405,7 +415,7 @@ fun storedDownloads(db: Db): List<StoredDownload> {
         StoredDownload(
             fileId = item.row.fileId, book = book, fileType = item.row.fileType, displayName = item.name, state = item.row.state,
             sizeBytes = item.row.sizeBytes, error = item.row.error, coverVersion = item.cover, progress = item.progress,
-            replacing = item.row.replacing, fileSizeBytes = item.fileSize, paused = item.row.paused,
+            replacing = item.row.replacing, fileSizeBytes = item.fileSize, paused = item.row.paused, pausedFraction = item.row.pausedFraction,
         )
     }
 }

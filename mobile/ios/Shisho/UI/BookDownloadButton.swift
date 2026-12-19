@@ -137,7 +137,7 @@ struct BookDownloadButton: View {
 // MARK: - Press-and-hold menus
 
 /// A Book's Download items for its press-and-hold menu, in a grid or on a
-/// shelf: Download its Files, Cancel Download while they're on their
+/// shelf: Download its Files, Stop Download while they're on their
 /// way, and Remove Download once something is here. downloads is the Book's
 /// entry from `CatalogStore.booksDownloads`, nil when it has none. Put it
 /// inside a `.contextMenu`, or use `.bookMenu(book:downloads:)`.
@@ -154,7 +154,7 @@ struct BookDownloadMenu: View {
             switch item {
             case .cancel:
                 Button { model.session?.downloads.cancelBook(book.id) } label: {
-                    Label("Cancel Download", menuIcon: .x)
+                    Label("Stop Download", menuIcon: .x)
                 }
                 .accessibilityIdentifier("book.menu.cancelDownload")
             case .download:
@@ -264,7 +264,7 @@ struct FileDownloadMenu: View {
                 .accessibilityIdentifier("file.menu.download.\(fileID)")
             }
         case .waiting, .running, .paused:
-            let paused = status == .paused
+            let paused = status.isPaused
             Button {
                 if paused {
                     downloads?.resumeDownloads([fileID])
@@ -284,7 +284,7 @@ struct FileDownloadMenu: View {
                 .accessibilityIdentifier("file.menu.removeDownload.\(fileID)")
             } else {
                 Button { downloads?.remove([fileID]) } label: {
-                    Label("Cancel Download", menuIcon: .x)
+                    Label("Stop Download", menuIcon: .x)
                 }
                 .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
             }

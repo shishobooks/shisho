@@ -20,10 +20,25 @@ enum DownloadStatus: Equatable, Sendable {
     /// Transferring, with how far it's got from 0 to 1, or nil before the
     /// size is known.
     case running(Double?)
-    /// Queued, and paused by the user until resumed.
-    case paused
+    /// Queued, and paused by the user until resumed, with how far it had
+    /// got, or nil when that isn't known.
+    case paused(Double?)
     case downloaded
     case failed(String)
+
+    /// Paused by the user, however far it had got.
+    var isPaused: Bool {
+        if case .paused = self { true } else { false }
+    }
+
+    /// How far it has got from 0 to 1, transferring or paused, or nil when
+    /// that isn't known.
+    var fraction: Double? {
+        switch self {
+        case .running(let fraction), .paused(let fraction): fraction
+        default: nil
+        }
+    }
 }
 
 /// When Downloads may transfer, as pure rules.
@@ -62,7 +77,7 @@ enum DownloadRules {
         case .done: return .downloaded
         case .failed: return .failed(row.error ?? String(localized: "Try again."))
         case .queued:
-            if row.paused { return .paused }
+            if row.paused { return .paused(row.pausedFraction) }
             if let wait { return .waiting(wait) }
             return running ? .running(progress) : .waiting(.turn)
         }
@@ -446,11 +461,7 @@ final class DownloadManager {
             try? fileManager.removeItem(at: folder.appendingPathComponent(name))
         }
         let queued = Set(rows.filter { $0.state == .queued }.map(\.fileID))
-        let resume = folder.appendingPathComponent("Resume", isDirectory: true)
-        for name in (try? fileManager.contentsOfDirectory(atPath: resume.path)) ?? []
-        where !(DownloadResume.key(name: name).map { queued.contains($0.fileID) } ?? false) {
-            try? fileManager.removeItem(at: resume.appendingPathComponent(name))
-        }
+        DownloadResume.prune(in: folder) { key in !(key.map { queued.contains($0.fileID) } ?? false) }
     }
 
     // MARK: - Where Files are
@@ -1260,7 +1271,13 @@ final class DownloadManager {
                     if let data { DownloadResume.save(data, key, madeAt: made, in: folder) }
                     return
                 }
-                if let data, self.stillWanted(key.fileID) { DownloadResume.save(data, key, madeAt: made, in: folder) }
+                if let data {
+                    if self.stillWanted(key.fileID) {
+                        DownloadResume.save(data, key, madeAt: made, in: folder)
+                    } else {
+                        DownloadResume.discard(data)
+                    }
+                }
                 self.awaitingResume.remove(key)
                 self.pump()
             }
@@ -1333,11 +1350,17 @@ final class DownloadManager {
                     settle(key, id: current, ending: .current)
                     DownloadResume.save(resumeData, key, madeAt: made, in: folder)
                     pump()
+                } else if let resumeData {
+                    DownloadResume.discard(resumeData)
                 }
                 return
             }
-            if let resumeData, stillWanted(fileID) {
-                DownloadResume.save(resumeData, key, madeAt: made, in: folder)
+            if let resumeData {
+                if stillWanted(fileID) {
+                    DownloadResume.save(resumeData, key, madeAt: made, in: folder)
+                } else {
+                    DownloadResume.discard(resumeData)
+                }
             }
             guard ending == .current else {
                 // Paused on purpose, or ended by iOS before this launch.
@@ -1884,17 +1907,55 @@ enum DownloadResume {
             try? FileManager.default.removeItem(at: url)
             try? FileManager.default.removeItem(at: made)
         }
-        guard let madeFor = try? String(contentsOf: made, encoding: .utf8), madeFor == request.absoluteString else { return nil }
-        return try? Data(contentsOf: url)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let madeFor = try? String(contentsOf: made, encoding: .utf8), madeFor == request.absoluteString else {
+            discard(data)
+            return nil
+        }
+        return data
     }
 
     /// Deletes what fileID's transfers left, but keeping's.
     static func prune(fileID: Int, keeping: Set<TransferKey>, in folder: URL) {
+        prune(in: folder) { key in key.map { $0.fileID == fileID && !keeping.contains($0) } ?? false }
+    }
+
+    /// Deletes what the transfers unwanted picks left, with the bytes they
+    /// received. A name that isn't a transfer's comes as nil.
+    static func prune(in folder: URL, where unwanted: (TransferKey?) -> Bool) {
         let resume = resumeFolder(folder)
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: resume.path)) ?? [] {
-            guard let key = key(name: name), key.fileID == fileID, !keeping.contains(key) else { continue }
-            try? FileManager.default.removeItem(at: resume.appendingPathComponent(name))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: resume.path)) ?? [] where unwanted(key(name: name)) {
+            let url = resume.appendingPathComponent(name)
+            if name.hasSuffix(".resume"), let data = try? Data(contentsOf: url) { discard(data) }
+            try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// Drops data a transfer stopped with, deleting the bytes it received:
+    /// iOS keeps them in the app's temporary folder for the data to carry
+    /// on from, and leaves them there when the data goes unused.
+    static func discard(_ data: Data, temporary: URL = FileManager.default.temporaryDirectory) {
+        guard let partial = partialFile(data, temporary: temporary) else { return }
+        try? FileManager.default.removeItem(at: partial)
+    }
+
+    /// The file in temporary that data carries on from. Only one iOS named
+    /// for a transfer, whatever the data says.
+    static func partialFile(_ data: Data, temporary: URL) -> URL? {
+        var info: [String: Any]?
+        if let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {
+            let classes = [NSDictionary.self, NSString.self, NSNumber.self, NSData.self]
+            info = (unarchiver.decodeObject(of: classes, forKey: "NSKeyedArchiveRootObjectKey")
+                ?? unarchiver.decodeObject(of: classes, forKey: NSKeyedArchiveRootObjectKey)) as? [String: Any]
+            unarchiver.finishDecoding()
+        }
+        if info == nil {
+            info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+        }
+        let named = (info?["NSURLSessionResumeInfoTempFileName"] as? String)
+            ?? (info?["NSURLSessionResumeInfoLocalPath"] as? String).map { ($0 as NSString).lastPathComponent }
+        guard let name = named, name.hasPrefix("CFNetworkDownload_"), !name.contains("/") else { return nil }
+        return temporary.appendingPathComponent(name)
     }
 }
 

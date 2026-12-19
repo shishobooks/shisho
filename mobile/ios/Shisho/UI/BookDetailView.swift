@@ -402,9 +402,14 @@ private struct FileCard: View {
     }
 
     var body: some View {
-        // One line: the File, then its one action. How far through it the
-        // user is sits under its facts, as on the web's row.
-        HStack(alignment: .center, spacing: 10) {
+        // One line: the File, then its actions, which go under it at
+        // accessibility text sizes, as on Android, so its text keeps the
+        // row's width. How far through it the user is sits under its
+        // facts, as on the web's row.
+        let rowLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        rowLayout {
             Button { model.push(.file(bookID: book.id, fileID: file.id)) } label: {
             // The cover in a square slot, as on the web, so a tall ebook cover
             // doesn't make its row taller than an audiobook's. A cover taller
@@ -425,13 +430,10 @@ private struct FileCard: View {
                             .font(.geist(.footnote))
                             .foregroundStyle(Theme.mutedForeground)
                     } else {
-                        // The chip stays centered on facts that wrap, and sits
-                        // above them at accessibility text sizes, so they
-                        // keep the row's width.
-                        let factsLayout = dynamicTypeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-                        factsLayout {
+                        // The chip sits beside the facts when they fit on one
+                        // line, and above them when they don't, as beside a
+                        // File's three buttons, so they keep the row's width.
+                        ChipBesideOrAbove {
                             FileTypeChip(fileType: file.fileType, outlined: true)
                             Text(facts)
                                 .font(.geist(.footnote))
@@ -477,7 +479,9 @@ private struct FileCard: View {
                 }
                 FileDownloadMenu(fileID: file.id, support: support, row: download ?? nil)
             }
-            actions
+            HStack(spacing: 10) {
+                actions
+            }
         }
         .padding(12)
         .cardStyle()
@@ -552,7 +556,42 @@ private struct FileCard: View {
         if let released = file.releaseDate { parts.append(FileFacts.year(released)) }
         parts.append(FileFacts.size(file.sizeBytes))
         if file.fileRole == "supplement" { parts.append(String(localized: "Supplement")) }
-        return parts.joined(separator: " · ")
+        // Wrapped only between facts, so "2 MB" doesn't break in two.
+        return parts.map(NoBreak.spaces).joined(separator: "\u{00A0}· ")
+    }
+}
+
+/// A chip and the text beside it, centered on each other while the text
+/// fits beside the chip on one line, and under the chip, wrapping, once it
+/// doesn't. Unlike ViewThatFits, the text keeps every line it wraps to.
+private struct ChipBesideOrAbove: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
+        let width = proposal.width ?? .infinity
+        if chip.width + spacing + text.width <= width {
+            return CGSize(width: chip.width + spacing + text.width, height: max(chip.height, text.height))
+        }
+        let wrapped = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: min(width, max(chip.width, wrapped.width)), height: chip.height + lineSpacing + wrapped.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
+        if chip.width + spacing + text.width <= bounds.width {
+            let height = max(chip.height, text.height)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + (height - chip.height) / 2), proposal: .unspecified)
+            subviews[1].place(at: CGPoint(x: bounds.minX + chip.width + spacing, y: bounds.minY + (height - text.height) / 2),
+                              proposal: .unspecified)
+        } else {
+            subviews[0].place(at: bounds.origin, proposal: .unspecified)
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + chip.height + lineSpacing),
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 }
 

@@ -46,7 +46,7 @@ name: Pause and resume a Download
 - extendedWaitUntil:
     visible:
       id: file\.downloadStatus\.[0-9]+
-      text: Paused
+      text: "Paused.*"
     timeout: 30000
 
 # Still paused after a relaunch, with downloads let go.

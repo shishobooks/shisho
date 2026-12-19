@@ -524,7 +524,13 @@ fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align
     )
 }
 
-/** A File's format beside its facts, or over them at large text sizes, so they keep the row's width. */
+/**
+ * A File's format beside its facts, or over them at large text sizes, so
+ * they keep the row's width. In a File's row on its Book's page they sit
+ * beside it when they fit on one line, and under it when they don't, as
+ * beside the row's three buttons.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Facts(file: BookDetail.File, facts: String, centered: Boolean = false) {
     if (Theme.largeText) {
@@ -536,10 +542,18 @@ fun Facts(file: BookDetail.File, facts: String, centered: Boolean = false) {
             FileTypeChip(file.fileType, outlined = true)
             Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular, textAlign = if (centered) TextAlign.Center else null)
         }
-    } else {
+    } else if (centered) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FileTypeChip(file.fileType, outlined = true)
             Text(facts, Modifier.weight(1f, fill = false), Theme.mutedForeground, style = Type.footnote.tabular)
+        }
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileTypeChip(file.fileType, outlined = true)
+            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular)
         }
     }
 }
@@ -564,6 +578,7 @@ private val COVER_SLOT = 52.dp
 @Composable
 private fun fileFacts(file: BookDetail.File): String {
     val resources = resources()
+    // Wrapped only between facts, so "2.0 MB" doesn't break in two.
     return listOfNotNull(
         // An audiobook's Tracks when it has several, as the web's row.
         resources.tracks(file.tracks.size),
@@ -574,5 +589,5 @@ private fun fileFacts(file: BookDetail.File): String {
         file.releaseDate?.let(Format::year),
         fileSize(file.sizeBytes),
         if (file.fileRole == "supplement") text(R.string.supplement) else null,
-    ).joinToString(" · ")
+    ).joinToString("\u00A0· ", transform = ::noBreak)
 }

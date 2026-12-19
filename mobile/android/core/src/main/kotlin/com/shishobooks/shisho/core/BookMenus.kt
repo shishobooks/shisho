@@ -84,7 +84,7 @@ object DownloadMenu {
     fun file(status: DownloadStatus, replacing: Boolean, supported: Boolean): List<DownloadMenuItem> = when (status) {
         DownloadStatus.NotDownloaded, is DownloadStatus.Failed -> if (supported) listOf(DownloadMenuItem.Download) else emptyList()
         is DownloadStatus.Waiting, is DownloadStatus.Running -> listOf(DownloadMenuItem.Pause, if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
-        DownloadStatus.Paused -> listOf(DownloadMenuItem.Resume, if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
+        is DownloadStatus.Paused -> listOf(DownloadMenuItem.Resume, if (replacing) DownloadMenuItem.Remove else DownloadMenuItem.Cancel)
         DownloadStatus.Downloaded -> listOf(DownloadMenuItem.Remove)
     }
 }

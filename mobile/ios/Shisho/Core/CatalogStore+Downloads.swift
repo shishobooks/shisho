@@ -62,6 +62,8 @@ struct StoredDownload: Equatable, Identifiable, Sendable {
     var fileSizeBytes = 0
     /// Queued, but paused by the user (DownloadRow.paused).
     var paused = false
+    /// How far a paused one had got (DownloadRow.pausedFraction).
+    var pausedFraction: Double?
 }
 
 extension CatalogStore {
@@ -214,7 +216,7 @@ extension CatalogStore {
     /// tab.
     static func storedDownloads(_ db: Database) throws -> [StoredDownload] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, d.paused, f.display_name, f.book_id, f.cover_version,
+            SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, d.paused, d.paused_fraction, f.display_name, f.book_id, f.cover_version,
                 f.size_bytes AS file_size,
                 COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                     (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
@@ -233,7 +235,8 @@ extension CatalogStore {
                                   label: name.isEmpty ? FileTypes.label(type) : name,
                                   state: DownloadState(rawValue: row["state"]) ?? .failed, sizeBytes: row["size_bytes"],
                                   error: row["error"], coverVersion: row["cover_version"], progress: row["progress"],
-                                  replacing: row["replacing"], fileSizeBytes: row["file_size"], paused: row["paused"])
+                                  replacing: row["replacing"], fileSizeBytes: row["file_size"], paused: row["paused"],
+                                  pausedFraction: row["paused_fraction"])
         }
     }
 

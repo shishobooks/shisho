@@ -94,6 +94,7 @@ enum ReadingTransitions {
 /// shows only for a server that takes its changes (ADR 0024).
 struct BookReadingControls: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let bookID: Int
     let title: String
 
@@ -222,10 +223,12 @@ struct BookReadingControls: View {
         HStack(spacing: 6) {
             Icon(StatusStyle.icon(status), size: 14, relativeTo: .footnote)
                 .foregroundStyle(status.map(StatusStyle.color) ?? Theme.mutedForeground)
+            // One line, or wrapped at accessibility text sizes, where
+            // "Currently Reading" alone is wider than the screen.
             Text(status.map(ReadingStatusLabel.text) ?? String(localized: "Not started"))
                 .foregroundStyle(Theme.foreground)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: dynamicTypeSize.isAccessibilitySize)
             Icon(.chevronDown, size: 12, relativeTo: .footnote)
                 .foregroundStyle(Theme.mutedForeground)
                 .accessibilityHidden(true)

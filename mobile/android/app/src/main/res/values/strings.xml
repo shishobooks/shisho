@@ -322,7 +322,6 @@
     <string name="opens_book">open the Book</string>
     <string name="opens_player">open the player</string>
     <string name="remove_from_recent">Remove from Recent</string>
-    <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
     <string name="needs_connection">Needs a connection to your server</string>
     <string name="no_recent_reference">No Reference Books opened lately</string>
@@ -617,11 +616,13 @@
         <item quantity="other">%d downloading</item>
     </plurals>
     <string name="downloading_percent">Downloading · %1$s</string>
-    <string name="downloading_percent_of">Downloading · %1$s of %2$s</string>
+    <string name="downloading_percent_of">Downloading · %1$s of\u00A0%2$s</string>
     <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
     <string name="waiting_for_connection">Waiting for a connection</string>
     <string name="waiting_to_download">Waiting to download</string>
     <string name="download_paused">Paused</string>
+    <string name="download_paused_percent">Paused · %1$s</string>
+    <string name="download_paused_percent_of">Paused · %1$s of\u00A0%2$s</string>
     <string name="pause_download">Pause Download</string>
     <string name="resume_download">Resume Download</string>
     <string name="pause_downloading">Pause downloading %1$s</string>

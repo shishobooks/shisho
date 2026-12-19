@@ -144,6 +144,7 @@ class DownloadStoreTest {
         assertEquals(0.4, store.row(10)?.pausedFraction)
         assertNull(store.row(11)?.pausedFraction, "never running, nothing known")
         assertEquals(0.4, store.read { bookDownloads(it, 1) }.files.first { it.fileId == 10L }.pausedFraction)
+        assertEquals(0.4, store.read { storedDownloads(it) }.first { it.fileId == 10L }.pausedFraction, "the Downloads tab shows it too")
         store.resumeDownloads(listOf(10))
         store.pauseDownloads(listOf(10))
         assertEquals(0.4, store.row(10)?.pausedFraction, "paused again before it ran, as far as before")
@@ -400,10 +401,10 @@ class DownloadRulesTest {
         )
         assertEquals(DownloadStatus.Waiting(DownloadRules.Wait.Turn), DownloadRules.status(row(DownloadState.Queued), running = false, progress = null, wait = null))
         val paused = row(DownloadState.Queued).copy(paused = true)
-        assertEquals(DownloadStatus.Paused, DownloadRules.status(paused, running = false, progress = null, wait = null))
+        assertEquals(DownloadStatus.Paused(null), DownloadRules.status(paused, running = false, progress = null, wait = null))
         assertEquals(
-            DownloadStatus.Paused, DownloadRules.status(paused, running = true, progress = 0.5, wait = DownloadRules.Wait.Wifi),
-            "paused by the user, whatever the network, and while its transfer stops",
+            DownloadStatus.Paused(0.4), DownloadRules.status(paused.copy(pausedFraction = 0.4), running = true, progress = 0.5, wait = DownloadRules.Wait.Wifi),
+            "paused by the user, whatever the network, and while its transfer stops, with how far it had got",
         )
         assertTrue(row(DownloadState.Queued).waitsToTransfer)
         assertFalse(paused.waitsToTransfer, "the queue passes a paused one over")

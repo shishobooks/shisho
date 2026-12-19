@@ -97,9 +97,9 @@ class BookMenusTest {
             listOf(DownloadMenuItem.Pause, DownloadMenuItem.Cancel),
             DownloadMenu.file(DownloadStatus.Waiting(DownloadRules.Wait.Turn), replacing = false, supported = true),
         )
-        assertEquals(listOf(DownloadMenuItem.Resume, DownloadMenuItem.Cancel), DownloadMenu.file(DownloadStatus.Paused, replacing = false, supported = true))
+        assertEquals(listOf(DownloadMenuItem.Resume, DownloadMenuItem.Cancel), DownloadMenu.file(DownloadStatus.Paused(null), replacing = false, supported = true))
         assertEquals(
-            listOf(DownloadMenuItem.Resume, DownloadMenuItem.Remove), DownloadMenu.file(DownloadStatus.Paused, replacing = true, supported = true),
+            listOf(DownloadMenuItem.Resume, DownloadMenuItem.Remove), DownloadMenu.file(DownloadStatus.Paused(null), replacing = true, supported = true),
             "a replaced File's new copy pauses too",
         )
     }

@@ -68,6 +68,15 @@ enum Ratings {
     }
 }
 
+/// Text that wraps only where it should.
+enum NoBreak {
+    /// text with its spaces no-break ones, so a fact like "2 MB" stays on
+    /// one line.
+    static func spaces(_ text: String) -> String {
+        text.replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+}
+
 enum FileFacts {
     /// A length as the web shows it: "6h 43m", "12m", or "<1m".
     static func duration(_ seconds: Double) -> String {

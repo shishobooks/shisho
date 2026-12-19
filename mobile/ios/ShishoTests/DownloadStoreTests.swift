@@ -155,6 +155,8 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.4)
         XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.pausedFraction, "never running, nothing known")
         XCTAssertEqual(try store.pool.read { try CatalogStore.bookDownloads($0, bookID: 1) }.files.first { $0.fileID == 10 }?.pausedFraction, 0.4)
+        XCTAssertEqual(try store.pool.read(CatalogStore.storedDownloads).first { $0.fileID == 10 }?.pausedFraction, 0.4,
+                       "the Downloads tab shows it too")
         try store.resumeDownloads([10])
         try store.pauseDownloads([10])
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.4,
@@ -279,9 +281,10 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertEqual(DownloadRules.status(failed, running: false, progress: nil, wait: nil), .failed("gone"))
         var paused = queued
         paused.paused = true
-        XCTAssertEqual(DownloadRules.status(paused, running: false, progress: nil, wait: nil), .paused)
-        XCTAssertEqual(DownloadRules.status(paused, running: true, progress: 0.5, wait: .wifi), .paused,
-                       "paused by the user, whatever the network, and while its transfer stops")
+        XCTAssertEqual(DownloadRules.status(paused, running: false, progress: nil, wait: nil), .paused(nil))
+        paused.pausedFraction = 0.4
+        XCTAssertEqual(DownloadRules.status(paused, running: true, progress: 0.5, wait: .wifi), .paused(0.4),
+                       "paused by the user, whatever the network, and while its transfer stops, with how far it had got")
     }
 
     /// A finished transfer is the File only when it's a success that wasn't
@@ -350,13 +353,15 @@ final class DownloadWordsTests: XCTestCase {
     /// A Download underway says how big the File is after how far it's got.
     func testADownloadUnderwaySaysItsSize() {
         let percent = 0.42.formatted(.percent.precision(.fractionLength(0)))
-        let size = FileFacts.size(180_000_000)
+        let size = NoBreak.spaces(FileFacts.size(180_000_000)) // on one line
         XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 180_000_000), "Downloading · \(percent) of \(size)")
         XCTAssertEqual(DownloadWords.status(.running(nil), sizeBytes: 180_000_000), "Downloading", "a size alone would read as what arrived")
         XCTAssertEqual(DownloadWords.status(.running(0.42), sizeBytes: 0), "Downloading · \(percent)", "a size the catalog doesn't know")
         XCTAssertEqual(DownloadWords.status(.running(0.42)), "Downloading · \(percent)")
         XCTAssertEqual(DownloadWords.status(.waiting(.wifi), sizeBytes: 180_000_000), "Waiting for Wi-Fi")
-        XCTAssertEqual(DownloadWords.status(.paused, sizeBytes: 180_000_000), "Paused")
+        XCTAssertEqual(DownloadWords.status(.paused(0.42), sizeBytes: 180_000_000), "Paused · \(percent) of \(size)", "with how far it got")
+        XCTAssertEqual(DownloadWords.status(.paused(0.42)), "Paused · \(percent)")
+        XCTAssertEqual(DownloadWords.status(.paused(nil), sizeBytes: 180_000_000), "Paused")
     }
 
     /// The stop button says how far a Download has got, or why it waits.
@@ -644,6 +649,51 @@ final class DownloadManagerTests: XCTestCase {
 
         DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), madeAt: nil, in: folder)
         XCTAssertNil(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: home))
+    }
+
+    /// What a transfer stopped with names the bytes it received, which iOS
+    /// keeps in the app's temporary folder: data that goes unused takes
+    /// them with it, so a Download moved to another address or removed
+    /// leaves no partial copy behind.
+    func testUnusedResumeDataTakesItsBytesWithIt() throws {
+        let folder = session.downloads.folder
+        let home = URL(string: "http://192.168.1.20:8080/mobile/files/11/download")!
+        let away = URL(string: "https://books.example.com/mobile/files/11/download")!
+        func resumeData() throws -> (Data, URL) {
+            let partial = FileManager.default.temporaryDirectory.appendingPathComponent("CFNetworkDownload_\(UUID().uuidString).tmp")
+            try Data("partial".utf8).write(to: partial)
+            // As iOS archives it.
+            let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+            archiver.encode(["NSURLSessionResumeInfoTempFileName": partial.lastPathComponent,
+                             "NSURLSessionResumeBytesReceived": 7] as NSDictionary, forKey: "NSKeyedArchiveRootObjectKey")
+            archiver.finishEncoding()
+            return (archiver.encodedData, partial)
+        }
+
+        var (data, partial) = try resumeData()
+        DownloadResume.save(data, TransferKey(fileID: 11), madeAt: home, in: folder)
+        XCTAssertEqual(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: home), data)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path), "kept for the transfer to carry on from")
+        try FileManager.default.removeItem(at: partial)
+
+        (data, partial) = try resumeData()
+        DownloadResume.save(data, TransferKey(fileID: 11), madeAt: home, in: folder)
+        XCTAssertNil(DownloadResume.take(TransferKey(fileID: 11), in: folder, at: away))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), "at another address")
+
+        (data, partial) = try resumeData()
+        DownloadResume.save(data, TransferKey(fileID: 11), madeAt: home, in: folder)
+        DownloadResume.prune(fileID: 11, keeping: [], in: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), "with the Download removed")
+
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("shisho-\(UUID().uuidString).tmp")
+        try Data("mine".utf8).write(to: other)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.encode(["NSURLSessionResumeInfoTempFileName": other.lastPathComponent] as NSDictionary, forKey: "NSKeyedArchiveRootObjectKey")
+        archiver.finishEncoding()
+        DownloadResume.discard(archiver.encodedData)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "only a file iOS named for a transfer")
     }
 
     /// A replacement still on its way when the copy fails to open keeps

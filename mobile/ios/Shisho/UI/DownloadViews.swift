@@ -16,7 +16,7 @@ enum DownloadWords {
     /// how far it's got, when sizeBytes knows it: the catalog's, which is
     /// what the transfer counts against.
     static func status(_ status: DownloadStatus, sizeBytes: Int? = nil) -> String? {
-        let size = sizeBytes.flatMap { $0 > 0 ? FileFacts.size($0) : nil }
+        let size = sizeBytes.flatMap { $0 > 0 ? NoBreak.spaces(FileFacts.size($0)) : nil }
         switch status {
         case .notDownloaded: return nil
         case .waiting(.wifi): return String(localized: "Waiting for Wi-Fi")
@@ -28,7 +28,11 @@ enum DownloadWords {
             return String(localized: "Downloading · \(percent) of \(size)")
         // A size alone would read as what has arrived.
         case .running(nil): return String(localized: "Downloading")
-        case .paused: return String(localized: "Paused")
+        case .paused(let fraction?):
+            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            guard let size else { return String(localized: "Paused · \(percent)") }
+            return String(localized: "Paused · \(percent) of \(size)")
+        case .paused(nil): return String(localized: "Paused")
         case .downloaded: return String(localized: "Downloaded")
         case .failed(let message): return String(localized: "Download failed: \(message)")
         }
@@ -92,10 +96,7 @@ struct DownloadControl: View {
                 .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
             case .waiting, .running, .paused:
                 // Paused, it shows how far it got.
-                let ring = DownloadRing(fraction: {
-                    if case .running(let fraction) = status { return fraction }
-                    return status == .paused ? row?.pausedFraction : nil
-                }(), moving: status != .paused)
+                let ring = DownloadRing(fraction: status.fraction, moving: !status.isPaused)
                     .controlCircle(tinted: true)
                 if row?.replacing == true {
                     // A replaced File's new copy comes with its old one
@@ -659,7 +660,7 @@ private struct DownloadRowView: View {
 
     var body: some View {
         let row = DownloadRow(fileID: item.fileID, fileType: item.fileType, state: item.state, sizeBytes: item.sizeBytes,
-                              error: item.error, paused: item.paused)
+                              error: item.error, paused: item.paused, pausedFraction: item.pausedFraction)
         let status = model.session?.downloads.status(row) ?? .downloaded
         HStack(spacing: 12) {
             Button { model.push(.book(item.book)) } label: {
