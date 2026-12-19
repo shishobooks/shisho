@@ -52,7 +52,7 @@ type Device struct {
 	InstallationID *string `bun:"installation_id" json:"-"`
 	AppVersion     *string `bun:"app_version" json:"app_version"`
 	AppPlatform    *string `bun:"app_platform" json:"app_platform" tstype:"AppPlatform"`
-	AppProtocol    *int    `bun:"app_protocol" json:"-"`
+	AppProtocol    *int    `bun:"app_protocol" json:"app_protocol"`
 
 	Owner        *models.UserRef `bun:"rel:belongs-to,join:user_id=id" json:"-"`
 	ScopeLibrary *models.Library `bun:"rel:belongs-to,join:scope_library_id=id" json:"-"`

@@ -365,6 +365,10 @@ const StatusSection = ({ device }: { device: DeviceResponse }) => {
             data-testid="app-version"
           >
             Shisho app {device.app_version}
+            {/* The app protocol it last spoke, which decides what of the
+                library it can open (ADR 0037). */}
+            {device.app_protocol != null &&
+              ` · App protocol ${device.app_protocol}`}
           </p>
         )}
       </DeviceSection>

@@ -79,6 +79,7 @@ const shishoApp = (overrides: Partial<DeviceResponse> = {}): DeviceResponse =>
     credential: "",
     connections: ["shisho_app"],
     app_version: "1.2.0 (34)",
+    app_protocol: 2,
     last_accessed_at: "2026-03-04T15:00:00Z",
     ...overrides,
   });
@@ -340,7 +341,16 @@ describe("DeviceDetail", () => {
     );
   });
 
-  it("shows a Shisho app Device's version, with nothing to set up or change", async () => {
+  it("shows an app's version alone until it reports its protocol", async () => {
+    stubAPI(shishoApp({ app_protocol: undefined }));
+    renderAt("/user/devices/app-1");
+
+    expect(await screen.findByTestId("app-version")).toHaveTextContent(
+      /^Shisho app 1\.2\.0 \(34\)$/,
+    );
+  });
+
+  it("shows a Shisho app Device's version and protocol, with nothing to set up or change", async () => {
     stubAPI(shishoApp());
     const user = setupUser();
     renderAt("/user/devices/app-1");
@@ -349,7 +359,7 @@ describe("DeviceDetail", () => {
       /^Connected\. Last used .*2026/,
     );
     expect(screen.getByTestId("app-version")).toHaveTextContent(
-      "Shisho app 1.2.0 (34)",
+      "Shisho app 1.2.0 (34) · App protocol 2",
     );
     // The app owns its type, credential, and reach (ADR 0022).
     for (const name of ["Change Type", "Advanced"]) {
