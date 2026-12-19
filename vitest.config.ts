@@ -24,7 +24,7 @@ export default defineConfig({
     // Forks, not threads: threads share this process's locale, which was
     // fixed before the pin above ran.
     pool: "forks",
-    // Leave room for other local checks without increasing the default on small machines.
+    // Leave room for other checks. Keep Vitest defaults on small machines and hosted runners.
     maxWorkers:
       process.env.GITHUB_ACTIONS === "true" || availableParallelism() <= 6
         ? undefined
