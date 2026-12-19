@@ -110,6 +110,11 @@ func (v *view) buildCards() {
 	v.cardOf = make([]int, n)
 	cardAt := map[int]int{}
 	for i := range v.rows {
+		// A title left out is listed apart, on no card.
+		if v.leftOut(i) {
+			v.cardOf[i] = -1
+			continue
+		}
 		r := root(i)
 		k, ok := cardAt[r]
 		if !ok {
@@ -205,7 +210,29 @@ func (v *view) cardResponse(c card) HistoryImportCard {
 	if c.outcome >= 0 {
 		out.Outcome = v.outcomeResponse(v.outcomes[c.outcome])
 	}
+	out.Parts = v.partsOf(c)
 	return out
+}
+
+// partsOf is whether the Audible titles going to card c's Book combine,
+// nil unless several do.
+func (v *view) partsOf(c card) *HistoryImportCardParts {
+	for _, i := range c.rows {
+		if parts := partsResponse(v.listenings[v.rows[i].ID]); parts != nil {
+			return parts
+		}
+	}
+	return nil
+}
+
+// cardParts is partsOf the card whose ID is id, nil for none.
+func (v *view) cardParts(id int) *HistoryImportCardParts {
+	for _, c := range v.cards {
+		if v.rows[c.rows[0]].ID == id {
+			return v.partsOf(c)
+		}
+	}
+	return nil
 }
 
 // cardBook is the Book card c's rows go to, nil when none does: its first

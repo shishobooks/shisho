@@ -296,8 +296,9 @@ func TestAudible_LeavesOutSamplesRepeatsAndBriefListening(t *testing.T) {
 		sample, part1, part2, tap, orchard.listen("2026-03-04", 300, 600),
 		brief.listen("2026-03-01", 0, 4), previewRow,
 	))
-	require.Len(t, draft.Rows, 1, "a title under five minutes, or only sampled, is left out")
-	row := draft.Rows[0]
+	require.Len(t, draft.Rows, 2, "a title only sampled is left out")
+	assert.True(t, rowsByTitle(draft)["A Short Walk"].LeftOut, "and one under five minutes waits to be brought in")
+	row := rowsByTitle(draft)["The Glass Orchard"]
 	assert.Equal(t, "The Glass Orchard", row.Data.Title)
 	assert.Equal(t, []string{"finished 2026-03-01..2026-03-04 end"}, listeningPasses(row), "the sample's length isn't the title's")
 	assert.Equal(t, 2, row.Listening.Sessions, "a part's repeated row and a tap on play are left out")
@@ -733,18 +734,6 @@ func TestAudible_AStretchResetBeforeTheEndEndsWhereItsTimeTookIt(t *testing.T) {
 	require.Len(t, sessions, 2)
 	assert.InDelta(t, 0.5, sessions[1].StartPercentage, 0.001)
 	assert.InDelta(t, 330.0/600, sessions[1].EndPercentage, 0.001, "not back at the start")
-}
-
-func TestAudible_AnOutcomeForAPassThatEndedIsRefused(t *testing.T) {
-	t.Parallel()
-	db := testdb.New(t)
-	api := newImportAPI(t, db, newUser(t, db, "reader"))
-
-	row := api.mustUpload(audibleCSV(t, orchard.listen("2026-03-01", 0, 600))).Rows[0]
-	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{Outcome: strp(models.ReadThroughOutcomeAbandoned)})
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-	assert.Contains(t, rec.Body.String(), "invalid_state")
-	assert.Contains(t, rec.Body.String(), "already shows how it ended")
 }
 
 func TestAudible_ARereadInANewerExportTakesItsEarlierListening(t *testing.T) {

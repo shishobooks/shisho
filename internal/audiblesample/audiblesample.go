@@ -15,12 +15,12 @@
 //   - Lantern Road: stopped partway, and Audible's library doesn't say it's
 //     finished, so the review asks how it ended.
 //   - Tidewater (1 of 3), (2 of 3) and (3 of 3): a book sold in three
-//     numbered parts, each finished.
+//     numbered parts, each finished, which combine into one Read-through.
 //   - The Paper Cartographer: finished, and not in Shisho, so it comes in
 //     as an Unlinked Read-through.
 //   - Midnight in the Orangery: only ever sampled, so it's left out.
 //   - The Harness Novel: under five minutes of listening in all, so it's
-//     left out though Shisho has it.
+//     left out though Shisho has it, until the review brings it in.
 //
 // The newer export is the same listening and later stretches: Lantern Road
 // is listened to the end, and Saltmarsh gets one more stretch of a middle

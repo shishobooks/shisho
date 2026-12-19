@@ -158,6 +158,14 @@ type HistoryImportRow struct {
 	// Stretches are an Audible title's stretches of listening, which
 	// applying makes Reading Sessions of. Empty for other services.
 	Stretches []HistoryImportStretch `bun:",type:json,notnull" json:"-"`
+	// ExtraPass, LeftOut, and CombineParts correct what Shisho worked out
+	// of an Audible title's listening, nil until the user chooses: whether
+	// listening after a finish is a Read-through of its own, whether a
+	// title too brief to count stays out, and whether the titles going to
+	// the row's Book combine as parts of one book.
+	ExtraPass    *bool `json:"-"`
+	LeftOut      *bool `json:"-"`
+	CombineParts *bool `json:"-"`
 }
 
 // HistoryImportStretch is one stretch of listening in Audible's export:
@@ -188,10 +196,13 @@ type HistoryImportRowPassChoice struct {
 	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
 	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate | \"\""`
 	About     string `json:"about,omitempty"`
-	// Outcome is how a pass the export can't say ended went, chosen by the
-	// user: abandoned (Did Not Finish) or underway (still listening). Empty
-	// until they choose.
-	Outcome string `json:"outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
+	// Outcome is how an Audible pass went, chosen by the user: abandoned
+	// (Did Not Finish) or underway (still listening), for one the export
+	// can't say ended or to correct a finish Shisho worked out. Empty until
+	// they choose. PartsOutcome is the same for the pass of the titles the
+	// row leads when they combine as parts of one book.
+	Outcome      string `json:"outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
+	PartsOutcome string `json:"parts_outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,
@@ -236,6 +247,9 @@ type HistoryImportListening struct {
 	// Finishes say how Shisho decided each pass, by its place in Passes,
 	// ended (a HistoryImportFinish).
 	Finishes []string `json:"finishes" tstype:"HistoryImportFinish[]"`
+	// LeftOut is a title with too little listening to count, which stays
+	// out of the import unless the user brings it in.
+	LeftOut bool `json:"left_out"`
 }
 
 // History Import finishes: how Shisho decided an Audible pass ended.
