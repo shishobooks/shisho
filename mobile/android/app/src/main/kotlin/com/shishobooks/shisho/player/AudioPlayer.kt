@@ -698,11 +698,8 @@ class AudioPlayer(
         .apply { if (local) setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING) }
 
     /** Whether the stream loaded comes from another address than the one in use, as after a switch while it was paused. */
-    private fun streamLeftItsAddress(): Boolean {
-        val from = streamAddress ?: return false
-        val inUse = client.addressInUse ?: return false
-        return loaded && !playingDownload && from != inUse
-    }
+    private fun streamLeftItsAddress(): Boolean =
+        loaded && !playingDownload && ServerAddresses.loadAgain(streamAddress, client.addressInUse)
 
     /** Whether the stream loaded was built from other Tracks than tracks. */
     private fun streamIsStale(tracks: List<AudioTrack>): Boolean {
@@ -864,6 +861,10 @@ class AudioPlayer(
         sitting = next
         persistSitting(ended)
         updateNowPlaying()
+        // Tracks the server changed while it was paused, as by a Scan
+        // finding one more, arrive while it plays, so it plays on into them
+        // rather than ending where the old ones did (reachedEnd).
+        requestSync()
     }
 
     override fun pause() {

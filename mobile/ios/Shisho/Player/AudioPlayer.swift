@@ -533,6 +533,10 @@ final class AudioPlayer {
         sitting = next
         persistSitting(recording: ended)
         updateNowPlaying()
+        // Tracks the server changed while it was paused, as by a Scan
+        // finding one more, arrive while it plays, so it plays on into them
+        // rather than ending where the old ones did (reachedEnd).
+        requestSync()
     }
 
     func pause() {
@@ -1272,8 +1276,7 @@ final class AudioPlayer {
     /// Whether the stream loaded comes from another address than the one in
     /// use, as after a switch while it was paused.
     private var streamLeftItsAddress: Bool {
-        guard player != nil, !playingDownload, let streamURL, let inUse = session.client.addressInUse else { return false }
-        return !APIClient.url(streamURL, isAt: inUse)
+        player != nil && !playingDownload && ServerAddresses.loadAgain(loadedFrom: streamURL, inUse: session.client.addressInUse)
     }
 
     /// Whether the stream loaded was built from other Tracks than tracks.

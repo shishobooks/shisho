@@ -145,6 +145,14 @@ object ServerAddresses {
         failedPlayingAt != null && inUse != null && inUse != failedPlayingAt
 
     /**
+     * Whether a paused stream loaded from loadedFrom loads again before it
+     * plays: another address took over since, as after a switch while it
+     * was paused, and the old one may not answer for the rest.
+     */
+    fun loadAgain(loadedFrom: String?, inUse: String?): Boolean =
+        loadedFrom != null && inUse != null && inUse != loadedFrom
+
+    /**
      * The most preferred address that answered as the account's server. With
      * none, another server at an address on the internet means the account's
      * was set up again from scratch.

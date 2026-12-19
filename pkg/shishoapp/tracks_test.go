@@ -142,7 +142,9 @@ func TestFiles_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 // A protocol 1 app never sees a File of several Tracks, so what it sends
 // about one is refused: a phone that finished Part 1 offline, after a Scan
 // made Parts 1 and 2 one File under Part 1's id, must not finish the whole
-// audiobook. A single-Track MP3 is still taken in.
+// audiobook. Its listening time still counts: a Reading Session is taken in
+// as time alone, since how far it went is of Part 1, not the whole File. A
+// single-Track MP3 is taken in as it is.
 func TestJournal_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -171,13 +173,15 @@ func TestJournal_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{
-		"end:" + JournalRefused, "sitting:" + JournalRefused, "mark:" + JournalRefused,
+		"end:" + JournalRefused, "sitting:" + JournalAccepted, "mark:" + JournalRefused,
 		"note:" + JournalRefused, "unmark:" + JournalRefused, "clear:" + JournalRefused,
 		"single:" + JournalAccepted,
 	}, results(resp))
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM read_throughs WHERE outcome = 'finished'`))
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM reading_positions WHERE file_id = 11`))
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE id = 7 AND note IS NULL`))
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE file_id = 11 AND duration = 300 AND end_percentage = start_percentage`),
+		"the time counts, with no progress through the File")
 }
 
 // trackIDs are fileID's Tracks' ids, in play order.

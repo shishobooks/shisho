@@ -407,23 +407,27 @@ const (
 // app may still hold events about it from before a Scan made it one, such
 // as finishing what was then Part 1, which would finish the whole File.
 func (h *handler) readableFile(ctx context.Context, user *models.User, protocol, fileID int) (bool, error) {
+	reachable, multiTrack, err := h.reachableFile(ctx, user, fileID)
+	return reachable && (!multiTrack || opensMultiTrack(protocol)), err
+}
+
+// reachableFile reports whether user can reach fileID, whatever the app's
+// protocol, and whether the File has several Tracks.
+func (h *handler) reachableFile(ctx context.Context, user *models.User, fileID int) (reachable, multiTrack bool, err error) {
 	var libraryID, tracks int
-	err := h.db.NewSelect().
+	err = h.db.NewSelect().
 		Model((*models.File)(nil)).
 		Column("f.library_id").
 		ColumnExpr("(SELECT COUNT(*) FROM file_tracks AS ft WHERE ft.file_id = f.id)").
 		Where("f.id = ?", fileID).
 		Scan(ctx, &libraryID, &tracks)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, errors.WithStack(err)
+		return false, false, errors.WithStack(err)
 	}
-	if tracks > 1 && !opensMultiTrack(protocol) {
-		return false, nil
-	}
-	return user.HasLibraryAccess(libraryID), nil
+	return user.HasLibraryAccess(libraryID), tracks > 1, nil
 }
 
 // applyPosition sends a Reading Position update through the update
@@ -504,8 +508,17 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 	if p.EndedAt.Sub(p.StartedAt) > maxSessionLength {
 		return eventOutcome{refused: "A Reading Session lasts at most a day."}, nil
 	}
-	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
+	reachable, multiTrack, err := h.reachableFile(ctx, user, p.FileID)
+	if err != nil || !reachable {
 		return eventOutcome{refused: refusedFile}, err
+	}
+	if multiTrack && !opensMultiTrack(protocol) {
+		// Listened to before a Scan made the File one of several Tracks,
+		// which this app can't see (readableFile). The time still counts,
+		// but how far it went is of the file the app had, such as Part 1,
+		// not of the whole File, so it records no progress through it. A
+		// session changes no place or Read-through, so nothing finishes.
+		p.EndPercentage = p.StartPercentage
 	}
 	started, ok := clock.instant(p.StartedAt)
 	if !ok {
@@ -545,7 +558,7 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 			return errors.WithStack(err)
 		}
 	}
-	_, err := h.reading.RecordSession(ctx, user.ID, p.FileID, models.ReadingSourceShishoApp, input)
+	_, err = h.reading.RecordSession(ctx, user.ID, p.FileID, models.ReadingSourceShishoApp, input)
 	if errors.Is(err, reading.ErrFileNotFound) {
 		return eventOutcome{refused: refusedFile}, nil
 	}

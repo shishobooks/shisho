@@ -30,6 +30,7 @@ private final class StubServerCheck: URLProtocol {
 final class AudioPlayerTests: XCTestCase {
     private var session: AccountSession!
     private var player: AudioPlayer!
+    private var syncs = 0
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
@@ -49,7 +50,7 @@ final class AudioPlayerTests: XCTestCase {
           "audiobook_duration_seconds":300,"chapters":[]}]}}],
          "cursor":2}
         """))
-        player = AudioPlayer(session: session) {}
+        player = AudioPlayer(session: session) { [weak self] in self?.syncs += 1 }
     }
 
     override func tearDown() async throws {
@@ -82,6 +83,17 @@ final class AudioPlayerTests: XCTestCase {
     /// The server's place for the File, cleared, as on the web.
     private func placeCleared() throws {
         try session.store.apply(page(#"{"entries":[{"kind":"reading_position","id":5,"deleted":true}],"cursor":4}"#))
+    }
+
+    /// Playing asks for a sync, as pausing does, so Tracks the server
+    /// changed while the File was paused, as by a Scan finding one more,
+    /// arrive while it plays and it plays on into them rather than ending
+    /// where the old ones did.
+    func testPlayingAsksForASync() throws {
+        player.open(fileID: 5, autoplay: false)
+        let before = syncs
+        player.play()
+        XCTAssertEqual(syncs, before + 1)
     }
 
     /// Trying a failed stream again keeps following the File, so a File
