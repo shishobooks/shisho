@@ -278,6 +278,28 @@ class DownloadCopiesTest {
         assertEquals(emptyList(), copies.staging(10, "mp3").listFiles().orEmpty().map { it.name }.filter { it.endsWith(".copy") })
     }
 
+    /**
+     * The catalog can change again while a replaced Download gathers: a
+     * Track it gets back from the old copy comes from there, not the server,
+     * whichever Track arrived last.
+     */
+    @Test
+    fun aTrackBackInTheCatalogMidReplacementComesFromTheOldCopy() = runTest {
+        setUp()
+        store.queueDownloads(listOf(10))
+        publish(1, "a")
+        publish(2, "bb")
+        publish(3, "ccc")
+
+        apply(listOf(101, 104, 105), sizes = listOf(1, 4, 5), cursor = 3)
+        store.requeueReplaced()
+        assertEquals(listOf(104L, 105L), missing())
+        // The third Track goes back to what the old copy holds.
+        apply(listOf(101, 104, 103), sizes = listOf(1, 4, 3), cursor = 4)
+        assertEquals(DownloadCopies.Next.Placed, publish(2, "dddd"), "nothing more to download")
+        assertEquals(listOf("a", "dddd", "ccc"), TrackList.stored(copies.location(10, "mp3")).map { it.second.readText() })
+    }
+
     /** A Track's transfer that stopped partway carries on from its part, which the gathering keeps. */
     @Test
     fun aTracksPartIsKeptWhileItsTrackIsWanted() = runTest {

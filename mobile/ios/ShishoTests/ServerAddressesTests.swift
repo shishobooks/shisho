@@ -57,12 +57,13 @@ final class ServerAddressesTests: XCTestCase {
     /// switch while it was paused, loads again from the one in use when
     /// played, rather than asking the old one for more. With the same
     /// address or none in use, or nothing streamed, it plays what it has.
+    /// An address under another's path is still another address.
     func testAPausedStreamFromAnotherAddressLoadsAgainWhenPlayed() {
-        let stream = home.appending(path: "mobile/files/4/stream")
-        XCTAssertTrue(ServerAddresses.loadAgain(loadedFrom: stream, inUse: away))
-        XCTAssertFalse(ServerAddresses.loadAgain(loadedFrom: stream, inUse: home))
-        XCTAssertFalse(ServerAddresses.loadAgain(loadedFrom: stream, inUse: nil))
+        XCTAssertTrue(ServerAddresses.loadAgain(loadedFrom: home, inUse: away))
+        XCTAssertFalse(ServerAddresses.loadAgain(loadedFrom: home, inUse: home))
+        XCTAssertFalse(ServerAddresses.loadAgain(loadedFrom: home, inUse: nil))
         XCTAssertFalse(ServerAddresses.loadAgain(loadedFrom: nil, inUse: away))
+        XCTAssertTrue(ServerAddresses.loadAgain(loadedFrom: home.appending(path: "remote"), inUse: home))
     }
 
     /// While the account's own server answers somewhere, it wasn't set up

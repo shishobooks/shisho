@@ -135,6 +135,8 @@ final class AudioPlayer {
     @ObservationIgnored private var playingDownload = false
     /// Where the stream playing goes, while one is.
     @ObservationIgnored private var streamURL: URL?
+    /// The address the stream playing was built at, while one is.
+    @ObservationIgnored private var streamAddress: URL?
     /// The Tracks the player's audio was built from (`TrackList.key`),
     /// streamed or from a Download, which the catalog's can move on from
     /// while it plays.
@@ -272,6 +274,7 @@ final class AudioPlayer {
         // A stream stays on the address in use now; one built again, as
         // after it stops, goes to the one in use then.
         streamURL = address.map { session.client.streamURL(fileID: file.fileID, at: $0) }
+        streamAddress = address
         let parts = trackParts(file, local: local, at: address)
         if parts != nil {
             builtTracks = local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
@@ -281,8 +284,11 @@ final class AudioPlayer {
             // gave it: one that gains Tracks, as after a Scan, plays on into
             // them too. A Download of one file whose File has several Tracks
             // now ends before they do, whatever they are.
+            // One file loaded before the catalog listed its Tracks, as from
+            // a server speaking protocol 1, is keyed as one Track is, so
+            // Tracks that arrive later are told apart from it.
             let one = file.tracks.count == 1 ? file.tracks : nil
-            builtTracks = one.map(TrackList.key) ?? (file.isMultiTrack ? Self.oneFile : nil)
+            builtTracks = one.map(TrackList.key) ?? (file.isMultiTrack ? Self.oneFile : TrackList.key([]))
             builtStream = local == nil ? one.map(TrackList.stream) : nil
         }
         if let parts {
@@ -1276,7 +1282,7 @@ final class AudioPlayer {
     /// Whether the stream loaded comes from another address than the one in
     /// use, as after a switch while it was paused.
     private var streamLeftItsAddress: Bool {
-        player != nil && !playingDownload && ServerAddresses.loadAgain(loadedFrom: streamURL, inUse: session.client.addressInUse)
+        player != nil && !playingDownload && ServerAddresses.loadAgain(loadedFrom: streamAddress, inUse: session.client.addressInUse)
     }
 
     /// Whether the stream loaded was built from other Tracks than tracks.

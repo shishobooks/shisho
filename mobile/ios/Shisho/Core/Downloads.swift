@@ -778,7 +778,8 @@ final class DownloadManager {
             log("\(left.map { "file \($0)" }.joined(separator: ", ")) left the library")
         }
         if !unsupported.isEmpty {
-            log("\(unsupported.map { "file \($0)" }.joined(separator: ", ")) needs a newer version of the app, so it's removed")
+            let verb = unsupported.count == 1 ? "needs a newer version of the app, so it's" : "need a newer version of the app, so they're"
+            log("\(unsupported.map { "file \($0)" }.joined(separator: ", ")) \(verb) removed")
         }
         remove(gone)
     }

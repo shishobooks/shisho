@@ -703,7 +703,10 @@ class DownloadManager(
         if (gone.isEmpty()) return
         val left = gone - unsupported.toSet()
         if (left.isNotEmpty()) log("${files(left)} left the library")
-        if (unsupported.isNotEmpty()) log("${files(unsupported)} needs a newer version of the app, so it's removed")
+        if (unsupported.isNotEmpty()) {
+            val verb = if (unsupported.size == 1) "needs a newer version of the app, so it's" else "need a newer version of the app, so they're"
+            log("${files(unsupported)} $verb removed")
+        }
         remove(gone)
     }
 

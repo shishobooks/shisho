@@ -353,7 +353,11 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
             // Held, as for Wi-Fi, it says why rather than a percentage that isn't moving.
             val waitWords = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
             val words = waitWords ?: downloadWords(DownloadStatus.Running(phase.fraction), phase.bytes) ?: text(R.string.downloading)
-            val value = waitWords ?: phase.fraction?.let(Format::percent) ?: text(R.string.downloading)
+            val size = phase.bytes.takeIf { it > 0 }?.let { fileSize(it) }
+            val value = waitWords ?: phase.fraction?.let { fraction ->
+                val percent = Format.percent(fraction)
+                size?.let { text(R.string.position_of, percent, it) } ?: percent
+            } ?: text(R.string.downloading)
             // While only a replaced File's new copy is on its way, stopping
             // it would leave the old copy, so there's nothing to stop: it
             // stays at full strength, saying it's downloading, but doesn't

@@ -67,7 +67,11 @@ struct BookDownloadButton: View {
             .buttonStyle(SmallOutlineStyle())
             .allowsHitTesting(stoppable)
             .accessibilityLabel(stoppable ? String(localized: "Stop downloading this Book") : String(localized: "Downloading"))
-            .accessibilityValue(waitWords ?? fraction.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? String(localized: "Downloading"))
+            .accessibilityValue(waitWords ?? fraction.map { fraction in
+                let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+                guard bytes > 0 else { return percent }
+                return String(localized: "\(percent) of \(FileFacts.size(bytes))")
+            } ?? String(localized: "Downloading"))
             .accessibilityIdentifier("book.download")
             // On the button, so where iOS shows it as a popover, it points
             // at the button.

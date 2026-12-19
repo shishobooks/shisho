@@ -143,12 +143,13 @@ enum ServerAddresses {
         return !APIClient.url(stream, isAt: inUse)
     }
 
-    /// Whether a paused stream loaded from loadedFrom, its URL, loads again
-    /// before it plays: another address took over since, as after a switch
-    /// while it was paused, and the old one may not answer for the rest.
-    static func loadAgain(loadedFrom stream: URL?, inUse: URL?) -> Bool {
-        guard let stream, let inUse else { return false }
-        return !APIClient.url(stream, isAt: inUse)
+    /// Whether a paused stream loaded from the address loadedFrom loads
+    /// again before it plays: another address took over since, as after a
+    /// switch while it was paused, and the old one may not answer for the
+    /// rest. The addresses are compared whole, since one can sit under
+    /// another's path.
+    static func loadAgain(loadedFrom: URL?, inUse: URL?) -> Bool {
+        loadedFrom != nil && inUse != nil && inUse != loadedFrom
     }
 
     /// Whether another server answering at address means the account's

@@ -2,7 +2,11 @@ package com.shishobooks.shisho.core
 
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -75,7 +79,14 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
      * left where it is for the caller to delete. Bytes other than the
      * Track's throw [StaleTracks].
      */
-    suspend fun publishTrack(fileId: Long, name: String, file: File): Next = keepingReplaced { db, replaced ->
+    suspend fun publishTrack(fileId: Long, name: String, file: File): Next {
+        // The catalog may have changed since the last Track, giving back one
+        // the old copy holds.
+        reuseUnchanged(fileId)
+        return keepTrack(fileId, name, file)
+    }
+
+    private suspend fun keepTrack(fileId: Long, name: String, file: File): Next = keepingReplaced { db, replaced ->
         val row = queued(db, fileId) ?: return@keepingReplaced Next.Nothing
         val tracks = fileTracks(db, fileId)
         val track = tracks.takeIf { it.size > 1 }?.firstOrNull { TrackList.name(it) == name }
@@ -173,8 +184,9 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
      * copy, which plays meanwhile, so only the changed ones download. Copied
      * rather than linked, since Android refuses an app's hard links, and
      * outside the write, which a long copy would hold up. Each goes in under
-     * a name the gathering deletes until it's whole, so a copy cut short
-     * isn't taken for a Track.
+     * a name of its own that the gathering deletes, until it's whole, so a
+     * copy cut short isn't taken for a Track, and one stopped with its
+     * transfer stops at once.
      */
     private suspend fun reuseUnchanged(fileId: Long) {
         val (row, tracks) = store.read { db -> queued(db, fileId) to fileTracks(db, fileId) }
@@ -188,14 +200,33 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
             val destination = File(staging, name)
             // One cut short downloads again.
             if (destination.isFile || !source.isFile || source.length() != track.sizeBytes) continue
-            val copy = File(staging, name + COPY)
+            var copy: File? = null
             try {
                 staging.mkdirs()
-                source.copyTo(copy, overwrite = true)
+                copy = File.createTempFile("$name.", COPY, staging)
+                copyStoppably(source, copy)
                 if (!copy.renameTo(destination)) copy.delete()
             } catch (_: IOException) {
                 // Downloaded again instead.
-                copy.delete()
+                copy?.delete()
+            } catch (error: CancellationException) {
+                copy?.delete()
+                throw error
+            }
+        }
+    }
+
+    /** Copies source to target a buffer at a time, stopping when the coroutine is. */
+    private suspend fun copyStoppably(source: File, target: File) = withContext(Dispatchers.IO) {
+        source.inputStream().use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(COPY_BUFFER)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                }
             }
         }
     }
@@ -295,6 +326,9 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
 
         /** A Track copied from a replaced Download, until it's whole. */
         private const val COPY = ".copy"
+
+        /** How much of a Track a copy moves before checking it wasn't stopped. */
+        private const val COPY_BUFFER = 1 shl 16
 
         /** A copy moved aside for the one replacing it. */
         private const val REPLACED = ".replaced"

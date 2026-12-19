@@ -664,8 +664,11 @@ class AudioPlayer(
         // it: one that gains Tracks, as after a Scan, plays on into them too.
         // A Download of one file whose File has several Tracks now ends
         // before they do, whatever they are.
+        // One file loaded before the catalog listed its Tracks, as from a
+        // server speaking protocol 1, is keyed as one Track is, so Tracks
+        // that arrive later are told apart from it.
         val built = tracks ?: file.tracks.takeIf { it.size == 1 }
-        builtTracks = built?.let(TrackList::key) ?: ONE_FILE.takeIf { file.isMultiTrack }
+        builtTracks = built?.let(TrackList::key) ?: if (file.isMultiTrack) ONE_FILE else TrackList.key(emptyList())
         builtStream = if (built != null && !playingDownload) TrackList.stream(built) else null
         exo.setPlaybackSpeed(rate.toFloat())
         exo.volume = SleepTimerRules.volume(sleepTimer)
