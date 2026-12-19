@@ -145,7 +145,7 @@ describe("BookDevicesPanel", () => {
     expect(
       (await row("Old iPhone")).getByText(/Not delivered/),
     ).toHaveTextContent(
-      "Not delivered · Its audiobook is in several files, which need a newer version of the app",
+      "Not delivered · Its audiobook needs a newer version of the app",
     );
     expect(
       screen.getByRole("link", { name: "Manage Devices" }),

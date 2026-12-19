@@ -153,7 +153,8 @@ func TestListings_MP3AsM4BListsBooksOfTracks(t *testing.T) {
 // A Shisho app Device follows no Delivery Rules (ADR 0022): it gets every
 // main File as it is, a File of several Tracks included, since the app
 // downloads one Track at a time rather than a zip of them (ADR 0037). An
-// app that last spoke protocol 1, or never said, can't see that File.
+// app that last spoke protocol 1, or never said, can't see that File, and
+// doesn't know MP3.
 func TestBookDevices_AppDeviceGetsEveryFileAsItIs(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -194,6 +195,12 @@ func TestBookDevices_AppDeviceGetsEveryFileAsItIs(t *testing.T) {
 	lines, err = f.svc.BookDevices(ctx, f.user, f.loadBook(f.mp3Book(lib, "Only Parts", 2)))
 	require.NoError(t, err)
 	assert.Empty(t, lineFor(t, lines, older.ID).Deliveries)
+	assert.Equal(t, NotDeliveredNeedsNewerApp, lineFor(t, lines, older.ID).NotDeliveredReason)
+	assert.Len(t, lineFor(t, lines, app.ID).Deliveries, 1)
+
+	// Nor does it know MP3, even of one Track.
+	lines, err = f.svc.BookDevices(ctx, f.user, f.loadBook(f.mp3Book(lib, "Whole", 1)))
+	require.NoError(t, err)
 	assert.Equal(t, NotDeliveredNeedsNewerApp, lineFor(t, lines, older.ID).NotDeliveredReason)
 	assert.Len(t, lineFor(t, lines, app.ID).Deliveries, 1)
 }

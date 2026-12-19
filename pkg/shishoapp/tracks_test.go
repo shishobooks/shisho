@@ -142,14 +142,17 @@ func TestFiles_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 // A protocol 1 app never sees a File of several Tracks, so what it sends
 // about one is refused: a phone that finished Part 1 offline, after a Scan
 // made Parts 1 and 2 one File under Part 1's id, must not finish the whole
-// audiobook. Its listening time still counts: a Reading Session is taken in
-// as time alone, since how far it went is of Part 1, not the whole File. A
-// single-Track MP3 is taken in as it is.
-func TestJournal_Protocol1RefusesMultiTrackFiles(t *testing.T) {
+// audiobook. Its listening time still counts: a Reading Session is taken in,
+// placed on the whole File as a merge places Part 1's own (ADR 0035), from
+// the start of its first Track. A single-Track MP3 is taken in as it is.
+func TestJournal_Protocol1RefusesMultiTrackFilesButCountsTheirTime(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.protocol = "1"
 	f.trackLibrary()
+	// Part 1 is a quarter of the whole File.
+	f.exec(`UPDATE files SET audiobook_duration_seconds = 400 WHERE id = 11`)
+	f.exec(`UPDATE file_tracks SET duration_seconds = CASE sort_order WHEN 1 THEN 100 ELSE 300 END WHERE file_id = 11`)
 	userID := f.addUser()
 	now := time.Now().UTC()
 	f.accountSince(userID, now.Add(-time.Hour))
@@ -180,8 +183,9 @@ func TestJournal_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM read_throughs WHERE outcome = 'finished'`))
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM reading_positions WHERE file_id = 11`))
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE id = 7 AND note IS NULL`))
-	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE file_id = 11 AND duration = 300 AND end_percentage = start_percentage`),
-		"the time counts, with no progress through the File")
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE file_id = 11 AND duration = 300
+		AND ABS(start_percentage - 0.025) < 1e-9 AND ABS(end_percentage - 0.05) < 1e-9`),
+		"the time counts, from 10% to 20% of Part 1, which is 2.5% to 5% of the whole File")
 }
 
 // trackIDs are fileID's Tracks' ids, in play order.

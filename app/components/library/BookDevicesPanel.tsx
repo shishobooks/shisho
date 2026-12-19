@@ -58,7 +58,7 @@ const whyNot = (line: BookDevice, mainFiles: File[]): string => {
     return "Its rule converts audio, which needs ffmpeg on the server";
   }
   if (line.not_delivered_reason === NotDeliveredNeedsNewerApp) {
-    return "Its audiobook is in several files, which need a newer version of the app";
+    return "Its audiobook needs a newer version of the app";
   }
   const types = [...new Set(mainFiles.map((f) => fileTypeLabel(f.file_type)))];
   return types.length > 0

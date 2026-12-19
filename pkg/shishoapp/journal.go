@@ -408,7 +408,7 @@ const (
 // as finishing what was then Part 1, which would finish the whole File.
 func (h *handler) readableFile(ctx context.Context, user *models.User, protocol, fileID int) (bool, error) {
 	reachable, multiTrack, err := h.reachableFile(ctx, user, fileID)
-	return reachable && (!multiTrack || OpensMultiTrack(protocol)), err
+	return reachable && (!multiTrack || opensMultiTrack(protocol)), err
 }
 
 // reachableFile reports whether user can reach fileID, whatever the app's
@@ -428,6 +428,25 @@ func (h *handler) reachableFile(ctx context.Context, user *models.User, fileID i
 		return false, false, errors.WithStack(err)
 	}
 	return user.HasLibraryAccess(libraryID), tracks > 1, nil
+}
+
+// firstTrackShare places start and end, how far through a File's first
+// Track, on the whole File, by the first Track's share of its length. With
+// either length unknown it can't, so the session keeps its time and records
+// no progress, staying where it started.
+func (h *handler) firstTrackShare(ctx context.Context, fileID int, start, end float64) (float64, float64, error) {
+	var first, whole float64
+	err := h.db.NewRaw(`SELECT
+		COALESCE((SELECT duration_seconds FROM file_tracks WHERE file_id = ? ORDER BY sort_order LIMIT 1), 0),
+		COALESCE((SELECT audiobook_duration_seconds FROM files WHERE id = ?), 0)`, fileID, fileID).Scan(ctx, &first, &whole)
+	if err != nil {
+		return 0, 0, errors.WithStack(err)
+	}
+	if first <= 0 || whole <= 0 || first > whole {
+		return start, start, nil
+	}
+	share := first / whole
+	return start * share, end * share, nil
 }
 
 // applyPosition sends a Reading Position update through the update
@@ -512,13 +531,17 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 	if err != nil || !reachable {
 		return eventOutcome{refused: refusedFile}, err
 	}
-	if multiTrack && !OpensMultiTrack(protocol) {
+	if multiTrack && !opensMultiTrack(protocol) {
 		// Listened to before a Scan made the File one of several Tracks,
-		// which this app can't see (readableFile). The time still counts,
-		// but how far it went is of the file the app had, such as Part 1,
-		// not of the whole File, so it records no progress through it. A
-		// session changes no place or Read-through, so nothing finishes.
-		p.EndPercentage = p.StartPercentage
+		// which this app can't see (readableFile). The time still counts.
+		// How far it went is of the file the app had, which the File grew
+		// from and whose id it kept: a merge places that file's own times
+		// from the start of the first Track (ADR 0035), so this does too.
+		start, end, err := h.firstTrackShare(ctx, p.FileID, p.StartPercentage, p.EndPercentage)
+		if err != nil {
+			return eventOutcome{}, err
+		}
+		p.StartPercentage, p.EndPercentage = start, end
 	}
 	started, ok := clock.instant(p.StartedAt)
 	if !ok {

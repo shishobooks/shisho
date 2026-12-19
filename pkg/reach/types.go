@@ -15,8 +15,8 @@ const (
 	// installed (ADR 0036).
 	NotDeliveredNeedsFFmpeg = "needs_ffmpeg"
 	// NotDeliveredNeedsNewerApp is a book in scope whose main Files are all
-	// of several Tracks, which a Shisho app Device on an older app protocol
-	// can't see (ADR 0037).
+	// audiobooks a Shisho app Device on an older app protocol can't open:
+	// Files of several Tracks, and MP3s (ADR 0037).
 	NotDeliveredNeedsNewerApp = "needs_newer_app"
 )
 

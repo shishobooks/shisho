@@ -97,6 +97,17 @@ const (
 	DeviceTypeShishoApp = "shisho_app"
 )
 
+// AppProtocolTracks is the first app protocol whose apps can open a File
+// of several Tracks, and the first whose apps know MP3 (ADR 0037).
+const AppProtocolTracks = 2
+
+// OpensTracks reports whether a Shisho app Device's app, by the protocol
+// it last spoke, opens Files of several Tracks and MP3 Files. One that
+// hasn't said since the server began keeping it is taken as older.
+func (d *Device) OpensTracks() bool {
+	return d.AppProtocol != nil && *d.AppProtocol >= AppProtocolTracks
+}
+
 const (
 	//tygo:emit export type AppPlatform = typeof AppPlatformIOS | typeof AppPlatformAndroid;
 	// AppPlatformIOS is the iPhone and iPad app.
