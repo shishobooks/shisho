@@ -204,6 +204,15 @@ object DownloadRules {
         if (partialBytes == null || !carriesOn || sizeBytes <= 0) return null
         return minOf(1.0, partialBytes.toDouble() / sizeBytes)
     }
+
+    /**
+     * How far a paused Download got, for its ring: a running transfer's
+     * progress (live), else what its partial copy holds, and nothing when
+     * the next transfer starts over (carriesOn says it won't), however far
+     * this one had got.
+     */
+    fun pausedFraction(live: Double?, partialBytes: Long?, carriesOn: Boolean, sizeBytes: Long): Double? =
+        if (!carriesOn) null else live ?: keptFraction(partialBytes, true, sizeBytes)
 }
 
 /**

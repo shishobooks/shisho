@@ -166,7 +166,10 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.7)
         try store.forgetPausedFraction(fileID: 10)
         XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, "its transfer started over")
+        // 11 is paused already, so it runs first to pause partway.
+        try store.resumeDownloads([11])
         try store.pauseDownloads([11], fractions: [11: 0.3])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.pausedFraction, 0.3)
         try store.resumeDownloads([11])
         _ = try store.pool.write { try CatalogStore.markDownloaded($0, fileID: 11, sizeBytes: 1) }
         XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.pausedFraction,

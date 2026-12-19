@@ -145,6 +145,14 @@ class DownloadStoreTest {
         assertEquals(1.0, DownloadRules.keptFraction(partialBytes = 1200, carriesOn = true, sizeBytes = 1000))
     }
 
+    /** A pause shows a running transfer's progress, else its partial copy's, and nothing when it would start over. */
+    @Test
+    fun howFarAPausedDownloadGot() {
+        assertEquals(0.6, DownloadRules.pausedFraction(live = 0.6, partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertEquals(0.25, DownloadRules.pausedFraction(live = null, partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertNull(DownloadRules.pausedFraction(live = 0.6, partialBytes = 600, carriesOn = false, sizeBytes = 1000), "no validator, so it starts over")
+    }
+
     /** A paused Download keeps how far it got, which its ring shows, until it's paused further along or asked for afresh. */
     @Test
     fun aPausedDownloadKeepsHowFarItGot() = runTest {
@@ -164,6 +172,9 @@ class DownloadStoreTest {
         store.resumeDownloads(listOf(10))
         store.pauseDownloads(listOf(10), mapOf(10L to null))
         assertNull(store.row(10)?.pausedFraction, "nothing kept to carry on from")
+        store.resumeDownloads(listOf(11))
+        store.pauseDownloads(listOf(11), mapOf(11L to 0.3))
+        assertEquals(0.3, store.row(11)?.pausedFraction)
         store.resumeDownloads(listOf(11))
         store.markDownloaded(11, 5)
         assertNull(store.row(11)?.pausedFraction, "done, so a replacement queued later starts from nothing")

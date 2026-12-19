@@ -404,8 +404,8 @@ class DownloadManager(
             // one's progress, or what the partial copy of one stopped
             // meanwhile holds, as by Wi-Fi only, or nothing when it would
             // start over.
-            val kept = withContext(Dispatchers.IO) { fileIds.associateWith { keptFraction(it) } }
-            val fractions = fileIds.associateWith { progress[it] ?: kept[it] }
+            val live = fileIds.associateWith { progress[it] }
+            val fractions = withContext(Dispatchers.IO) { fileIds.associateWith { pausedFraction(it, live[it]) } }
             // Under the lock the worker starts transfers under, so it never
             // starts one paused meanwhile.
             val paused = claims.withLock {
@@ -419,12 +419,12 @@ class DownloadManager(
         }
     }
 
-    /** How far a File's partial copy goes ([DownloadRules.keptFraction]). */
-    private suspend fun keptFraction(fileId: Long): Double? {
+    /** How far a File being paused got ([DownloadRules.pausedFraction]). */
+    private suspend fun pausedFraction(fileId: Long, live: Double?): Double? {
         val row = store.read { download(it, fileId) } ?: return null
         val partial = File(folder, DownloadRules.partialName(fileId))
-        return DownloadRules.keptFraction(
-            partial.takeIf(File::exists)?.length(), ApiClient.validatorFile(partial).exists(), row.sizeBytes,
+        return DownloadRules.pausedFraction(
+            live, partial.takeIf(File::exists)?.length(), ApiClient.validatorFile(partial).exists(), row.sizeBytes,
         )
     }
 
