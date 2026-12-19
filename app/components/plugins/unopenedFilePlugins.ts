@@ -1,6 +1,10 @@
 import { pluginKey } from "@/components/setup/pluginRecommendations";
 import type { AvailablePlugin } from "@/hooks/queries/plugins";
-import type { DetectFileTypesResponse, PluginVersion } from "@/types";
+import type {
+  DetectFileTypesResponse,
+  PluginVersion,
+  UnopenedFileCount,
+} from "@/types";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import { formatCount, formatList } from "@/utils/format";
 
@@ -42,17 +46,50 @@ const openedTypes = (version: PluginVersion): string[] => [
   ...(version.capabilities?.fileParser?.types ?? []),
 ];
 
+/** A MIME type without its parameters, lowercase. */
+const baseMIMEType = (mimeType: string) =>
+  mimeType.split(";")[0].trim().toLowerCase();
+
+/**
+ * Whether a version opens these files. A file whose contents aren't its
+ * extension's type, such as a RAR named .cbz, needs a converter that takes
+ * the extension and declares the type its contents are, as the scanner
+ * offers it only to such a converter. The scanner also accepts a type's
+ * aliases; this compares the type the scan stored, as converters declare
+ * it, and so recommends nothing rather than a plugin that won't take them.
+ */
+const opens = (version: PluginVersion, files: UnopenedFileCount): boolean => {
+  if (!files.mime_type) return openedTypes(version).includes(files.extension);
+  const converter = version.capabilities?.inputConverter;
+  const mimeType = baseMIMEType(files.mime_type);
+  return (
+    converterSources(version).includes(files.extension) &&
+    (converter?.mimeTypes ?? []).some((m) => baseMIMEType(m) === mimeType)
+  );
+};
+
+/** Setup's detection counts, by extension, as the list a Scan stores. */
+export const unopenedFromDetection = (
+  counts: Record<string, number> | undefined,
+): UnopenedFileCount[] | undefined =>
+  counts &&
+  Object.entries(counts).map(([extension, file_count]) => ({
+    extension,
+    file_count,
+  }));
+
 /**
  * The official plugins that open the files Shisho can't, from counts by
  * extension (Setup's detection or a library's last Scan). A plugin counts
  * when the version this Shisho would install lists the extension among its
  * converter's source types or its parser's types, spelled as the scanner
- * compares them. Installed plugins are left out, and no plugin is named
- * here, so a later official plugin for another type is matched the same
- * way. Most files first, then by name.
+ * compares them, or for a file whose contents aren't its type, when its
+ * converter reads that type. Installed plugins are left out, and no plugin
+ * is named here, so a later official plugin for another type is matched the
+ * same way. Most files first, then by name.
  */
 export const pluginsForUnopenedFiles = (
-  unopened: Record<string, number> | undefined,
+  unopened: UnopenedFileCount[] | undefined,
   available: AvailablePlugin[],
   installed: ReadonlySet<string>,
 ): UnopenedFilePlugin[] => {
@@ -62,9 +99,16 @@ export const pluginsForUnopenedFiles = (
     if (!plugin.is_official || installed.has(pluginKey(plugin))) continue;
     const version = plugin.versions.find((v) => v.compatible);
     if (!version) continue;
-    const types = openedTypes(version);
-    const found = Object.entries(unopened)
-      .filter(([extension, count]) => count > 0 && types.includes(extension))
+    const byExtension = new Map<string, number>();
+    for (const files of unopened) {
+      if (files.file_count > 0 && opens(version, files)) {
+        byExtension.set(
+          files.extension,
+          (byExtension.get(files.extension) ?? 0) + files.file_count,
+        );
+      }
+    }
+    const found = [...byExtension]
       .map(([extension, count]) => ({ extension, count }))
       .sort((a, b) => b.count - a.count);
     if (found.length > 0) matches.push({ plugin, version, found });

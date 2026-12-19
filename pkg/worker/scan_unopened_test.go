@@ -90,3 +90,40 @@ func TestScan_KeepsTheCountsWhenItCantReadALibraryFolder(t *testing.T) {
 
 	assert.Equal(t, []libraries.UnopenedFileCount{{Extension: "cbr", FileCount: 2}}, tc.unopenedFiles())
 }
+
+// A file whose extension Shisho reads but whose contents are another type,
+// such as a RAR named .cbz, is counted with the type its contents are, so
+// the library page recommends only a converter that reads that type.
+func TestScan_CountsAFileWhoseContentsArentItsType(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.writeRAR(testgen.RAR5Comic, "Saga/Saga 01.cbz")
+	e.writeRAR(testgen.RAR5Comic, "Saga 02.cbz")
+	e.writeFile("Saga/._Saga 01.cbz", "AppleDouble")
+
+	require.NoError(t, e.runScan())
+
+	assert.Equal(t, []libraries.UnopenedFileCount{
+		{Extension: "cbz", MIMEType: "application/vnd.rar", FileCount: 2},
+	}, e.unopenedFiles())
+
+	// Once a converter that reads RARs takes them, they aren't counted.
+	e.installQAPlugin("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assert.Empty(t, e.unopenedFiles())
+}
+
+func TestScan_CountsTheFirstPartOfASplitArchiveOnly(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	library := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{library})
+	for _, name := range []string{"Saga.part1.cbr", "Saga.part2.cbr", "Saga.part3.cbr"} {
+		writeFile(t, filepath.Join(library, name))
+	}
+
+	require.NoError(t, tc.runScan())
+
+	assert.Equal(t, []libraries.UnopenedFileCount{{Extension: "cbr", FileCount: 1}}, tc.unopenedFiles())
+}

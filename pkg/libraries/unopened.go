@@ -15,9 +15,9 @@ import (
 // extension against the official plugin index, so nothing here names a
 // plugin.
 
-// ReplaceUnopenedFiles stores counts, by extension, as the files Shisho
-// can't open in a Library, replacing what its last Scan stored.
-func (svc *Service) ReplaceUnopenedFiles(ctx context.Context, libraryID int, counts map[string]int) error {
+// ReplaceUnopenedFiles stores counts as the files Shisho can't open in a
+// Library, replacing what its last Scan stored.
+func (svc *Service) ReplaceUnopenedFiles(ctx context.Context, libraryID int, counts []UnopenedFileCount) error {
 	return errors.WithStack(svc.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewDelete().
 			Model((*models.LibraryUnopenedFile)(nil)).
@@ -26,9 +26,14 @@ func (svc *Service) ReplaceUnopenedFiles(ctx context.Context, libraryID int, cou
 			return errors.WithStack(err)
 		}
 		rows := make([]*models.LibraryUnopenedFile, 0, len(counts))
-		for extension, count := range counts {
-			if count > 0 {
-				rows = append(rows, &models.LibraryUnopenedFile{LibraryID: libraryID, Extension: extension, FileCount: count})
+		for _, count := range counts {
+			if count.FileCount > 0 {
+				rows = append(rows, &models.LibraryUnopenedFile{
+					LibraryID: libraryID,
+					Extension: count.Extension,
+					MIMEType:  count.MIMEType,
+					FileCount: count.FileCount,
+				})
 			}
 		}
 		if len(rows) == 0 {
@@ -47,14 +52,14 @@ func (svc *Service) ListUnopenedFiles(ctx context.Context, libraryID, userID int
 		Model(&rows).
 		Where("luf.library_id = ?", libraryID).
 		Where("NOT EXISTS (SELECT 1 FROM unopened_file_dismissals ufd WHERE ufd.user_id = ? AND ufd.library_id = luf.library_id AND ufd.extension = luf.extension)", userID).
-		Order("luf.extension").
+		Order("luf.extension", "luf.mime_type").
 		Scan(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	counts := make([]UnopenedFileCount, 0, len(rows))
 	for _, row := range rows {
-		counts = append(counts, UnopenedFileCount{Extension: row.Extension, FileCount: row.FileCount})
+		counts = append(counts, UnopenedFileCount{Extension: row.Extension, MIMEType: row.MIMEType, FileCount: row.FileCount})
 	}
 	return counts, nil
 }

@@ -61,21 +61,26 @@ const Notices = ({ libraryId }: UnopenedFilesNoticeProps) => {
     }
     const installed = new Set(installedQuery.data.map(pluginKey));
     const matches = pluginsForUnopenedFiles(
-      Object.fromEntries(counts.map((c) => [c.extension, c.file_count])),
+      counts,
       availableQuery.data,
       installed,
     );
-    // One notice per file type, naming the plugin that opens the most.
-    const byExtension = new Map<string, UnopenedFilePlugin>();
+    // One notice per file type, naming the plugin that opens the most, with
+    // the number of files it opens.
+    const byExtension = new Map<
+      string,
+      { count: number; match: UnopenedFilePlugin }
+    >();
     for (const match of matches) {
-      for (const { extension } of match.found) {
-        if (!byExtension.has(extension)) byExtension.set(extension, match);
+      for (const { extension, count } of match.found) {
+        if (!byExtension.has(extension)) {
+          byExtension.set(extension, { count, match });
+        }
       }
     }
-    return counts.flatMap(({ extension, file_count }) => {
-      const match = byExtension.get(extension);
-      return match ? [{ extension, count: file_count, match }] : [];
-    });
+    return [...byExtension]
+      .map(([extension, { count, match }]) => ({ extension, count, match }))
+      .sort((a, b) => a.extension.localeCompare(b.extension));
   }, [counts, availableQuery.data, installedQuery.data]);
 
   if (countsQuery.error && !counts) {

@@ -51,7 +51,7 @@ const cbrConverter = (compatible = true): AvailablePlugin => ({
         inputConverter: {
           description: "",
           sourceTypes: ["cbr", "cbz"],
-          mimeTypes: [],
+          mimeTypes: ["application/vnd.rar", "application/zip"],
           targetType: "cbz",
           replacesSource: true,
         },
@@ -155,6 +155,25 @@ describe("UnopenedFilesNotice", () => {
       within(notice).getByRole("link", { name: "View CBR Converter" }),
     ).toHaveAttribute("href", "/admin/plugins/shisho/cbr-converter");
     expect(screen.queryByText(/TXT/)).toBeNull();
+  });
+
+  it("counts only the files a converter reads, for files whose contents aren't their type", async () => {
+    serve({
+      counts: [
+        { extension: "cbz", mime_type: "application/vnd.rar", file_count: 2 },
+        // A damaged CBZ no plugin reads.
+        { extension: "cbz", mime_type: "text/plain", file_count: 5 },
+      ],
+      available: [cbrConverter()],
+    });
+
+    renderNotice();
+
+    expect(
+      await screen.findByRole("region", {
+        name: "2 CBZ files need a plugin to read",
+      }),
+    ).toHaveTextContent("CBR Converter can open them.");
   });
 
   it("names one file in the singular", async () => {

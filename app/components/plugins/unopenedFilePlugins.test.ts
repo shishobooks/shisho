@@ -6,7 +6,12 @@ import type { PluginCapabilities as Capabilities } from "@/types";
 import {
   countOpenedByPlugins,
   pluginsForUnopenedFiles,
+  unopenedFromDetection,
 } from "./unopenedFilePlugins";
+
+// Counts by extension, as Setup's detection gives them.
+const files = (counts: Record<string, number>) =>
+  unopenedFromDetection(counts) ?? [];
 
 interface VersionSpec {
   version?: string;
@@ -44,11 +49,12 @@ const plugin = (
 const converter = (
   sourceTypes: string[],
   targetType: string,
+  mimeTypes: string[] = [],
 ): Partial<Capabilities> => ({
   inputConverter: {
     description: "",
     sourceTypes,
-    mimeTypes: [],
+    mimeTypes,
     targetType,
   },
 });
@@ -74,7 +80,7 @@ describe("pluginsForUnopenedFiles", () => {
     const enricher = plugin("goodreads-enricher", [{}]);
 
     const matches = pluginsForUnopenedFiles(
-      { cbr: 12, fb2: 3, txt: 40 },
+      files({ cbr: 12, fb2: 3, txt: 40 }),
       [enricher, fb2, cbrConverter],
       new Set(),
     );
@@ -94,7 +100,7 @@ describe("pluginsForUnopenedFiles", () => {
 
     expect(
       pluginsForUnopenedFiles(
-        { cbr: 12 },
+        files({ cbr: 12 }),
         [cbrConverter, community],
         new Set(["shisho/cbr-converter"]),
       ),
@@ -120,7 +126,7 @@ describe("pluginsForUnopenedFiles", () => {
 
     expect(
       pluginsForUnopenedFiles(
-        { cbr: 12, cbt: 2 },
+        files({ cbr: 12, cbt: 2 }),
         [newerOnly, needsNewerShisho],
         new Set(),
       ),
@@ -130,9 +136,9 @@ describe("pluginsForUnopenedFiles", () => {
   it("matches types as the scanner does, exactly as the manifest spells them", () => {
     const shouting = plugin("fb2-parser", [{ capabilities: parser(["FB2"]) }]);
 
-    expect(pluginsForUnopenedFiles({ fb2: 3 }, [shouting], new Set())).toEqual(
-      [],
-    );
+    expect(
+      pluginsForUnopenedFiles(files({ fb2: 3 }), [shouting], new Set()),
+    ).toEqual([]);
   });
 
   it("reads a converter's source types as the server does, whatever their case or dot", () => {
@@ -141,19 +147,71 @@ describe("pluginsForUnopenedFiles", () => {
     ]);
 
     expect(
-      pluginsForUnopenedFiles({ cbr: 12, cb7: 1 }, [spelled], new Set())[0]
-        ?.found,
+      pluginsForUnopenedFiles(
+        files({ cbr: 12, cb7: 1 }),
+        [spelled],
+        new Set(),
+      )[0]?.found,
     ).toEqual([
       { extension: "cbr", count: 12 },
       { extension: "cb7", count: 1 },
     ]);
   });
 
+  it("matches a file whose contents aren't its type only to a converter that reads them", () => {
+    const rarConverter = plugin("cbr-converter", [
+      {
+        capabilities: converter(["cbr", "cbz"], "cbz", [
+          "application/vnd.rar; version=5",
+          "application/zip",
+        ]),
+      },
+    ]);
+    const zipOnly = plugin("cbz-fixer", [
+      { capabilities: converter(["cbz"], "cbz", ["application/zip"]) },
+    ]);
+    const unopened = [
+      { extension: "cbz", mime_type: "application/vnd.rar", file_count: 2 },
+      { extension: "cbz", mime_type: "text/plain", file_count: 5 },
+      { extension: "cbr", file_count: 3 },
+    ];
+
+    expect(
+      pluginsForUnopenedFiles(unopened, [rarConverter, zipOnly], new Set()).map(
+        (m) => [m.plugin.id, m.found],
+      ),
+    ).toEqual([
+      [
+        "cbr-converter",
+        [
+          { extension: "cbr", count: 3 },
+          { extension: "cbz", count: 2 },
+        ],
+      ],
+    ]);
+  });
+
+  it("doesn't match a file whose contents aren't its type to a parser", () => {
+    const parses = plugin("cbz-parser", [
+      { capabilities: parser(["cbz"], ["application/vnd.rar"]) },
+    ]);
+
+    expect(
+      pluginsForUnopenedFiles(
+        [{ extension: "cbz", mime_type: "application/vnd.rar", file_count: 2 }],
+        [parses],
+        new Set(),
+      ),
+    ).toEqual([]);
+  });
+
   it("finds nothing without counts or plugins", () => {
     expect(
       pluginsForUnopenedFiles(undefined, [cbrConverter], new Set()),
     ).toEqual([]);
-    expect(pluginsForUnopenedFiles({ cbr: 1 }, [], new Set())).toEqual([]);
+    expect(pluginsForUnopenedFiles(files({ cbr: 1 }), [], new Set())).toEqual(
+      [],
+    );
   });
 });
 
@@ -168,7 +226,7 @@ describe("countOpenedByPlugins", () => {
 
   it("counts each file a recommended plugin opens as the kind of book it becomes", () => {
     const matches = pluginsForUnopenedFiles(
-      detected.unopened,
+      files(detected.unopened),
       [
         cbrConverter,
         plugin("aax-converter", [{ capabilities: converter(["aax"], "m4b") }]),
@@ -190,7 +248,7 @@ describe("countOpenedByPlugins", () => {
 
   it("counts a type two plugins open once", () => {
     const matches = pluginsForUnopenedFiles(
-      { cbr: 12 },
+      files({ cbr: 12 }),
       [
         cbrConverter,
         plugin("cbr-parser", [
@@ -219,7 +277,11 @@ describe("countOpenedByPlugins", () => {
         },
       },
     ]);
-    const matches = pluginsForUnopenedFiles({ xyz: 5 }, [both], new Set());
+    const matches = pluginsForUnopenedFiles(
+      files({ xyz: 5 }),
+      [both],
+      new Set(),
+    );
 
     expect(
       countOpenedByPlugins(
@@ -247,7 +309,11 @@ describe("countOpenedByPlugins", () => {
       [converts, parses],
       [parses, converts],
     ]) {
-      const matches = pluginsForUnopenedFiles({ xyz: 5 }, available, new Set());
+      const matches = pluginsForUnopenedFiles(
+        files({ xyz: 5 }),
+        available,
+        new Set(),
+      );
       expect(countOpenedByPlugins(empty, matches)).toMatchObject({
         ebooks: 0,
         audiobooks: 5,

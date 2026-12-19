@@ -25,6 +25,14 @@ func TestUnopenedExtension(t *testing.T) {
 		"Saga.part.001":          "",
 		"scan.log.1":             "",
 		"Saga.r00":               "r00",
+		// A split archive counts once, as its first part.
+		"Saga.part1.cbr":  "cbr",
+		"Saga.part01.cbr": "cbr",
+		"Saga.part2.cbr":  "",
+		"Saga.PART03.cbr": "",
+		"Saga.part10.cbr": "",
+		"Departure.cbr":   "cbr",
+		"Saga part2.cbr":  "cbr",
 	} {
 		got, ok := UnopenedExtension(name)
 		assert.Equal(t, want, got, name)

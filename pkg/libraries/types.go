@@ -51,5 +51,9 @@ type UpdateLibraryPayload struct {
 type UnopenedFileCount struct {
 	// Extension is lowercase, without its dot.
 	Extension string `json:"extension"`
+	// MIMEType is the type a file's contents were found to be when Shisho
+	// reads its extension but its contents are another type, such as a RAR
+	// named .cbz. It is empty for an extension Shisho doesn't read.
+	MIMEType  string `json:"mime_type,omitempty"`
 	FileCount int    `json:"file_count"`
 }

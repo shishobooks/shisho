@@ -10,7 +10,9 @@ import (
 func init() {
 	// library_unopened_files: how many files of each extension Shisho can't
 	// open a Library held at its last Scan, so the library page can say a
-	// plugin opens them. Each Scan replaces a Library's rows.
+	// plugin opens them. Each Scan replaces a Library's rows. mime_type is
+	// the type a file's contents were found to be when Shisho reads its
+	// extension but the contents are another type, and '' otherwise.
 	// unopened_file_dismissals: the extensions whose notice a user dismissed
 	// on a Library's page.
 	up := func(ctx context.Context, db *bun.DB) error {
@@ -19,8 +21,9 @@ func init() {
 				`CREATE TABLE IF NOT EXISTS library_unopened_files (
 					library_id INTEGER REFERENCES libraries (id) ON DELETE CASCADE NOT NULL,
 					extension TEXT NOT NULL,
+					mime_type TEXT NOT NULL DEFAULT '',
 					file_count INTEGER NOT NULL CHECK (file_count > 0),
-					PRIMARY KEY (library_id, extension)
+					PRIMARY KEY (library_id, extension, mime_type)
 				)`,
 				`CREATE TABLE IF NOT EXISTS unopened_file_dismissals (
 					user_id INTEGER REFERENCES users (id) ON DELETE CASCADE NOT NULL,

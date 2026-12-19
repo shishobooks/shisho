@@ -1122,9 +1122,10 @@ describe("Setup", () => {
       await flush();
 
       expect(toast.error).toHaveBeenCalledWith(
-        "The database is locked.",
+        "Couldn't turn on Delete originals after converting for CBR Converter",
         expect.objectContaining({
-          description: expect.stringContaining("CBR Converter's page"),
+          description:
+            "The database is locked. Turn it on from CBR Converter's page under Administration > Plugins.",
         }),
       );
       expect(server.calls.some((c) => c.path === "/libraries")).toBe(true);

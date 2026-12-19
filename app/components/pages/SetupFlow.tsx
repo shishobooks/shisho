@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   countOpenedByPlugins,
   pluginsForUnopenedFiles,
+  unopenedFromDetection,
 } from "@/components/plugins/unopenedFilePlugins";
 import { LibraryStep } from "@/components/setup/LibraryStep";
 import {
@@ -197,7 +198,7 @@ const SetupFlow = () => {
   const fileTypePlugins = useMemo(
     () =>
       pluginsForUnopenedFiles(
-        detected?.unopened,
+        unopenedFromDetection(detected?.unopened),
         availableQuery.data ?? [],
         installedKeys,
       ),
@@ -357,11 +358,12 @@ const SetupFlow = () => {
         setTaskStatus(key, "done");
       } catch (error) {
         setTaskStatus(key, "failed");
-        toastRequestError(
-          error,
-          "Failed to turn on Delete originals after converting",
+        // The title says what failed, which the server's message alone
+        // doesn't, so the message goes in the description.
+        toast.error(
+          `Couldn't turn on Delete originals after converting for ${plugin.name}`,
           {
-            description: `Check it on ${plugin.name}'s page under Administration > Plugins.`,
+            description: `${requestErrorMessage(error, "Shisho couldn't save the setting.")} Turn it on from ${plugin.name}'s page under Administration > Plugins.`,
           },
         );
       }

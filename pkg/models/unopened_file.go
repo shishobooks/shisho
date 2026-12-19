@@ -10,6 +10,10 @@ type LibraryUnopenedFile struct {
 
 	LibraryID int    `bun:",pk"`
 	Extension string `bun:",pk"`
+	// MIMEType is the type the files' contents were found to be when Shisho
+	// reads their extension but the contents are another type, and ""
+	// otherwise.
+	MIMEType  string `bun:"mime_type,pk"`
 	FileCount int    `bun:",notnull"`
 }
 

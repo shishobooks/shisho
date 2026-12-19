@@ -28,10 +28,10 @@ func TestReplaceUnopenedFiles_ReplacesTheLibrarysCounts(t *testing.T) {
 	library := seedLibraryWithContent(ctx, t, db, "Comics").LibraryID
 	other := seedLibraryWithContent(ctx, t, db, "Other").LibraryID
 
-	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, map[string]int{"cbr": 12, "txt": 1}))
-	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, other, map[string]int{"cb7": 2}))
+	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, []UnopenedFileCount{{Extension: "cbr", FileCount: 12}, {Extension: "txt", FileCount: 1}}))
+	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, other, []UnopenedFileCount{{Extension: "cb7", FileCount: 2}}))
 	// The next Scan found fewer, and no text files.
-	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, map[string]int{"cbr": 3}))
+	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, []UnopenedFileCount{{Extension: "cbr", FileCount: 3}}))
 
 	counts, err := svc.ListUnopenedFiles(ctx, library, 0)
 	require.NoError(t, err)
@@ -94,8 +94,8 @@ func TestUnopenedFiles_DismissingHidesAnExtensionForThatUserAndLibrary(t *testin
 	svc := NewService(db)
 	library := seedLibraryWithContent(ctx, t, db, "Comics").LibraryID
 	other := seedLibraryWithContent(ctx, t, db, "Other").LibraryID
-	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, map[string]int{"cbr": 12, "cb7": 2}))
-	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, other, map[string]int{"cbr": 4}))
+	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, library, []UnopenedFileCount{{Extension: "cbr", FileCount: 12}, {Extension: "cb7", FileCount: 2}}))
+	require.NoError(t, svc.ReplaceUnopenedFiles(ctx, other, []UnopenedFileCount{{Extension: "cbr", FileCount: 4}}))
 
 	admin := seedUser(ctx, t, db, models.RoleAdmin, true)
 	second := seedSecondAdmin(ctx, t, db)
@@ -123,7 +123,7 @@ func TestUnopenedFiles_RequireConfigWrite(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 	library := seedLibraryWithContent(ctx, t, db, "Comics").LibraryID
-	require.NoError(t, NewService(db).ReplaceUnopenedFiles(ctx, library, map[string]int{"cbr": 12}))
+	require.NoError(t, NewService(db).ReplaceUnopenedFiles(ctx, library, []UnopenedFileCount{{Extension: "cbr", FileCount: 12}}))
 
 	// An editor can manage libraries but can't install plugins.
 	editor := seedUser(ctx, t, db, models.RoleEditor, true)
@@ -139,7 +139,7 @@ func TestUnopenedFiles_RequireLibraryAccess(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 	library := seedLibraryWithContent(ctx, t, db, "Comics").LibraryID
-	require.NoError(t, NewService(db).ReplaceUnopenedFiles(ctx, library, map[string]int{"cbr": 12}))
+	require.NoError(t, NewService(db).ReplaceUnopenedFiles(ctx, library, []UnopenedFileCount{{Extension: "cbr", FileCount: 12}}))
 
 	admin := seedUser(ctx, t, db, models.RoleAdmin, false)
 	e := newUnopenedTestServer(t, db, admin)

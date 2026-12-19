@@ -142,7 +142,7 @@ describe("pluginChoices with plugins for found files", () => {
   it("puts them in their own group, ticked, and out of the other lists", () => {
     const available = [plugin(MANGA), plugin("zeta-parser"), cbrConverter];
     const fileTypes = pluginsForUnopenedFiles(
-      { cbr: 12 },
+      [{ extension: "cbr", file_count: 12 }],
       available,
       new Set(),
     );
