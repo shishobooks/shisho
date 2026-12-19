@@ -10,6 +10,7 @@
     "app/**/*.d.ts",
     "app/vite-env.d.ts",
     "vitest.setup.ts",
+    "scripts/*.test.ts",
     "packages/plugin-sdk/test/*.test.ts"
   ],
   "exclude": []

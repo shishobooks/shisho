@@ -49,7 +49,8 @@ final class ReaderSearch {
     @ObservationIgnored private var trimmed = ""
     @ObservationIgnored private var started = false
     @ObservationIgnored private var token: Int?
-    @ObservationIgnored private var pause: Task<Void, Never>?
+    /// The pending search, so tests can wait for it to start on the main actor.
+    @ObservationIgnored private(set) var pause: Task<Void, Never>?
     /// The first result found is gone to, as when next came before any.
     @ObservationIgnored private var goToFirst = false
     /// This query's search was run again after a page ended mid-search.

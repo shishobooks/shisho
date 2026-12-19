@@ -140,10 +140,10 @@ run = "pnpm lint:types"
 # === Testing ===
 
 [tasks.test]
-description = "Run Go tests with coverage"
+description = "Run Go tests (add -- -coverprofile=coverage.out for coverage)"
 env = { TZ = "America/Chicago", CI = "true" }
 # check:quiet sets SHISHO_GO_PACKAGE_DIRS; see the comment there.
-run = "./scripts/go-check.sh test ${SHISHO_GO_PACKAGE_DIRS:-./...} -coverprofile coverage.out"
+run = "./scripts/go-check.sh test ${SHISHO_GO_PACKAGE_DIRS:-./...}"
 
 [tasks."test:go"]
 description = "Run go test on the given packages"
@@ -153,7 +153,7 @@ run = "./scripts/go-check.sh test"
 [tasks."test:race"]
 description = "Run Go tests with race detection"
 env = { TZ = "America/Chicago", CI = "true" }
-run = "./scripts/go-check.sh test -race ./... -coverprofile coverage.out"
+run = "./scripts/go-check.sh test -race ./..."
 
 [tasks."test:js"]
 description = "Run all JS tests"
@@ -164,7 +164,7 @@ description = "Run JS tests with chromium e2e only (firefox runs in CI)"
 depends = ["tygo", "test:unit", "e2e:chromium", "e2e:docs"]
 
 [tasks."test:unit"]
-description = "Run JS unit tests"
+description = "Run JS unit tests (use pnpm test:unit --coverage for coverage)"
 run = "pnpm test:unit"
 
 [tasks."test:scripts"]
@@ -224,7 +224,7 @@ description = "Run documentation theme E2E tests"
 run = "pnpm e2e:docs"
 
 [tasks."test:cover"]
-description = "Open coverage report in browser"
+description = "Open the Go report from mise test -- -coverprofile=coverage.out"
 run = "go tool cover -html=coverage.out"
 
 # === Check ===
@@ -253,8 +253,8 @@ else
 fi
 echo "Running checks..."
 # A ./... pattern walks the whole tree, including directories the steps
-# below create and delete while they run (Playwright's test-results, vitest's
-# coverage, the docs build). Lint or test walking one of them at the wrong
+# below create and delete while they run (Playwright's test-results,
+# the docs build). Lint or test walking one of them at the wrong
 # moment fails with "no such file or directory". So list the Go package
 # directories once, before any step starts, and have lint and test take that
 # list: given directories rather than a pattern, they walk nothing.
@@ -330,11 +330,12 @@ run = "open mobile/ios/Shisho.xcodeproj"
 # The simulator build is for this Mac's own architecture only, and includes
 # the tests, so the unit tests and the Maestro flows share one build when
 # both run. It skips the index store, which only Xcode's own builds read.
+# Keep the local job limit here so interactive ios:run builds stay unrestricted.
 [tasks."ios:build"]
 description = "Build the iOS app and its tests for the simulator, into mobile/ios/build (never Xcode's DerivedData)"
 depends = ["ios:generate"]
 dir = "mobile/ios"
-run = "xcodebuild -project Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData ARCHS=\"$(uname -m)\" COMPILER_INDEX_STORE_ENABLE=NO -quiet build-for-testing"
+run = "xcodebuild {% if env.GITHUB_ACTIONS != 'true' %}-jobs 6 {% endif %}-project Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData ARCHS=\"$(uname -m)\" COMPILER_INDEX_STORE_ENABLE=NO -quiet build-for-testing"
 
 [tasks."ios:simulator"]
 description = "Make the harness's base simulator, booted once, if it doesn't exist yet: the tests and flows clone it"
