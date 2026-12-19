@@ -11,7 +11,7 @@ function task(name: string, hosted = false) {
     ["run", "--skip-deps", "--shell", "echo", "--quiet", name],
     {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_ACTIONS: String(hosted) },
+      env: { ...process.env, GITHUB_ACTIONS: hosted ? "true" : undefined },
     },
   );
 }
@@ -41,13 +41,15 @@ afterEach(() => {
 
 it.each([
   { hosted: false, cpus: 12, workers: 6 },
+  { hosted: false, cpus: 7, workers: 6 },
+  { hosted: false, cpus: 6, workers: undefined },
   { hosted: false, cpus: 4, workers: undefined },
   { hosted: true, cpus: 12, workers: undefined },
 ])(
   "Vitest defaults for $cpus CPUs with GitHub Actions $hosted",
   async ({ hosted, cpus, workers }) => {
     vi.mocked(availableParallelism).mockReturnValue(cpus);
-    vi.stubEnv("GITHUB_ACTIONS", String(hosted));
+    vi.stubEnv("GITHUB_ACTIONS", hosted ? "true" : undefined);
     vi.stubEnv("CI", hosted ? "true" : undefined);
     const { default: config } = await import("../vitest.config");
     expect(config.test?.maxWorkers).toBe(workers);
