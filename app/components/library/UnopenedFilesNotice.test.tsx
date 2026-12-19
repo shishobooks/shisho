@@ -294,6 +294,39 @@ describe("UnopenedFilesNotice", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it("gives one notice for every type a plugin opens, dismissed together", async () => {
+    const request = serve({
+      counts: [
+        { extension: "cbr", file_count: 12 },
+        { extension: "cbz", mime_type: "application/vnd.rar", file_count: 2 },
+      ],
+      available: [cbrConverter()],
+    });
+    const user = createUser();
+    renderNotice();
+
+    const notice = await screen.findByRole("region", {
+      name: "12 CBR files and 2 CBZ files need a plugin to read",
+    });
+    expect(notice).toHaveTextContent("CBR Converter can open them.");
+    expect(screen.getAllByRole("region")).toHaveLength(1);
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+
+    await user.click(
+      within(notice).getByRole("button", {
+        name: "Dismiss the notice about CBR and CBZ files",
+      }),
+    );
+
+    await vi.waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+    for (const extension of ["cbr", "cbz"]) {
+      expect(request).toHaveBeenCalledWith(
+        "POST",
+        `/libraries/1/unopened-files/${extension}/dismiss`,
+      );
+    }
+  });
+
   it("is dismissed for that extension", async () => {
     const request = serve({
       counts: [

@@ -45,17 +45,20 @@ export const useDismissUnopenedFiles = () => {
   return useMutation<
     void,
     ShishoAPIError,
-    { libraryId: number; extension: string }
+    { libraryId: number; extensions: string[] }
   >({
-    mutationFn: ({ libraryId, extension }) =>
-      API.request(
-        "POST",
-        `/libraries/${libraryId}/unopened-files/${encodeURIComponent(extension)}/dismiss`,
-      ),
-    onSuccess: (_, { libraryId, extension }) => {
+    mutationFn: async ({ libraryId, extensions }) => {
+      for (const extension of extensions) {
+        await API.request(
+          "POST",
+          `/libraries/${libraryId}/unopened-files/${encodeURIComponent(extension)}/dismiss`,
+        );
+      }
+    },
+    onSuccess: (_, { libraryId, extensions }) => {
       queryClient.setQueryData<UnopenedFileCount[]>(
         [QueryKey.LibraryUnopenedFiles, libraryId],
-        (counts) => counts?.filter((c) => c.extension !== extension),
+        (counts) => counts?.filter((c) => !extensions.includes(c.extension)),
       );
       void invalidateUnopenedFiles(queryClient);
     },

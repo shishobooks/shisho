@@ -4,8 +4,8 @@ import { Link } from "react-router-dom";
 
 import QueryError from "@/components/library/QueryError";
 import {
+  describeFoundFiles,
   pluginsForUnopenedFiles,
-  type UnopenedFilePlugin,
 } from "@/components/plugins/unopenedFilePlugins";
 import { pluginKey } from "@/components/setup/pluginRecommendations";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import {
 } from "@/hooks/queries/unopenedFiles";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
-import { formatCount } from "@/utils/format";
+import { formatCount, formatList } from "@/utils/format";
 
 interface UnopenedFilesNoticeProps {
   libraryId: number;
@@ -27,9 +27,10 @@ interface UnopenedFilesNoticeProps {
 
 /**
  * Tells a user who can install plugins how many of the library's files
- * Shisho can't open, for each file type an official plugin opens, with a
- * link to the plugin. It shows nothing once the plugin is installed, when
- * the plugin index can't be reached, and for a type the user dismissed.
+ * Shisho can't open, in one notice for each official plugin that opens some,
+ * naming each file type with a link to the plugin. It shows nothing once the
+ * plugin is installed, when the plugin index can't be reached, and for a
+ * type the user dismissed. Dismissing a notice dismisses each of its types.
  */
 export const UnopenedFilesNotice = ({
   libraryId,
@@ -65,22 +66,17 @@ const Notices = ({ libraryId }: UnopenedFilesNoticeProps) => {
       availableQuery.data,
       installed,
     );
-    // One notice per file type, naming the plugin that opens the most, with
-    // the number of files it opens.
-    const byExtension = new Map<
-      string,
-      { count: number; match: UnopenedFilePlugin }
-    >();
-    for (const match of matches) {
-      for (const { extension, count } of match.found) {
-        if (!byExtension.has(extension)) {
-          byExtension.set(extension, { count, match });
-        }
-      }
-    }
-    return [...byExtension]
-      .map(([extension, { count, match }]) => ({ extension, count, match }))
-      .sort((a, b) => a.extension.localeCompare(b.extension));
+    // One notice per plugin, for the file types it opens. A type two
+    // plugins open goes to the one that opens the most files.
+    const claimed = new Set<string>();
+    return matches.flatMap((match) => {
+      const found = match.found.filter(({ extension }) => {
+        if (claimed.has(extension)) return false;
+        claimed.add(extension);
+        return true;
+      });
+      return found.length > 0 ? [{ plugin: match.plugin, found }] : [];
+    });
   }, [counts, availableQuery.data, installedQuery.data]);
 
   if (countsQuery.error && !counts) {
@@ -96,15 +92,21 @@ const Notices = ({ libraryId }: UnopenedFilesNoticeProps) => {
 
   return (
     <>
-      {notices.map(({ extension, count, match }) => {
-        const ext = extension.toUpperCase();
-        const title = `${formatCount(count, `${ext} file needs`, `${ext} files need`)} a plugin to read`;
-        const { plugin } = match;
+      {notices.map(({ plugin, found }) => {
+        const [first] = found;
+        const ext = first.extension.toUpperCase();
+        const total = found.reduce((sum, f) => sum + f.count, 0);
+        const title =
+          found.length === 1
+            ? `${formatCount(first.count, `${ext} file needs`, `${ext} files need`)} a plugin to read`
+            : `${describeFoundFiles(found)} need a plugin to read`;
+        const extensions = found.map((f) => f.extension);
+        const key = pluginKey(plugin);
         return (
           <section
             aria-label={title}
             className="mb-6 flex flex-col gap-3 rounded-md border border-border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center"
-            key={extension}
+            key={key}
           >
             <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
               <FilePlus
@@ -114,7 +116,7 @@ const Notices = ({ libraryId }: UnopenedFilesNoticeProps) => {
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">{title}</p>
                 <p className="text-sm text-muted-foreground">
-                  {plugin.name} can open {count === 1 ? "it" : "them"}.
+                  {plugin.name} can open {total === 1 ? "it" : "them"}.
                 </p>
               </div>
             </div>
@@ -125,11 +127,11 @@ const Notices = ({ libraryId }: UnopenedFilesNoticeProps) => {
                 </Link>
               </Button>
               <Button
-                aria-label={`Dismiss the notice about ${ext} files`}
+                aria-label={`Dismiss the notice about ${formatList(extensions.map((e) => e.toUpperCase()))} files`}
                 disabled={dismiss.isPending}
                 onClick={() =>
                   dismiss.mutate(
-                    { libraryId, extension },
+                    { libraryId, extensions },
                     {
                       onError: (error) =>
                         toastRequestError(
