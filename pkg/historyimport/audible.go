@@ -55,6 +55,9 @@ const (
 
 	// minStretchMS drops taps on play: stretches shorter than this.
 	minStretchMS = 10_000
+	// maxParts is the most numbered parts a title can say a book is sold
+	// in.
+	maxParts = 100
 	// minTitleMS leaves out titles with less listening than this in all,
 	// which the review lists apart for the user to bring in.
 	minTitleMS = 5 * 60_000
@@ -432,8 +435,12 @@ func audibleRow(asin string, events []audibleEvent, products []string, titles ma
 	row.Listening.TitleOnly = len(row.Authors) == 0
 	for _, name := range append([]string{row.Title}, products...) {
 		if m := numberedParts.FindStringSubmatch(name); m != nil {
-			row.Listening.Part, _ = strconv.Atoi(m[1])
-			row.Listening.Parts, _ = strconv.Atoi(m[2])
+			part, partErr := strconv.Atoi(m[1])
+			parts, partsErr := strconv.Atoi(m[2])
+			// A number no book is sold in says nothing about parts.
+			if partErr == nil && partsErr == nil && part >= 1 && part <= parts && parts <= maxParts {
+				row.Listening.Part, row.Listening.Parts = part, parts
+			}
 			break
 		}
 	}

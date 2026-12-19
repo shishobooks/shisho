@@ -152,7 +152,9 @@ type HistoryImportRow struct {
 	JoinsUnlinked bool `bun:",notnull" json:"-"`
 	Confirmed     bool `bun:",notnull" json:"-"`
 	// PassChoices are the choices for each of the row's passes, by its
-	// place in Data.Passes. A pass past the end has the defaults.
+	// place in Data.Passes, then for an Audible row's listening after a
+	// finish made a pass of its own, or the combined passes of the parts it
+	// leads. A pass with none has the defaults.
 	PassChoices []HistoryImportRowPassChoice `bun:",type:json,notnull" json:"-"`
 	Reference   *string                      `json:"-"`
 	// Stretches are an Audible title's stretches of listening, which

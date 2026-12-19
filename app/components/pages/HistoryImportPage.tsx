@@ -1239,12 +1239,21 @@ const PartsChoices = ({
         parts.passes.map((pass, k) =>
           pass.asks ? (
             <ChoiceGroup
-              choices={STOPPED_CHOICES}
+              // Only the last can still be going.
+              choices={
+                k === parts.passes.length - 1
+                  ? STOPPED_CHOICES
+                  : STOPPED_CHOICES.slice(0, 1)
+              }
               disabled={disabled}
               id={`${id}-outcome-${k}`}
               inline
               key={`outcome-${k}`}
-              label="Not every part was finished. Did you give up, or are you still listening?"
+              label={
+                parts.passes.length > 1
+                  ? `Not every part of the Read-through (${passLabel({ ...pass, paused: false })}) was finished. Did you give up, or are you still listening?`
+                  : "Not every part was finished. Did you give up, or are you still listening?"
+              }
               onChange={(value) => onAnswer(value, k)}
               value={pass.outcome}
             />
@@ -2020,9 +2029,10 @@ const LeftOutSection = ({ draft }: { draft: HistoryImportResponse }) => {
       </p>
       <ul
         aria-labelledby="import-left-out"
-        className="mt-3 divide-y rounded-md border wrap-anywhere"
+        className="mt-3 max-h-64 divide-y overflow-y-auto rounded-md border wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring"
         hidden={!open}
         id={listId}
+        tabIndex={0}
       >
         {open &&
           leftOut.map((row) => (

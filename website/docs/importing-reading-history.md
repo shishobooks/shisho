@@ -63,11 +63,9 @@ When Shisho already has a Read-through that's the same as one in the export, the
 
 To check an Audible book's dates before choosing, select **Show sessions** under its listening to see each session's day and how far it went, such as a start that stayed at 0% weeks before you really began.
 
-Audible titles matched to the same book combine into one Read-through when their titles say which part they are. Titles without part numbers, such as two editions, stay separate. Use the switch on the book's card to combine or separate them.
+Audible titles matched to the same book without part numbers, such as two editions, stay separate, and the review lets you combine them, or separate numbered parts.
 
-Where Shisho worked out that you finished an Audible book, select **Change how it ended** to make it **Did Not Finish** or still listening instead.
-
-For an Audible book you stopped partway, choose whether you gave up on it (**Did Not Finish**) or are still listening. Shisho doesn't choose for you, and you can't confirm the book until you answer. It doesn't ask when a Read-through you already have over those days has ended, and goes by that one instead. Your answer is kept, so a later import asks again only when there's new listening of that book.
+For an Audible book you stopped partway, choose whether you gave up on it (**Did Not Finish**) or are still listening. A finish Shisho worked out can be changed the same way. Shisho doesn't choose for you, and you can't confirm the book until you answer. It doesn't ask when a Read-through you already have over those days has ended, and goes by that one instead. Your answer is kept, so a later import asks again only when there's new listening of that book.
 
 ## Books Shisho Doesn't Have
 

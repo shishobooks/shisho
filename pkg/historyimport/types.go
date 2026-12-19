@@ -386,7 +386,7 @@ type UpdateHistoryImportRowPayload struct {
 	// which only the last can be; an empty string goes back to what Shisho
 	// worked out. For the row leading titles that combine as parts, it's
 	// for the combined pass.
-	Outcome *string `json:"outcome,omitempty" validate:"omitempty,oneof=abandoned underway" tstype:"ReadThroughOutcome | \"\""`
+	Outcome *string `json:"outcome,omitempty" validate:"omitempty,oneof='' abandoned underway" tstype:"ReadThroughOutcome | \"\""`
 	// ExtraPass makes an Audible row's listening after a finish a
 	// Read-through of its own, or not.
 	ExtraPass *bool `json:"extra_pass,omitempty"`

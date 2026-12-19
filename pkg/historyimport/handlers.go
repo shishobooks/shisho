@@ -57,10 +57,14 @@ func refused(err error) error {
 		return errcodes.InvalidState("This Read-through is already in Shisho. Change how it ended in Reading History.")
 	case errors.Is(err, ErrPassNotLast):
 		return errcodes.ValidationError("Only the latest Read-through of a book can still be going.")
-	case errors.Is(err, ErrNoListening):
-		return errcodes.ValidationError("This entry has no listening history.")
+	case errors.Is(err, ErrRowNotAudible):
+		return errcodes.InvalidState("This entry has no listening history.")
+	case errors.Is(err, ErrNotBrief):
+		return errcodes.InvalidState("Only a title with under 5 minutes of listening can be left out.")
 	case errors.Is(err, ErrNoParts):
-		return errcodes.ValidationError("This book has no titles that can combine.")
+		return errcodes.InvalidState("This book has no titles that can combine.")
+	case errors.Is(err, ErrPartsNoCard):
+		return errcodes.ValidationError("Choose the book whose titles combine.")
 	case errors.Is(err, ErrPassNotFound):
 		return errcodes.ValidationError("The row has no such Read-through.")
 	case errors.Is(err, ErrBookNotFound):

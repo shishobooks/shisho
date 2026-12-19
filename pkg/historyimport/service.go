@@ -41,8 +41,10 @@ var (
 	ErrPassNotFound  = errors.New("the row has no such pass")
 	ErrPassInShisho  = errors.New("the pass is a read-through the user has")
 	ErrPassNotLast   = errors.New("only the last pass can be underway")
-	ErrNoListening   = errors.New("the row has no listening history")
+	ErrRowNotAudible = errors.New("the row has no listening history")
+	ErrNotBrief      = errors.New("only a title too brief to count can be left out")
 	ErrNoParts       = errors.New("the card has no titles that can combine")
+	ErrPartsNoCard   = errors.New("combining parts needs a card")
 	ErrBookNotFound  = errors.New("the book doesn't exist")
 	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
 	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
@@ -936,19 +938,24 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		row.JoinsUnlinked = row.TargetReadThroughID != nil
 		confirm = *payload.Target != models.HistoryImportTargetSkip
 		// The choices a plan asked for were about the passes it paired on
-		// the old target, so a new one starts from the defaults.
+		// the old target, so a new one starts from the defaults, as does
+		// whether its titles combine.
 		if !sameTarget(&before, row) {
 			row.PassChoices = resetChoices(row)
+			row.CombineParts = nil
 		}
 	}
 	l := v.listenings[row.ID]
 	if (payload.ExtraPass != nil || payload.LeftOut != nil || payload.Outcome != nil) && l == nil {
-		return ErrNoListening
+		return ErrRowNotAudible
 	}
 	if payload.ExtraPass != nil {
 		row.ExtraPass = payload.ExtraPass
 	}
 	if payload.LeftOut != nil {
+		if !row.Data.Listening.LeftOut {
+			return ErrNotBrief
+		}
 		row.LeftOut = payload.LeftOut
 		// A title brought in is reviewed like any other.
 		confirm = false
@@ -1024,9 +1031,15 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			return err
 		}
 		// Titles going to one Book combine, so the row is worked out among
-		// the others.
-		rows := slices.Clone(v.rows)
-		rows[k] = row
+		// the others going there.
+		rows := []*models.HistoryImportRow{row}
+		if book := rowBook(row); book != nil {
+			for _, other := range v.rows {
+				if other.ID != row.ID && rowBook(other) != nil && *rowBook(other) == *book {
+					rows = append(rows, other)
+				}
+			}
+		}
 		listenings, err := s.listenings(ctx, user.ID, rows)
 		if err != nil {
 			return err
@@ -1047,7 +1060,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		return err
 	}
 	res, err := s.db.NewUpdate().Model(row).
-		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference", "extra_pass", "left_out").
+		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference", "extra_pass", "left_out", "combine_parts").
 		WherePK().
 		Where("target IS ?", read.Target).
 		Where("target_book_id IS ?", read.TargetBookID).
@@ -1059,6 +1072,9 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		Where("reference IS ?", read.Reference).
 		Where("extra_pass IS ?", read.ExtraPass).
 		Where("left_out IS ?", read.LeftOut).
+		// An outcome for combined parts is about the titles as they were
+		// grouped when the user answered.
+		Where("combine_parts IS ?", read.CombineParts).
 		Exec(ctx)
 	if err != nil {
 		return errors.WithStack(err)
@@ -1235,7 +1251,10 @@ func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload Upd
 	if payload.Card != nil && !v.cardIs(*payload.Card, payload.RowIDs, payload.CardBookID) {
 		return ErrCardChanged
 	}
-	if payload.CombineParts != nil && (payload.Card == nil || v.cardParts(*payload.Card) == nil) {
+	if payload.CombineParts != nil && payload.Card == nil {
+		return ErrPartsNoCard
+	}
+	if payload.CombineParts != nil && v.cardParts(*payload.Card) == nil {
 		return ErrNoParts
 	}
 	return s.writeRows(ctx, v, payload)
@@ -1344,7 +1363,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					Set("target = ?", target).
 					Set("target_book_id = ?", bookID).
 					Set("pass_choices = ?", defaults).
-					Set("reference = NULL, confirmed = FALSE")
+					Set("reference = NULL, confirmed = FALSE, combine_parts = NULL")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
@@ -1368,7 +1387,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					Set("target_book_id = ?", keep).
 					Set("target_read_through_id = NULL, joins_unlinked = FALSE").
 					Set("pass_choices = ?", defaults).
-					Set("reference = NULL, confirmed = FALSE")
+					Set("reference = NULL, confirmed = FALSE, combine_parts = NULL")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}

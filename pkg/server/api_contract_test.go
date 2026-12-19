@@ -1159,28 +1159,77 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 func TestAPIContract_ImportDraftStatusCodes(t *testing.T) {
 	t.Parallel()
 	f := newResourceDeleteFixture(t)
-	history := audibleHistoryHeader + "\nB0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,36000000,36000000,Offline,UTC,1.00,Heard Through,2026-03-01,0,Audible\n"
-	body, header := importUpload(t, "Listening History.csv", []byte(history))
-	token, err := f.authSvc.GenerateToken(f.admin)
-	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/api/reading/imports", strings.NewReader(body))
-	req.Header.Set(echo.HeaderContentType, header[echo.HeaderContentType])
-	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	var draft struct {
+	type draftResponse struct {
+		ID   int `json:"id"`
 		Rows []struct {
 			ID int `json:"id"`
 		} `json:"rows"`
+		Cards []struct {
+			ID     int   `json:"id"`
+			RowIDs []int `json:"row_ids"`
+		} `json:"cards"`
 	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &draft))
-	require.Len(t, draft.Rows, 1)
+	send := func(method, path, contentType, body string, want int) draftResponse {
+		t.Helper()
+		token, err := f.authSvc.GenerateToken(f.admin)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, contentType)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code, rec.Body.String())
+		var draft draftResponse
+		if rec.Body.Len() > 0 {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &draft))
+		}
+		return draft
+	}
+	upload := func(name, content string) draftResponse {
+		t.Helper()
+		body, header := importUpload(t, name, []byte(content))
+		return send(http.MethodPost, "/api/reading/imports", header[echo.HeaderContentType], body, http.StatusCreated)
+	}
+	rowPath := func(id int) string { return fmt.Sprintf("/api/reading/imports/draft/rows/%d", id) }
+	refused := func(method, path, body string, status int, code, message string) {
+		t.Helper()
+		gotStatus, gotCode, gotMessage := f.requestError(t, method, path, body)
+		assert.Equal(t, status, gotStatus, path+" "+body)
+		assert.Equal(t, code, gotCode, path+" "+body)
+		assert.Equal(t, message, gotMessage, path+" "+body)
+	}
 
-	status, code, message := f.requestError(t, http.MethodPatch, fmt.Sprintf("/api/reading/imports/draft/rows/%d", draft.Rows[0].ID), `{"outcome":"abandoned","today":"2026-03-02"}`)
-	assert.Equal(t, http.StatusUnprocessableEntity, status, "an answer for listening that finished")
-	assert.Equal(t, "invalid_state", code)
-	assert.Equal(t, "This book's listening already shows how it ended.", message)
+	draft := upload("goodreads.csv", "Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies\n"+
+		"1,Heard Through,Ann Author,,,,,0,0,,,,,,2026/03/01,2026/03/01,,,read,,,,1,0\n")
+	require.Len(t, draft.Rows, 1)
+	refused(http.MethodPatch, rowPath(draft.Rows[0].ID), `{"extra_pass":true,"today":"2026-03-02"}`,
+		http.StatusUnprocessableEntity, "invalid_state", "This entry has no listening history.")
+	send(http.MethodDelete, "/api/reading/imports/draft", echo.MIMEApplicationJSON, "", http.StatusNoContent)
+
+	// One title heard through twice.
+	history := audibleHistoryHeader +
+		"\nB0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,36000000,36000000,Offline,UTC,1.00,Heard Through,2026-03-01,0,Audible" +
+		"\nB0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-05-01,36000000,36000000,Offline,UTC,1.00,Heard Through,2026-05-01,0,Audible\n"
+	draft = upload("Listening History.csv", history)
+	require.Len(t, draft.Rows, 1)
+	row := draft.Rows[0].ID
+	refused(http.MethodPatch, rowPath(row), `{"pass":0,"outcome":"underway","today":"2026-03-02"}`,
+		http.StatusUnprocessableEntity, "validation_error", "Only the latest Read-through of a book can still be going.")
+	refused(http.MethodPatch, rowPath(row), `{"left_out":true,"today":"2026-03-02"}`,
+		http.StatusUnprocessableEntity, "invalid_state", "Only a title with under 5 minutes of listening can be left out.")
+	bulk := "/api/reading/imports/draft/rows/bulk"
+	refused(http.MethodPost, bulk, fmt.Sprintf(`{"id":%d,"combine_parts":true,"today":"2026-03-02"}`, draft.ID),
+		http.StatusUnprocessableEntity, "validation_error", "Choose the book whose titles combine.")
+	refused(http.MethodPost, bulk, fmt.Sprintf(`{"id":%d,"card":%d,"row_ids":[%d],"combine_parts":true,"today":"2026-03-02"}`, draft.ID, draft.Cards[0].ID, row),
+		http.StatusUnprocessableEntity, "invalid_state", "This book has no titles that can combine.")
+
+	// Once applied, its Read-throughs are Shisho's, which Reading History
+	// changes.
+	send(http.MethodPost, bulk, echo.MIMEApplicationJSON, fmt.Sprintf(`{"id":%d,"confirm":true,"today":"2026-03-02"}`, draft.ID), http.StatusOK)
+	send(http.MethodPost, "/api/reading/imports/draft/apply", echo.MIMEApplicationJSON, fmt.Sprintf(`{"id":%d,"today":"2026-03-02"}`, draft.ID), http.StatusOK)
+	draft = upload("Listening History.csv", history)
+	refused(http.MethodPatch, rowPath(draft.Rows[0].ID), `{"pass":0,"outcome":"abandoned","today":"2026-03-02"}`,
+		http.StatusUnprocessableEntity, "invalid_state", "This Read-through is already in Shisho. Change how it ended in Reading History.")
 }
 
 // audibleHistoryHeader is the header row of Audible's listening history.
