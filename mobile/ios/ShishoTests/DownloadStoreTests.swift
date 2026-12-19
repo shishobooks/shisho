@@ -164,6 +164,13 @@ final class DownloadStoreTests: XCTestCase {
         try store.resumeDownloads([10])
         try store.pauseDownloads([10], fractions: [10: 0.7])
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, 0.7)
+        try store.forgetPausedFraction(fileID: 10)
+        XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.pausedFraction, "its transfer started over")
+        try store.pauseDownloads([11], fractions: [11: 0.3])
+        try store.resumeDownloads([11])
+        _ = try store.pool.write { try CatalogStore.markDownloaded($0, fileID: 11, sizeBytes: 1) }
+        XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.pausedFraction,
+                     "done, so a replacement queued later starts from nothing")
         try store.markDownloadFailed(fileID: 10, message: "gone")
         try store.queueDownloads([10])
         try store.pauseDownloads([10])
@@ -329,6 +336,19 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com/shisho"), inUse: root, listed: [away, root]),
                        .listed(away), "under the root's host, but at the address at its path")
         XCTAssertEqual(DownloadRules.transferAddress(download("https://example.com"), inUse: away, listed: [away, root]), .listed(root))
+    }
+
+    /// A transfer at another of the account's addresses moves to the one in
+    /// use at once when another server answers there, and otherwise only
+    /// when nothing came, even while its address was asked about, and the
+    /// address didn't answer as the account's server: a slow answer never
+    /// moves one getting through.
+    func testWhenATransferLeavesItsAddress() {
+        XCTAssertNotNil(DownloadRules.leaves(answer: .other, bytesCame: true), "another server, whatever came")
+        XCTAssertNotNil(DownloadRules.leaves(answer: ServerAddresses.Answer.none, bytesCame: false), "silent, and nothing came")
+        XCTAssertNil(DownloadRules.leaves(answer: ServerAddresses.Answer.none, bytesCame: true), "bytes came while it was asked")
+        XCTAssertNil(DownloadRules.leaves(answer: .same, bytesCame: false), "the server's there, only slow")
+        XCTAssertNil(DownloadRules.leaves(answer: nil, bytesCame: false), "not asked")
     }
 }
 
@@ -662,6 +682,9 @@ final class DownloadManagerTests: XCTestCase {
         func resumeData() throws -> (Data, URL) {
             let partial = FileManager.default.temporaryDirectory.appendingPathComponent("CFNetworkDownload_\(UUID().uuidString).tmp")
             try Data("partial".utf8).write(to: partial)
+            // Where iOS puts them, rather than a test folder; gone after,
+            // whatever the test finds.
+            addTeardownBlock { try? FileManager.default.removeItem(at: partial) }
             // As iOS archives it.
             let archiver = NSKeyedArchiver(requiringSecureCoding: false)
             archiver.encode(["NSURLSessionResumeInfoTempFileName": partial.lastPathComponent,
@@ -685,6 +708,14 @@ final class DownloadManagerTests: XCTestCase {
         DownloadResume.save(data, TransferKey(fileID: 11), madeAt: home, in: folder)
         DownloadResume.prune(fileID: 11, keeping: [], in: folder)
         XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), "with the Download removed")
+
+        let removed = AccountData(accountID: UUID().uuidString)
+        try FileManager.default.createDirectory(at: removed.downloadsFolder, withIntermediateDirectories: true)
+        addTeardownBlock { removed.removeFolders() }
+        (data, partial) = try resumeData()
+        DownloadResume.save(data, TransferKey(fileID: 11), madeAt: home, in: removed.downloadsFolder)
+        removed.removeFolders()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), "with the account removed")
 
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("shisho-\(UUID().uuidString).tmp")
         try Data("mine".utf8).write(to: other)

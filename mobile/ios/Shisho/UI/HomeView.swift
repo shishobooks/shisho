@@ -520,7 +520,7 @@ private struct ResumeDownloadLine: View {
                     // The word when it fits, else only the percent.
                     ViewThatFits(in: .horizontal) {
                         if downloads.isPaused {
-                            Text("Paused")
+                            Text(fraction.map { String(localized: "Paused \(Percent.text($0))") } ?? String(localized: "Paused"))
                                 .fixedSize()
                         } else {
                             Text(fraction.map { String(localized: "Downloading \(Percent.text($0))") } ?? String(localized: "Downloading"))

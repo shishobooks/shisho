@@ -194,6 +194,16 @@ object DownloadRules {
 
     /** Where a File of several Tracks gathers them until every one is there ([DownloadCopies.staging]). */
     fun stagingName(fileId: Long, fileType: String): String = "$fileId.$fileType.partial"
+
+    /**
+     * How far a File's partial copy goes, from 0 to 1, or null when there's
+     * none, the next transfer starts over (carriesOn says it won't), or the
+     * catalog doesn't know the File's size.
+     */
+    fun keptFraction(partialBytes: Long?, carriesOn: Boolean, sizeBytes: Long): Double? {
+        if (partialBytes == null || !carriesOn || sizeBytes <= 0) return null
+        return minOf(1.0, partialBytes.toDouble() / sizeBytes)
+    }
 }
 
 /**
@@ -608,7 +618,10 @@ internal fun markDownloaded(db: Db, fileId: Long, sizeBytes: Long, keep: () -> U
     val queued = db.first("SELECT 1 FROM downloads WHERE file_id = ? AND state = 'queued'", fileId) { true } ?: false
     if (queued) {
         keep()
-        db.execute("UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, paused = 0 WHERE file_id = ?", sizeBytes, fileId)
+        db.execute(
+            "UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, paused = 0, paused_fraction = NULL WHERE file_id = ?",
+            sizeBytes, fileId,
+        )
     }
     return queued
 }
@@ -620,16 +633,17 @@ suspend fun CatalogStore.markDownloadFailed(fileId: Long, message: String?) = wr
 /**
  * Pauses the Downloads of fileIds on their way and not paused already, and
  * returns them. Each keeps what it has so far, and how far it got, from
- * fractions, or as at its last pause when it isn't running, and the queue
- * passes it over until [resumeDownloads].
+ * fractions, null there when nothing is kept to carry on from, or as at its
+ * last pause when fractions leaves it out, and the queue passes it over
+ * until [resumeDownloads].
  */
-suspend fun CatalogStore.pauseDownloads(fileIds: List<Long>, fractions: Map<Long, Double> = emptyMap()): List<Long> =
+suspend fun CatalogStore.pauseDownloads(fileIds: List<Long>, fractions: Map<Long, Double?> = emptyMap()): List<Long> =
     setPaused(fileIds, true, fractions)
 
 /** Resumes the paused Downloads of fileIds, and returns them. */
 suspend fun CatalogStore.resumeDownloads(fileIds: List<Long>): List<Long> = setPaused(fileIds, false)
 
-private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean, fractions: Map<Long, Double> = emptyMap()): List<Long> {
+private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean, fractions: Map<Long, Double?> = emptyMap()): List<Long> {
     if (fileIds.isEmpty()) return emptyList()
     return write { db ->
         val flag = if (paused) 1 else 0
@@ -637,7 +651,9 @@ private suspend fun CatalogStore.setPaused(fileIds: List<Long>, paused: Boolean,
             "SELECT file_id FROM downloads WHERE file_id IN (${idList(fileIds)}) AND state = 'queued' AND paused != $flag ORDER BY requested_at, file_id",
         )
         if (changed.isNotEmpty()) db.execute("UPDATE downloads SET paused = $flag WHERE file_id IN (${idList(changed)})")
-        for (fileId in changed) fractions[fileId]?.let { db.execute("UPDATE downloads SET paused_fraction = ? WHERE file_id = ?", it, fileId) }
+        for (fileId in changed.filter(fractions::containsKey)) {
+            db.execute("UPDATE downloads SET paused_fraction = ? WHERE file_id = ?", fractions[fileId], fileId)
+        }
         changed
     }
 }

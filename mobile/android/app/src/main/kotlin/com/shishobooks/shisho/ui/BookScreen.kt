@@ -527,8 +527,8 @@ fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align
 /**
  * A File's format beside its facts, or over them at large text sizes, so
  * they keep the row's width. In a File's row on its Book's page they sit
- * beside it when they fit on one line, and under it when they don't, as
- * beside the row's three buttons.
+ * beside it when they fit on one line and under it when they don't, so the
+ * facts keep the row's width even with the File's buttons beside them.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

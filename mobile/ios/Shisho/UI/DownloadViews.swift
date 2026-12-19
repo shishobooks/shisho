@@ -7,14 +7,20 @@ enum DownloadWords {
     /// How far one has got, or why it waits, for its stop button's value.
     static func progress(_ status: DownloadStatus) -> String {
         switch status {
-        case .running(let fraction?): fraction.formatted(.percent.precision(.fractionLength(0)))
+        case .running(let fraction?): percent(fraction)
         default: Self.status(status) ?? ""
         }
     }
 
-    /// What a Download is doing. One underway gives the File's size after
-    /// how far it's got, when sizeBytes knows it: the catalog's, which is
-    /// what the transfer counts against.
+    /// How far a Download has got, as a whole percent.
+    static func percent(_ fraction: Double) -> String {
+        fraction.formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    /// What a Download is doing, or nil without one. One underway or paused
+    /// gives the File's size after how far it's got, when sizeBytes knows
+    /// it: the catalog's, which is what the transfer counts against. A size
+    /// alone would read as what has arrived.
     static func status(_ status: DownloadStatus, sizeBytes: Int? = nil) -> String? {
         let size = sizeBytes.flatMap { $0 > 0 ? NoBreak.spaces(FileFacts.size($0)) : nil }
         switch status {
@@ -23,14 +29,13 @@ enum DownloadWords {
         case .waiting(.connection): return String(localized: "Waiting for a connection")
         case .waiting(.turn): return String(localized: "Waiting to download")
         case .running(let fraction?):
-            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            let percent = percent(fraction)
             guard let size else { return String(localized: "Downloading · \(percent)") }
             // "of" stays with the size, as on Android.
             return String(localized: "Downloading · \(percent) of\u{00A0}\(size)")
-        // A size alone would read as what has arrived.
         case .running(nil): return String(localized: "Downloading")
         case .paused(let fraction?):
-            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            let percent = percent(fraction)
             guard let size else { return String(localized: "Paused · \(percent)") }
             return String(localized: "Paused · \(percent) of\u{00A0}\(size)")
         case .paused(nil): return String(localized: "Paused")

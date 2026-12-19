@@ -400,11 +400,16 @@ class DownloadManager(
     fun pauseDownloads(fileIds: List<Long>) {
         if (fileIds.isEmpty()) return
         scope.launch {
+            // How far each got, which the ring shows while paused: a running
+            // one's progress, or what the partial copy of one stopped
+            // meanwhile holds, as by Wi-Fi only, or nothing when it would
+            // start over.
+            val kept = withContext(Dispatchers.IO) { fileIds.associateWith { keptFraction(it) } }
+            val fractions = fileIds.associateWith { progress[it] ?: kept[it] }
             // Under the lock the worker starts transfers under, so it never
             // starts one paused meanwhile.
             val paused = claims.withLock {
-                // How far each running got, which the ring shows while paused.
-                store.pauseDownloads(fileIds, progress.filterKeys { it in fileIds }).onEach { transfers[it]?.cancel() }
+                store.pauseDownloads(fileIds, fractions).onEach { transfers[it]?.cancel() }
             }
             if (paused.isEmpty()) return@launch
             paused.forEach { failures.remove(it) }
@@ -412,6 +417,15 @@ class DownloadManager(
             // The worker reads the queue again for the next in its place.
             wake.trySend(Unit)
         }
+    }
+
+    /** How far a File's partial copy goes ([DownloadRules.keptFraction]). */
+    private suspend fun keptFraction(fileId: Long): Double? {
+        val row = store.read { download(it, fileId) } ?: return null
+        val partial = File(folder, DownloadRules.partialName(fileId))
+        return DownloadRules.keptFraction(
+            partial.takeIf(File::exists)?.length(), ApiClient.validatorFile(partial).exists(), row.sizeBytes,
+        )
     }
 
     /**

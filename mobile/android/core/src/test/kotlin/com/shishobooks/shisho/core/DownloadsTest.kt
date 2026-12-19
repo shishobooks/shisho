@@ -135,6 +135,16 @@ class DownloadStoreTest {
         assertEquals(false, store.row(10)?.paused)
     }
 
+    /** How far a Download not running has got is what its partial copy holds, while the copy it came from is known to carry on from. */
+    @Test
+    fun howFarAKeptPartialGoes() {
+        assertEquals(0.25, DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = false, sizeBytes = 1000), "it would start over")
+        assertNull(DownloadRules.keptFraction(partialBytes = null, carriesOn = true, sizeBytes = 1000), "nothing kept")
+        assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 0), "a size the catalog doesn't know")
+        assertEquals(1.0, DownloadRules.keptFraction(partialBytes = 1200, carriesOn = true, sizeBytes = 1000))
+    }
+
     /** A paused Download keeps how far it got, which its ring shows, until it's paused further along or asked for afresh. */
     @Test
     fun aPausedDownloadKeepsHowFarItGot() = runTest {
@@ -151,6 +161,12 @@ class DownloadStoreTest {
         store.resumeDownloads(listOf(10))
         store.pauseDownloads(listOf(10), mapOf(10L to 0.7))
         assertEquals(0.7, store.row(10)?.pausedFraction)
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10), mapOf(10L to null))
+        assertNull(store.row(10)?.pausedFraction, "nothing kept to carry on from")
+        store.resumeDownloads(listOf(11))
+        store.markDownloaded(11, 5)
+        assertNull(store.row(11)?.pausedFraction, "done, so a replacement queued later starts from nothing")
         store.markDownloadFailed(10, "gone")
         store.queueDownloads(listOf(10))
         store.pauseDownloads(listOf(10))

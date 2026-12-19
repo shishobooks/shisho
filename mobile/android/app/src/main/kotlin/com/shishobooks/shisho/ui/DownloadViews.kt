@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +66,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -301,7 +304,7 @@ fun DownloadRing(fraction: Double?, moving: Boolean = true) {
  * The File page's actions: Download, or where its Download stands, with
  * Pause or Resume while it's on its way, and Share, which sends the File out
  * with Shisho's current metadata. They sit side by side, or one over the
- * other at large text sizes.
+ * other at large text sizes or when the screen is too narrow for them.
  */
 @Composable
 fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRow?, sizeBytes: Long, modifier: Modifier = Modifier) {
@@ -338,24 +341,52 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
             { if (paused) downloads?.resumeDownloads(listOf(fileId)) else downloads?.pauseDownloads(listOf(fileId)) },
             width.testTag(if (paused) "file.resumeDownload" else "file.pauseDownload"),
             description = text(if (paused) R.string.resume_downloading else R.string.pause_downloading, label),
-            // In a row of three, where "Resume" would break.
+            // Narrower padding, so "Resume" keeps one line beside two other
+            // buttons on more screens.
             compact = !Theme.largeText,
         )
     }
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
         val shares = supported && model.session != null
-        if (Theme.largeText) {
+        SideBySideOrStacked(Theme.largeText, 10.dp, Modifier.fillMaxWidth()) {
             if (onItsWay) pause(Modifier)
             download(Modifier)
             if (shares) ShareFileButton(fileId, label, enabled = online())
-        } else {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                if (onItsWay) pause(Modifier.weight(1f))
-                download(Modifier.weight(1f))
-                if (shares) ShareFileButton(fileId, label, Modifier.weight(1f), enabled = online())
-            }
         }
         DownloadStatusLine(fileId, sizeBytes, row)
+    }
+}
+
+/**
+ * Buttons side by side at equal widths while every label fits on one line,
+ * else one over the other at full width, as on a narrow screen, or always
+ * when stacked says so.
+ */
+@Composable
+private fun SideBySideOrStacked(stacked: Boolean, spacing: Dp, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { buttons, constraints ->
+        val gap = spacing.roundToPx()
+        val count = buttons.size
+        val widest = buttons.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val sideBySide = !stacked && constraints.hasBoundedWidth && count * widest + (count - 1) * gap <= constraints.maxWidth
+        if (sideBySide) {
+            val each = (constraints.maxWidth - (count - 1) * gap) / count.coerceAtLeast(1)
+            val placed = buttons.map { it.measure(Constraints.fixedWidth(each)) }
+            val height = placed.maxOfOrNull { it.height } ?: 0
+            layout(constraints.maxWidth, height) {
+                placed.forEachIndexed { index, button -> button.placeRelative(index * (each + gap), (height - button.height) / 2) }
+            }
+        } else {
+            val placed = buttons.map { it.measure(constraints.copy(minHeight = 0)) }
+            val height = placed.sumOf { it.height } + (placed.size - 1).coerceAtLeast(0) * gap
+            layout(placed.maxOfOrNull { it.width } ?: 0, height) {
+                var y = 0
+                placed.forEach { button ->
+                    button.placeRelative(0, y)
+                    y += button.height + gap
+                }
+            }
+        }
     }
 }
 
@@ -399,7 +430,7 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
             val waitWords = (phase as? BookDownloads.Phase.Downloading)?.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
             val bytes = if (phase is BookDownloads.Phase.Downloading) phase.bytes else (phase as BookDownloads.Phase.Paused).bytes
             val words = when {
-                paused -> text(R.string.download_paused)
+                paused -> downloadWords(DownloadStatus.Paused(fraction), bytes) ?: text(R.string.download_paused)
                 else -> waitWords ?: downloadWords(DownloadStatus.Running(fraction), bytes) ?: text(R.string.downloading)
             }
             val size = bytes.takeIf { it > 0 }?.let { fileSize(it) }
@@ -588,13 +619,17 @@ fun BookDownloadMark(downloads: BookDownloads?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Where a Book's Downloads stand, for what TalkBack says of its cell: "Downloading, 40%", "Paused", or "Downloaded". */
+/** Where a Book's Downloads stand, for what TalkBack says of its cell: "Downloading, 40%", "Paused, 40%", or "Downloaded". */
 @Composable
 fun bookDownloadWords(downloads: BookDownloads?): String? = when {
     downloads == null -> null
-    downloads.isPaused -> text(R.string.download_paused)
-    downloads.isDownloading -> downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty())
-        ?.let { text(R.string.downloading_book_percent, Format.percent(it)) } ?: text(R.string.downloading)
+    downloads.isDownloading -> {
+        val fraction = downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty())
+        when {
+            downloads.isPaused -> fraction?.let { text(R.string.paused_book_percent, Format.percent(it)) } ?: text(R.string.download_paused)
+            else -> fraction?.let { text(R.string.downloading_book_percent, Format.percent(it)) } ?: text(R.string.downloading)
+        }
+    }
     downloads.hasDownloaded -> text(R.string.downloaded)
     else -> null
 }

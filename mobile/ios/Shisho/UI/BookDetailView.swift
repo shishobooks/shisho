@@ -431,9 +431,11 @@ private struct FileCard: View {
                             .foregroundStyle(Theme.mutedForeground)
                     } else {
                         // The chip sits beside the facts when they fit on one
-                        // line, and above them when they don't, as beside a
-                        // File's three buttons, so they keep the row's width.
-                        ChipBesideOrAbove {
+                        // line and above them when they don't, so the facts
+                        // keep the row's width even with the File's buttons
+                        // beside them. At accessibility sizes it's always
+                        // above, as on Android.
+                        ChipBesideOrAbove(alwaysAbove: dynamicTypeSize.isAccessibilitySize) {
                             FileTypeChip(fileType: file.fileType, outlined: true)
                             Text(facts)
                                 .font(.geist(.footnote))
@@ -482,6 +484,8 @@ private struct FileCard: View {
             HStack(spacing: 10) {
                 actions
             }
+            // Under the File, they keep to its trailing edge, as on Android.
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .trailing)
         }
         .padding(12)
         .cardStyle()
@@ -563,16 +567,22 @@ private struct FileCard: View {
 
 /// A chip and the text beside it, centered on each other while the text
 /// fits beside the chip on one line, and under the chip, wrapping, once it
-/// doesn't. Unlike ViewThatFits, the text keeps every line it wraps to.
+/// doesn't or alwaysAbove says so. Unlike ViewThatFits, the text keeps
+/// every line it wraps to.
 private struct ChipBesideOrAbove: Layout {
+    var alwaysAbove = false
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 4
+
+    private func fitsBeside(chip: CGSize, text: CGSize, width: CGFloat) -> Bool {
+        !alwaysAbove && chip.width + spacing + text.width <= width
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
         let width = proposal.width ?? .infinity
-        if chip.width + spacing + text.width <= width {
+        if fitsBeside(chip: chip, text: text, width: width) {
             return CGSize(width: chip.width + spacing + text.width, height: max(chip.height, text.height))
         }
         let wrapped = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
@@ -582,7 +592,7 @@ private struct ChipBesideOrAbove: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
-        if chip.width + spacing + text.width <= bounds.width {
+        if fitsBeside(chip: chip, text: text, width: bounds.width) {
             let height = max(chip.height, text.height)
             subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + (height - chip.height) / 2), proposal: .unspecified)
             subviews[1].place(at: CGPoint(x: bounds.minX + chip.width + spacing, y: bounds.minY + (height - text.height) / 2),

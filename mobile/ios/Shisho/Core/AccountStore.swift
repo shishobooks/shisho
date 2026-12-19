@@ -123,6 +123,11 @@ struct AccountData {
         folder.appendingPathComponent("catalog.sqlite").path
     }
 
+    /// The folder holding the account's Downloads.
+    var downloadsFolder: URL {
+        folder.appendingPathComponent("Downloads", isDirectory: true)
+    }
+
     /// Every folder kept for the account: one, holding its database,
     /// Downloads, and covers.
     var folders: [URL] {
@@ -164,8 +169,11 @@ struct AccountData {
         removeCredentialAndSettings(defaults: defaults)
     }
 
-    /// Deletes the account's folders, which can hold thousands of covers.
+    /// Deletes the account's folders, which can hold thousands of covers,
+    /// and the bytes its paused Downloads kept in the app's temporary
+    /// folder, outside them.
     func removeFolders() {
+        DownloadResume.prune(in: downloadsFolder) { _ in true }
         for folder in folders {
             try? FileManager.default.removeItem(at: folder)
         }

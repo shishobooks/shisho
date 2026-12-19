@@ -527,7 +527,7 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
                     Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction, moving = !downloads.isPaused) }
                 }
                 val words = when {
-                    downloads.isPaused -> text(R.string.download_paused)
+                    downloads.isPaused -> fraction?.let { text(R.string.paused_short, Format.percent(it)) } ?: text(R.string.download_paused)
                     else -> fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading)
                 }
                 // The word when it fits, else only the percent, else the ring alone.

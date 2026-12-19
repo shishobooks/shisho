@@ -167,6 +167,8 @@ final class BookDownloadsTests: XCTestCase {
         XCTAssertEqual(downloading.words(progress: [:]), "Downloading")
         let paused = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
         XCTAssertEqual(paused.words(progress: [:]), "Paused")
+        let pausedPartway = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false, paused: true, pausedFraction: 0.3)])
+        XCTAssertEqual(pausedPartway.words(progress: [:]), "Paused, 30%")
         XCTAssertEqual(book([File(fileID: 10, sizeBytes: 100, state: .done, supplement: false)]).words(progress: [:]), "Downloaded")
         XCTAssertNil(book([File(fileID: 10, sizeBytes: 100, state: nil, supplement: false)]).words(progress: [:]))
     }

@@ -163,10 +163,12 @@ struct BookDownloads: Equatable, Sendable {
     /// What a Book's cell says to VoiceOver about its Downloads, or nil
     /// with none.
     func words(progress: [Int: Double]) -> String? {
-        if isPaused { return String(localized: "Paused") }
         if isDownloading {
-            guard let fraction = fraction(progress: progress) else { return String(localized: "Downloading") }
-            return String(localized: "Downloading, \(fraction.formatted(.percent.precision(.fractionLength(0))))")
+            let fraction = fraction(progress: progress)
+            if isPaused {
+                return fraction.map { String(localized: "Paused, \(DownloadWords.percent($0))") } ?? String(localized: "Paused")
+            }
+            return fraction.map { String(localized: "Downloading, \(DownloadWords.percent($0))") } ?? String(localized: "Downloading")
         }
         return hasDownloaded ? String(localized: "Downloaded") : nil
     }

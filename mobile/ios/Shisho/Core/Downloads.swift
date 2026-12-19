@@ -101,6 +101,21 @@ enum DownloadRules {
         return address == inUse ? .inUse : .listed(address)
     }
 
+    /// Why a transfer at another of the account's addresses moves to the one
+    /// in use, or nil when it stays there: at once when another server
+    /// answers at its address, and otherwise only when its address didn't
+    /// answer as the account's server and no bytes came, counting while it
+    /// was asked, so a slow answer never moves one getting through. answer
+    /// is nil when the address wasn't asked.
+    static func leaves(answer: ServerAddresses.Answer?, bytesCame: Bool) -> String? {
+        switch answer {
+        case .other: "another server answered at its address"
+        // Spelled out: a bare .none would be the Optional's, no answer.
+        case .some(ServerAddresses.Answer.none) where !bytesCame: "its address stopped answering and nothing came"
+        default: nil
+        }
+    }
+
     /// Whether a server's answer is worth trying again later, as while a
     /// reverse proxy waits for Shisho to restart, rather than a refusal.
     static func retries(_ error: APIError) -> Bool {
@@ -354,6 +369,10 @@ final class DownloadManager {
     /// When each transfer this launch started began, so a late stop's resume
     /// data replaces only one that has barely started.
     @ObservationIgnored private var startedAt: [TransferID: Date] = [:]
+    /// How far a File's transfer had got when it stopped other than by a
+    /// pause, as on a network Wi-Fi only won't use, so a pause meanwhile
+    /// still shows it. Forgotten as it starts over or the Download goes.
+    @ObservationIgnored private var stoppedAt: [Int: Double] = [:]
     /// How far each running transfer of a Track has got, from 0 to 1.
     @ObservationIgnored private var trackFractions: [TransferKey: Double] = [:]
     /// For each File of several Tracks on its way, the bytes of its Tracks
@@ -362,8 +381,10 @@ final class DownloadManager {
     @ObservationIgnored private var gathered: [Int: DownloadCopies.Gathered] = [:]
     private static let freshTransfer: TimeInterval = 10
     /// How often transfers at an address other than the one in use are
-    /// checked for bytes (`leaveSilentAddresses`).
+    /// checked for bytes (`leaveSilentAddresses`), at first, and at most
+    /// while one there gets nothing but its address answers.
     private static let silence: Duration = .seconds(10)
+    private static let longestSilence: Duration = .seconds(80)
     /// Watches transfers at an address other than the one in use while
     /// there are any (`leaveSilentAddresses`).
     @ObservationIgnored private var addressWatch: Task<Void, Never>?
@@ -420,7 +441,7 @@ final class DownloadManager {
         self.client = client
         self.store = store
         accountID = account.id
-        folder = account.folder.appendingPathComponent("Downloads", isDirectory: true)
+        folder = AccountData(accountID: account.id).downloadsFolder
         copies = DownloadCopies(store: store, folder: folder)
         watchCurrentlyReading()
         watchToRead()
@@ -605,6 +626,7 @@ final class DownloadManager {
         }
         running.remove(fileID)
         progress[fileID] = nil
+        stoppedAt[fileID] = nil
         trackFractions = trackFractions.filter { $0.key.fileID != fileID }
         gathered[fileID] = nil
         failedThisRound.remove(fileID)
@@ -813,8 +835,9 @@ final class DownloadManager {
     func pauseDownloads(_ fileIDs: [Int]) {
         let paused: [Int]
         do {
-            // How far each running got, which the ring shows while paused.
-            paused = try store.pauseDownloads(fileIDs, fractions: progress.filter { fileIDs.contains($0.key) })
+            // How far each got, which the ring shows while paused: a running
+            // one's progress, or how far one that stopped meanwhile had got.
+            paused = try store.pauseDownloads(fileIDs, fractions: stoppedAt.merging(progress) { $1 }.filter { fileIDs.contains($0.key) })
         } catch {
             log("couldn't pause \(fileIDs): \(Diagnostics.describe(error))")
             return
@@ -941,33 +964,53 @@ final class DownloadManager {
         guard addressWatch == nil, !transfersElsewhere().isEmpty else { return }
         let client = client
         addressWatch = Task { [weak self] in
+            var wait = DownloadManager.silence
             while let self, !stopped {
-                let watched = transfersElsewhere()
+                var watched = transfersElsewhere()
                 if watched.isEmpty { break }
-                var stops: [TransferID: String] = [:]
                 if askAddresses {
+                    // Whether another server answers there, acted on at once.
                     askAddresses = false
-                    for address in Set(watched.map(\.address)) where await client.answer(at: address) == .other {
-                        for transfer in watched where transfer.address == address {
-                            stops[transfer.id] = "another server answered at its address"
-                        }
-                    }
+                    var answers: [URL: ServerAddresses.Answer] = [:]
+                    for address in Set(watched.map(\.address)) { answers[address] = await client.answer(at: address) }
+                    moveElsewhere(watched, answers: answers, bytesCame: { _ in true })
+                    watched = transfersElsewhere()
                 }
-                try? await Task.sleep(for: DownloadManager.silence)
+                try? await Task.sleep(for: wait)
                 if stopped { break }
-                let stalled = watched.filter { stops[$0.id] == nil && tasks[$0.id]?.countOfBytesReceived == $0.bytes }
-                for address in Set(stalled.map(\.address)) where await client.answer(at: address) != .same {
-                    for transfer in stalled where transfer.address == address {
-                        stops[transfer.id] = "its address stopped answering and nothing came"
-                    }
+                let quiet = Set(transfersElsewhere().filter { now in watched.contains { $0.id == now.id && $0.bytes == now.bytes } }.map(\.id))
+                var answers: [URL: ServerAddresses.Answer] = [:]
+                for address in Set(watched.filter { quiet.contains($0.id) }.map(\.address)) {
+                    answers[address] = await client.answer(at: address)
                 }
-                for key in transfers.runningKeys {
-                    guard let id = transfers.id(key: key), let reason = stops[id] else { continue }
-                    log("file \(key.fileID): \(reason), so it starts again at the address in use")
-                    pause(key)
+                // Bytes that came while it asked count too, and one whose
+                // address is the one in use now stays.
+                moveElsewhere(watched, answers: answers) { before in
+                    self.transfersElsewhere().first { $0.id == before.id }.map { $0.bytes != before.bytes } ?? true
                 }
+                // An address that answers while nothing comes is asked less
+                // often, until something changes.
+                wait = answers.values.contains(.same) ? min(wait * 2, DownloadManager.longestSilence) : DownloadManager.silence
             }
             self?.addressWatch = nil
+        }
+    }
+
+    /// Moves the watched transfers that `DownloadRules.leaves` says leave
+    /// their address to the one in use, given the answers there and whether
+    /// bytes came for each since it was watched.
+    private func moveElsewhere(_ watched: [TransferElsewhere], answers: [URL: ServerAddresses.Answer],
+                              bytesCame: (TransferElsewhere) -> Bool) {
+        var stops: [TransferID: String] = [:]
+        for transfer in watched {
+            if let reason = DownloadRules.leaves(answer: answers[transfer.address], bytesCame: bytesCame(transfer)) {
+                stops[transfer.id] = reason
+            }
+        }
+        for key in transfers.runningKeys {
+            guard let id = transfers.id(key: key), let reason = stops[id] else { continue }
+            log("file \(key.fileID): \(reason), so it starts again at the address in use")
+            pause(key)
         }
     }
 
@@ -1188,6 +1231,12 @@ final class DownloadManager {
             resumed.insert(TransferID(task, in: session))
         } else {
             task = session.downloadTask(with: fresh)
+            // Starting over, it has got nowhere yet. A File of several
+            // Tracks keeps those it has.
+            if key.track == nil {
+                stoppedAt[key.fileID] = nil
+                try? store.forgetPausedFraction(fileID: key.fileID)
+            }
         }
         task.taskDescription = key.tag
         task.countOfBytesClientExpectsToReceive = Int64(bytes)
@@ -1355,7 +1404,10 @@ final class DownloadManager {
                 }
                 return
             }
-            if let resumeData {
+            // One paused keeps what the pause handed over (`pause`), which a
+            // transfer may have carried on from already: a second copy here
+            // could later be dropped with the bytes that one is using.
+            if let resumeData, ending != .paused {
                 if stillWanted(fileID) {
                     DownloadResume.save(resumeData, key, madeAt: made, in: folder)
                 } else {
@@ -1420,7 +1472,7 @@ final class DownloadManager {
             updateProgress(key.fileID)
         } else {
             running.remove(key.fileID)
-            progress[key.fileID] = nil
+            if let fraction = progress.removeValue(forKey: key.fileID) { stoppedAt[key.fileID] = fraction }
         }
     }
 
@@ -1934,17 +1986,18 @@ enum DownloadResume {
     /// Drops data a transfer stopped with, deleting the bytes it received:
     /// iOS keeps them in the app's temporary folder for the data to carry
     /// on from, and leaves them there when the data goes unused.
-    static func discard(_ data: Data, temporary: URL = FileManager.default.temporaryDirectory) {
-        guard let partial = partialFile(data, temporary: temporary) else { return }
+    static func discard(_ data: Data) {
+        guard let partial = partialFile(data) else { return }
         try? FileManager.default.removeItem(at: partial)
     }
 
-    /// The file in temporary that data carries on from. Only one iOS named
-    /// for a transfer, whatever the data says.
-    static func partialFile(_ data: Data, temporary: URL) -> URL? {
+    /// The file in the app's temporary folder that data carries on from,
+    /// where iOS keeps a stopped background transfer's bytes. Only one iOS
+    /// named for a transfer, whatever the data says.
+    private static func partialFile(_ data: Data) -> URL? {
         var info: [String: Any]?
         if let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {
-            let classes = [NSDictionary.self, NSString.self, NSNumber.self, NSData.self]
+            let classes = [NSDictionary.self, NSArray.self, NSString.self, NSNumber.self, NSData.self, NSDate.self]
             info = (unarchiver.decodeObject(of: classes, forKey: "NSKeyedArchiveRootObjectKey")
                 ?? unarchiver.decodeObject(of: classes, forKey: NSKeyedArchiveRootObjectKey)) as? [String: Any]
             unarchiver.finishDecoding()
@@ -1955,7 +2008,7 @@ enum DownloadResume {
         let named = (info?["NSURLSessionResumeInfoTempFileName"] as? String)
             ?? (info?["NSURLSessionResumeInfoLocalPath"] as? String).map { ($0 as NSString).lastPathComponent }
         guard let name = named, name.hasPrefix("CFNetworkDownload_"), !name.contains("/") else { return nil }
-        return temporary.appendingPathComponent(name)
+        return FileManager.default.temporaryDirectory.appendingPathComponent(name)
     }
 }
 

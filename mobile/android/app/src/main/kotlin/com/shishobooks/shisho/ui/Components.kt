@@ -245,7 +245,7 @@ fun LabeledInput(label: String, icon: Lucide, focused: Boolean, field: @Composab
 fun OutlineButton(
     label: String, icon: Lucide, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false,
     description: String? = null,
-    // Narrower for three in a row, so a label like "Resume" keeps one line.
+    // Narrower padding, for a button whose label would otherwise break in a row of three.
     compact: Boolean = false,
 ) {
     Surface(

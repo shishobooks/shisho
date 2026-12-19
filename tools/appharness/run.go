@@ -281,6 +281,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	}
 	hold, err := startHoldProxy(ctx, srv.URL)
 	if err != nil {
+		_ = listener.Close()
 		return nil, err
 	}
 	c := &control{hold: hold}

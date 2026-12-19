@@ -59,14 +59,11 @@ struct BookDownloadButton: View {
             stopControl(fraction: fraction, moving: true, stoppable: stoppable,
                         text: waitWords ?? DownloadWords.status(.running(fraction), sizeBytes: bytes) ?? String(localized: "Downloading"),
                         state: String(localized: "Downloading"),
-                        value: waitWords ?? fraction.map { fraction in
-                            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
-                            guard bytes > 0 else { return percent }
-                            return String(localized: "\(percent) of \(FileFacts.size(bytes))")
-                        } ?? String(localized: "Downloading"))
-        case .paused(let fraction, _):
-            stopControl(fraction: fraction, moving: false, stoppable: stoppable, text: String(localized: "Paused"),
-                        state: String(localized: "Paused"), value: String(localized: "Paused"))
+                        value: waitWords ?? fraction.map { Self.howFar($0, bytes: bytes) } ?? String(localized: "Downloading"))
+        case .paused(let fraction, let bytes):
+            let words = DownloadWords.status(.paused(fraction), sizeBytes: bytes) ?? ""
+            stopControl(fraction: fraction, moving: false, stoppable: stoppable, text: words,
+                        state: String(localized: "Paused"), value: words)
         case .downloaded(_, let bytes):
             Button { confirmingRemove = true } label: {
                 row(icon: .check, text: String(localized: "Downloaded · \(FileFacts.size(bytes))"))
@@ -113,6 +110,14 @@ struct BookDownloadButton: View {
                 Text("What's already downloaded stays on this device.")
             }
         }
+    }
+
+    /// How far a Book's Downloads have got, for VoiceOver: the percentage,
+    /// of their size when it's known.
+    private static func howFar(_ fraction: Double, bytes: Int) -> String {
+        let percent = DownloadWords.percent(fraction)
+        guard bytes > 0 else { return percent }
+        return String(localized: "\(percent) of \(FileFacts.size(bytes))")
     }
 
     private func row(icon: Lucide, text: String) -> some View {

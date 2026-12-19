@@ -311,7 +311,7 @@ extension CatalogStore {
     static func markDownloaded(_ db: Database, fileID: Int, sizeBytes: Int) throws -> UUID? {
         let copy = UUID()
         try db.execute(sql: """
-            UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, paused = 0, copy_id = ?
+            UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0, paused = 0, paused_fraction = NULL, copy_id = ?
             WHERE file_id = ? AND state = 'queued'
             """, arguments: [sizeBytes, copy.uuidString, fileID])
         return db.changesCount > 0 ? copy : nil
@@ -355,6 +355,15 @@ extension CatalogStore {
                 try db.execute(sql: "UPDATE downloads SET paused_fraction = ? WHERE file_id = ?", arguments: [fraction, fileID])
             }
             return changed
+        }
+    }
+
+    /// Forgets how far fileID's Download had got, as its transfer starts
+    /// over, so a pause before it gets anywhere doesn't show the old place.
+    func forgetPausedFraction(fileID: Int) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE downloads SET paused_fraction = NULL WHERE file_id = ? AND paused_fraction IS NOT NULL",
+                           arguments: [fileID])
         }
     }
 
