@@ -25,6 +25,11 @@
 // The newer export is the same listening and later stretches: Lantern Road
 // is listened to the end, and Saltmarsh gets one more stretch of a middle
 // chapter.
+//
+// A StoryGraph export lists some of the same books as read with no dates,
+// as one often does, so each pairs with Audible's in either order: Quiet
+// Lighthouse, Saltmarsh, and Tidewater once each, and Harbor Lights twice,
+// with dates for the second time alone.
 package audiblesample
 
 import (
@@ -42,8 +47,9 @@ import (
 const (
 	// FileName and NewerFileName are what Write names the export and its
 	// newer version.
-	FileName      = "Audible.zip"
-	NewerFileName = "Audible-newer.zip"
+	FileName           = "Audible.zip"
+	NewerFileName      = "Audible-newer.zip"
+	StoryGraphFileName = "StoryGraph.csv"
 )
 
 // Book is a Book in Shisho that the sample's titles are meant to find, by
@@ -326,21 +332,46 @@ func Export() ([]byte, error) { return export(false) }
 // stretches.
 func Newer() ([]byte, error) { return export(true) }
 
-// Write writes the export and its newer version into dir, named FileName and
-// NewerFileName, and returns their paths.
-func Write(dir string) (string, string, error) {
+// storyGraphHeader is a StoryGraph export's header row.
+var storyGraphHeader = []string{
+	"Title", "Authors", "Contributors", "ISBN/UID", "Format", "Read Status", "Date Added", "Last Date Read",
+	"Dates Read", "Read Count", "Star Rating", "Review", "Tags", "Owned?",
+}
+
+// StoryGraph is a StoryGraph export listing some of the sample's books as
+// read, mostly with no dates.
+func StoryGraph() ([]byte, error) {
+	read := func(title, dates string, count int) map[string]string {
+		return map[string]string{
+			"Title": title, "Authors": "Ann Author", "Format": "audio", "Read Status": "read",
+			"Date Added": "2026/01/02", "Dates Read": dates, "Read Count": strconv.Itoa(count),
+		}
+	}
+	return writeCSV(storyGraphHeader, []map[string]string{
+		read("Quiet Lighthouse", "", 1),
+		read("Saltmarsh", "", 1),
+		read("Harbor Lights", "2026/09/01-2026/09/09", 2),
+		read("Tidewater", "", 1),
+	})
+}
+
+// Write writes the export, its newer version, and the StoryGraph export into
+// dir, named FileName, NewerFileName, and StoryGraphFileName, and returns
+// their paths.
+func Write(dir string) (string, string, string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", errors.WithStack(err)
+		return "", "", "", errors.WithStack(err)
 	}
 	first, newer := filepath.Join(dir, FileName), filepath.Join(dir, NewerFileName)
-	for path, build := range map[string]func() ([]byte, error){first: Export, newer: Newer} {
+	storyGraph := filepath.Join(dir, StoryGraphFileName)
+	for path, build := range map[string]func() ([]byte, error){first: Export, newer: Newer, storyGraph: StoryGraph} {
 		content, err := build()
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		if err := os.WriteFile(path, content, 0o600); err != nil {
-			return "", "", errors.WithStack(err)
+			return "", "", "", errors.WithStack(err)
 		}
 	}
-	return first, newer, nil
+	return first, newer, storyGraph, nil
 }

@@ -98,3 +98,44 @@ func TestAudibleSample_ImportsAsItsCasesSay(t *testing.T) {
 	assert.Zero(t, applied.ReadThroughsCreated, "the Read-through still underway is finished")
 	assert.Equal(t, []string{"finished 2026-10-05..2026-12-03"}, readThroughs("Lantern Road"))
 }
+
+// The sample's StoryGraph export lists some of its books with no dates,
+// which pair with Audible's, whichever is imported first.
+func TestAudibleSample_StoryGraphPairsWithAudibleEitherWay(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	lib := newLibrary(t, db)
+	books := map[string]*models.Book{}
+	for _, b := range audiblesample.Books {
+		books[b.Title] = lib.add(b.Title, []string{b.Author}, models.FileTypeM4B)
+	}
+	audible, err := audiblesample.Export()
+	require.NoError(t, err)
+	storyGraph, err := audiblesample.StoryGraph()
+	require.NoError(t, err)
+
+	got := map[string]map[string][]string{}
+	for _, order := range [][]string{{"storygraph", "audible"}, {"audible", "storygraph"}} {
+		api := newImportAPI(t, db, newUser(t, db, order[0]))
+		for _, service := range order {
+			content := map[string][]byte{"storygraph": storyGraph, "audible": audible}[service]
+			draft := api.mustUpload(string(content))
+			for _, row := range draft.Rows {
+				if row.Listening != nil && row.Listening.Passes[0].Asks {
+					api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Outcome: strp(models.ReadThroughOutcomeAbandoned)})
+				}
+			}
+			api.confirmAll()
+			api.mustApply()
+		}
+		got[order[0]] = map[string][]string{}
+		for title, book := range books {
+			got[order[0]][title] = passes(api.book(book.ID).ReadThroughs)
+		}
+	}
+	assert.Equal(t, got["storygraph"], got["audible"], "the order makes no difference")
+	assert.Equal(t, []string{"finished 2026-02-03..2026-02-21"}, got["audible"]["Quiet Lighthouse"])
+	assert.Equal(t, []string{"finished 2026-04-06..2026-04-14", "finished 2026-09-01..2026-09-09"}, got["audible"]["Harbor Lights"],
+		"read twice stays two")
+	assert.Equal(t, []string{"finished 2026-07-01..2026-07-14"}, got["audible"]["Tidewater"])
+}
