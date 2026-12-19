@@ -235,6 +235,7 @@ const outcomeOf = (
   return {
     created: p.creates.map((pass) => ({ pass, row_ids: [row.id] })),
     combined,
+    apart: [],
     linked: Array.from({ length: p.links }, () => ({
       outcome: "finished" as const,
       begin_day: null,
@@ -1538,6 +1539,7 @@ describe("HistoryImportPage", () => {
       ],
       combined: [],
       linked: [],
+      apart: [],
       joins: 0,
       rating_before: null,
       rating_after: 18,
@@ -2825,6 +2827,151 @@ describe("HistoryImportPage", () => {
       expect(row.queryByRole("radio", { name: /Still listening/ })).toBeNull();
     });
 
+    it("says a Read-through you have that now ends differently", async () => {
+      renderPage({
+        draft: {
+          ...draftOf(
+            [finished],
+            [
+              {
+                rows: [1],
+                outcome: {
+                  ...outcomeOf(finished)!,
+                  created: [],
+                  combined: [
+                    {
+                      before: {
+                        outcome: "abandoned",
+                        begin_day: "2026-10-05",
+                        end_day: "2026-10-20",
+                        paused: false,
+                      },
+                      after: {
+                        outcome: "finished",
+                        begin_day: "2026-10-05",
+                        end_day: "2026-12-03",
+                        paused: false,
+                      },
+                      row_ids: [1],
+                      kind: "updated",
+                      conflict: false,
+                    },
+                  ],
+                },
+              },
+            ],
+          ),
+          service: "audible",
+        },
+      });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const lines = summaryOf("The Glass Orchard");
+      const updated = lines.find(
+        (l) => l.line === "Updates 1 Read-through you have",
+      );
+      expect(updated?.items).toEqual([
+        "Finished, Oct 5, 2026 to Dec 3, 2026, was Did Not Finish, Oct 5, 2026 to Oct 20, 2026",
+      ]);
+    });
+
+    it("names the Read-through each question about how it ended is for", async () => {
+      const twice = {
+        ...finished,
+        listening: {
+          ...finished.listening!,
+          passes: [
+            finished.listening!.passes[0],
+            {
+              ...finished.listening!.passes[0],
+              begin_day: "2026-05-01",
+              end_day: "2026-05-03",
+            },
+          ],
+        },
+      };
+      const { user } = renderPage({
+        draft: { ...draftOf([twice]), service: "audible" },
+      });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const row = within(rowOf("The Glass Orchard"));
+      for (const button of row.getAllByRole("button", {
+        name: /^Change how the Read-through/,
+      })) {
+        await user.click(button);
+      }
+      expect(
+        row.getByRole("radiogroup", {
+          name: "How did the Read-through (Mar 1, 2026 to Mar 2, 2026) end?",
+        }),
+      ).toBeVisible();
+      expect(
+        row.getByRole("radiogroup", {
+          name: "How did the Read-through (May 1, 2026 to May 3, 2026) end?",
+        }),
+      ).toBeVisible();
+    });
+
+    it("says listening after a Read-through that didn't finish came after it ended", async () => {
+      const stopped = {
+        ...finished,
+        listening: {
+          ...finished.listening!,
+          passes: [
+            {
+              ...finished.listening!.passes[0],
+              outcome: "abandoned" as const,
+            },
+          ],
+        },
+      };
+      renderPage({ draft: { ...draftOf([stopped]), service: "audible" } });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const row = within(rowOf("The Glass Orchard"));
+      expect(
+        row.getByRole("switch", {
+          name: "Count the listening after it ended as a Read-through of its own",
+        }),
+      ).toBeVisible();
+      expect(row.getByText(/^Listened again after it ended: /)).toBeVisible();
+    });
+
+    it("says a Read-through with no dates that nothing pairs with stays separate", async () => {
+      renderPage({
+        draft: {
+          ...draftOf(
+            [finished],
+            [
+              {
+                rows: [1],
+                outcome: {
+                  ...outcomeOf(finished)!,
+                  apart: [
+                    {
+                      outcome: "finished",
+                      begin_day: null,
+                      end_day: null,
+                      paused: false,
+                    },
+                  ],
+                },
+              },
+            ],
+          ),
+          service: "audible",
+        },
+      });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const apart = summaryOf("The Glass Orchard").find(
+        (l) =>
+          l.line === "Keeps 1 Read-through you have with no dates separate",
+      );
+      expect(apart?.items).toHaveLength(1);
+    });
+
     it("lists the titles left out apart, and brings one in", async () => {
       const brief = importRow(2, "A Short Walk", {
         left_out: true,
@@ -2979,6 +3126,40 @@ describe("HistoryImportPage", () => {
       ).toHaveLength(2);
       expect(
         card.getAllByRole("radio", { name: /Still listening/ }),
+      ).toHaveLength(1);
+    });
+
+    it("asks whether combined parts are a Read-through Shisho has beside the switch", async () => {
+      const undated: HistoryImportCombine = {
+        ...conflict,
+        conflict: false,
+        undated: true,
+        existing: { ...conflict.existing, begin_day: null, end_day: null },
+      };
+      const withPairing = [
+        { ...rows[0], plan: plan({ duplicates: [undated] }) },
+        rows[1],
+      ];
+      renderPage({
+        draft: {
+          ...draftOf(withPairing, [{ rows: [1, 2], parts: parts() }]),
+          service: "audible",
+        },
+      });
+
+      await screen.findByRole("heading", { name: "Import from Audible" });
+      const partsBox = screen
+        .getByRole("switch", {
+          name: "Combine the 2 titles into one Read-through",
+        })
+        .closest(".bg-card") as HTMLElement;
+      expect(
+        within(partsBox).getByRole("radiogroup", {
+          name: /Is it the same one\?$/,
+        }),
+      ).toBeVisible();
+      expect(
+        screen.getAllByRole("radiogroup", { name: /Is it the same one\?$/ }),
       ).toHaveLength(1);
     });
 

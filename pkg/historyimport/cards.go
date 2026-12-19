@@ -252,6 +252,7 @@ func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
 		Created:      []HistoryImportOutcomePass{},
 		Combined:     []HistoryImportOutcomeCombined{},
 		Linked:       []models.HistoryImportPass{},
+		Apart:        []models.HistoryImportPass{},
 		Joins:        o.Joins,
 		RatingBefore: o.RatingBefore,
 		RatingAfter:  o.RatingAfter,
@@ -278,6 +279,9 @@ func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
 	}
 	for _, p := range o.Linked {
 		out.Linked = append(out.Linked, passOf(p))
+	}
+	for _, p := range o.Apart {
+		out.Apart = append(out.Apart, passOf(p))
 	}
 	return out
 }

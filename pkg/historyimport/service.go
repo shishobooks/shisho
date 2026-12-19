@@ -593,6 +593,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	if l != nil {
 		item.Listening = importListening(row, l)
 		item.Identified = importIdentified(l, len(item.Passes))
+		item.Borrowed = importBorrowed(l, len(item.Passes))
 	}
 	if row.Reference != nil {
 		item.Reference = *row.Reference
@@ -1016,6 +1017,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 		confirm = row.Reference != nil || confirm
 	}
+	answeredParts := false
 	if payload.Outcome != nil {
 		n := l.choicePasses()
 		pass := n - 1
@@ -1044,8 +1046,14 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			choices[pass].Outcome = *payload.Outcome
 		}
 		row.PassChoices = choices
-		// Answering confirms the row when it then needs nothing else.
-		confirm = true
+		// Answering a question confirms the row when it then needs nothing
+		// else, and the lead's answer the titles combined with it. Changing
+		// a finish Shisho worked out answers none, so it leaves that to the
+		// user.
+		if l.asksAt(pass) {
+			confirm = true
+			answeredParts = l.leads()
+		}
 	}
 	if payload.Confirmed != nil {
 		confirm = *payload.Confirmed
@@ -1084,12 +1092,31 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 		row.PassChoices = withoutPartsOutcomes(row.PassChoices)
 	}
-	if len(regrouped) == 0 {
+	var parts []int
+	if answeredParts && row.Confirmed {
+		for _, other := range v.bookRows(row) {
+			i := slices.Index(v.rows, other)
+			if other.ID != row.ID && !other.Confirmed && v.listenings[other.ID] != nil && !v.leftOut(i) && v.ready(i) {
+				parts = append(parts, other.ID)
+			}
+		}
+	}
+	if len(regrouped) == 0 && len(parts) == 0 {
 		return writeRow(ctx, s.db, row, &read)
 	}
 	return s.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if err := writeRow(ctx, tx, row, &read); err != nil {
 			return err
+		}
+		if len(parts) > 0 {
+			_, err := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+				Set("confirmed = TRUE").
+				Where("id IN (?)", bun.List(parts)).
+				Where("confirmed = FALSE").
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		return regroup(ctx, tx, v.imp.ID, regrouped)
 	})

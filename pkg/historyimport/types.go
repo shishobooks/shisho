@@ -82,6 +82,10 @@ type HistoryImportOutcome struct {
 	Combined []HistoryImportOutcomeCombined `json:"combined"`
 	// Linked are the user's Unlinked Read-throughs that link to the Book.
 	Linked []models.HistoryImportPass `json:"linked" tstype:"HistoryImportPass[]"`
+	// Apart are the user's ended Read-throughs with no days that nothing
+	// pairs with, beside the ones the rows add: what may look like one of
+	// them stays a Read-through of its own.
+	Apart []models.HistoryImportPass `json:"apart" tstype:"HistoryImportPass[]"`
 	// Joins is how many Unlinked Read-throughs the identity has already.
 	Joins int `json:"joins"`
 	// RatingBefore and RatingAfter are the Rating, in quarter stars, now

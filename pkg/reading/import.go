@@ -72,6 +72,16 @@ type ImportItem struct {
 	// of the same listening made it, so the pass is that Read-through,
 	// whatever its outcome or days say.
 	Identified []int
+	// Borrowed are, by each pass's place in Passes, whether the pass is
+	// another item's, which this one brings only to combine with it, as
+	// Audible titles that combine each bring every pass of the whole: the
+	// review names the item only for its own.
+	Borrowed []bool
+}
+
+// borrowed reports whether the item's pass at place is another item's.
+func (item ImportItem) borrowed(place int) bool {
+	return place >= 0 && place < len(item.Borrowed) && item.Borrowed[place]
 }
 
 // identified is the Read-through pass, by its place in Passes, shares
@@ -352,10 +362,13 @@ type importRun struct {
 	// days are the days applying added Reading Sessions that know only
 	// their day on, which LayOutDays lays out once every item is in.
 	days []string
+	// claimed are the user's Read-throughs, from before the run, that an
+	// item combined with, and made the ones it made.
+	claimed, made map[int]bool
 }
 
 func newImportRun(ctx context.Context, db bun.IDB, userID int, items []ImportItem, today string, now time.Time) (*importRun, error) {
-	run := &importRun{userID: userID, items: items, today: today, now: now, created: map[int][]int{}}
+	run := &importRun{userID: userID, items: items, today: today, now: now, created: map[int][]int{}, claimed: map[int]bool{}, made: map[int]bool{}}
 	err := db.NewSelect().Model(&run.unlinked).Where("rt.user_id = ? AND rt.book_id IS NULL", userID).OrderExpr("rt.id").Scan(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -471,7 +484,7 @@ func referencePass(p Pass, choice, today string) Pass {
 // user's Unlinked Read-throughs of its identity, link to the Book first by
 // the pairing rule, keeping the Book's days, as linking a KOReader copy
 // does, and then its passes pair with what the Book has.
-func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *models.UserBook, today string) ImportPlan {
+func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *models.UserBook, today string, claimed map[int]bool) ImportPlan {
 	plan := ImportPlan{Links: earlier}
 	before := make([]statusPass, len(existing))
 	for j, rt := range existing {
@@ -592,11 +605,12 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 
 	// A pass the rule keeps separate, next to one of the Book's of the same
 	// outcome that nothing paired with, may be the same pass, as a Mark as
-	// read on the day Shisho was set up is of a finish years before.
+	// read on the day Shisho was set up is of a finish years before. One an
+	// earlier item of the import combined with (claimed) is that item's.
 	var spare []Pass
 	var spareAt []int
 	for j, p := range passes {
-		if !paired[j] && p.pass.Outcome != models.ReadThroughOutcomeUnderway {
+		if !paired[j] && !claimed[p.rt.ID] && p.pass.Outcome != models.ReadThroughOutcomeUnderway {
 			spare = append(spare, p.pass)
 			spareAt = append(spareAt, j)
 		}
@@ -865,7 +879,7 @@ func pairImport(existing []Pass, merged [][]models.ReadThroughPass, ids [][]int,
 // partway ends or reopens it; one finished stays so, and one ended stays
 // so unless reopen, as a Book can have only one Read-through underway. Its
 // days stay, with any missing filled in, and an outcome it takes brings the
-// end day.
+// end day, as does listening that ended later, which it covers.
 func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, reopen bool) ImportCombine {
 	outcome := pass.Outcome
 	if incoming.Outcome != pass.Outcome && pass.Outcome != models.ReadThroughOutcomeFinished &&
@@ -881,7 +895,7 @@ func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, re
 		days.EndDay = nil
 	case outcome != pass.Outcome:
 		days.EndDay = incoming.EndDay
-	case days.EndDay == nil:
+	case days.EndDay == nil || incoming.EndDay != nil && *incoming.EndDay > *days.EndDay:
 		days.EndDay = incoming.EndDay
 	}
 	// A beginning the user moved past the end the export now gives yields
@@ -1010,7 +1024,7 @@ func (run *importRun) apply(ctx context.Context, tx bun.Tx, i int, counts *Impor
 	if err != nil {
 		return err
 	}
-	plan := planBook(existing, earlier, item, ub, run.today)
+	plan := planBook(existing, earlier, item, ub, run.today, run.claimed)
 	if plan.NeedsReferenceChoice {
 		switch item.Reference {
 		case ReferenceChoiceFinish, ReferenceChoiceAbandon:
@@ -1060,7 +1074,7 @@ func (run *importRun) apply(ctx context.Context, tx bun.Tx, i int, counts *Impor
 		if ub, err = run.userBook(ctx, tx, bookID); err != nil {
 			return err
 		}
-		plan = planBook(existing, nil, item, ub, run.today)
+		plan = planBook(existing, nil, item, ub, run.today, run.claimed)
 	}
 	known := []models.ReadThroughIdentity{importIdentity(item)}
 	passRT := map[int]int{}
@@ -1083,6 +1097,7 @@ func (run *importRun) apply(ctx context.Context, tx bun.Tx, i int, counts *Impor
 		if err != nil {
 			return err
 		}
+		run.made[id] = true
 		passRT[plan.CreatesAt[k]] = id
 	}
 	if plan.RatingApplies {
@@ -1162,6 +1177,9 @@ func (run *importRun) applyToRead(ctx context.Context, tx bun.Tx, counts *Import
 func (run *importRun) combine(ctx context.Context, tx bun.Tx, c ImportCombine, keepImported bool, known []models.ReadThroughIdentity, counts *ImportCounts) error {
 	days := c.days(keepImported)
 	rt := c.ReadThrough
+	if !run.made[rt.ID] {
+		run.claimed[rt.ID] = true
+	}
 	before := PassOf(rt)
 	var columns []string
 	reopened := false

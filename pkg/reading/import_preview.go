@@ -35,6 +35,10 @@ type ImportOutcome struct {
 	// Linked are the user's Unlinked Read-throughs that link to the Book,
 	// as they are now.
 	Linked []Pass
+	// Apart are the user's ended Read-throughs with no days that no item
+	// touches, when items add Read-throughs: what may look like one of them
+	// stays a Read-through of its own.
+	Apart []Pass
 	// Joins is how many Unlinked Read-throughs the identity has already.
 	Joins int
 	// RatingBefore and RatingAfter are the Rating now and once applied,
@@ -175,6 +179,8 @@ type importSim struct {
 	// its made-up ID, and touched what items did to each Read-through.
 	origin  map[int]int
 	touched map[int]*simTouch
+	// claimed are the user's Read-throughs that items combined with.
+	claimed map[int]bool
 	nextID  int
 	// linkers are the items that link each identity's Unlinked
 	// Read-throughs to a Book, in order: what an unlinked item before one
@@ -222,6 +228,7 @@ func newImportSim(run *importRun) *importSim {
 		groups:  map[int]*simGroup{},
 		origin:  map[int]int{},
 		touched: map[int]*simTouch{},
+		claimed: map[int]bool{},
 		linkers: map[int][]int{},
 		// Above any ID the database gives, so the import's own sort last,
 		// as Apply records them last.
@@ -311,8 +318,10 @@ func (sim *importSim) members(g int) []*models.ReadThrough {
 	return out
 }
 
-// touch is what items did to rt, which item i now does something to.
-func (sim *importSim) touch(rt *models.ReadThrough, i int) *simTouch {
+// touch is what items did to rt, which item i now does something to with
+// its pass at place, -1 for none: the item counts among them unless the
+// pass is another item's.
+func (sim *importSim) touch(rt *models.ReadThrough, i, place int) *simTouch {
 	t := sim.touched[rt.ID]
 	if t == nil {
 		t = &simTouch{}
@@ -322,7 +331,7 @@ func (sim *importSim) touch(rt *models.ReadThrough, i int) *simTouch {
 		}
 		sim.touched[rt.ID] = t
 	}
-	if !slices.Contains(t.items, i) {
+	if !slices.Contains(t.items, i) && !sim.run.items[i].borrowed(place) {
 		t.items = append(t.items, i)
 	}
 	return t
@@ -344,7 +353,7 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 	g := run.itemGroup(i)
 	sim.linkers[g] = append(sim.linkers[g], i)
 	earlier := sim.members(g)
-	plan := planBook(b.rts, earlier, item, b.ub, run.today)
+	plan := planBook(b.rts, earlier, item, b.ub, run.today, sim.claimed)
 	plan.Status = b.statusBefore
 	sim.markOrigins(&plan)
 
@@ -367,7 +376,7 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 				item.Identified[k] = to
 			}
 		}
-		applied = planBook(b.rts, nil, item, b.ub, run.today)
+		applied = planBook(b.rts, nil, item, b.ub, run.today, sim.claimed)
 		// The identity's Read-throughs are on the Book now, and the items
 		// before this one with them, so an unlinked item after it starts the
 		// identity again.
@@ -383,8 +392,8 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 			sim.combine(c, keepImported, known, i)
 		}
 	}
-	for _, pass := range applied.Creates {
-		rt := sim.make(i, pass)
+	for k, pass := range applied.Creates {
+		rt := sim.make(i, applied.CreatesAt[k], pass)
 		rt.BookID = item.BookID
 		rt.KnownAs = known
 		b.rts = append(b.rts, rt)
@@ -462,7 +471,7 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 		// it as the pass it combines with.
 		if t := sim.touched[rt.ID]; t != nil {
 			for _, it := range t.items {
-				sim.touch(on, it)
+				sim.touch(on, it, -1)
 			}
 		}
 		days := CombinedDays(PassOf(on), pass)
@@ -493,7 +502,10 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 // pass's days with keepImported, as importRun.combine does.
 func (sim *importSim) combine(c ImportCombine, keepImported bool, known []models.ReadThroughIdentity, i int) {
 	rt := c.ReadThrough
-	t := sim.touch(rt, i)
+	t := sim.touch(rt, i, c.Pass)
+	if _, made := sim.origin[rt.ID]; !made {
+		sim.claimed[rt.ID] = true
+	}
 	before := PassOf(rt)
 	if c.changes(keepImported) {
 		days := c.days(keepImported)
@@ -528,7 +540,7 @@ func (sim *importSim) bookFor(rt *models.ReadThrough) *simBook {
 }
 
 // make is a Read-through item i makes of pass, with a made-up ID.
-func (sim *importSim) make(i int, pass Pass) *models.ReadThrough {
+func (sim *importSim) make(i, place int, pass Pass) *models.ReadThrough {
 	rt := &models.ReadThrough{
 		ID:       sim.nextID,
 		UserID:   sim.run.userID,
@@ -538,7 +550,7 @@ func (sim *importSim) make(i int, pass Pass) *models.ReadThrough {
 	}
 	sim.nextID++
 	sim.origin[rt.ID] = i
-	sim.touch(rt, i)
+	sim.touch(rt, i, place)
 	return rt
 }
 
@@ -568,8 +580,8 @@ func (sim *importSim) stepUnlinked(i int) ImportPlan {
 	} else if len(members) > 0 {
 		rating = members[0].Rating
 	}
-	for _, pass := range plan.Creates {
-		rt := sim.make(i, pass)
+	for k, pass := range plan.Creates {
+		rt := sim.make(i, plan.CreatesAt[k], pass)
 		rt.Rating = rating
 		if pass.Outcome == models.ReadThroughOutcomeUnderway {
 			rt.Paused = importPaused(item)
@@ -660,7 +672,9 @@ func (sim *importSim) describe(o *ImportOutcome, rts []*models.ReadThrough) {
 		after := PassOf(rt)
 		kind := models.HistoryImportCombineMatched
 		switch {
-		case t.imported:
+		case t.before.Outcome != after.Outcome:
+			kind = models.HistoryImportCombineUpdated
+		case t.imported || replaced(t.before.BeginDay, after.BeginDay) || replaced(t.before.EndDay, after.EndDay):
 			kind = models.HistoryImportCombineImported
 		case !sameDay(t.before.BeginDay, after.BeginDay) || !sameDay(t.before.EndDay, after.EndDay):
 			kind = models.HistoryImportCombineFilled
@@ -669,6 +683,19 @@ func (sim *importSim) describe(o *ImportOutcome, rts []*models.ReadThrough) {
 		}
 		o.Combined = append(o.Combined, ImportOutcomeCombined{Before: *t.before, After: after, Paused: rt.Paused, Items: items, Kind: kind, Conflict: t.conflict})
 	}
+	if len(o.Created) == 0 {
+		return
+	}
+	for _, rt := range rts {
+		if pass := PassOf(rt); sim.touched[rt.ID] == nil && ended(pass) && pass.BeginDay == nil && pass.EndDay == nil {
+			o.Apart = append(o.Apart, pass)
+		}
+	}
+}
+
+// replaced reports whether a day was known, and is now another.
+func replaced(before, after *string) bool {
+	return before != nil && !sameDay(before, after)
 }
 
 // statusPasses are rts as the Reading Status reads them.

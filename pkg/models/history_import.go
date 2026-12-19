@@ -109,7 +109,10 @@ const (
 // History Import combine kinds: what a row's pass, or several rows'
 // passes, did to a Read-through the user has.
 const (
-	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineUpdated | typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	// HistoryImportCombineUpdated is a Read-through that ends differently,
+	// or is going again, as the export's listening says.
+	HistoryImportCombineUpdated = "updated"
 	// HistoryImportCombineImported is a Read-through that takes the
 	// export's days where the two differ.
 	HistoryImportCombineImported = "imported"

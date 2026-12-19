@@ -80,6 +80,7 @@ import {
   titleWithSubtitle,
 } from "@/utils/format";
 import {
+  afterEnd,
   clipNames,
   importCounts,
   listeningLines,
@@ -353,6 +354,8 @@ const combinedLead = (
 ) => {
   const rts = formatCount(count, "Read-through");
   switch (kind) {
+    case "updated":
+      return `Updates ${rts} you have`;
     case "imported":
       return `Uses ${possessive} dates for ${rts} you have`;
     case "filled":
@@ -367,6 +370,7 @@ const combinedLead = (
 };
 
 const COMBINED_KINDS: HistoryImportCombineKind[] = [
+  "updated",
   "imported",
   "filled",
   "kept",
@@ -467,11 +471,24 @@ const cardSummary = (
       text: combinedLead(kind, of.length, possessive),
       items: of.map((c) => {
         const changed = kind === "imported" || kind === "filled";
-        const was = changed
-          ? `, was ${daysLabel(c.before.outcome, c.before)}`
-          : "";
+        // A change of how it went says how it went before, too.
+        const was =
+          kind === "updated"
+            ? `, was ${passLabel(c.before)}`
+            : changed
+              ? `, was ${daysLabel(c.before.outcome, c.before)}`
+              : "";
         return passLabel(c.after) + was + fromEntries(c.row_ids);
       }),
+    });
+  }
+
+  // A Read-through with no dates that nothing pairs with stays its own,
+  // which may look like one of those the card adds.
+  if (outcome.apart.length > 0) {
+    lines.push({
+      text: `Keeps ${formatCount(outcome.apart.length, "Read-through")} you have with no dates separate`,
+      items: outcome.apart.map(passLabel),
     });
   }
 
@@ -650,6 +667,7 @@ const FinishChoice = ({
   pass,
   stillGo,
   label,
+  question,
   disabled,
   onChange,
 }: {
@@ -657,6 +675,7 @@ const FinishChoice = ({
   pass: HistoryImportListeningPass;
   stillGo: boolean;
   label: string;
+  question: string;
   disabled: boolean;
   onChange: (outcome: ReadThroughOutcome | "") => void;
 }) => {
@@ -679,7 +698,7 @@ const FinishChoice = ({
       disabled={disabled}
       id={id}
       inline
-      label="How did it end?"
+      label={question}
       onChange={(value) => onChange(value === "finished" ? "" : value)}
       value={pass.outcome}
     />
@@ -733,109 +752,36 @@ const EndedWarning = ({
   );
 };
 
-interface EntryChoicesProps {
-  row: HistoryImportRowResponse;
-  serviceKey: HistoryImportService;
-  numberOf: (id: number) => number;
-  // Whether the entry's passes combine with other titles' as parts, whose
-  // card asks about them instead.
-  combined: boolean;
-  disabled: boolean;
-  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
-}
+// pairingsOf are the passes of row's plan that pair with a Read-through
+// Shisho has: those whose days conflict, and possible duplicates.
+const pairingsOf = (row: HistoryImportRowResponse) => ({
+  conflicts: (row.plan?.combines ?? []).filter(
+    (c) => c.conflict && c.existing_row_id === null,
+  ),
+  duplicates: (row.plan?.duplicates ?? []).filter(
+    (c) => c.existing_row_id === null,
+  ),
+});
 
-// The choices and warnings about one entry and the Read-throughs Shisho
-// has: whose days a conflict keeps, whether a possible duplicate is the
-// same pass, and what a pass underway on a Reference Book becomes. Each is
-// saved as it's made.
-const EntryChoices = ({
+// The choices about how row's passes pair with Read-throughs Shisho has:
+// whose days a conflict keeps, and whether a possible duplicate is the
+// same pass.
+const PairingChoices = ({
   row,
   serviceKey,
-  numberOf,
-  combined,
   disabled,
   onChange,
-}: EntryChoicesProps) => {
-  const service = SERVICE_NAMES[serviceKey];
+}: {
+  row: HistoryImportRowResponse;
+  serviceKey: HistoryImportService;
+  disabled: boolean;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
+}) => {
   const possessive = SERVICE_POSSESSIVES[serviceKey];
-  const plan = row.plan;
-  if (!plan || skippedRow(row)) return null;
-  const conflicts = plan.combines.filter(
-    (c) => c.conflict && c.existing_row_id === null,
-  );
-  const duplicates = plan.duplicates.filter((c) => c.existing_row_id === null);
+  const { conflicts, duplicates } = pairingsOf(row);
   const id = `import-row-${row.id}`;
-  // Audible passes that stopped partway, which wait for the user to say how
-  // they ended, and those with a finish Shisho worked out, which the user
-  // can change. Combined parts are asked about on the card.
-  const passes = combined ? [] : (row.listening?.passes ?? []);
-  const stopped = passes.flatMap((pass, i) => (pass.asks ? [{ pass, i }] : []));
-  const finishes = passes.flatMap((pass, i) =>
-    pass.finish !== "none" && !pass.from_shisho ? [{ pass, i }] : [],
-  );
-  // Listening after a finish, which can be a Read-through of its own.
-  const extraPass = row.listening?.passes.some((pass) => pass.extra) ?? false;
-  const hasExtra = extraPass || (row.listening?.extra.sessions ?? 0) > 0;
-  if (
-    conflicts.length === 0 &&
-    duplicates.length === 0 &&
-    stopped.length === 0 &&
-    finishes.length === 0 &&
-    !hasExtra &&
-    !plan.needs_reference_choice &&
-    !plan.ended
-  ) {
-    return null;
-  }
-  const several = passes.length > 1;
   return (
-    <div className="space-y-4 border-t p-3">
-      {finishes.map(({ pass, i }) => (
-        <FinishChoice
-          disabled={disabled}
-          id={`${id}-finish-${i}`}
-          key={`finish-${i}`}
-          label={
-            several
-              ? `Change how the Read-through (${passLabel({ ...pass, paused: false })}) ended`
-              : "Change how it ended"
-          }
-          onChange={(outcome) => onChange(row, { pass: i, outcome })}
-          pass={pass}
-          stillGo={canStillGo(passes, i)}
-        />
-      ))}
-      {hasExtra && (
-        <div className="flex items-center gap-2">
-          <Switch
-            checked={extraPass}
-            disabled={disabled}
-            id={`${id}-extra`}
-            onCheckedChange={(checked) =>
-              onChange(row, { extra_pass: checked })
-            }
-          />
-          <Label htmlFor={`${id}-extra`}>
-            Count the listening after finishing as a Read-through of its own
-          </Label>
-        </div>
-      )}
-      {stopped.map(({ pass, i }) => (
-        <ChoiceGroup
-          choices={stoppedChoices(canStillGo(passes, i))}
-          disabled={disabled}
-          id={`${id}-outcome-${i}`}
-          inline
-          key={`outcome-${i}`}
-          label={
-            pass.extra
-              ? `You stopped partway through listening again. ${stoppedQuestion(canStillGo(passes, i))}`
-              : `${service} shows you stopped partway through. ${stoppedQuestion(canStillGo(passes, i))}`
-          }
-          onChange={(value) => onChange(row, { pass: i, outcome: value })}
-          value={pass.outcome}
-        />
-      ))}
+    <>
       {conflicts.map((conflict) => (
         <ChoiceGroup
           choices={[
@@ -935,6 +881,125 @@ const EntryChoices = ({
           />
         );
       })}
+    </>
+  );
+};
+
+interface EntryChoicesProps {
+  row: HistoryImportRowResponse;
+  serviceKey: HistoryImportService;
+  numberOf: (id: number) => number;
+  // Whether the entry's passes combine with other titles' as parts, whose
+  // card asks about them instead.
+  combined: boolean;
+  disabled: boolean;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
+}
+
+// The choices and warnings about one entry and the Read-throughs Shisho
+// has: whose days a conflict keeps, whether a possible duplicate is the
+// same pass, and what a pass underway on a Reference Book becomes. Each is
+// saved as it's made.
+const EntryChoices = ({
+  row,
+  serviceKey,
+  numberOf,
+  combined,
+  disabled,
+  onChange,
+}: EntryChoicesProps) => {
+  const service = SERVICE_NAMES[serviceKey];
+  const plan = row.plan;
+  if (!plan || skippedRow(row)) return null;
+  // Combined parts are paired once for all of them, on the card.
+  const { conflicts, duplicates } = combined
+    ? { conflicts: [], duplicates: [] }
+    : pairingsOf(row);
+  const id = `import-row-${row.id}`;
+  // Audible passes that stopped partway, which wait for the user to say how
+  // they ended, and those with a finish Shisho worked out, which the user
+  // can change. Combined parts are asked about on the card.
+  const passes = combined ? [] : (row.listening?.passes ?? []);
+  const stopped = passes.flatMap((pass, i) => (pass.asks ? [{ pass, i }] : []));
+  const finishes = passes.flatMap((pass, i) =>
+    pass.finish !== "none" && !pass.from_shisho ? [{ pass, i }] : [],
+  );
+  // Listening after a finish, which can be a Read-through of its own.
+  const extraPass = row.listening?.passes.some((pass) => pass.extra) ?? false;
+  const hasExtra = extraPass || (row.listening?.extra.sessions ?? 0) > 0;
+  if (
+    conflicts.length === 0 &&
+    duplicates.length === 0 &&
+    stopped.length === 0 &&
+    finishes.length === 0 &&
+    !hasExtra &&
+    !plan.needs_reference_choice &&
+    !plan.ended
+  ) {
+    return null;
+  }
+  const several = passes.length > 1;
+  return (
+    <div className="space-y-4 border-t p-3">
+      {finishes.map(({ pass, i }) => (
+        <FinishChoice
+          disabled={disabled}
+          id={`${id}-finish-${i}`}
+          key={`finish-${i}`}
+          label={
+            several
+              ? `Change how the Read-through (${passLabel({ ...pass, paused: false })}) ended`
+              : "Change how it ended"
+          }
+          onChange={(outcome) => onChange(row, { pass: i, outcome })}
+          pass={pass}
+          question={
+            several
+              ? `How did the Read-through (${daysLabel("finished", pass)}) end?`
+              : "How did it end?"
+          }
+          stillGo={canStillGo(passes, i)}
+        />
+      ))}
+      {hasExtra && (
+        <div className="flex items-center gap-2">
+          <Switch
+            checked={extraPass}
+            disabled={disabled}
+            id={`${id}-extra`}
+            onCheckedChange={(checked) =>
+              onChange(row, { extra_pass: checked })
+            }
+          />
+          <Label htmlFor={`${id}-extra`}>
+            Count the listening {afterEnd(passes)} as a Read-through of its own
+          </Label>
+        </div>
+      )}
+      {stopped.map(({ pass, i }) => (
+        <ChoiceGroup
+          choices={stoppedChoices(canStillGo(passes, i))}
+          disabled={disabled}
+          id={`${id}-outcome-${i}`}
+          inline
+          key={`outcome-${i}`}
+          label={
+            pass.extra
+              ? `You stopped partway through listening again. ${stoppedQuestion(canStillGo(passes, i))}`
+              : `${service} shows you stopped partway through. ${stoppedQuestion(canStillGo(passes, i))}`
+          }
+          onChange={(value) => onChange(row, { pass: i, outcome: value })}
+          value={pass.outcome}
+        />
+      ))}
+      {!combined && (
+        <PairingChoices
+          disabled={disabled}
+          onChange={onChange}
+          row={row}
+          serviceKey={serviceKey}
+        />
+      )}
       {plan.needs_reference_choice && (
         <ChoiceGroup
           choices={REFERENCE_CHOICES}
@@ -1216,15 +1281,19 @@ const Entry = ({
 const PartsChoices = ({
   parts,
   rows,
+  serviceKey,
   disabled,
   onCombine,
   onAnswer,
+  onChange,
 }: {
   parts: HistoryImportCardParts;
   rows: HistoryImportRowResponse[];
+  serviceKey: HistoryImportService;
   disabled: boolean;
   onCombine: (combine: boolean) => void;
   onAnswer: (outcome: ReadThroughOutcome | "", pass: number) => void;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
 }) => {
   const id = `import-card-${parts.row_id}-parts`;
   const titles = rows.filter((row) => row.listening && !skippedRow(row)).length;
@@ -1277,10 +1346,27 @@ const PartsChoices = ({
               }
               onChange={(outcome) => onAnswer(outcome, k)}
               pass={pass}
+              question={
+                parts.passes.length > 1
+                  ? `How did the combined Read-through (${daysLabel("finished", pass)}) end?`
+                  : "How did it end?"
+              }
               stillGo={canStillGo(parts.passes, k)}
             />
           ) : null,
         )}
+      {parts.combined &&
+        rows
+          .filter((row) => !skippedRow(row))
+          .map((row) => (
+            <PairingChoices
+              disabled={disabled}
+              key={`pairing-${row.id}`}
+              onChange={onChange}
+              row={row}
+              serviceKey={serviceKey}
+            />
+          ))}
     </div>
   );
 };
@@ -1636,9 +1722,11 @@ const ImportCard = ({
               const lead = rows.find((row) => row.id === card.parts?.row_id);
               if (lead) void change(lead, { pass, outcome });
             }}
+            onChange={change}
             onCombine={combineParts}
             parts={card.parts}
             rows={rows}
+            serviceKey={serviceKey}
           />
         )}
         <SharedChoices

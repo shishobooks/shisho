@@ -1,6 +1,7 @@
 import type {
   HistoryImport,
   HistoryImportFinish,
+  HistoryImportListeningPass,
   HistoryImportRowResponse,
   HistoryImportService,
 } from "@/types";
@@ -111,6 +112,15 @@ export interface ListeningLine {
  * Read-through. The card's summary says how many sessions come in, so no
  * line totals them. Empty for an entry from another service.
  */
+// afterEnd says when listening after a finish came: after finishing, or
+// after it ended when the user said the last of passes didn't finish.
+export const afterEnd = (passes: HistoryImportListeningPass[]) => {
+  const own = passes.filter((pass) => !pass.extra);
+  return own[own.length - 1]?.outcome === "abandoned"
+    ? "after it ended"
+    : "after finishing";
+};
+
 export const listeningLines = (
   row: HistoryImportRowResponse,
 ): ListeningLine[] => {
@@ -135,7 +145,7 @@ export const listeningLines = (
         ? "you changed it from finished"
         : FINISH_LABELS[pass.finish];
     const lead = pass.extra
-      ? "Listened again after finishing, as its own Read-through: "
+      ? `Listened again ${afterEnd(listening.passes)}, as its own Read-through: `
       : "";
     lines.push({
       text: `${lead}${outcome}, ${days}: ${listeningTime(pass.seconds, pass.sessions)}${how ? `, ${how}` : ""}`,
@@ -144,7 +154,7 @@ export const listeningLines = (
   });
   if (listening.extra.sessions > 0) {
     lines.push({
-      text: `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through of its own`,
+      text: `Listened again ${afterEnd(listening.passes)}: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through of its own`,
       pass: -1,
     });
   }

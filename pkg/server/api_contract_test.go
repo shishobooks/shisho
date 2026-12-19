@@ -1232,16 +1232,16 @@ func TestAPIContract_ImportDraftStatusCodes(t *testing.T) {
 		http.StatusUnprocessableEntity, "invalid_state", "This Read-through is already in Shisho. Change how it ended in Reading History.")
 	send(http.MethodDelete, "/api/reading/imports/draft", echo.MIMEApplicationJSON, "", http.StatusNoContent)
 
-	// A title heard through and still going in Shisho, then heard again
-	// after the finish.
+	// A title heard through and still going in Shisho, then heard through
+	// again.
 	going := audibleHistoryHeader +
 		"\nB0CONTRAC2,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,36000000,36000000,Offline,UTC,1.00,Still Going,2026-03-01,0,Audible\n"
 	draft = upload("Listening History.csv", going)
 	send(http.MethodPatch, rowPath(draft.Rows[0].ID), echo.MIMEApplicationJSON, `{"pass":0,"outcome":"underway","today":"2026-03-02"}`, http.StatusOK)
+	send(http.MethodPost, bulk, echo.MIMEApplicationJSON, fmt.Sprintf(`{"id":%d,"confirm":true,"today":"2026-03-02"}`, draft.ID), http.StatusOK)
 	send(http.MethodPost, "/api/reading/imports/draft/apply", echo.MIMEApplicationJSON, fmt.Sprintf(`{"id":%d,"today":"2026-03-02"}`, draft.ID), http.StatusOK)
 	draft = upload("Listening History.csv", going+
-		"B0CONTRAC2,3.93.2,Yes,FullTitle,36000000,0,Download,2026-04-01,10000000,1000000,Offline,UTC,1.00,Still Going,2026-04-01,9000000,Audible\n")
-	send(http.MethodPatch, rowPath(draft.Rows[0].ID), echo.MIMEApplicationJSON, `{"extra_pass":true,"today":"2026-04-02"}`, http.StatusOK)
+		"B0CONTRAC2,3.93.2,Yes,FullTitle,36000000,0,Download,2026-04-01,36000000,36000000,Offline,UTC,1.00,Still Going,2026-04-01,0,Audible\n")
 	refused(http.MethodPatch, rowPath(draft.Rows[0].ID), `{"pass":1,"outcome":"underway","today":"2026-04-02"}`,
 		http.StatusUnprocessableEntity, "invalid_state", "Shisho already has a Read-through of this book that's still going. End it in Reading History first.")
 }
