@@ -345,4 +345,48 @@ final class ReadingCalendarLayoutTests: XCTestCase {
         XCTAssertFalse(CalendarLayout.showsDay(empty: true, waiting: true, monthDeviceOnly: true), "not while its fetch runs")
         XCTAssertFalse(CalendarLayout.showsDay(empty: true, waiting: false, monthDeviceOnly: false), "nor under the server's month")
     }
+
+    // MARK: - Fetching
+
+    private func fetches(day: String?, online: Bool = true, syncing: Bool = false, daysOpened: Int) -> CalendarLayout.Fetches {
+        CalendarLayout.fetches(heatmap: .heatmap(year: nil), month: .month(year: 2026, month: 12), day: day.map { .day($0) },
+                               online: online, syncing: syncing, daysOpened: daysOpened)
+    }
+
+    func testOpeningADayFetchesTheHeatmapAndMonthWithIt() {
+        // Reading another device synced since the month was fetched shows on
+        // the day, its square, and the heatmap alike.
+        let before = fetches(day: "2026-12-18", daysOpened: 1)
+        let after = fetches(day: "2026-12-19", daysOpened: 2)
+        XCTAssertNotEqual(before.heatmap, after.heatmap)
+        XCTAssertNotEqual(before.month, after.month)
+        XCTAssertNotEqual(before.day, after.day)
+    }
+
+    func testOpeningTheDayAlreadyOpenFetchesAllThreeAgain() {
+        let before = fetches(day: "2026-12-19", daysOpened: 1)
+        let after = fetches(day: "2026-12-19", daysOpened: 2)
+        XCTAssertNotEqual(before.heatmap, after.heatmap)
+        XCTAssertNotEqual(before.month, after.month)
+        XCTAssertNotEqual(before.day, after.day)
+    }
+
+    func testClosingADayFetchesNothingAgain() {
+        let open = fetches(day: "2026-12-19", daysOpened: 1)
+        let closed = fetches(day: nil, daysOpened: 1)
+        XCTAssertEqual(open.heatmap, closed.heatmap)
+        XCTAssertEqual(open.month, closed.month)
+        XCTAssertNil(closed.day)
+    }
+
+    func testTheServerComingBackOrASyncEndingFetchesEveryCopyAgain() {
+        let offline = fetches(day: "2026-12-19", online: false, daysOpened: 1)
+        let online = fetches(day: "2026-12-19", daysOpened: 1)
+        let syncing = fetches(day: "2026-12-19", syncing: true, daysOpened: 1)
+        for other in [offline, syncing] {
+            XCTAssertNotEqual(other.heatmap, online.heatmap)
+            XCTAssertNotEqual(other.month, online.month)
+            XCTAssertNotEqual(other.day, online.day)
+        }
+    }
 }

@@ -135,6 +135,38 @@ enum CalendarLayout {
         deviceOnly && !waiting
     }
 
+    // MARK: - Fetching
+
+    /// What a copy's fetch runs again on: any change to it fetches the copy
+    /// again.
+    struct FetchTrigger: Hashable, Sendable {
+        let key: CalendarCacheKey
+        let online: Bool
+        let syncing: Bool
+        let daysOpened: Int
+    }
+
+    /// The fetch triggers of the copies the calendar shows: the heatmap, the
+    /// month, and the day open, if any.
+    struct Fetches: Equatable, Sendable {
+        let heatmap: FetchTrigger
+        let month: FetchTrigger
+        let day: FetchTrigger?
+    }
+
+    /// When each copy is fetched again: when its key changes, when the
+    /// server can be reached again, after each sync, which may have sent
+    /// reading, and each time a day is opened, the one already open too.
+    /// Opening a day fetches the heatmap and month with it, so reading
+    /// another device synced since they were fetched shows on all three
+    /// alike.
+    static func fetches(heatmap: CalendarCacheKey, month: CalendarCacheKey, day: CalendarCacheKey?,
+                        online: Bool, syncing: Bool, daysOpened: Int) -> Fetches {
+        Fetches(heatmap: FetchTrigger(key: heatmap, online: online, syncing: syncing, daysOpened: daysOpened),
+                month: FetchTrigger(key: month, online: online, syncing: syncing, daysOpened: daysOpened),
+                day: day.map { FetchTrigger(key: $0, online: online, syncing: syncing, daysOpened: daysOpened) })
+    }
+
     /// Whether a day's copy shows: one with reading always, and an empty one
     /// never fetched only under a month of this device's own, as the month
     /// shows it, once no fetch is under way.

@@ -4,6 +4,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsDay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -175,5 +176,49 @@ class ReadingCalendarRulesTest {
         assertTrue(CalendarRules.showsDay(empty = true, waiting = false, monthDeviceOnly = true), "an empty day under a month of this device's own")
         assertFalse(CalendarRules.showsDay(empty = true, waiting = true, monthDeviceOnly = true), "not while its fetch runs")
         assertFalse(CalendarRules.showsDay(empty = true, waiting = false, monthDeviceOnly = false), "nor under the server's month")
+    }
+
+    // Fetching
+
+    private fun fetches(day: String?, online: Boolean = true, syncing: Boolean = false, daysOpened: Int) =
+        CalendarRules.fetches(CalendarCacheKey.Heatmap(null), CalendarCacheKey.Month(2026, 12), day?.let(CalendarCacheKey::Day), online, syncing, daysOpened)
+
+    @Test
+    fun openingADayFetchesTheHeatmapAndMonthWithIt() {
+        // Reading another device synced since the month was fetched shows on
+        // the day, its square, and the heatmap alike.
+        val before = fetches("2026-12-18", daysOpened = 1)
+        val after = fetches("2026-12-19", daysOpened = 2)
+        assertNotEquals(before.heatmap, after.heatmap)
+        assertNotEquals(before.month, after.month)
+        assertNotEquals(before.day, after.day)
+    }
+
+    @Test
+    fun openingTheDayAlreadyOpenFetchesAllThreeAgain() {
+        val before = fetches("2026-12-19", daysOpened = 1)
+        val after = fetches("2026-12-19", daysOpened = 2)
+        assertNotEquals(before.heatmap, after.heatmap)
+        assertNotEquals(before.month, after.month)
+        assertNotEquals(before.day, after.day)
+    }
+
+    @Test
+    fun closingADayFetchesNothingAgain() {
+        val open = fetches("2026-12-19", daysOpened = 1)
+        val closed = fetches(null, daysOpened = 1)
+        assertEquals(open.heatmap, closed.heatmap)
+        assertEquals(open.month, closed.month)
+        assertNull(closed.day)
+    }
+
+    @Test
+    fun theServerComingBackOrASyncEndingFetchesEveryCopyAgain() {
+        val online = fetches("2026-12-19", daysOpened = 1)
+        for (other in listOf(fetches("2026-12-19", online = false, daysOpened = 1), fetches("2026-12-19", syncing = true, daysOpened = 1))) {
+            assertNotEquals(other.heatmap, online.heatmap)
+            assertNotEquals(other.month, online.month)
+            assertNotEquals(other.day, online.day)
+        }
     }
 }
