@@ -45,8 +45,10 @@ final class ReaderSearchTests: XCTestCase {
         let search = search(engine)
         search.changeQuery("l")
         search.changeQuery("la")
+        let superseded = search.pause
         search.changeQuery("lam")
         await search.pause?.value
+        await superseded?.value
         XCTAssertEqual(engine.started.map(\.query), ["lam"])
         XCTAssertTrue(search.searching)
     }
@@ -122,7 +124,7 @@ final class ReaderSearchTests: XCTestCase {
         XCTAssertEqual(search.current, 2)
 
         // A new query is a new jump.
-        let firstGroup = engine.moves[0].group
+        let firstGroup = try XCTUnwrap(engine.moves.first?.group)
         search.changeQuery("other")
         await search.pause?.value
         search.received([result("d", "One")], token: try engine.token(at: 1))
