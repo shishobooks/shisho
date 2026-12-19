@@ -53,6 +53,12 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 			continue
 		}
 
+		if device.DeviceType == devices.DeviceTypeShishoApp {
+			line.Deliveries = appDeliveries(book)
+			result = append(result, line)
+			continue
+		}
+
 		var delivered []kobo.DeliveredFile
 		resolved := delivery.Resolve(rules[device.ID], book)
 		for _, d := range resolved.All() {
@@ -198,6 +204,21 @@ func booksOf(files []*models.File) []*models.Book {
 		last.Files = append(last.Files, f)
 	}
 	return books
+}
+
+// appDeliveries is what a Shisho app Device gets of book: every main File as
+// it is, since the app follows no Delivery Rules (ADR 0022) and downloads a
+// File of several Tracks one Track at a time rather than as a zip of them
+// (ADR 0037).
+func appDeliveries(book *models.Book) []BookDelivery {
+	deliveries := []BookDelivery{}
+	for _, file := range book.Files {
+		if file.FileRole != models.FileRoleMain {
+			continue
+		}
+		deliveries = append(deliveries, BookDelivery{FileID: file.ID, SourceFileType: file.FileType, DeliveredFileType: file.FileType})
+	}
+	return deliveries
 }
 
 // needsMissingFFmpeg reports whether a rule for one of the book's main Files

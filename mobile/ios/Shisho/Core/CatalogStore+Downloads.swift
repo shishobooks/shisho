@@ -169,6 +169,15 @@ extension CatalogStore {
             """)
     }
 
+    /// Of the `orphanedDownloads`, those whose File is still in the catalog
+    /// copy but requires something this version doesn't know (ADR 0037), so
+    /// the log can say they go for that rather than for leaving the library.
+    static func unsupportedDownloads(_ db: Database) throws -> [Int] {
+        try Int.fetchAll(db, sql: """
+            SELECT file_id FROM downloads WHERE file_id IN (SELECT id FROM book_files WHERE NOT \(FileRequirements.sql(""))) ORDER BY file_id
+            """)
+    }
+
     /// Every Download with its Book, the newest first, for the Downloads
     /// tab.
     static func storedDownloads(_ db: Database) throws -> [StoredDownload] {

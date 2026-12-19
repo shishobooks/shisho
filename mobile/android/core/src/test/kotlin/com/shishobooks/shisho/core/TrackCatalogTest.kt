@@ -91,6 +91,7 @@ class TrackCatalogTest {
         assertEquals(emptyList(), store.read(::orphanedDownloads))
         store.apply(CatalogFixture.page(listOf(book(tracks(listOf(101, 102, 103)), requires = """["something-new"]""")), cursor = 4))
         assertEquals(listOf(10L), store.read(::orphanedDownloads))
+        assertEquals(listOf(10L), store.read(::unsupportedDownloads), "still in the library, so the log says why it goes")
         store.deleteDownloads(listOf(10))
         assertEquals(emptyList(), store.queueDownloads(listOf(10)), "never downloaded")
         assertNull(store.read { listeningFile(it, 10) }, "never played")

@@ -27,9 +27,11 @@ struct BookDownloads: Equatable, Sendable {
         /// and how many bytes.
         case notDownloaded(files: Int, bytes: Int)
         /// Something on its way, with how far all of it has got from 0 to
-        /// 1, or nil before anything is known, and why it isn't moving, as
-        /// when it waits for Wi-Fi, or nil while it may.
-        case downloading(Double?, waiting: DownloadRules.Wait? = nil)
+        /// 1, or nil before anything is known, how many bytes that comes to
+        /// (what's here and what's on its way, 0 when no size is known),
+        /// and why it isn't moving, as when it waits for Wi-Fi, or nil while
+        /// it may.
+        case downloading(Double?, bytes: Int = 0, waiting: DownloadRules.Wait? = nil)
         /// Some downloaded and the rest not: Download the rest.
         case partlyDownloaded(files: Int, bytes: Int)
         /// Everything downloaded, with how many Files and bytes.
@@ -95,7 +97,10 @@ struct BookDownloads: Equatable, Sendable {
     /// Where the Book's Downloads stand, given how far each has got and why
     /// queued Downloads wait (`DownloadManager.wait`).
     func phase(progress: [Int: Double], wait: DownloadRules.Wait? = nil) -> Phase {
-        if isDownloading { return .downloading(fraction(progress: progress), waiting: wait) }
+        if isDownloading {
+            let bytes = files.filter { $0.state == .queued || $0.state == .done }.reduce(0) { $0 + max(0, $1.sizeBytes) }
+            return .downloading(fraction(progress: progress), bytes: bytes, waiting: wait)
+        }
         let missing = missing
         if missing.isEmpty {
             let onDevice = files.filter { $0.state == .done }

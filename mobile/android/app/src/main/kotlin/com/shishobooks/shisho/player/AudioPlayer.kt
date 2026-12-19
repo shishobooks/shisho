@@ -697,6 +697,13 @@ class AudioPlayer(
         .setConstantBitrateSeekingEnabled(true)
         .apply { if (local) setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING) }
 
+    /** Whether the stream loaded comes from another address than the one in use, as after a switch while it was paused. */
+    private fun streamLeftItsAddress(): Boolean {
+        val from = streamAddress ?: return false
+        val inUse = client.addressInUse ?: return false
+        return loaded && !playingDownload && from != inUse
+    }
+
     /** Whether the stream loaded was built from other Tracks than tracks. */
     private fun streamIsStale(tracks: List<AudioTrack>): Boolean {
         val built = builtStream ?: return false
@@ -791,9 +798,12 @@ class AudioPlayer(
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place, and one whose Tracks changed
-        // while it played to a stream of the new ones.
-        if (loaded && !isPlaying && !playingDownload && (downloads.localFile(file.fileId) != null || streamIsStale(file.tracks))) {
+        // the Download, from the same place, one whose Tracks changed while
+        // it played to a stream of the new ones, and one from an address no
+        // longer in use to one from the address in use.
+        if (loaded && !isPlaying && !playingDownload &&
+            (downloads.localFile(file.fileId) != null || streamIsStale(file.tracks) || streamLeftItsAddress())
+        ) {
             placeAt(currentPosition())
             teardownItem()
         }

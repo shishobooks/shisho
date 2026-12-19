@@ -769,9 +769,17 @@ final class DownloadManager {
     func dropOrphans() {
         // A Library gained and not fetched yet may hold a File that moved.
         guard let pending = try? store.pendingAccess(), pending.libraries.isEmpty, pending.lists.isEmpty,
-              let gone = try? store.pool.read(CatalogStore.orphanedDownloads), !gone.isEmpty
+              let (gone, unsupported) = try? store.pool.read({ db in
+                  try (CatalogStore.orphanedDownloads(db), CatalogStore.unsupportedDownloads(db))
+              }), !gone.isEmpty
         else { return }
-        log("\(gone.map { "file \($0)" }.joined(separator: ", ")) left the library")
+        let left = gone.filter { !unsupported.contains($0) }
+        if !left.isEmpty {
+            log("\(left.map { "file \($0)" }.joined(separator: ", ")) left the library")
+        }
+        if !unsupported.isEmpty {
+            log("\(unsupported.map { "file \($0)" }.joined(separator: ", ")) needs a newer version of the app, so it's removed")
+        }
         remove(gone)
     }
 

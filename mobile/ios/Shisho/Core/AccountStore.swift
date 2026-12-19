@@ -50,6 +50,7 @@ struct Account: Codable, Identifiable, Hashable {
 extension Account {
     private enum CodingKeys: String, CodingKey {
         case id, addresses, username, userID, deviceID, serverVersion, thumbnailRenderKey, capabilities, signedOut, instanceID
+        case protocolMin, protocolMax
         /// The one address an account had before it could have several. It's
         /// still written, as the first address, so an older build reading the
         /// list finds every account.
@@ -72,6 +73,8 @@ extension Account {
         capabilities = try container.decode([String].self, forKey: .capabilities)
         signedOut = try container.decode(Bool.self, forKey: .signedOut)
         instanceID = try container.decode(String.self, forKey: .instanceID)
+        protocolMin = try container.decodeIfPresent(Int.self, forKey: .protocolMin)
+        protocolMax = try container.decodeIfPresent(Int.self, forKey: .protocolMax)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -87,6 +90,8 @@ extension Account {
         try container.encode(capabilities, forKey: .capabilities)
         try container.encode(signedOut, forKey: .signedOut)
         try container.encode(instanceID, forKey: .instanceID)
+        try container.encodeIfPresent(protocolMin, forKey: .protocolMin)
+        try container.encodeIfPresent(protocolMax, forKey: .protocolMax)
     }
 }
 

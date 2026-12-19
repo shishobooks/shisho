@@ -1,6 +1,7 @@
 package com.shishobooks.shisho.core
 
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -251,6 +252,30 @@ class DownloadCopiesTest {
         assertEquals(DownloadState.Done, row()?.state)
         assertFalse(row()?.replacing ?: true)
         assertEquals(emptyList(), folder.listFiles().orEmpty().filter { it.name.endsWith(".replaced") }, "the old copy is gone")
+    }
+
+    /**
+     * A Track that didn't change is copied from the old copy, never linked:
+     * Android refuses an app's hard links, so a link would fail on a phone
+     * and every Track would download again.
+     */
+    @Test
+    fun aTrackThatDidntChangeIsCopiedNotLinked() = runTest {
+        setUp()
+        store.queueDownloads(listOf(10))
+        publish(1, "a")
+        publish(2, "bb")
+        publish(3, "ccc")
+
+        apply(listOf(101, 102, 104), sizes = listOf(1, 2, 4), cursor = 3)
+        store.requeueReplaced()
+        assertEquals(listOf(104L), missing())
+        val name = TrackList.fileName(track(1, 1), "mp3")
+        val old = copies.location(10, "mp3").resolve(name)
+        val staged = copies.staging(10, "mp3").resolve(name)
+        assertEquals("a", staged.readText())
+        assertFalse(Files.isSameFile(old.toPath(), staged.toPath()), "a copy of its own, not a link")
+        assertEquals(emptyList(), copies.staging(10, "mp3").listFiles().orEmpty().map { it.name }.filter { it.endsWith(".copy") })
     }
 
     /** A Track's transfer that stopped partway carries on from its part, which the gathering keeps. */

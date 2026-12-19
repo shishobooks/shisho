@@ -50,6 +50,7 @@ import com.shishobooks.shisho.core.requeueReplaced
 import com.shishobooks.shisho.core.syncState
 import com.shishobooks.shisho.core.toReadDownloadables
 import com.shishobooks.shisho.core.transferable
+import com.shishobooks.shisho.core.unsupportedDownloads
 import com.shishobooks.shisho.player.PlayerDownloads
 import com.shishobooks.shisho.ui.message
 import java.io.File
@@ -698,9 +699,11 @@ class DownloadManager(
         // A Library or List gained and not fetched yet may hold a File that moved.
         val pending = store.pendingAccess()
         if (pending.libraries.isNotEmpty() || pending.lists.isNotEmpty()) return
-        val gone = store.read(::orphanedDownloads)
+        val (gone, unsupported) = store.read { orphanedDownloads(it) to unsupportedDownloads(it) }
         if (gone.isEmpty()) return
-        log("${files(gone)} left the library")
+        val left = gone - unsupported.toSet()
+        if (left.isNotEmpty()) log("${files(left)} left the library")
+        if (unsupported.isNotEmpty()) log("${files(unsupported)} needs a newer version of the app, so it's removed")
         remove(gone)
     }
 

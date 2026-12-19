@@ -52,15 +52,14 @@ struct BookDownloadButton: View {
             .accessibilityIdentifier("book.download")
             // Downloading needs the server, as listening and reading do.
             .modifier(NeedsConnection(available: model.connection == .online))
-        case .downloading(let fraction, let waiting):
+        case .downloading(let fraction, let bytes, let waiting):
             // Held, as for Wi-Fi, it says why rather than a percentage that
             // isn't moving.
             let waitWords = waiting.flatMap { DownloadWords.status(.waiting($0)) }
             Button { confirmingStop = true } label: {
                 HStack(spacing: 8) {
                     DownloadRing(fraction: fraction)
-                    Text(verbatim: waitWords ?? fraction.map { String(localized: "Downloading · \($0.formatted(.percent.precision(.fractionLength(0))))") }
-                        ?? String(localized: "Downloading"))
+                    Text(verbatim: waitWords ?? DownloadWords.status(.running(fraction), sizeBytes: bytes) ?? String(localized: "Downloading"))
                         .monospacedDigit()
                 }
                 .frame(maxWidth: .infinity)

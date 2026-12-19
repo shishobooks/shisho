@@ -468,10 +468,11 @@ final class AudioPlayer {
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place, and one whose Tracks changed
-        // while it played to a stream of the new ones.
+        // the Download, from the same place, one whose Tracks changed while
+        // it played to a stream of the new ones, and one from an address no
+        // longer in use to one from the address in use.
         if player != nil, !isPlaying, !playingDownload,
-           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) {
+           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) || streamLeftItsAddress {
             pendingSeek = currentPosition()
             teardownItem()
         }
@@ -1266,6 +1267,13 @@ final class AudioPlayer {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             done()
         }
+    }
+
+    /// Whether the stream loaded comes from another address than the one in
+    /// use, as after a switch while it was paused.
+    private var streamLeftItsAddress: Bool {
+        guard player != nil, !playingDownload, let streamURL, let inUse = session.client.addressInUse else { return false }
+        return !APIClient.url(streamURL, isAt: inUse)
     }
 
     /// Whether the stream loaded was built from other Tracks than tracks.

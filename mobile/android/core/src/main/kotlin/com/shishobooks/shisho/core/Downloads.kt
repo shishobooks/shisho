@@ -196,10 +196,12 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 
         /**
          * Something on its way, with how far all of it has got from 0 to 1,
-         * or null before anything is known, and why it isn't moving, as when
-         * it waits for Wi-Fi, or null while it may.
+         * or null before anything is known, how many bytes that comes to
+         * (what's here and what's on its way, 0 when no size is known), and
+         * why it isn't moving, as when it waits for Wi-Fi, or null while it
+         * may.
          */
-        data class Downloading(val fraction: Double?, val waiting: DownloadRules.Wait? = null) : Phase
+        data class Downloading(val fraction: Double?, val bytes: Long = 0, val waiting: DownloadRules.Wait? = null) : Phase
 
         /** Some downloaded and the rest not: Download the rest. */
         data class PartlyDownloaded(val files: Int, val bytes: Long) : Phase
@@ -232,7 +234,10 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 
     /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
     fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
-        if (isDownloading) return Phase.Downloading(fraction(progress), wait)
+        if (isDownloading) {
+            val bytes = files.filter { it.state == DownloadState.Queued || it.state == DownloadState.Done }.sumOf { maxOf(0L, it.sizeBytes) }
+            return Phase.Downloading(fraction(progress), bytes, wait)
+        }
         val missing = missing
         if (missing.isEmpty()) {
             val onDevice = files.filter { it.state == DownloadState.Done }
@@ -323,6 +328,14 @@ fun downloadingCount(db: Db): Int = db.first("SELECT COUNT(*) FROM downloads WHE
  */
 fun orphanedDownloads(db: Db): List<Long> =
     db.longs("SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE ${FileRequirements.sql("")})")
+
+/**
+ * Of the [orphanedDownloads], those whose File is still in the catalog copy
+ * but requires something this version doesn't know (ADR 0037), so the log
+ * can say they go for that rather than for leaving the library.
+ */
+fun unsupportedDownloads(db: Db): List<Long> =
+    db.longs("SELECT file_id FROM downloads WHERE file_id IN (SELECT id FROM book_files WHERE NOT ${FileRequirements.sql("")}) ORDER BY file_id")
 
 /** Every Download with its Book, the newest first, for the Downloads tab. */
 fun storedDownloads(db: Db): List<StoredDownload> {

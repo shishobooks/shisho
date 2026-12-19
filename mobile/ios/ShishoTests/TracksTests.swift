@@ -152,6 +152,13 @@ final class AppProtocolTests: XCTestCase {
         XCTAssertEqual(upgraded.appProtocol, 2)
         XCTAssertEqual(older.appProtocol, 1)
 
+        // A saved account keeps its range, so a launch away from the
+        // server speaks the protocol it last spoke.
+        let kept = try JSONDecoder().decode(Account.self, from: JSONEncoder().encode(upgraded))
+        XCTAssertEqual(kept.protocolMin, 1)
+        XCTAssertEqual(kept.protocolMax, 2)
+        XCTAssertEqual(kept.appProtocol, 2)
+
         // An account saved by a version before protocol 2 has no range yet.
         var saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(upgraded)) as! [String: Any]
         saved.removeValue(forKey: "protocolMin")
@@ -258,6 +265,7 @@ final class TrackCatalogTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads), [])
         try store.apply(page(entries: [book(tracks: tracks(ids: [101, 102, 103]), requires: #"["something-new"]"#)], cursor: 4))
         XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads), [10])
+        XCTAssertEqual(try store.pool.read(CatalogStore.unsupportedDownloads), [10], "still in the library, so the log says why it goes")
         try store.deleteDownloads([10])
         XCTAssertEqual(try store.queueDownloads([10]), [], "never downloaded")
         XCTAssertNil(try store.pool.read { try CatalogStore.listeningFile($0, fileID: 10) }, "never played")

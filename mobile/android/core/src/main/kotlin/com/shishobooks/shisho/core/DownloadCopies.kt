@@ -2,7 +2,6 @@ package com.shishobooks.shisho.core
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -63,7 +62,10 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
      * ones still to download, or puts the Download in place once every Track
      * is here.
      */
-    suspend fun next(fileId: Long): Next = keepingReplaced { db, replaced -> advance(db, fileId, replaced) }
+    suspend fun next(fileId: Long): Next {
+        reuseUnchanged(fileId)
+        return keepingReplaced { db, replaced -> advance(db, fileId, replaced) }
+    }
 
     /**
      * Puts a Track's transfer with the others gathered for its File, then
@@ -166,6 +168,38 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
         return row.takeUnless { unopenable }
     }
 
+    /**
+     * Copies a replaced Download's Tracks that didn't change from its old
+     * copy, which plays meanwhile, so only the changed ones download. Copied
+     * rather than linked, since Android refuses an app's hard links, and
+     * outside the write, which a long copy would hold up. Each goes in under
+     * a name the gathering deletes until it's whole, so a copy cut short
+     * isn't taken for a Track.
+     */
+    private suspend fun reuseUnchanged(fileId: Long) {
+        val (row, tracks) = store.read { db -> queued(db, fileId) to fileTracks(db, fileId) }
+        if (row == null || tracks.size <= 1) return
+        val old = location(fileId, row.fileType)
+        if (!old.isDirectory) return
+        val staging = staging(fileId, row.fileType)
+        for (track in tracks) {
+            val name = TrackList.fileName(track, row.fileType)
+            val source = File(old, name)
+            val destination = File(staging, name)
+            // One cut short downloads again.
+            if (destination.isFile || !source.isFile || source.length() != track.sizeBytes) continue
+            val copy = File(staging, name + COPY)
+            try {
+                staging.mkdirs()
+                source.copyTo(copy, overwrite = true)
+                if (!copy.renameTo(destination)) copy.delete()
+            } catch (_: IOException) {
+                // Downloaded again instead.
+                copy.delete()
+            }
+        }
+    }
+
     private fun advance(db: Db, fileId: Long, replaced: Replaced): Next {
         val row = queued(db, fileId) ?: return Next.Nothing
         val tracks = fileTracks(db, fileId)
@@ -186,23 +220,7 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
                 track == file.name -> gathered += track
             }
         }
-        // A replaced Download's Tracks that didn't change come from its old
-        // copy, linked rather than copied, so only the changed ones download.
         val old = location(fileId, row.fileType)
-        if (old.isDirectory) {
-            for ((track, name) in tracks.zip(names)) {
-                val source = File(old, name)
-                // One cut short downloads again.
-                if (name in gathered || !source.isFile || source.length() != track.sizeBytes) continue
-                staging.mkdirs()
-                try {
-                    Files.createLink(File(staging, name).toPath(), source.toPath())
-                    gathered += name
-                } catch (_: Exception) {
-                    // Downloaded again instead.
-                }
-            }
-        }
         val missing = tracks.filterIndexed { index, _ -> names[index] !in gathered }
         if (missing.isNotEmpty()) return Next.Tracks(missing, gathered(tracks, missing))
         val size = names.sumOf { File(staging, it).length() }
@@ -219,29 +237,14 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
 
     /**
      * Moves staging, a file or a folder of Tracks, into the File's place, a
-     * copy already there aside first: a folder can't be renamed over
-     * another, nor a file over a folder. A move that fails puts it back.
+     * copy already there aside first, to put back if the write doesn't
+     * commit: a folder can't be renamed over another, nor a file over a
+     * folder. A move that fails puts it back. A crash between the two moves
+     * leaves the aside copy for the launch's sweep, and the Download missing,
+     * which the launch queues again.
      */
     private fun place(staging: File, destination: File, replaced: Replaced) {
         var aside: File? = null
-        if (staging.isFile && destination.isFile) {
-            // A file over a file moves in one step, so a crash leaves one of
-            // them in place, never neither. The old one stays linked aside
-            // until the write commits, to put back if it doesn't.
-            aside = File(folder, destination.name + REPLACED).also { it.deleteRecursively() }
-            try {
-                Files.createLink(aside.toPath(), destination.toPath())
-            } catch (_: Exception) {
-                aside = null
-            }
-            if (!staging.renameTo(destination)) {
-                aside?.delete()
-                throw IOException("couldn't keep ${destination.name}")
-            }
-            // Without the old one to put back, the new one stays either way.
-            if (aside != null) replaced.placed = Placed(staging, destination, aside)
-            return
-        }
         if (destination.exists()) {
             // Named apart from every File's place, so the launch's sweep
             // deletes one a crash leaves behind.
@@ -289,6 +292,9 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
 
         /** Beside a part, what it was fetched against ([ApiClient.validatorFile]). */
         private const val VALIDATOR = ".validator"
+
+        /** A Track copied from a replaced Download, until it's whole. */
+        private const val COPY = ".copy"
 
         /** A copy moved aside for the one replacing it. */
         private const val REPLACED = ".replaced"
