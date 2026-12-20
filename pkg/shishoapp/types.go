@@ -361,7 +361,7 @@ type FeedTrack struct {
 	SizeBytes       int64   `json:"size_bytes"`
 	// RelativePath is where the Track sits in its Book folder, which the
 	// File's page lists: its file name, after its disc folder when it is in
-	// one.
+	// one, and after its own Book folder when that isn't its File's.
 	RelativePath string `json:"relative_path"`
 	// Title is the Track's own title tag, nil when it has none.
 	Title *string `json:"title"`

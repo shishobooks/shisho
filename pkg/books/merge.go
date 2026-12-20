@@ -159,30 +159,33 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 		})
 	}
 
-	// Track source books to check for cleanup later (ID -> filepath)
-	sourceBookPaths := make(map[int]string)
+	// Track source books to check for cleanup later (ID -> Sidecar path)
+	sourceBookSidecars := make(map[int]string)
 	for _, file := range files {
 		if file.BookID != targetBook.ID {
-			sourceBookPaths[file.BookID] = "" // Will be populated below
+			sourceBookSidecars[file.BookID] = "" // Will be populated below
 		}
 	}
 
-	// Fetch source book filepaths for sidecar cleanup
-	if len(sourceBookPaths) > 0 {
-		sourceIDs := make([]int, 0, len(sourceBookPaths))
-		for id := range sourceBookPaths {
+	// Where each source book's Sidecar is, for cleanup. It is found now,
+	// while the book's files are where it was written beside them: a book
+	// of a file directly in a library folder keeps it next to that file.
+	if len(sourceBookSidecars) > 0 {
+		sourceIDs := make([]int, 0, len(sourceBookSidecars))
+		for id := range sourceBookSidecars {
 			sourceIDs = append(sourceIDs, id)
 		}
 		var sourceBooks []*models.Book
 		err = svc.db.NewSelect().
 			Model(&sourceBooks).
-			Where("id IN (?)", bun.List(sourceIDs)).
+			Relation("Files").
+			Where("b.id IN (?)", bun.List(sourceIDs)).
 			Scan(ctx)
 		if err != nil {
 			log.Warn("failed to fetch source book paths for cleanup", logger.Data{"error": err.Error()})
 		} else {
 			for _, sb := range sourceBooks {
-				sourceBookPaths[sb.ID] = sb.Filepath
+				sourceBookSidecars[sb.ID] = sidecar.BookSidecarPathForBook(sb)
 			}
 		}
 	}
@@ -423,17 +426,17 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	// Check and delete empty source books (in a separate transaction for safety)
 	// Using a transaction with FOR UPDATE to prevent race conditions
 	// Also track which books were deleted so we can remove their sidecars
-	deletedBookPaths := make(map[int]string)
+	deletedBookSidecars := make(map[int]string)
 	err = svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		// Sources go in id order, so when several carry reading data the
 		// target's fallbacks come from the same one every time.
-		sourceIDs := make([]int, 0, len(sourceBookPaths))
-		for id := range sourceBookPaths {
+		sourceIDs := make([]int, 0, len(sourceBookSidecars))
+		for id := range sourceBookSidecars {
 			sourceIDs = append(sourceIDs, id)
 		}
 		sort.Ints(sourceIDs)
 		for _, sourceBookID := range sourceIDs {
-			bookPath := sourceBookPaths[sourceBookID]
+			sidecarPath := sourceBookSidecars[sourceBookID]
 			// Lock the book row and count files atomically
 			var count int64
 			count, err = tx.NewSelect().
@@ -462,7 +465,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				}
 				result.DeletedBookIDs = append(result.DeletedBookIDs, sourceBookID)
 				result.SourceBookDeleted = true
-				deletedBookPaths[sourceBookID] = bookPath
+				deletedBookSidecars[sourceBookID] = sidecarPath
 				log.Info("deleted empty source book", logger.Data{
 					"book_id": sourceBookID,
 				})
@@ -476,11 +479,10 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	}
 
 	// Remove book sidecars for deleted books (best effort)
-	for bookID, bookPath := range deletedBookPaths {
-		if bookPath == "" {
+	for bookID, sidecarPath := range deletedBookSidecars {
+		if sidecarPath == "" {
 			continue
 		}
-		sidecarPath := sidecar.BookSidecarPath(bookPath)
 		if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
 			log.Warn("failed to remove book sidecar", logger.Data{
 				"book_id":      bookID,
@@ -538,7 +540,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 
 	// Recompute reviewed state for all affected books — files moved between books
 	// may change completeness because the new book has different relations.
-	for sourceBookID := range sourceBookPaths {
+	for sourceBookID := range sourceBookSidecars {
 		svc.RecomputeReviewedForBook(ctx, sourceBookID)
 	}
 	svc.RecomputeReviewedForBook(ctx, targetBook.ID)

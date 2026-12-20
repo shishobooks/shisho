@@ -326,7 +326,7 @@ export function MergeBooksDialog({
                   {mergeBooksMutation.isPending && (
                     <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                   )}
-                  Merge {formatCount(booksToDelete.length, "Book")}
+                  Merge {formatCount(books.length, "Book")}
                 </Button>
               </DialogFooter>
             </>

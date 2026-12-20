@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Book, LibrarySummary } from "@/types";
@@ -73,6 +73,23 @@ describe("MergeBooksDialog description", () => {
 
     expect(
       screen.getByText("Merge 2 books (1,200 files total)"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("MergeBooksDialog confirm button", () => {
+  beforeEach(() => {
+    loadedBooks = [];
+  });
+
+  it("counts every book in the merge, the target included", async () => {
+    loadedBooks = [makeBook(1, "First"), makeBook(2, "Second")];
+    render(renderDialog());
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Merge 2 Books" }),
     ).toBeInTheDocument();
   });
 });

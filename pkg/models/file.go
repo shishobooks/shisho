@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -377,6 +378,18 @@ func IsReflowableFileType(fileType string) bool {
 		return true
 	}
 	return false
+}
+
+// MarshalJSON writes the File with its Tracks' paths within its Book folder,
+// which name the folder of any Track outside its first Track's, so the Tracks
+// list shows where a combined File's Tracks are.
+func (f File) MarshalJSON() ([]byte, error) {
+	type plain File
+	p := plain(f)
+	if len(p.Tracks) > 1 {
+		p.Tracks = withPathsInBook(p.Tracks)
+	}
+	return json.Marshal(p)
 }
 
 // AfterScanRow is a Bun hook that resolves DisplayName and
