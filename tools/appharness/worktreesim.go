@@ -545,7 +545,17 @@ func worktreeGone(root string) bool {
 
 // listDevices returns every simulator by UDID.
 func listDevices(ctx context.Context) (map[string]simctlDevice, error) {
-	out, err := simctl(ctx, "list", "devices", "-j")
+	return listDevicesIn(ctx, "")
+}
+
+// listDevicesIn returns every simulator in the device set at the path set
+// by UDID, or in the default set when set is "".
+func listDevicesIn(ctx context.Context, set string) (map[string]simctlDevice, error) {
+	args := []string{"list", "devices", "-j"}
+	if set != "" {
+		args = append([]string{"--set", set}, args...)
+	}
+	out, err := simctl(ctx, args...)
 	if err != nil {
 		return nil, err
 	}

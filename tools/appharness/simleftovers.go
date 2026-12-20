@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,13 +54,51 @@ func removeLeftoversOf(dirs []simulatorLeftoverDir, udid string) {
 	}
 }
 
+// otherDeviceSets returns the device sets besides the default one whose
+// simulators get the same folders: Xcode Previews', and the clones Xcode
+// makes for parallel testing. `simctl list devices` alone doesn't show them.
+func otherDeviceSets() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	developer := filepath.Join(home, "Library", "Developer")
+	return []string{
+		filepath.Join(developer, "Xcode", "UserData", "Previews", "Simulator Devices"),
+		filepath.Join(developer, "XCTestDevices"),
+	}
+}
+
+// listEveryDevice returns the simulators of the default device set and of
+// each of sets that exists, by UDID, failing when any listing fails.
+func listEveryDevice(sets []string, list func(set string) (map[string]simctlDevice, error)) (map[string]simctlDevice, error) {
+	all, err := list("")
+	if err != nil {
+		return nil, err
+	}
+	for _, set := range sets {
+		// simctl fails on a set that was never made, which has no simulators.
+		if _, err := os.Stat(set); os.IsNotExist(err) {
+			continue
+		}
+		devices, err := list(set)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(all, devices)
+	}
+	return all, nil
+}
+
 // removeDeletedSimulatorLeftovers removes the folders left by simulators
 // that no longer exist, saying how many it removed (`mise cleanup`).
 func removeDeletedSimulatorLeftovers(ctx context.Context) {
 	removed := sweepSimulatorLeftovers(simulatorLeftoverDirs(), func() (map[string]simctlDevice, error) {
-		listing, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		return listDevices(listing)
+		return listEveryDevice(otherDeviceSets(), func(set string) (map[string]simctlDevice, error) {
+			listing, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			return listDevicesIn(listing, set)
+		})
 	})
 	if removed > 0 {
 		fmt.Fprintf(os.Stderr, "appharness: removed %d folders left by deleted simulators\n", removed)
@@ -67,9 +106,9 @@ func removeDeletedSimulatorLeftovers(ctx context.Context) {
 }
 
 // sweepSimulatorLeftovers removes the folders in dirs whose simulator isn't
-// among the devices list returns, in any runtime or state, and returns how
-// many it removed. When list fails it removes nothing, since no simulator is
-// then known to be gone.
+// among the devices list returns, in any set, runtime, or state, and returns
+// how many it removed. When list fails it removes nothing, since no
+// simulator is then known to be gone.
 //
 // The folders are read before the devices are listed: a simulator made in
 // between isn't among the folders read, and one made before is listed, so a

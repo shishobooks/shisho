@@ -161,3 +161,43 @@ func TestRemoveLeftoversOfIgnoresWhatIsNotAUDID(t *testing.T) {
 	assert.DirExists(t, dirs[1].dir)
 	assert.DirExists(t, sibling)
 }
+
+func TestListEveryDeviceIncludesTheOtherSetsThatExist(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	previews := filepath.Join(root, "Previews")
+	clones := filepath.Join(root, "XCTestDevices")
+	missing := filepath.Join(root, "missing")
+	require.NoError(t, os.MkdirAll(previews, 0o755))
+	require.NoError(t, os.MkdirAll(clones, 0o755))
+	bySet := map[string]string{"": aliveUDID, previews: goneUDID, clones: "CCCCCCCC-DDDD-4EEE-8FFF-000000000000"}
+	var listed []string
+	list := func(set string) (map[string]simctlDevice, error) {
+		listed = append(listed, set)
+		return devicesOf(bySet[set])()
+	}
+
+	devices, err := listEveryDevice([]string{previews, clones, missing}, list)
+
+	require.NoError(t, err)
+	assert.Len(t, devices, 3)
+	for _, udid := range bySet {
+		assert.Contains(t, devices, udid)
+	}
+	assert.Equal(t, []string{"", previews, clones}, listed)
+}
+
+func TestListEveryDeviceFailsWhenAnySetFails(t *testing.T) {
+	t.Parallel()
+	set := t.TempDir()
+	list := func(s string) (map[string]simctlDevice, error) {
+		if s == set {
+			return nil, errors.New("simctl failed")
+		}
+		return devicesOf(aliveUDID)()
+	}
+
+	_, err := listEveryDevice([]string{set}, list)
+
+	assert.Error(t, err)
+}
