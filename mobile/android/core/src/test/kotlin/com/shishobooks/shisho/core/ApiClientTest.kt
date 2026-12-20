@@ -3,9 +3,13 @@ package com.shishobooks.shisho.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import java.io.File
 import java.net.ConnectException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -51,6 +55,71 @@ class ApiClientTest {
         assertEquals("one", request.headers["X-Shisho-Instance"])
         assertEquals("/mobile/changes?cursor=4&expired_through=2&limit=500", request.target)
         assertEquals(listOf("journal", "page_lists"), listed)
+    }
+
+    /**
+     * Every request names the protocol the account speaks to its server,
+     * and a capability list means what it does under the protocol its
+     * request named: protocol 2's baseline folds in protocol 1's
+     * capabilities (ADR 0037).
+     */
+    @Test
+    fun requestsNameTheProtocolTheAccountSpeaks() = runTest {
+        var listed = emptyList<String>()
+        val client = client("one", onCapabilities = { listed = it })
+        assertEquals(AppProtocol.FIRST, client.speaks)
+        client.speak(2)
+        server.enqueue(MockResponse.Builder().addHeader("X-Shisho-Capabilities", "stats").body("""{"entries":[],"cursor":0,"has_more":false,"start_over":false,"expired_through":0}""").build())
+        client.changes(cursor = 0, expiredThrough = 0)
+        assertEquals("2", server.takeRequest().headers["X-Shisho-App-Protocol"])
+        assertEquals(listOf("page_lists", "journal_outcomes", "stats"), listed)
+        assertEquals("2", client.identity()["X-Shisho-App-Protocol"], "the player's requests too")
+    }
+
+    /** An answer to a request sent under protocol 1 lists its capabilities under 1, though the account moved to 2 meanwhile. */
+    @Test
+    fun capabilitiesAreReadUnderTheProtocolTheirRequestNamed() = runTest {
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                asked.countDown()
+                answer.await(5, TimeUnit.SECONDS)
+                return MockResponse.Builder().addHeader("X-Shisho-Capabilities", "stats")
+                    .body("""{"entries":[],"cursor":0,"has_more":false,"start_over":false,"expired_through":0}""").build()
+            }
+        }
+        var listed = emptyList<String>()
+        val client = client("one", onCapabilities = { listed = it })
+        val pending = async(Dispatchers.IO) { client.changes(cursor = 0, expiredThrough = 0) }
+        assertTrue(asked.await(5, TimeUnit.SECONDS))
+        client.speak(2)
+        answer.countDown()
+        pending.await()
+        assertEquals(listOf("stats"), listed, "read under protocol 1, whose baseline folds in nothing")
+    }
+
+    /** The server says which protocols it accepts without a sign-in. */
+    @Test
+    fun theServerSaysWhichProtocolsItAccepts() = runTest {
+        server.enqueue(MockResponse.Builder().body("""{"protocol_min":1,"protocol_max":2,"instance_id":"one"}""").build())
+        val info = client("one").serverInfo()
+        assertEquals(1L to 2L, info.protocolMin to info.protocolMax)
+        assertEquals("/mobile/server", server.takeRequest().target)
+        server.enqueue(MockResponse.Builder().body("""{"instance_id":"one"}""").build())
+        assertFailsWith<ApiError.ServerPredatesApp> { client("one").serverInfo() }
+    }
+
+    /** One of an audiobook File's Tracks downloads at its own route, saying what the server served it as. */
+    @Test
+    fun aDownloadCopiesAtItsOwnRoute() = runTest {
+        server.enqueue(MockResponse.Builder().addHeader("Content-Type", "audio/mpeg").body("abc").build())
+        val into = File(TempFiles.folder("tracks"), "track.part")
+        val fetched = client().downloadTrack(10, 101, into)
+        assertEquals("/mobile/files/10/tracks/101/download", server.takeRequest().target)
+        assertEquals(3L, fetched.bytes)
+        assertEquals("audio/mpeg", fetched.contentType)
+        assertEquals("$address/mobile/files/10/tracks/101/stream", client().trackUrl(10, 101, "stream"))
     }
 
     @Test

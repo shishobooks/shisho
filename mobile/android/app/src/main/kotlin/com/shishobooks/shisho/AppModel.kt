@@ -24,6 +24,7 @@ import com.shishobooks.shisho.core.AccountSwitching
 import com.shishobooks.shisho.core.PrimaryAction
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
+import com.shishobooks.shisho.core.AppProtocol
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.CalendarCacheKey
 import com.shishobooks.shisho.core.Connection
@@ -1205,6 +1206,17 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         val closingsAtStart = addServerClosings.takeIf { addingAccount }
         val launcherOpensAtStart = launcherOpens
         val response = try {
+            // Signs in with the newest protocol both sides accept, from the
+            // server info (ADR 0037). One that can't be read signs in with
+            // protocol 1, as released apps do, and the sign-in itself says
+            // what's wrong.
+            try {
+                val info = client.serverInfo()
+                client.speak(AppProtocol.choose(info.protocolMin, info.protocolMax))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+            }
             client.signIn(username, password)
         } catch (error: ApiError) {
             throw SignInProblem.Refused(error)
@@ -1260,8 +1272,12 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         val made = Account(
             id = known?.id ?: UUID.randomUUID().toString(), server = address.url, username = response.user.username,
             userId = response.user.id, deviceId = response.deviceId, serverVersion = response.serverVersion,
-            thumbnailRenderKey = response.server.thumbnailRenderKey, capabilities = response.server.capabilities,
+            thumbnailRenderKey = response.server.thumbnailRenderKey,
+            capabilities = AppProtocol.capabilities(
+                response.server.capabilities, AppProtocol.choose(response.server.protocolMin, response.server.protocolMax),
+            ),
             signedOut = false, instanceId = response.server.instanceId,
+            protocolMin = response.server.protocolMin, protocolMax = response.server.protocolMax,
         )
         // Signed in again at one of its addresses, it keeps them all.
         val account = known?.let { made.withAddresses(it.addresses) } ?: made
@@ -1320,6 +1336,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             throw closeAndGiveUp(SignInProblem.NotSaved())
         }
         openedAt[account.id] = ++accountsOpened
+        // The sign-in just said which protocols the server accepts.
+        protocolCheckedAt[account.id] = nowSeconds()
         // Before the sign-in screen goes, which reads it as it does.
         signIns++
         // A sync of the account showing until now must not land on this one,
@@ -1482,7 +1500,15 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     /** The account's session, whose responses keep its capabilities current. */
     private fun openSession(account: Account, credential: String) = AccountSession(
         account, accounts.data(account.id), credential, shared,
-        onCapabilities = { listed -> scope.launch { updateAccount(account.id) { it.copy(capabilities = listed) } } },
+        onCapabilities = { listed ->
+            scope.launch {
+                // A server that changed what it lists may accept other
+                // protocols now, as after an upgrade or a rollback: the next
+                // sync asks.
+                if (accounts[account.id]?.let { it.capabilities != listed } == true) protocolCheckedAt.remove(account.id)
+                updateAccount(account.id) { it.copy(capabilities = listed) }
+            }
+        },
         onInstance = { instance -> scope.launch { updateAccount(account.id) { it.copy(instanceId = instance) } } },
         // No address answers as the account's server, and another server
         // answers where it was: it was set up again.
@@ -1494,6 +1520,14 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         },
         onFeedProgress = { progress -> withContext(Dispatchers.Main) { if (session?.account?.id == account.id) feedProgress = progress } },
         requestSync = { scope.launch { if (session?.account?.id == account.id) requestSync() } },
+        onNeedsSync = { recheckProtocol ->
+            scope.launch {
+                if (recheckProtocol) protocolCheckedAt.remove(account.id)
+                if (session?.account?.id == account.id) syncNow()
+            }
+        },
+        // Now Playing closes rather than showing nothing.
+        onPlayerFileGone = { if (session?.account?.id == account.id) showPlayer(false) },
     )
 
     /**
@@ -1610,6 +1644,9 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // Nor the first copy's, before its first page says how far it has
         // got, or from a server that doesn't count.
         if (syncRunning && session.store.read(::downloadingFirstCopy)) return
+        // Asked for by the user, so the server's protocols are asked again
+        // too, as after it upgraded.
+        protocolCheckedAt.remove(session.account.id)
         syncNow()
     }
 
@@ -1623,8 +1660,17 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         // checking while the app is in the background.
         if (!session.client.reachability.allowsRequests) session.client.checkServer()
         val startedAt = addressInUse
+        checkProtocol(session)
         try {
-            session.sync.run()
+            try {
+                session.sync.run()
+            } catch (error: ApiError) {
+                // Turned away for its protocol: the server may have changed
+                // what it accepts, so the account asks, and syncs again on
+                // the protocol that fits now.
+                if (!error.isVersionGap || !checkProtocol(session, force = true)) throw error
+                session.sync.run()
+            }
             if (!isCurrent()) return
             syncStatus = SyncStatus.Idle
             pickLibraryIfUnpicked(session, isCurrent)
@@ -1646,6 +1692,52 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             // A pull that failed partway leaves no progress showing.
             if (isCurrent()) feedProgress = null
         }
+    }
+
+    /**
+     * When each account last asked its server which app protocols it
+     * accepts, this launch, in seconds. Each asks at its first sync of a
+     * launch, after an hour ([AppProtocol.RECHECK_AFTER_SECONDS]), after its
+     * capabilities change, and when the user refreshes.
+     */
+    private val protocolCheckedAt = mutableMapOf<String, Double>()
+
+    /**
+     * Asks session's server which app protocols it accepts, when that's due
+     * or forced, keeps the range with the account, and switches the account
+     * to the protocol that fits it now. Returns whether the protocol
+     * changed. A server that can't say keeps the account as it is.
+     */
+    private suspend fun checkProtocol(session: AccountSession, force: Boolean = false): Boolean {
+        val accountId = session.account.id
+        val checked = protocolCheckedAt[accountId]
+        if (!force && checked != null && nowSeconds() - checked < AppProtocol.RECHECK_AFTER_SECONDS) return false
+        val info = try {
+            session.client.serverInfo()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log(Diagnostics.Category.Sync, "server info not read: ${describe(error)}")
+            return false
+        }
+        protocolCheckedAt[accountId] = nowSeconds()
+        updateAccount(accountId) { it.copy(protocolMin = info.protocolMin, protocolMax = info.protocolMax) }
+        val was = session.client.speaks
+        val now = AppProtocol.choose(info.protocolMin, info.protocolMax)
+        if (now == was) return false
+        session.client.speak(now)
+        log(Diagnostics.Category.Sync, "the server accepts app protocols ${info.protocolMin} to ${info.protocolMax}, so the account speaks $now, not $was")
+        // What the server offers the new protocol, before the sync's first
+        // change goes out under it. Without it, the next response says.
+        try {
+            val listed = AppProtocol.capabilities(session.client.serverInfo().capabilities, now)
+            session.capabilities = listed
+            updateAccount(accountId) { it.copy(capabilities = listed) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+        }
+        return true
     }
 
     /**
@@ -1768,6 +1860,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             val pending = unsentChanges(account) ?: 0
             Diagnostics.AccountSummary(
                 account.serverVersion, account.capabilities, pending, account.addresses, showing = showing, addressInUse = inUse.takeIf { showing },
+                appProtocol = if (showing) session?.client?.speaks ?: account.appProtocol else account.appProtocol,
             )
         }
         return withContext(Dispatchers.IO) {

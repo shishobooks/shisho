@@ -110,6 +110,17 @@ extension CatalogStore {
             """).map(downloadRow)
     }
 
+    /// The Downloads on their way that a transfer can start: not those of a
+    /// File this version can't open now (ADR 0037), which the sync's cleanup
+    /// removes.
+    static func transferable(_ db: Database) throws -> [DownloadRow] {
+        try Row.fetchAll(db, sql: """
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads d
+            WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT \(openableFile("f")))
+            ORDER BY requested_at, file_id
+            """).map(downloadRow)
+    }
+
     static func download(_ db: Database, fileID: Int) throws -> DownloadRow? {
         try Row.fetchOne(db, sql: """
             SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id FROM downloads WHERE file_id = ?
@@ -155,6 +166,28 @@ extension CatalogStore {
     static func orphanedDownloads(_ db: Database) throws -> [Int] {
         try Int.fetchAll(db, sql: """
             SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE \(FileRequirements.sql("")))
+            """)
+    }
+
+    /// Of the `orphanedDownloads`, those whose File is still in the catalog
+    /// copy but requires something this version doesn't know (ADR 0037), so
+    /// the log can say they go for that rather than for leaving the library.
+    static func unsupportedDownloads(_ db: Database) throws -> [Int] {
+        try Int.fetchAll(db, sql: """
+            SELECT file_id FROM downloads WHERE file_id IN (SELECT id FROM book_files WHERE NOT \(FileRequirements.sql(""))) ORDER BY file_id
+            """)
+    }
+
+    /// Of the orphaned Downloads, those a server speaking an older protocol
+    /// than `AppProtocol.tracks` leaves out of the catalog, as after it was
+    /// rolled back: a Download of several Tracks, so the log can say they go
+    /// for the protocol rather than for leaving the library. It still sends
+    /// a File of one Track, an MP3 included.
+    static func protocolHiddenDownloads(_ db: Database, speaks: Int) throws -> [Int] {
+        guard speaks < AppProtocol.tracks else { return [] }
+        return try Int.fetchAll(db, sql: """
+            SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files) AND catalog_tracks != ''
+                ORDER BY file_id
             """)
     }
 

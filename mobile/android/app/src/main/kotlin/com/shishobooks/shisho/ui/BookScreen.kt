@@ -406,7 +406,7 @@ private const val CHIPS = 12
 private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?, read: ReadProgress?) {
     val model = LocalModel.current
     val download by observed("download.${file.id}", file.id) { readDownload(it, file.id) }
-    val supported = FileTypes.isKnown(file.fileType)
+    val supported = file.isSupported
     // The File has a saved place to clear.
     val canClear = shownProgress(file, listen, read) != null
     val hasMenu = canClear || hasFileDownloadItems(supported, download)
@@ -457,7 +457,7 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
                         Facts(file, fileFacts(file))
                         Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
                         FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
-                        DownloadStatusLine(file.id, download)
+                        DownloadStatusLine(file.id, file.sizeBytes, download)
                     }
                 }
             }
@@ -479,10 +479,12 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     val actions: @Composable () -> Unit = {
         // Every audiobook File plays from here; Listen above plays the
         // one listened to last.
-        if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
+        // One that requires something this version doesn't know isn't
+        // played or opened (ADR 0037).
+        if (FileTypes.isAudiobook(file.fileType) && supported) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
         // Every ebook, comic and PDF File opens from here; Read above
         // opens the one read last.
-        if (file.fileType in ReaderTypes.readable) FileReadButton(file.id, file.label, model.canOpen(file.id))
+        if (file.fileType in ReaderTypes.readable && supported) FileReadButton(file.id, file.label, model.canOpen(file.id))
         // Every File downloads on its own, so the space goes only to
         // what the user wants offline.
         DownloadControl(file.id, file.label, supported, download)
@@ -555,13 +557,15 @@ fun FileCover(id: Long, fileType: String, coverVersion: String, book: BookSummar
 private val COVER_SLOT = 52.dp
 
 /**
- * The facts the web's row shows under a File's name: length, pages or words,
+ * The facts the web's row shows under a File's name: Tracks, length, pages or words,
  * an audiobook's bitrate, year, and size, and whether it's a supplement.
  */
 @Composable
 private fun fileFacts(file: BookDetail.File): String {
     val resources = resources()
     return listOfNotNull(
+        // An audiobook's Tracks when it has several, as the web's row.
+        resources.tracks(file.tracks.size),
         file.durationSeconds?.takeIf { it > 0 }?.let(Format::duration),
         file.pageCount?.takeIf { it > 0 }?.let(resources::pages),
         file.wordCount?.takeIf { it > 0 }?.let(resources::words),

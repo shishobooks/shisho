@@ -12,14 +12,93 @@ final class JournalStoreTests: XCTestCase {
     override func setUpWithError() throws {
         store = try temporaryStore()
         try store.startOverIfNeeded()
-        try store.apply(page("""
+        try store.apply(harbor())
+    }
+
+    private func harbor(duration: Int? = 600, cursor: Int = 2) throws -> Shishoapp.FeedResponse {
+        try page("""
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
          {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights","sort_title":"Harbor Lights",
           "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[{"id":5,"file_type":"m4b","file_role":"main","size_bytes":10,
-          "audiobook_duration_seconds":600,"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
+          "audiobook_duration_seconds":\(duration.map(String.init) ?? "null"),"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
           {"id":12,"parent_id":11,"title":"Two, part one","start_timestamp_ms":300000},{"id":11,"title":"Two","start_timestamp_ms":300000}]}]}}],
-         "cursor":2}
+         "cursor":\(cursor)}
+        """)
+    }
+
+    private func percentage(in table: String) throws -> Double? {
+        try store.pool.read { try Double.fetchOne($0, sql: "SELECT percentage FROM \(table) WHERE file_id = 5") }
+    }
+
+    /// A File whose length changes, as when a Scan adds a Track, keeps its
+    /// places' seconds and shows them as a share of the new length, as the
+    /// server rescales its own (MergeAudioFiles): the cover's percent agrees
+    /// with the Listen card's.
+    func testAFileThatGrowsShowsItsPlacesByTheNewLength() throws {
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":3,"read_through":{"id":3,"book_id":1,"begin_day":"2026-05-01","outcome":"underway","paused":false}},
+         {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"seconds":300,"percentage":0.5,
+          "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":3}
         """))
+        XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.5)
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+
+        try store.apply(harbor(duration: 1200, cursor: 4))
+        XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.25, "this device's place")
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+        XCTAssertEqual(try percentage(in: "reading_positions"), 0.25, "the server's, which may come before its own rescaled one")
+
+        // The server's place rescaled for a longer File, arriving before
+        // the File, stays as the server put it, even given only as a
+        // percentage.
+        try store.apply(page("""
+        {"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.125,
+          "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":5}
+        """))
+        try store.apply(harbor(duration: 2400, cursor: 6))
+        XCTAssertEqual(try percentage(in: "reading_positions"), 0.125)
+
+        // The same length again changes nothing, as a place at the very end
+        // stays finished.
+        try store.recordPosition(fileID: 5, seconds: 2399.5, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
+        try store.apply(harbor(duration: 2400, cursor: 7))
+        XCTAssertEqual(try percentage(in: "local_positions"), 1)
+    }
+
+    /// A File whose length a Scan didn't record shows its places by its
+    /// length once one does, as the server works out its own then.
+    func testAFileWhoseLengthBecomesKnownShowsItsPlacesByIt() throws {
+        store = try temporaryStore()
+        try store.startOverIfNeeded()
+        try store.apply(harbor(duration: nil))
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0, at: now, atEnd: false, sitting: nil)
+        try store.apply(harbor(duration: 1200, cursor: 3))
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+    }
+
+    /// A File that comes back with a new length, as after a server's app
+    /// protocol left it out for a while, shows the places kept here by it.
+    func testAFileThatComesBackShowsItsPlacesByItsLength() throws {
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+        try store.apply(page("""
+        {"entries":[{"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights",
+         "sort_title":"Harbor Lights","created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[]}}],"cursor":3}
+        """))
+        try store.apply(harbor(duration: 1200, cursor: 4))
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+    }
+
+    /// A place saved by a player still holding the length it opened with,
+    /// which a Scan has just changed, is a share of the length the catalog
+    /// has, here and in its event. One at the end stays at the end.
+    func testAPlaceIsAShareOfTheCatalogsLength() throws {
+        try store.apply(harbor(duration: 1200, cursor: 3))
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+        XCTAssertEqual(try payload(XCTUnwrap(journal().last))["percentage"] as? Double, 0.25, "its event")
+
+        try store.recordPosition(fileID: 5, seconds: 1199, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
+        XCTAssertEqual(try percentage(in: "local_positions"), 1)
     }
 
     private func page(_ json: String) throws -> Shishoapp.FeedResponse {

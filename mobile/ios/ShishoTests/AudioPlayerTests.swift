@@ -30,6 +30,8 @@ private final class StubServerCheck: URLProtocol {
 final class AudioPlayerTests: XCTestCase {
     private var session: AccountSession!
     private var player: AudioPlayer!
+    private var syncs = 0
+    private var filesGone = 0
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
@@ -49,7 +51,7 @@ final class AudioPlayerTests: XCTestCase {
           "audiobook_duration_seconds":300,"chapters":[]}]}}],
          "cursor":2}
         """))
-        player = AudioPlayer(session: session) {}
+        player = AudioPlayer(session: session) { [weak self] in self?.syncs += 1 }
     }
 
     override func tearDown() async throws {
@@ -82,6 +84,23 @@ final class AudioPlayerTests: XCTestCase {
     /// The server's place for the File, cleared, as on the web.
     private func placeCleared() throws {
         try session.store.apply(page(#"{"entries":[{"kind":"reading_position","id":5,"deleted":true}],"cursor":4}"#))
+    }
+
+    /// Playing asks for a sync, as pausing does, so Tracks the server
+    /// changed while the File was paused, as by a Scan finding one more,
+    /// arrive while it plays and it plays on into them rather than ending
+    /// where the old ones did.
+    ///
+    /// It asks once audio plays, not at the tap: a sync that fails while the
+    /// stream is still starting, as against a server just gone, would stop
+    /// it and say there's no connection, though what's loaded could play.
+    /// This stream never starts, so it asks for none.
+    func testPlayingAsksForASyncOnceAudioPlays() async throws {
+        player.open(fileID: 5, autoplay: false)
+        let before = syncs
+        player.play()
+        try await wait("the stream to fail") { player.error != nil }
+        XCTAssertEqual(syncs, before, "nothing played")
     }
 
     /// Trying a failed stream again keeps following the File, so a File
@@ -146,6 +165,22 @@ final class AudioPlayerTests: XCTestCase {
         try placeCleared()
         try await wait("the start") { player.position == 0 }
         XCTAssertNil(player.offer)
+    }
+
+    /// A File that leaves the catalog, as when a sync removes it, says so,
+    /// so Now Playing closes rather than showing nothing. Putting it away
+    /// or opening another doesn't.
+    func testAFileLeavingTheCatalogSaysSo() async throws {
+        player.onFileGone = { [weak self] in self?.filesGone += 1 }
+        player.open(fileID: 5, autoplay: false)
+        player.open(fileID: 999, autoplay: false)
+        player.dismiss()
+        XCTAssertEqual(filesGone, 0)
+
+        player.open(fileID: 5, autoplay: false)
+        try session.store.apply(page(#"{"entries":[{"kind":"book","id":1,"deleted":true}],"cursor":3}"#))
+        try await wait("the player to close") { player.file == nil }
+        XCTAssertEqual(filesGone, 1)
     }
 
     /// Swiping the paused mini player away closes the File, and the next

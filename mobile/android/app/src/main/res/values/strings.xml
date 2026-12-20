@@ -44,6 +44,10 @@
         <item quantity="one">%d chapter</item>
         <item quantity="other">%d chapters</item>
     </plurals>
+    <plurals name="tracks">
+        <item quantity="one">%d Track</item>
+        <item quantity="other">%d Tracks</item>
+    </plurals>
     <plurals name="books_authored">
         <item quantity="one">%d book authored</item>
         <item quantity="other">%d books authored</item>
@@ -407,6 +411,7 @@
     <string name="label_bitrate">Bitrate</string>
     <string name="label_file">File</string>
     <string name="label_folder">Folder</string>
+    <string name="label_tracks">Tracks</string>
     <string name="label_modified">Modified</string>
     <string name="label_added">Added</string>
     <string name="label_language">Language</string>
@@ -418,6 +423,7 @@
     <string name="no_chapters">No chapters</string>
     <string name="on_disk">On disk</string>
     <string name="page_number">Page %1$d</string>
+    <string name="track_number">Track %1$d</string>
     <string name="level">Level %1$d</string>
 
     <!-- Account -->
@@ -611,6 +617,7 @@
         <item quantity="other">%d downloading</item>
     </plurals>
     <string name="downloading_percent">Downloading · %1$s</string>
+    <string name="downloading_percent_of">Downloading · %1$s of %2$s</string>
     <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
     <string name="waiting_for_connection">Waiting for a connection</string>
     <string name="waiting_to_download">Waiting to download</string>

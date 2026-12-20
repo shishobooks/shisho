@@ -63,6 +63,20 @@ class ServerAddressesTest {
         assertFalse(ServerAddresses.playAgain(failedPlayingAt = null, inUse = away))
     }
 
+    /**
+     * A paused stream loaded from an address no longer in use, as after a
+     * switch while it was paused, loads again from the one in use when
+     * played, rather than asking the old one for more. With the same address
+     * or none in use, or nothing streamed, it plays what it has.
+     */
+    @Test
+    fun aPausedStreamFromAnotherAddressLoadsAgainWhenPlayed() {
+        assertTrue(ServerAddresses.loadAgain(loadedFrom = home, inUse = away))
+        assertFalse(ServerAddresses.loadAgain(loadedFrom = home, inUse = home))
+        assertFalse(ServerAddresses.loadAgain(loadedFrom = home, inUse = null))
+        assertFalse(ServerAddresses.loadAgain(loadedFrom = null, inUse = away))
+    }
+
     @Test
     fun anotherServerAtAnInternetAddressWasSetUpAgain() {
         assertEquals(ServerAddresses.Choice.None(replaced = true), ServerAddresses.choose(listOf(home, away), mapOf(home to Answer.None, away to Answer.Other)))

@@ -407,23 +407,46 @@ const (
 // app may still hold events about it from before a Scan made it one, such
 // as finishing what was then Part 1, which would finish the whole File.
 func (h *handler) readableFile(ctx context.Context, user *models.User, protocol, fileID int) (bool, error) {
+	reachable, multiTrack, err := h.reachableFile(ctx, user, fileID)
+	return reachable && (!multiTrack || opensMultiTrack(protocol)), err
+}
+
+// reachableFile reports whether user can reach fileID, whatever the app's
+// protocol, and whether the File has several Tracks.
+func (h *handler) reachableFile(ctx context.Context, user *models.User, fileID int) (reachable, multiTrack bool, err error) {
 	var libraryID, tracks int
-	err := h.db.NewSelect().
+	err = h.db.NewSelect().
 		Model((*models.File)(nil)).
 		Column("f.library_id").
 		ColumnExpr("(SELECT COUNT(*) FROM file_tracks AS ft WHERE ft.file_id = f.id)").
 		Where("f.id = ?", fileID).
 		Scan(ctx, &libraryID, &tracks)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, errors.WithStack(err)
+		return false, false, errors.WithStack(err)
 	}
-	if tracks > 1 && !opensMultiTrack(protocol) {
-		return false, nil
+	return user.HasLibraryAccess(libraryID), tracks > 1, nil
+}
+
+// firstTrackShare places start and end, how far through a File's first
+// Track, on the whole File, by the first Track's share of its length. With
+// either length unknown it can't, so the session keeps its time and records
+// no progress, staying where it started.
+func (h *handler) firstTrackShare(ctx context.Context, fileID int, start, end float64) (float64, float64, error) {
+	var first, whole float64
+	err := h.db.NewRaw(`SELECT
+		COALESCE((SELECT duration_seconds FROM file_tracks WHERE file_id = ? ORDER BY sort_order LIMIT 1), 0),
+		COALESCE((SELECT audiobook_duration_seconds FROM files WHERE id = ?), 0)`, fileID, fileID).Scan(ctx, &first, &whole)
+	if err != nil {
+		return 0, 0, errors.WithStack(err)
 	}
-	return user.HasLibraryAccess(libraryID), nil
+	if first <= 0 || whole <= 0 || first > whole {
+		return start, start, nil
+	}
+	share := first / whole
+	return start * share, end * share, nil
 }
 
 // applyPosition sends a Reading Position update through the update
@@ -455,10 +478,13 @@ func (h *handler) applyPosition(ctx context.Context, user *models.User, device *
 		DeviceID:   &deviceID,
 		Locator:    models.ReadingLocator{CFI: p.CFI, Page: p.Page, Seconds: p.Seconds},
 		Percentage: p.Percentage,
-		AtEnd:      p.AtEnd,
-		OccurredAt: &occurred,
-		Claim:      claim,
-		Made:       keep,
+		// A place saved offline gives its share of the length the app
+		// knew then.
+		PercentageFromSeconds: true,
+		AtEnd:                 p.AtEnd,
+		OccurredAt:            &occurred,
+		Claim:                 claim,
+		Made:                  keep,
 	}
 	if p.ListenedSeconds != nil {
 		update.ListenedSeconds = *p.ListenedSeconds
@@ -504,8 +530,21 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 	if p.EndedAt.Sub(p.StartedAt) > maxSessionLength {
 		return eventOutcome{refused: "A Reading Session lasts at most a day."}, nil
 	}
-	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
+	reachable, multiTrack, err := h.reachableFile(ctx, user, p.FileID)
+	if err != nil || !reachable {
 		return eventOutcome{refused: refusedFile}, err
+	}
+	if multiTrack && !opensMultiTrack(protocol) {
+		// Listened to before a Scan made the File one of several Tracks,
+		// which this app can't see (readableFile). The time still counts.
+		// How far it went is of the file the app had, which the File grew
+		// from and whose id it kept: a merge places that file's own times
+		// from the start of the first Track (ADR 0035), so this does too.
+		start, end, err := h.firstTrackShare(ctx, p.FileID, p.StartPercentage, p.EndPercentage)
+		if err != nil {
+			return eventOutcome{}, err
+		}
+		p.StartPercentage, p.EndPercentage = start, end
 	}
 	started, ok := clock.instant(p.StartedAt)
 	if !ok {
@@ -545,7 +584,7 @@ func (h *handler) applySession(ctx context.Context, user *models.User, device *d
 			return errors.WithStack(err)
 		}
 	}
-	_, err := h.reading.RecordSession(ctx, user.ID, p.FileID, models.ReadingSourceShishoApp, input)
+	_, err = h.reading.RecordSession(ctx, user.ID, p.FileID, models.ReadingSourceShishoApp, input)
 	if errors.Is(err, reading.ErrFileNotFound) {
 		return eventOutcome{refused: refusedFile}, nil
 	}

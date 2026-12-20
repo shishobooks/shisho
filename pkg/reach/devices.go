@@ -53,6 +53,12 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 			continue
 		}
 
+		if device.DeviceType == devices.DeviceTypeShishoApp {
+			line.Deliveries, line.NotDeliveredReason = appDeliveries(device, book)
+			result = append(result, line)
+			continue
+		}
+
 		var delivered []kobo.DeliveredFile
 		resolved := delivery.Resolve(rules[device.ID], book)
 		for _, d := range resolved.All() {
@@ -198,6 +204,32 @@ func booksOf(files []*models.File) []*models.Book {
 		last.Files = append(last.Files, f)
 	}
 	return books
+}
+
+// appDeliveries is what a Shisho app Device gets of book: every main File as
+// it is, since the app follows no Delivery Rules (ADR 0022) and downloads a
+// File of several Tracks one Track at a time rather than as a zip of them.
+// An app that last spoke an older protocol, or never said, gets no File of
+// several Tracks, which it never sees, nor an MP3, which it doesn't know
+// (ADR 0037). With nothing it gets but those, it says why.
+func appDeliveries(device *devices.Device, book *models.Book) ([]BookDelivery, string) {
+	opensTracks := device.OpensTracks()
+	deliveries := []BookDelivery{}
+	needsNewerApp := false
+	for _, file := range book.Files {
+		if file.FileRole != models.FileRoleMain {
+			continue
+		}
+		if !opensTracks && (file.IsMultiTrack() || file.FileType == models.FileTypeMP3) {
+			needsNewerApp = true
+			continue
+		}
+		deliveries = append(deliveries, BookDelivery{FileID: file.ID, SourceFileType: file.FileType, DeliveredFileType: file.FileType})
+	}
+	if len(deliveries) == 0 && needsNewerApp {
+		return deliveries, NotDeliveredNeedsNewerApp
+	}
+	return deliveries, ""
 }
 
 // needsMissingFFmpeg reports whether a rule for one of the book's main Files

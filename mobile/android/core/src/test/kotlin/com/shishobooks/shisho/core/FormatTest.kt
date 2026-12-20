@@ -50,6 +50,18 @@ class FormatTest {
         assertEquals("37%", Format.percent(0.371))
     }
 
+    /** A list of chapters gives every start as wide as its last, so their play buttons and Tracks line up, as on iOS. */
+    @Test
+    fun aChaptersStartIsAsWideAsTheLast() {
+        assertEquals("0:00:00", Format.clock(0.0, asWideAs = 15451.0))
+        assertEquals("0:09:26", Format.clock(566.0, asWideAs = 15451.0))
+        assertEquals("4:17:31", Format.clock(15451.0, asWideAs = 15451.0))
+        assertEquals("00:09:26", Format.clock(566.0, asWideAs = 43200.0), "past ten hours")
+        assertEquals("00:05", Format.clock(5.0, asWideAs = 3546.0), "past ten minutes")
+        assertEquals("0:05", Format.clock(5.0, asWideAs = 300.0))
+        assertEquals("1:02:05", Format.clock(3725.0, asWideAs = 60.0), "longer than the last, as a bad chapter can be")
+    }
+
     @Test
     fun aYearIsReadInUtc() {
         assertEquals("2023", Format.year("2024-01-01T01:00:00+02:00"))

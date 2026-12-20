@@ -31,10 +31,11 @@ tags:
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
+# Android's card says its details after its title, all in one label.
 - runFlow:
     file: subflows/refresh_until.yaml
     env:
-      TEXT: (Listen|Listen again|Resume listening)
+      TEXT: (Listen|Listen again|Resume listening)(, .*)?
 - scrollUntilVisible:
     element:
       id: book.listen

@@ -7,6 +7,7 @@ import com.shishobooks.shisho.api.shishoapp.FeedEntry
 import com.shishobooks.shisho.api.shishoapp.FeedKind
 import com.shishobooks.shisho.api.shishoapp.FeedList
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
+import kotlin.math.abs
 import kotlinx.serialization.builtins.ListSerializer
 
 /** What applying feed entries touched, so the search index follows. */
@@ -268,6 +269,19 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         book.id, book.libraryId, book.title, book.subtitle, book.sortTitle, galleryAuthors(book), book.coverVersion,
         timestamp(book.createdAt) ?: 0.0, book.description, book.filepath, generation,
     )
+    // The lengths the Files had, which a Scan that adds or takes away a
+    // Track changes: 0 where none was known, and for a File not in the
+    // catalog with places kept here, as one coming back after the
+    // protocol left it out, or arriving from another Book whose entry
+    // came first without it.
+    val lengths = if (book.files.none { (it.audiobookDurationSeconds ?: 0.0) > 0 }) {
+        emptyMap()
+    } else {
+        val ids = idList(book.files.map { it.id })
+        db.longs("SELECT file_id FROM local_positions WHERE file_id IN ($ids) AND file_id NOT IN (SELECT id FROM book_files)")
+            .associateWith { 0.0 } +
+            db.query("SELECT id, COALESCE(duration_seconds, 0) FROM book_files WHERE id IN ($ids)") { it.long(0) to it.double(1) }
+    }
     for (table in listOf("book_authors", "book_series", "book_genres", "book_tags", "book_files")) {
         db.execute("DELETE FROM $table WHERE book_id = ?", book.id)
     }
@@ -290,6 +304,7 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         db.execute("INSERT INTO book_tags (book_id, position, tag_id, name) VALUES (?, ?, ?, ?)", book.id, position, tag.tagId, tag.name)
     }
     book.files.forEachIndexed { position, file ->
+        val tracks = file.tracks.map(AudioTrack::of)
         val identifiers = file.identifiers.map { BookDetail.Identifier(it.type, it.value) }
         // A File moved between Books can arrive in its new Book before its
         // old Book's entry, which still lists it, so it moves here.
@@ -297,15 +312,19 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
             """
             INSERT OR REPLACE INTO book_files (id, book_id, position, file_type, file_role, size_bytes, display_name, release_date,
                 page_count, word_count, duration_seconds, cover_version, publisher_id, publisher, identifiers, codec, bitrate,
-                language, abridged, url, reading_direction, filepath, file_modified_at, created_at, pages)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                language, abridged, url, reading_direction, filepath, file_modified_at, created_at, pages, tracks, track_key, requires)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             file.id, book.id, position, file.fileType.raw, file.fileRole.raw, file.sizeBytes, file.displayName, file.releaseDate,
             file.pageCount, file.wordCount, file.audiobookDurationSeconds, file.coverVersion, file.publisher?.publisherId,
             file.publisher?.name, ShishoJson.encodeToString(ListSerializer(BookDetail.Identifier.serializer()), identifiers),
             file.audiobookCodec, file.audiobookBitrateBps, file.language, file.abridged, file.url, file.readingDirection?.raw,
             file.filepath, timestamp(file.fileModifiedAt), timestamp(file.createdAt), namesJson(file.pages),
+            TrackList.encode(tracks), TrackList.key(tracks), namesJson(file.requires),
         )
+        val was = lengths[file.id]
+        val now = file.audiobookDurationSeconds
+        if (was != null && now != null && now > 0 && abs(was - now) > 1e-6) rescalePlaces(db, file.id, now)
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(
                 "INSERT INTO book_file_chapters (file_id, position, chapter_id, parent_id, title, start_ms, start_page, href) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

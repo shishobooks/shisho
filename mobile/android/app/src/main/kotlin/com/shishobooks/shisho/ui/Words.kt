@@ -39,6 +39,9 @@ fun booksCount(count: Int): String = countOf(R.plurals.books, count)
 
 fun Resources.pages(count: Long): String = getQuantityString(R.plurals.pages, count.toInt(), count.toInt())
 
+/** How many Tracks an audiobook File plays, as the web's `fileTrackCount`: "12 Tracks", and null for a File of one Track. */
+fun Resources.tracks(count: Int): String? = if (count > 1) getQuantityString(R.plurals.tracks, count, count) else null
+
 /** In the ballpark, since the count takes in front and back matter. */
 fun Resources.words(count: Long): String = getQuantityString(R.plurals.words, count.coerceAtMost(1000).toInt(), Format.compact(count))
 

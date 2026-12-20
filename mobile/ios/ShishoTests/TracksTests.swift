@@ -152,6 +152,13 @@ final class AppProtocolTests: XCTestCase {
         XCTAssertEqual(upgraded.appProtocol, 2)
         XCTAssertEqual(older.appProtocol, 1)
 
+        // A saved account keeps its range, so a launch away from the
+        // server speaks the protocol it last spoke.
+        let kept = try JSONDecoder().decode(Account.self, from: JSONEncoder().encode(upgraded))
+        XCTAssertEqual(kept.protocolMin, 1)
+        XCTAssertEqual(kept.protocolMax, 2)
+        XCTAssertEqual(kept.appProtocol, 2)
+
         // An account saved by a version before protocol 2 has no range yet.
         var saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(upgraded)) as! [String: Any]
         saved.removeValue(forKey: "protocolMin")
@@ -202,11 +209,11 @@ final class TrackCatalogTests: XCTestCase {
         }.joined(separator: ",")
     }
 
-    private func book(tracks: String, requires: String = "[]", size: Int = 600) -> String {
+    private func book(tracks: String, requires: String = "[]", size: Int = 600, fileType: String = "mp3") -> String {
         """
         {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
          "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[
-           {"id":10,"file_type":"mp3","file_role":"main","size_bytes":\(size),"display_name":"MP3","duration_seconds":60,
+           {"id":10,"file_type":"\(fileType)","file_role":"main","size_bytes":\(size),"display_name":"MP3","duration_seconds":60,
             "tracks":[\(tracks)],"requires":\(requires)},
            {"id":11,"file_type":"epub","file_role":"main","size_bytes":3,"display_name":"EPUB","tracks":[],"requires":[]}]}}
         """
@@ -250,6 +257,49 @@ final class TrackCatalogTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.replacedDownloads), [], "queued at its new Tracks")
     }
 
+    /// A server that drops to protocol 1, as after a rollback, leaves out
+    /// Files of several Tracks, so their Downloads go with the rest that
+    /// left the catalog, but the log can say it's for the protocol. A
+    /// single-Track MP3 is still sent, so one gone left the library, as did
+    /// anything else, and one still listed that needs a newer app says so
+    /// itself.
+    func testADownloadTheProtocolLeavesOutIsToldApart() throws {
+        let withoutEither = """
+        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[]}}
+        """
+        let severalTracks = tracks(ids: [101, 102, 103])
+        struct Removed: Equatable {
+            var gone: [Int]
+            var hidden: [Int]
+            var hiddenFromTracksApps: [Int]
+        }
+        // The Downloads that go when then arrives, and those of them the
+        // protocol leaves out, speaking 1 and 2.
+        func removed(_ file: String, then: String? = nil) throws -> Removed {
+            let store = try temporaryStore()
+            try store.startOverIfNeeded()
+            try store.apply(page(entries: [library, file], cursor: 3))
+            try store.queueDownloads([10, 11])
+            XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 600))
+            XCTAssertNotNil(try store.markDownloaded(fileID: 11, sizeBytes: 3))
+            try store.apply(page(entries: [then ?? withoutEither], cursor: 4))
+            return try store.pool.read { db in
+                try Removed(gone: CatalogStore.orphanedDownloads(db).sorted(),
+                            hidden: CatalogStore.protocolHiddenDownloads(db, speaks: 1),
+                            hiddenFromTracksApps: CatalogStore.protocolHiddenDownloads(db, speaks: AppProtocol.tracks))
+            }
+        }
+        XCTAssertEqual(try removed(book(tracks: severalTracks, fileType: "m4b")), Removed(gone: [10, 11], hidden: [10], hiddenFromTracksApps: []),
+                       "an M4B of several Tracks")
+        XCTAssertEqual(try removed(book(tracks: severalTracks)), Removed(gone: [10, 11], hidden: [10], hiddenFromTracksApps: []),
+                       "an MP3 of several Tracks")
+        XCTAssertEqual(try removed(book(tracks: tracks(ids: [101]))), Removed(gone: [10, 11], hidden: [], hiddenFromTracksApps: []),
+                       "a single-Track MP3 left the library")
+        XCTAssertEqual(try removed(book(tracks: severalTracks), then: book(tracks: severalTracks, requires: #"["something-new"]"#)),
+                       Removed(gone: [10], hidden: [], hiddenFromTracksApps: []), "still listed, needing a newer app")
+    }
+
     /// A File that comes to require something this version doesn't know
     /// can't be queued, and its Download is removed.
     func testAFileRequiringSomethingUnknownLosesItsDownload() throws {
@@ -258,6 +308,7 @@ final class TrackCatalogTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads), [])
         try store.apply(page(entries: [book(tracks: tracks(ids: [101, 102, 103]), requires: #"["something-new"]"#)], cursor: 4))
         XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads), [10])
+        XCTAssertEqual(try store.pool.read(CatalogStore.unsupportedDownloads), [10], "still in the library, so the log says why it goes")
         try store.deleteDownloads([10])
         XCTAssertEqual(try store.queueDownloads([10]), [], "never downloaded")
         XCTAssertNil(try store.pool.read { try CatalogStore.listeningFile($0, fileID: 10) }, "never played")
@@ -308,7 +359,7 @@ final class TrackDownloadTests: XCTestCase {
         AccountData(accountID: session.account.id).remove()
     }
 
-    private func apply(ids: [Int], sizes: [Int] = [1, 2, 3], cursor: Int) throws {
+    private func apply(ids: [Int], sizes: [Int] = [1, 2, 3], cursor: Int, requires: String = "") throws {
         let tracks = zip(ids, sizes).enumerated().map { index, track in
             #"{"id":\#(track.0),"sort_order":\#(index + 1),"duration_seconds":\#(index + 1),"size_bytes":\#(track.1)}"#
         }.joined(separator: ",")
@@ -316,7 +367,7 @@ final class TrackDownloadTests: XCTestCase {
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Fiction","cover_aspect_ratio":"book"}},
          {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Book","sort_title":"Book","created_at":"2026-01-01T00:00:00Z",
           "cover_version":"1-1","files":[{"id":10,"file_type":"mp3","file_role":"main","size_bytes":\(sizes.reduce(0, +)),
-            "tracks":[\(tracks)],"requires":[]}]}}],
+            "tracks":[\(tracks)],"requires":[\(requires)]}]}}],
          "cursor":\(cursor)}
         """.utf8)))
     }
@@ -442,6 +493,56 @@ final class TrackDownloadTests: XCTestCase {
         let folder = try XCTUnwrap(session.downloads.localFile(fileID: 10))
         XCTAssertEqual(TrackList.stored(in: folder).map(\.track.sizeBytes), [1, 2, 4])
         XCTAssertEqual(try String(contentsOf: TrackList.stored(in: folder)[0].url, encoding: .utf8), "a")
+    }
+
+    /// A Download of several Tracks still on its way when its File became
+    /// one file is of that file, which a sync doesn't replace again.
+    func testAQueuedFolderThatBecameOneFileKeepsTheFilesTracks() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try apply(ids: [105], sizes: [3], cursor: 3)
+        XCTAssertEqual(try copies.next(fileID: 10), .whole)
+        XCTAssertNotNil(try copies.publish(fileID: 10, from: transferred("xyz"), mimeType: "audio/mpeg"))
+        XCTAssertEqual(try session.store.pool.read(CatalogStore.replacedDownloads), [])
+    }
+
+    /// A File that requires something this version doesn't know (ADR 0037)
+    /// isn't downloaded, even when its Download was already on its way: no
+    /// transfer starts for it, and what arrives isn't kept.
+    func testADownloadStopsWhenItsFileRequiresSomethingUnknown() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try apply(ids: [101, 102, 103], cursor: 3, requires: #""something-new""#)
+        XCTAssertEqual(try copies.next(fileID: 10), .nothing)
+        XCTAssertEqual(try session.store.pool.read(CatalogStore.transferable), [], "no transfer starts for it")
+        let arrived = try transferred("bb")
+        XCTAssertEqual(try copies.publishTrack(fileID: 10, name: name(2, size: 2), from: arrived), .nothing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: arrived.path), "a Track that arrives meanwhile isn't kept")
+        XCTAssertNil(session.downloads.localFile(fileID: 10))
+
+        try apply(ids: [101], sizes: [3], cursor: 4, requires: #""something-new""#)
+        XCTAssertNil(try copies.publish(fileID: 10, from: transferred("abc"), mimeType: "audio/mpeg"))
+    }
+
+    /// A finished Download of several Tracks that lost one, or holds one
+    /// cut short, would play the rest closed up, every time after it wrong:
+    /// it downloads again, only what's gone.
+    func testADownloadMissingATrackIsIncomplete() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try publish(2, "bb")
+        XCTAssertEqual(try publish(3, "ccc"), .placed)
+        XCTAssertEqual(try copies.incomplete(), [])
+
+        let stored = TrackList.stored(in: copies.location(fileID: 10, fileType: "mp3")).map(\.url)
+        try Data("c".utf8).write(to: stored[2])
+        XCTAssertEqual(try copies.incomplete(), [10], "a Track cut short")
+        try FileManager.default.removeItem(at: stored[1])
+        XCTAssertEqual(try copies.incomplete(), [10], "a Track gone")
+
+        try session.store.requeueDownloads([10])
+        XCTAssertEqual(try missing(), [102, 103], "the Tracks still whole are kept")
+        XCTAssertEqual(try String(contentsOf: stored[0], encoding: .utf8), "a")
     }
 
     func testRemovingADownloadDeletesItsTracks() throws {

@@ -36,17 +36,17 @@ object CarCatalog {
      * `touched DESC, position`, a Book's first is the one its Listen button
      * plays.
      */
-    private const val LISTENED = """
+    private val LISTENED = """
         listened AS (
             SELECT f.id AS file_id, f.book_id, f.position, f.cover_version, f.duration_seconds, f.display_name, f.file_role,
                 (SELECT COUNT(*) FROM book_files g
-                 WHERE g.book_id = f.book_id AND g.file_type = 'm4b' AND g.file_role != 'supplement') AS audiobooks,
+                 WHERE g.book_id = f.book_id AND g.file_type IN (${FileTypes.audiobookSql}) AND g.file_role != 'supplement') AS audiobooks,
                 (l.file_id IS NOT NULL OR p.file_id IS NOT NULL) AS started,
                 MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) AS touched
             FROM book_files f
             LEFT JOIN local_positions l ON l.file_id = f.id
             LEFT JOIN reading_positions p ON p.file_id = f.id
-            WHERE f.file_type = 'm4b' AND f.file_role != 'supplement'
+            WHERE f.file_type IN (${FileTypes.audiobookSql}) AND ${openableFile("f")} AND f.file_role != 'supplement'
         )
     """
 
@@ -104,12 +104,12 @@ object CarCatalog {
         """
         SELECT f.id AS file_id, f.book_id, f.cover_version, f.display_name, f.file_role, b.title, b.authors,
             (SELECT COUNT(*) FROM book_files g
-             WHERE g.book_id = f.book_id AND g.file_type = 'm4b' AND g.file_role != 'supplement') AS audiobooks,
+             WHERE g.book_id = f.book_id AND g.file_type IN (${FileTypes.audiobookSql}) AND g.file_role != 'supplement') AS audiobooks,
             ${progressSql("f.id")}
         FROM downloads d
         JOIN book_files f ON f.id = d.file_id
         JOIN books b ON b.id = f.book_id
-        WHERE (d.state = 'done' OR d.replacing) AND f.file_type = 'm4b'
+        WHERE (d.state = 'done' OR d.replacing) AND f.file_type IN (${FileTypes.audiobookSql})
         ORDER BY d.requested_at DESC, d.file_id
         """,
     ) { audiobook(it, it.string("title"), it.string("authors"), it.doubleOrNull("progress")) }
@@ -120,7 +120,7 @@ object CarCatalog {
         SELECT l.id, l.name FROM libraries l
         WHERE EXISTS (
             SELECT 1 FROM books b JOIN book_files f ON f.book_id = b.id
-            WHERE b.library_id = l.id AND f.file_type = 'm4b' AND f.file_role != 'supplement'
+            WHERE b.library_id = l.id AND f.file_type IN (${FileTypes.audiobookSql}) AND f.file_role != 'supplement'
         )
         ORDER BY l.name COLLATE NOCASE
         """,
@@ -133,7 +133,7 @@ object CarCatalog {
      * isn't listed.
      */
     fun audiobooks(db: Db, libraryId: Long, sort: String? = null): List<CarAudiobook> {
-        val books = books(db, libraryId, LibraryFilter(fileTypes = setOf("m4b")), sort)
+        val books = books(db, libraryId, LibraryFilter(fileTypes = FileTypes.audiobooks), sort)
         if (books.isEmpty()) return emptyList()
         val files = db.query(
             """
@@ -164,10 +164,10 @@ object CarCatalog {
         """
         SELECT f.id AS file_id, f.book_id, f.cover_version, f.display_name, f.file_role, b.title, b.authors,
             (SELECT COUNT(*) FROM book_files g
-             WHERE g.book_id = f.book_id AND g.file_type = 'm4b' AND g.file_role != 'supplement') AS audiobooks,
+             WHERE g.book_id = f.book_id AND g.file_type IN (${FileTypes.audiobookSql}) AND g.file_role != 'supplement') AS audiobooks,
             ${progressSql("f.id")}
         FROM book_files f JOIN books b ON b.id = f.book_id
-        WHERE f.id = ? AND f.file_type = 'm4b'
+        WHERE f.id = ? AND f.file_type IN (${FileTypes.audiobookSql}) AND ${openableFile("f")}
         """,
         fileId,
     ) { audiobook(it, it.string("title"), it.string("authors"), it.doubleOrNull("progress")) }

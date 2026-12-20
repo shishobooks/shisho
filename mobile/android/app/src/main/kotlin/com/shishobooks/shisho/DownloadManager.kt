@@ -16,6 +16,8 @@ import androidx.work.workDataOf
 import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
+import com.shishobooks.shisho.core.AppProtocol
+import com.shishobooks.shisho.core.AudioTrack
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.CurrentlyReadingDownloads
 import com.shishobooks.shisho.core.DiscardedCopy
@@ -24,8 +26,11 @@ import com.shishobooks.shisho.core.DownloadRow
 import com.shishobooks.shisho.core.DownloadRules
 import com.shishobooks.shisho.core.DownloadState
 import com.shishobooks.shisho.core.DownloadStatus
+import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.ToReadDownloads
+import com.shishobooks.shisho.core.DownloadCopies
+import com.shishobooks.shisho.core.TrackList
 import com.shishobooks.shisho.core.bookDownloads
 import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.currentlyReadingFiles
@@ -36,16 +41,18 @@ import com.shishobooks.shisho.core.download
 import com.shishobooks.shisho.core.downloads
 import com.shishobooks.shisho.core.isSupplement
 import com.shishobooks.shisho.core.markDownloadFailed
-import com.shishobooks.shisho.core.markDownloaded
 import com.shishobooks.shisho.core.markRemovePending
 import com.shishobooks.shisho.core.orphanedDownloads
 import com.shishobooks.shisho.core.pendingAccess
+import com.shishobooks.shisho.core.protocolHiddenDownloads
 import com.shishobooks.shisho.core.queueDownloads
 import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
 import com.shishobooks.shisho.core.syncState
 import com.shishobooks.shisho.core.toReadDownloadables
+import com.shishobooks.shisho.core.transferable
+import com.shishobooks.shisho.core.unsupportedDownloads
 import com.shishobooks.shisho.player.PlayerDownloads
 import com.shishobooks.shisho.ui.message
 import java.io.File
@@ -166,6 +173,18 @@ class DownloadManager(
     /** Told when Files are newly queued or a Download arrives, so the CBZs among them get their page lists. */
     var onQueuedOrArrived: (() -> Unit)? = null
 
+    /**
+     * Told when a transfer finds the catalog out of date
+     * ([DownloadRules.catalogStale]), so a sync brings it as it is and the
+     * transfer tries again with it, or that the server turned the app's
+     * protocol away, when recheckProtocol is true, so the sync asks which it
+     * accepts first.
+     */
+    var onNeedsSync: ((recheckProtocol: Boolean) -> Unit)? = null
+
+    /** The Downloads as files, and a File of several Tracks gathered a Track at a time. */
+    private val copies = DownloadCopies(store, folder)
+
     /** The Downloads finished, by File and type, kept current from the store, for [localFile]. */
     @Volatile
     private var done: Map<Long, String> = emptyMap()
@@ -228,7 +247,19 @@ class DownloadManager(
             }
             // A book finished while the reader held it goes now.
             store.read(::removePending).takeIf { it.isNotEmpty() }?.let(::remove)
-            val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
+            // So does a File of several Tracks missing one, which streams meanwhile.
+            val incomplete = try {
+                copies.incomplete().toSet()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("couldn't check the Downloads of several Tracks: ${describe(error)}")
+                emptySet()
+            }
+            val missing = rows.filter {
+                it.state == DownloadState.Done && (it.fileId in incomplete || !location(it.fileId, it.fileType).exists())
+            }
+            if (incomplete.isNotEmpty()) log("files ${incomplete.joinToString()}: a Track is gone, so they download again")
             store.requeueDownloads(missing.map { it.fileId })
             sweep()
             if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
@@ -261,16 +292,28 @@ class DownloadManager(
         val kept = rows.flatMap { row ->
             val partial = File(folder, DownloadRules.partialName(row.fileId))
             listOf(DownloadRules.fileName(row.fileId, row.fileType)) +
-                // A failed one's part stays, so trying again carries on from it.
-                if (row.state != DownloadState.Done) listOf(partial.name, ApiClient.validatorFile(partial).name) else emptyList()
+                // A failed one's part stays, so trying again carries on from
+                // it, as do the Tracks of a File of several gathered so far.
+                if (row.state != DownloadState.Done) {
+                    listOf(partial.name, ApiClient.validatorFile(partial).name, DownloadRules.stagingName(row.fileId, row.fileType))
+                } else {
+                    emptyList()
+                }
         }.toSet()
-        withContext(Dispatchers.IO) { folder.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() } }
+        // A File of several Tracks is a folder of them.
+        withContext(Dispatchers.IO) { folder.listFiles()?.filter { it.name !in kept }?.forEach { it.deleteRecursively() } }
     }
 
     // Where Files are
 
-    private fun location(fileId: Long, fileType: String) = File(folder, DownloadRules.fileName(fileId, fileType))
+    private fun location(fileId: Long, fileType: String) = copies.location(fileId, fileType)
 
+    /**
+     * The File's Download on the device, or null without a finished one. A
+     * File the server replaced is queued again with its old copy still here,
+     * which is used until the new one arrives. A File of several Tracks has
+     * a folder of them ([com.shishobooks.shisho.core.TrackList.stored]).
+     */
     override fun localFile(fileId: Long): File? = done[fileId]?.let { location(fileId, it) }?.takeIf(File::exists)
 
     fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
@@ -333,7 +376,7 @@ class DownloadManager(
             fetchedCopies.remove(fileId)
             val row = rows.firstOrNull { it.fileId == fileId }
             withContext(Dispatchers.IO) {
-                row?.let { location(fileId, it.fileType).delete() }
+                row?.let { copies.delete(fileId, it.fileType) }
                 val partial = File(folder, DownloadRules.partialName(fileId))
                 partial.delete()
                 ApiClient.validatorFile(partial).delete()
@@ -563,9 +606,10 @@ class DownloadManager(
                 }
             }
             val location = location(fileId, row.fileType)
-            val kept = store.markDownloaded(fileId, fetched.bytes) {
-                if (!partial.renameTo(location)) throw IOException("couldn't keep file $fileId")
-            }
+            // A File of several Tracks downloads Track by Track, as a
+            // Download; its whole-File route is a zip of them. Only readers
+            // fetch, and every File they open is one file.
+            val kept = copies.publish(fileId, partial, fetched.bytes, fetched.contentType)
             if (!kept) {
                 partial.delete()
                 // Not a cancel: the reader waiting on it says it failed.
@@ -657,9 +701,19 @@ class DownloadManager(
         // A Library or List gained and not fetched yet may hold a File that moved.
         val pending = store.pendingAccess()
         if (pending.libraries.isNotEmpty() || pending.lists.isNotEmpty()) return
-        val gone = store.read(::orphanedDownloads)
+        val speaks = client.speaks
+        val (gone, unsupported, hidden) = store.read { Triple(orphanedDownloads(it), unsupportedDownloads(it), protocolHiddenDownloads(it, speaks)) }
         if (gone.isEmpty()) return
-        log("${files(gone)} left the library")
+        val left = gone - unsupported.toSet() - hidden.toSet()
+        if (left.isNotEmpty()) log("${files(left)} left the library")
+        if (hidden.isNotEmpty()) {
+            val verb = if (hidden.size == 1) "needs app protocol ${AppProtocol.TRACKS}, which the server doesn't accept now, so it's" else "need app protocol ${AppProtocol.TRACKS}, which the server doesn't accept now, so they're"
+            log("${files(hidden)} $verb removed")
+        }
+        if (unsupported.isNotEmpty()) {
+            val verb = if (unsupported.size == 1) "needs a newer version of the app, so it's" else "need a newer version of the app, so they're"
+            log("${files(unsupported)} $verb removed")
+        }
         remove(gone)
     }
 
@@ -767,7 +821,7 @@ class DownloadManager(
                 later.clear()
             }
             val askedBefore = asked
-            val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
+            val queued = store.read(::transferable)
             val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing + fetching)
             // What's left once the transfers running end, when no more may start.
             var halted: Boolean? = null
@@ -789,7 +843,7 @@ class DownloadManager(
                     // Started only if still queued: a removal may have come
                     // while the worker came to the foreground.
                     claims.withLock {
-                        val still = store.read(::downloads).filter { it.state == DownloadState.Queued }.map { it.fileId }.toSet() - removing - fetching
+                        val still = store.read(::transferable).map { it.fileId }.toSet() - removing - fetching
                         for (row in queued.filter { it.fileId in starts && it.fileId in still }) {
                             var stopped = false
                             val job = launch {
@@ -840,35 +894,99 @@ class DownloadManager(
         left
     }
 
-    /** Transfers one File. Returns true when it stopped for a reason that may pass, to try again later. */
+    /**
+     * Transfers one File: whole, or a File of several Tracks a Track at a
+     * time, gathering them until every one is there. Returns true when it
+     * stopped for a reason that may pass, to try again later.
+     */
     private suspend fun transfer(row: DownloadRow): Boolean {
         val partial = File(folder, DownloadRules.partialName(row.fileId))
         withContext(Dispatchers.Main) {
             running = running + row.fileId
             progress.remove(row.fileId)
         }
+        // What the transfer under way writes to, deleted when what it brings is no good.
+        var current = partial
+        var track = false
         try {
-            val fetched = client.download(row.fileId, partial) { fraction ->
-                if (fraction != null) scope.launch { if (row.fileId in running) progress[row.fileId] = fraction }
+            var next = if (FileTypes.isAudiobook(row.fileType)) copies.next(row.fileId) else DownloadCopies.Next.Whole
+            while (true) {
+                when (next) {
+                    DownloadCopies.Next.Whole -> {
+                        current = partial
+                        track = false
+                        val fetched = client.download(row.fileId, partial) { fraction ->
+                            if (fraction != null) scope.launch { if (row.fileId in running) progress[row.fileId] = fraction }
+                        }
+                        // Put in place in the transaction that records it, so a
+                        // Download is never marked done without its file. And the
+                        // copy [fetchNow] put there is gone in the same write, so
+                        // [discard] can't take this one for it.
+                        val kept = copies.publish(row.fileId, partial, fetched.bytes, fetched.contentType) {
+                            fetchedCopies.remove(row.fileId)
+                        }
+                        if (kept) {
+                            log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
+                            arrived(row.fileId)
+                            return false
+                        }
+                        partial.delete()
+                        // Removed meanwhile, or it has several Tracks now, as
+                        // after a Scan, which download instead.
+                        next = copies.next(row.fileId)
+                        if (next == DownloadCopies.Next.Whole) return false
+                    }
+                    is DownloadCopies.Next.Tracks -> {
+                        // What a whole File's transfer left, from when it was
+                        // one file, isn't wanted.
+                        partial.delete()
+                        ApiClient.validatorFile(partial).delete()
+                        val wanted = next.missing.first()
+                        val gathered = next.gathered
+                        val part = copies.part(row.fileId, row.fileType, wanted)
+                        part.parentFile?.mkdirs()
+                        current = part
+                        track = true
+                        moved(row.fileId, gathered, 0.0, wanted)
+                        client.downloadTrack(row.fileId, wanted.id, part) { fraction ->
+                            if (fraction != null) moved(row.fileId, gathered, fraction, wanted)
+                        }
+                        next = copies.publishTrack(row.fileId, TrackList.name(wanted), part)
+                        // A Track the File doesn't have anymore isn't kept.
+                        part.delete()
+                        ApiClient.validatorFile(part).delete()
+                        failures.remove(row.fileId)
+                    }
+                    DownloadCopies.Next.Placed -> {
+                        log("file ${row.fileId}: downloaded, every Track")
+                        arrived(row.fileId)
+                        return false
+                    }
+                    DownloadCopies.Next.Nothing -> return false
+                }
             }
-            val kept = store.markDownloaded(row.fileId, fetched.bytes) {
-                // In the transaction that records it, so a Download is never
-                // marked done without its file.
-                if (!partial.renameTo(location(row.fileId, row.fileType))) throw IOException("couldn't keep file ${row.fileId}")
-                // And the copy [fetchNow] put there is gone in the same write,
-                // so [discard] can't take this one for it.
-                fetchedCopies.remove(row.fileId)
-            }
-            if (!kept) partial.delete()
-            failures.remove(row.fileId)
-            log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
-            if (kept) onQueuedOrArrived?.invoke()
-            return false
         } catch (error: CancellationException) {
             // Stopped, as by the network or removing it: what's there carries on later.
             throw error
-        } catch (error: ApiError) {
-            if (DownloadRules.retries(error)) {
+        } catch (error: Exception) {
+            val stale = DownloadRules.catalogStale(error, track)
+            if (stale) {
+                // Its bytes aren't the ones asked for, so they're no good to carry on from.
+                if (error is DownloadCopies.StaleTracks) {
+                    current.delete()
+                    ApiClient.validatorFile(current).delete()
+                }
+                log("file ${row.fileId}: its Tracks changed on the server, so it waits for a sync: ${describe(error)}")
+                onNeedsSync?.invoke(false)
+            } else if (error !is ApiError) {
+                log("file ${row.fileId}: failed: ${describe(error)}")
+                current.delete()
+                store.markDownloadFailed(row.fileId, context.resources.message(error))
+                return false
+            }
+            // Turned away for the app's protocol: the next sync asks which the server accepts.
+            if (error is ApiError && error.isVersionGap) onNeedsSync?.invoke(true)
+            if (DownloadRules.countsAsTry(error, track)) {
                 val failed = (failures[row.fileId] ?: 0) + 1
                 failures[row.fileId] = failed
                 log("file ${row.fileId}: stopped after $failed tries: ${describe(error)}")
@@ -878,15 +996,27 @@ class DownloadManager(
                 return false
             }
             log("file ${row.fileId}: failed: ${describe(error)}")
-            partial.delete()
-            store.markDownloadFailed(row.fileId, refusal(error))
-            return false
-        } catch (error: Exception) {
-            log("file ${row.fileId}: failed: ${describe(error)}")
-            partial.delete()
-            store.markDownloadFailed(row.fileId, context.resources.message(error))
+            current.delete()
+            store.markDownloadFailed(row.fileId, refusal(error as ApiError))
             return false
         }
+    }
+
+    /**
+     * How far a File of several Tracks has got: the Tracks on the device, and
+     * fraction of the one on its way.
+     */
+    private fun moved(fileId: Long, gathered: DownloadCopies.Gathered, fraction: Double, track: AudioTrack) {
+        if (gathered.total <= 0) return
+        val got = minOf(1.0, (gathered.done + fraction * maxOf(0L, track.sizeBytes)) / gathered.total)
+        scope.launch { if (fileId in running) progress[fileId] = got }
+    }
+
+    /** A Download is on the device now: the player moves to it, and a CBZ gets its pages. */
+    private suspend fun arrived(fileId: Long) {
+        failures.remove(fileId)
+        withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+        onQueuedOrArrived?.invoke()
     }
 
     /** Why the server turned a Download down, as its File says. */

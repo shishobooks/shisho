@@ -104,9 +104,14 @@ import kotlinx.coroutines.withContext
 
 // Words
 
-/** What a Download is doing, in words, for its status line and TalkBack, or null without one. */
+/**
+ * What a Download is doing, in words, for its status line and TalkBack, or
+ * null without one. One underway gives the File's size after how far it's
+ * got, when [sizeBytes] knows it: the catalog's, which is what the transfer
+ * counts against.
+ */
 @Composable
-fun downloadWords(status: DownloadStatus): String? = when (status) {
+fun downloadWords(status: DownloadStatus, sizeBytes: Long? = null): String? = when (status) {
     DownloadStatus.NotDownloaded -> null
     is DownloadStatus.Waiting -> text(
         when (status.wait) {
@@ -115,7 +120,12 @@ fun downloadWords(status: DownloadStatus): String? = when (status) {
             DownloadRules.Wait.Turn -> R.string.waiting_to_download
         },
     )
-    is DownloadStatus.Running -> status.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
+    is DownloadStatus.Running -> status.fraction?.let { fraction ->
+        sizeBytes?.takeIf { it > 0 }?.let { text(R.string.downloading_percent_of, Format.percent(fraction), fileSize(it)) }
+            ?: text(R.string.downloading_percent, Format.percent(fraction))
+    }
+        // A size alone would read as what has arrived.
+        ?: text(R.string.downloading)
     DownloadStatus.Downloaded -> text(R.string.downloaded)
     is DownloadStatus.Failed -> status.message?.let { text(R.string.download_failed, it) } ?: text(R.string.download_failed_plain)
 }
@@ -214,11 +224,11 @@ private fun ControlSquare(tinted: Boolean, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** A line saying where a File's Download stands, under its facts. Nothing without one. */
+/** A line saying where a File's Download stands, under its facts, with the File's [sizeBytes] in the catalog. Nothing without one. */
 @Composable
-fun DownloadStatusLine(fileId: Long, row: DownloadRow?, modifier: Modifier = Modifier) {
+fun DownloadStatusLine(fileId: Long, sizeBytes: Long, row: DownloadRow?, modifier: Modifier = Modifier) {
     val status = LocalModel.current.session?.downloads?.status(row) ?: DownloadStatus.NotDownloaded
-    val words = downloadWords(status) ?: return
+    val words = downloadWords(status, sizeBytes) ?: return
     val failed = status is DownloadStatus.Failed
     val icon = when (status) {
         DownloadStatus.Downloaded -> Lucide.Check
@@ -266,7 +276,7 @@ fun DownloadRing(fraction: Double?) {
  * side by side, or one over the other at large text sizes.
  */
 @Composable
-fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRow?, modifier: Modifier = Modifier) {
+fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRow?, sizeBytes: Long, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     val downloads = model.session?.downloads
     val status = downloads?.status(row) ?: DownloadStatus.NotDownloaded
@@ -302,7 +312,7 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
                 if (shares) ShareFileButton(fileId, label, Modifier.weight(1f), enabled = online())
             }
         }
-        DownloadStatusLine(fileId, row)
+        DownloadStatusLine(fileId, sizeBytes, row)
     }
 }
 
@@ -342,8 +352,12 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
         is BookDownloads.Phase.Downloading -> {
             // Held, as for Wi-Fi, it says why rather than a percentage that isn't moving.
             val waitWords = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
-            val words = waitWords ?: phase.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
-            val value = waitWords ?: phase.fraction?.let(Format::percent) ?: text(R.string.downloading)
+            val words = waitWords ?: downloadWords(DownloadStatus.Running(phase.fraction), phase.bytes) ?: text(R.string.downloading)
+            val size = phase.bytes.takeIf { it > 0 }?.let { fileSize(it) }
+            val value = waitWords ?: phase.fraction?.let { fraction ->
+                val percent = Format.percent(fraction)
+                size?.let { text(R.string.position_of, percent, it) } ?: percent
+            } ?: text(R.string.downloading)
             // While only a replaced File's new copy is on its way, stopping
             // it would leave the old copy, so there's nothing to stop: it
             // stays at full strength, saying it's downloading, but doesn't
@@ -635,7 +649,7 @@ private const val SHARED_KEPT_MS = 60 * 60 * 1000L
 
 /** Opens the system share sheet with file, as its type, so the sheet offers the apps that take it. */
 /** The types Shisho serves that an older Android's own list may not have. */
-private val SHARED_TYPES = mapOf("m4b" to "audio/mp4", "m4a" to "audio/mp4", "cbz" to "application/vnd.comicbook+zip", "epub" to "application/epub+zip")
+private val SHARED_TYPES = mapOf("m4b" to "audio/mp4", "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "cbz" to "application/vnd.comicbook+zip", "epub" to "application/epub+zip")
 
 private fun shareFile(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -739,7 +753,7 @@ private fun DownloadRowView(item: StoredDownload) {
     val row = DownloadRow(item.fileId, item.fileType, item.state, item.sizeBytes, item.error, item.replacing)
     val status = downloads?.status(row) ?: DownloadStatus.Downloaded
     val facts = downloadFacts(item)
-    val line = if (item.state == DownloadState.Done) fileSize(item.sizeBytes) else downloadWords(status).orEmpty()
+    val line = if (item.state == DownloadState.Done) fileSize(item.sizeBytes) else downloadWords(status, item.fileSizeBytes).orEmpty()
     val label = item.displayName.ifEmpty { FileTypes.label(item.fileType) }
     val removable = item.state == DownloadState.Done || item.replacing
     var menu by remember { mutableStateOf(false) }

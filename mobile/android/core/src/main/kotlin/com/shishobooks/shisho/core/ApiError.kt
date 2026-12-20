@@ -12,6 +12,9 @@ class RequestNotSent(val error: ApiError) : Exception(error.message, error)
  * explains to the user.
  */
 sealed class ApiError(message: String? = null) : Exception(message) {
+    /** Whether the server turned the request away for the app protocol it named (426), either side being too old. */
+    val isVersionGap: Boolean get() = this is AppTooOld || this is ServerTooOld
+
     /** The server's Shisho predates the Shisho app. */
     data object ServerPredatesApp : ApiError()
 

@@ -306,7 +306,7 @@ class DownloadStoreTest {
         store.queueDownloads(listOf(20))
         val books = store.read(::booksDownloads)
         assertEquals(listOf(20L), books[2]?.files?.map { it.fileId }, "the File of a type this version doesn't know isn't counted")
-        assertEquals(BookDownloads.Phase.Downloading(null, null), books[2]?.phase(emptyMap()))
+        assertEquals(BookDownloads.Phase.Downloading(null, 2000), books[2]?.phase(emptyMap()))
     }
 
     @Test
@@ -351,6 +351,37 @@ class DownloadRulesTest {
         assertTrue(DownloadRules.retries(ApiError.Server(429, "")))
         assertFalse(DownloadRules.retries(ApiError.Server(404, "")))
         assertFalse(DownloadRules.retries(ApiError.SignedOut))
+        // The next sync finds the protocol that fits, and it tries again with it.
+        assertTrue(DownloadRules.retries(ApiError.AppTooOld("0.20.0")))
+        assertTrue(DownloadRules.retries(ApiError.ServerTooOld(null)))
+    }
+
+    /**
+     * A transfer that finds the catalog's Tracks out of date waits for a
+     * sync to bring them: a Track the server has no more by its id, or
+     * bytes other than the ones asked for.
+     */
+    @Test
+    fun aTransferCanFindTheCatalogOutOfDate() {
+        assertTrue(DownloadRules.catalogStale(ApiError.Server(404, ""), track = true))
+        assertFalse(DownloadRules.catalogStale(ApiError.Server(404, ""), track = false), "a File that's gone is gone")
+        assertTrue(DownloadRules.catalogStale(DownloadCopies.StaleTracks(), track = false))
+        assertFalse(DownloadRules.catalogStale(ApiError.Server(500, ""), track = true))
+    }
+
+    /**
+     * A transfer that stops for a reason that may pass counts a try, and
+     * fails after [DownloadManager]'s fifth: so does one that keeps finding
+     * the catalog out of date, as for a Track missing from the server's
+     * disk, which no sync puts right.
+     */
+    @Test
+    fun aStaleCatalogCountsAsATry() {
+        assertTrue(DownloadRules.countsAsTry(ApiError.Server(404, ""), track = true))
+        assertTrue(DownloadRules.countsAsTry(DownloadCopies.StaleTracks(), track = false))
+        assertTrue(DownloadRules.countsAsTry(ApiError.Server(503, ""), track = false))
+        assertFalse(DownloadRules.countsAsTry(ApiError.Server(404, ""), track = false), "a File that's gone fails at once")
+        assertFalse(DownloadRules.countsAsTry(java.io.IOException("disk full"), track = true))
     }
 
     @Test
@@ -382,7 +413,11 @@ class BookDownloadsTest {
         assertEquals(BookDownloads.Phase.PartlyDownloaded(1, 100), book(file(10, 300, DownloadState.Done), file(11, 100, null)).phase(emptyMap()))
         assertEquals(BookDownloads.Phase.Downloaded(2, 400), book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Done)).phase(emptyMap()))
         val downloading = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued), file(12, 100, null))
-        assertEquals(BookDownloads.Phase.Downloading(350.0 / 400), downloading.phase(mapOf(11L to 0.5)))
+        assertEquals(
+            BookDownloads.Phase.Downloading(350.0 / 400, bytes = 400),
+            downloading.phase(mapOf(11L to 0.5)),
+            "how much it comes to: what's here and what's on its way, as its fraction counts",
+        )
         assertEquals(listOf(11L), downloading.cancellable)
         assertEquals(BookDownloads.Phase.Unavailable, BookDownloads(1, emptyList()).phase(emptyMap()))
     }
@@ -391,11 +426,11 @@ class BookDownloadsTest {
     fun aBookOnItsWaySaysWhyItWaits() {
         val downloading = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued))
         assertEquals(
-            BookDownloads.Phase.Downloading(350.0 / 400, waiting = DownloadRules.Wait.Wifi),
+            BookDownloads.Phase.Downloading(350.0 / 400, bytes = 400, waiting = DownloadRules.Wait.Wifi),
             downloading.phase(mapOf(11L to 0.5), DownloadRules.Wait.Wifi),
             "a Book held for Wi-Fi says so, not how far it got",
         )
-        assertEquals(BookDownloads.Phase.Downloading(350.0 / 400), downloading.phase(mapOf(11L to 0.5), null))
+        assertEquals(BookDownloads.Phase.Downloading(350.0 / 400, bytes = 400), downloading.phase(mapOf(11L to 0.5), null))
         assertEquals(
             BookDownloads.Phase.Downloaded(1, 300),
             book(file(10, 300, DownloadState.Done)).phase(emptyMap(), DownloadRules.Wait.Connection),

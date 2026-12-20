@@ -276,7 +276,7 @@ private fun file(row: Row, narrators: List<BookDetail.Narrator>) = BookDetail.Fi
     codec = row.stringOrNull("codec"), bitrate = row.longOrNull("bitrate"), language = row.stringOrNull("language"),
     abridged = row.booleanOrNull("abridged"), url = row.stringOrNull("url"), readingDirection = row.stringOrNull("reading_direction"),
     filepath = row.string("filepath"), modifiedAt = row.doubleOrNull("file_modified_at"), addedAt = row.doubleOrNull("created_at"),
-    progress = row.doubleOrNull("progress"),
+    progress = row.doubleOrNull("progress"), requires = names(row.stringOrNull("requires")), tracks = TrackList.decode(row.stringOrNull("tracks")),
 )
 
 /**

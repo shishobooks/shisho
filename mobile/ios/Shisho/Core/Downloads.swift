@@ -387,8 +387,14 @@ final class DownloadManager {
         // Downloads out, downloads again. A read that fails leaves
         // everything as it is: an empty list would sweep every file away.
         guard let rows = try? store.pool.read({ try CatalogStore.downloads($0) }) else { return }
+        // So does a File of several Tracks missing one, which streams meanwhile.
+        let incomplete = Set((try? copies.incomplete()) ?? [])
+        if !incomplete.isEmpty {
+            log("files \(incomplete.sorted().map(String.init).joined(separator: ", ")): a Track is gone, so they download again")
+        }
         let missing = rows.filter {
-            $0.state == .done && !FileManager.default.fileExists(atPath: location(fileID: $0.fileID, fileType: $0.fileType).path)
+            $0.state == .done && (incomplete.contains($0.fileID)
+                || !FileManager.default.fileExists(atPath: location(fileID: $0.fileID, fileType: $0.fileType).path))
         }
         try? store.requeueDownloads(missing.map(\.fileID))
         sweep(keeping: rows)
@@ -763,9 +769,25 @@ final class DownloadManager {
     func dropOrphans() {
         // A Library gained and not fetched yet may hold a File that moved.
         guard let pending = try? store.pendingAccess(), pending.libraries.isEmpty, pending.lists.isEmpty,
-              let gone = try? store.pool.read(CatalogStore.orphanedDownloads), !gone.isEmpty
+              let (gone, unsupported, hidden) = try? store.pool.read({ [speaks = client.speaks] db in
+                  try (CatalogStore.orphanedDownloads(db), CatalogStore.unsupportedDownloads(db),
+                       CatalogStore.protocolHiddenDownloads(db, speaks: speaks))
+              }), !gone.isEmpty
         else { return }
-        log("\(gone.map { "file \($0)" }.joined(separator: ", ")) left the library")
+        let left = gone.filter { !unsupported.contains($0) && !hidden.contains($0) }
+        if !left.isEmpty {
+            log("\(left.map { "file \($0)" }.joined(separator: ", ")) left the library")
+        }
+        if !hidden.isEmpty {
+            let verb = hidden.count == 1
+                ? "needs app protocol \(AppProtocol.tracks), which the server doesn't accept now, so it's"
+                : "need app protocol \(AppProtocol.tracks), which the server doesn't accept now, so they're"
+            log("\(hidden.map { "file \($0)" }.joined(separator: ", ")) \(verb) removed")
+        }
+        if !unsupported.isEmpty {
+            let verb = unsupported.count == 1 ? "needs a newer version of the app, so it's" : "need a newer version of the app, so they're"
+            log("\(unsupported.map { "file \($0)" }.joined(separator: ", ")) \(verb) removed")
+        }
         remove(gone)
     }
 
@@ -869,8 +891,8 @@ final class DownloadManager {
     private func attach(_ found: [Bool: [URLSessionDownloadTask]]) {
         // A read that fails keeps every transfer, rather than cancelling
         // them all as unwanted.
-        let rows = try? store.pool.read { try CatalogStore.downloads($0) }
-        let queued = rows.map { Set($0.filter { $0.state == .queued }.map(\.fileID)) }
+        let rows = try? store.pool.read { try CatalogStore.transferable($0) }
+        let queued = rows.map { Set($0.map(\.fileID)) }
         for (offCellular, task) in found.flatMap({ kind, tasks in tasks.map { (kind, $0) } }) {
             guard let key = TransferKey(tag: task.taskDescription), queued?.contains(key.fileID) ?? true,
                   !transfers.busy(key: key), let session = sessions[offCellular] else {
@@ -917,7 +939,7 @@ final class DownloadManager {
     /// allows, from what an interrupted transfer left when there is some.
     private func pump() {
         guard !stopped, !replaying else { return }
-        let rows = ((try? store.pool.read { try CatalogStore.downloads($0) }) ?? []).filter { $0.state == .queued }
+        let rows = (try? store.pool.read { try CatalogStore.transferable($0) }) ?? []
         guard !rows.isEmpty else { return }
         // A Download goes to iOS even while it waits for Wi-Fi or a
         // connection, so it starts once there's one, with the app suspended.
@@ -1315,8 +1337,9 @@ struct DownloadCopies: Sendable {
 
     /// Moves a transfer's file into the File's place as its new copy, and
     /// returns which copy it is. Nil, leaving the file where it is, when the
-    /// Download isn't on its way: removed meanwhile, or finished by another
-    /// transfer, whose copy of the same File stays.
+    /// Download isn't on its way: removed meanwhile, finished by another
+    /// transfer, whose copy of the same File stays, or of a File this
+    /// version can't open now.
     /// A File that has several Tracks now, as after a Scan, takes only its
     /// Tracks: a whole-File transfer of it, started before or carried on
     /// from then, brings a zip of them. An audiobook served as a zip
@@ -1324,12 +1347,21 @@ struct DownloadCopies: Sendable {
     /// `StaleTracks`.
     func publish(fileID: Int, from file: URL, mimeType: String? = nil) throws -> UUID? {
         try keepingReplaced { db, replaced in
-            guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued,
+            guard let row = try queued(db, fileID: fileID),
                   try CatalogStore.fileTracks(db, fileID: fileID).count <= 1 else { return nil }
             if FileTypes.isAudiobook(row.fileType), mimeType == DownloadCopies.trackZipType {
                 throw StaleTracks()
             }
-            return try place(file, row: row, in: db, replaced: &replaced)
+            guard let copy = try place(file, row: row, in: db, replaced: &replaced) else { return nil }
+            // Queued as Tracks that are one file now, as after a Scan, it
+            // downloaded that file: what's on the device is the File as it
+            // is now, which a sync doesn't replace again.
+            try db.execute(sql: """
+                UPDATE downloads SET catalog_tracks = (SELECT track_key FROM book_files WHERE id = ?),
+                    catalog_size = (SELECT size_bytes FROM book_files WHERE id = ?)
+                WHERE file_id = ? AND catalog_tracks != (SELECT track_key FROM book_files WHERE id = ?)
+                """, arguments: [fileID, fileID, fileID, fileID])
+            return copy
         }
     }
 
@@ -1481,6 +1513,25 @@ struct DownloadCopies: Sendable {
         case nothing
     }
 
+    /// The finished Downloads of several Tracks whose folder doesn't hold
+    /// every Track, whole: one played closed up would put every time after
+    /// the gap in the wrong place, and sync it. Queued again, only what's
+    /// gone downloads, and the File streams meanwhile.
+    func incomplete() throws -> [Int] {
+        let rows = try store.pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT file_id, file_type, catalog_tracks FROM downloads WHERE state = 'done' AND catalog_tracks != ''")
+                .map { (fileID: $0["file_id"] as Int, fileType: $0["file_type"] as String, key: $0["catalog_tracks"] as String) }
+        }
+        return rows.filter { row in
+            let stored = TrackList.stored(in: location(fileID: row.fileID, fileType: row.fileType))
+            return TrackList.key(stored.map(\.track)) != row.key || stored.contains { DownloadCopies.size(of: $0.url) != $0.track.sizeBytes }
+        }.map(\.fileID)
+    }
+
+    private static func size(of url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? -1
+    }
+
     /// For a queued Download of a File of several Tracks, deletes Tracks
     /// gathered that the File doesn't have anymore, and returns the ones
     /// still to download, or puts the Download in place once every Track is
@@ -1498,7 +1549,7 @@ struct DownloadCopies: Sendable {
     /// is dropped. Bytes other than the Track's throw `StaleTracks`.
     func publishTrack(fileID: Int, name: String, from file: URL) throws -> Next {
         try keepingReplaced { db, replaced in
-            guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+            guard let row = try queued(db, fileID: fileID) else { return .nothing }
             let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
             if tracks.count > 1, let track = tracks.first(where: { TrackList.name($0) == name }) {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? -1
@@ -1514,8 +1565,18 @@ struct DownloadCopies: Sendable {
         }
     }
 
+    /// The File's Download, while it's on its way and its File is one this
+    /// version can open: one that requires something it doesn't know now
+    /// (ADR 0037) stops where it is, and the sync's cleanup removes it.
+    private func queued(_ db: Database, fileID: Int) throws -> DownloadRow? {
+        guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return nil }
+        let unopenable = try Bool.fetchOne(db, sql: "SELECT 1 FROM book_files WHERE id = ? AND NOT \(CatalogStore.openableFile(""))",
+                                           arguments: [fileID]) ?? false
+        return unopenable ? nil : row
+    }
+
     private func advance(_ db: Database, fileID: Int, replaced: inout Replaced?) throws -> Next {
-        guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+        guard let row = try queued(db, fileID: fileID) else { return .nothing }
         let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
         let staging = staging(fileID: fileID, fileType: row.fileType)
         guard tracks.count > 1 else {
@@ -1533,9 +1594,10 @@ struct DownloadCopies: Sendable {
         // copy, linked rather than copied, so only the changed ones download.
         let old = location(fileID: fileID, fileType: row.fileType)
         if DownloadCopies.isFolder(old) {
-            for name in names where !gathered.contains(name) {
+            for (track, name) in zip(tracks, names) where !gathered.contains(name) {
                 let source = old.appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                // One cut short downloads again.
+                guard DownloadCopies.size(of: source) == track.sizeBytes else { continue }
                 try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
                 if (try? FileManager.default.linkItem(at: source, to: staging.appendingPathComponent(name))) != nil {
                     gathered.insert(name)

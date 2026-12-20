@@ -48,16 +48,17 @@ final class BookDownloadsTests: XCTestCase {
         let downloads = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
                               File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false),
                               File(fileID: 12, sizeBytes: 100, state: nil, supplement: false)])
-        XCTAssertEqual(downloads.phase(progress: [11: 0.5]), .downloading(350.0 / 400))
+        XCTAssertEqual(downloads.phase(progress: [11: 0.5]), .downloading(350.0 / 400, bytes: 400),
+                       "how much it comes to: what's here and what's on its way, as its fraction counts")
         XCTAssertEqual(downloads.cancellable, [11])
     }
 
     func testABookOnItsWaySaysWhyItWaits() {
         let downloads = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
                               File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false)])
-        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: .wifi), .downloading(350.0 / 400, waiting: .wifi),
+        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: .wifi), .downloading(350.0 / 400, bytes: 400, waiting: .wifi),
                        "a Book held for Wi-Fi says so, not how far it got")
-        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: nil), .downloading(350.0 / 400))
+        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: nil), .downloading(350.0 / 400, bytes: 400))
         let done = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false)])
         XCTAssertEqual(done.phase(progress: [:], wait: .connection), .downloaded(files: 1, bytes: 300),
                        "only a Book with something on its way waits")
@@ -204,7 +205,7 @@ final class BookDownloadsStoreTests: XCTestCase {
         try store.queueDownloads([20])
         let books = try store.pool.read(CatalogStore.booksDownloads)
         XCTAssertEqual(books[2]?.files.map(\.fileID), [20], "the File of a type this version doesn't know isn't counted")
-        XCTAssertEqual(books[2]?.phase(progress: [:]), .downloading(nil))
+        XCTAssertEqual(books[2]?.phase(progress: [:]), .downloading(nil, bytes: 2000))
     }
 
     func testABookOfOnlyFileTypesItDoesntKnowHasNothingToDownload() throws {

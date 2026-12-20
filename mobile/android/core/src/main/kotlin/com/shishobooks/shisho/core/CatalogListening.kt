@@ -32,7 +32,21 @@ data class ListeningFile(
     val duration: Double,
     /** Shisho's chapters, top level only, in order (ADR 0022). */
     val chapters: List<AudioChapter>,
-)
+    /**
+     * An audiobook type ([FileTypes.audiobooks]), which its cover is keyed
+     * by.
+     */
+    val fileType: String,
+    /**
+     * Its Tracks in play order (ADR 0035), from a server speaking app
+     * protocol 2. Empty from one speaking protocol 1, whose audiobook is one
+     * Track at the File's own routes.
+     */
+    val tracks: List<AudioTrack> = emptyList(),
+) {
+    /** Plays as several Tracks on one timeline ([TrackTimeline]), rather than the File's one file. */
+    val isMultiTrack: Boolean get() = tracks.size > 1
+}
 
 /** How far through a Book's audiobook the user is, for its Book page. */
 data class ListenProgress(
@@ -136,7 +150,7 @@ fun audiobookFileId(db: Db, bookId: Long): Long? = db.first(
     SELECT f.id FROM book_files f
     LEFT JOIN local_positions l ON l.file_id = f.id
     LEFT JOIN reading_positions p ON p.file_id = f.id
-    WHERE f.book_id = ? AND f.file_type = 'm4b' AND f.file_role != 'supplement'
+    WHERE f.book_id = ? AND f.file_type IN (${FileTypes.audiobookSql}) AND f.file_role != 'supplement' AND ${openableFile("f")}
     ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
     LIMIT 1
     """,
@@ -144,16 +158,16 @@ fun audiobookFileId(db: Db, bookId: Long): Long? = db.first(
 ) { it.long(0) }
 
 fun listeningFile(db: Db, fileId: Long): ListeningFile? {
-    // Only an audiobook is listened to, whichever File was asked for.
-    val row = db.first("SELECT book_id, duration_seconds, cover_version, display_name, file_type FROM book_files WHERE id = ?", fileId) {
-        Triple(it.long("book_id"), it.doubleOrNull("duration_seconds") ?: 0.0, it.string("cover_version") to it.string("display_name")) to it.string("file_type")
-    }?.takeIf { FileTypes.isAudiobook(it.second) }?.first ?: return null
-    val book = book(db, row.first) ?: return null
-    val file = book.files.firstOrNull { it.id == fileId }
+    // Only an audiobook this version can open is listened to, whichever
+    // File was asked for.
+    val file = book(db, db.first("SELECT book_id FROM book_files WHERE id = ? AND ${openableFile("")}", fileId) { it.long(0) } ?: return null)
+        ?.let { book -> book.files.firstOrNull { it.id == fileId }?.let { book to it } }
+        ?.takeIf { FileTypes.isAudiobook(it.second.fileType) } ?: return null
+    val (book, row) = file
     return ListeningFile(
-        fileId = fileId, book = book.summary, coverVersion = row.third.first, displayName = row.third.second,
-        narrators = file?.narrators.orEmpty().map { it.name }, narratorIds = file?.narrators.orEmpty().map { it.personId }, authors = book.authors, series = book.series.firstOrNull(),
-        duration = row.second, chapters = audioChapters(db, fileId),
+        fileId = fileId, book = book.summary, coverVersion = row.coverVersion, displayName = row.displayName,
+        narrators = row.narrators.map { it.name }, narratorIds = row.narrators.map { it.personId }, authors = book.authors, series = book.series.firstOrNull(),
+        duration = row.durationSeconds ?: 0.0, chapters = audioChapters(db, fileId), fileType = row.fileType, tracks = row.tracks,
     )
 }
 
@@ -231,7 +245,7 @@ fun listenProgress(db: Db, bookId: Long, fileId: Long? = null, ownDeviceId: Stri
         it.long(0) != 0L
     } ?: false
     val audiobooks = db.first(
-        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type = 'm4b' AND file_role != 'supplement'", bookId,
+        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${FileTypes.audiobookSql}) AND file_role != 'supplement'", bookId,
     ) { it.int(0) } ?: 1
     val size = db.first("SELECT size_bytes FROM book_files WHERE id = ?", id) { it.long(0) } ?: 0
     return ListenProgress(
@@ -269,7 +283,7 @@ fun openSitting(db: Db): ListeningSitting? = db.first("SELECT sitting FROM open_
 fun lastListenedFile(db: Db): Long? = db.first(
     """
     SELECT l.file_id FROM local_positions l JOIN book_files f ON f.id = l.file_id
-    WHERE f.file_type = 'm4b' ORDER BY l.updated_at DESC LIMIT 1
+    WHERE f.file_type IN (${FileTypes.audiobookSql}) AND ${openableFile("f")} ORDER BY l.updated_at DESC LIMIT 1
     """,
 ) { it.long(0) }
 
@@ -353,8 +367,9 @@ private fun positionKey(fileId: Long, sitting: ListeningSitting?) = "position:$f
  * in one write. Moves of one sitting replace each other until sent.
  */
 suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percentage: Double, at: Double, sitting: ListeningSitting) = write { db ->
+    val share = audioShare(db, fileId, seconds, percentage)
     writePosition(
-        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, false, sitting),
+        db, fileId, seconds, cfi = null, page = null, share, at, positionPayload(fileId, seconds, share, at, false, sitting),
         positionKey(fileId, sitting),
     )
     keepSitting(db, sitting)
@@ -368,11 +383,23 @@ suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percenta
 suspend fun CatalogStore.recordPosition(
     fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?,
 ) = write { db ->
+    // A place at the end is at the end, however near it its seconds are.
+    val share = if (atEnd) percentage else audioShare(db, fileId, seconds, percentage)
     writePosition(
-        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, atEnd, sitting),
+        db, fileId, seconds, cfi = null, page = null, share, at, positionPayload(fileId, seconds, share, at, atEnd, sitting),
         if (atEnd) null else positionKey(fileId, sitting),
     )
 }
+
+/**
+ * How far through its File a place seconds in is, by the File's length in
+ * the catalog, or given where none is known. A player still holding the
+ * length it opened with, which a Scan has just changed, would give the
+ * share of the old one.
+ */
+private fun audioShare(db: Db, fileId: Long, seconds: Double, given: Double): Double =
+    db.first("SELECT duration_seconds FROM book_files WHERE id = ? AND duration_seconds > 0", fileId) { it.double(0) }
+        ?.let { (seconds / it).coerceIn(0.0, 1.0) } ?: given
 
 /**
  * Saves a place locally and queues its event, in the caller's transaction:
@@ -604,3 +631,28 @@ const val JOURNAL_OUTCOMES = "journal_outcomes"
 
 /** Now, in seconds since 1970. */
 fun nowSeconds(): Double = System.currentTimeMillis() / 1000.0
+
+/**
+ * A File's length changed to now, as when a Scan adds or takes away a
+ * Track: its places here and the server's place copied here show their
+ * seconds as a share of the new length, so covers and lists agree with the
+ * Listen card, which works from seconds. The server rescales its own when a
+ * Scan changes a File's Tracks (MergeAudioFiles in pkg/reading) and sends
+ * it too, which may come first: a share of seconds comes out the same
+ * either way, so a place given only as a percentage waits for the server's.
+ * When a length changes any other way, the server keeps its place's share
+ * until a place sent from here, which it works out from the seconds.
+ */
+internal fun rescalePlaces(db: Db, fileId: Long, now: Double) {
+    db.execute(
+        """
+        UPDATE local_positions SET
+            percentage = MIN(1, seconds / ?),
+            offer_percentage = CASE WHEN offer_seconds IS NOT NULL THEN MIN(1, offer_seconds / ?) ELSE offer_percentage END
+        WHERE file_id = ?
+        """,
+        now, now, fileId,
+    )
+    db.execute("UPDATE reading_positions SET percentage = MIN(1, seconds / ?) WHERE file_id = ? AND seconds IS NOT NULL", now, fileId)
+    keepLocalProgress(db, fileId)
+}

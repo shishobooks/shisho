@@ -56,6 +56,8 @@ data class StoredDownload(
      */
     val progress: Double?,
     val replacing: Boolean,
+    /** The File's size in the catalog, which a queued Download counts against, though sizeBytes was taken when it was queued. */
+    val fileSizeBytes: Long = 0,
 )
 
 /** The network a Download would use, as [DownloadRules] weighs it. */
@@ -119,10 +121,32 @@ object DownloadRules {
      * reverse proxy waits for Shisho to restart, rather than a refusal.
      */
     fun retries(error: ApiError): Boolean = when (error) {
-        is ApiError.Unreachable -> true
+        // The server turned the app's protocol away: the next sync finds the
+        // one that fits, and the transfer tries again with it.
+        is ApiError.Unreachable, is ApiError.AppTooOld, is ApiError.ServerTooOld -> true
         is ApiError.Server -> error.status >= 500 || error.status == 408 || error.status == 429
         else -> false
     }
+
+    /**
+     * Whether a transfer failed because the catalog's Tracks are out of
+     * date: the server has no Track by its id, as after a Scan found its
+     * Book's folder renamed, or sent other bytes than asked for, as a zip of
+     * the Tracks a File has gained since the last sync. A sync brings them
+     * as they are, and it tries again. track says it was a Track's transfer.
+     */
+    fun catalogStale(error: Exception, track: Boolean): Boolean =
+        error is DownloadCopies.StaleTracks || (track && error is ApiError.Server && error.status == 404)
+
+    /**
+     * Whether a transfer's failure counts as one of its tries, which it gets
+     * again until they run out: the server's answer may pass ([retries]),
+     * or the catalog was out of date ([catalogStale]), which a sync puts
+     * right unless the server's copy is what's wrong, as a Track missing
+     * from its disk. As iOS's.
+     */
+    fun countsAsTry(error: Exception, track: Boolean): Boolean =
+        catalogStale(error, track) || (error is ApiError && retries(error))
 
     /** How many Files transfer at once, as iOS's background session runs two to a server. */
     const val MAX_TRANSFERS = 2
@@ -139,6 +163,9 @@ object DownloadRules {
 
     /** What an interrupted transfer carries on from. */
     fun partialName(fileId: Long): String = "$fileId.partial"
+
+    /** Where a File of several Tracks gathers them until every one is there ([DownloadCopies.staging]). */
+    fun stagingName(fileId: Long, fileType: String): String = "$fileId.$fileType.partial"
 }
 
 /**
@@ -169,10 +196,12 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 
         /**
          * Something on its way, with how far all of it has got from 0 to 1,
-         * or null before anything is known, and why it isn't moving, as when
-         * it waits for Wi-Fi, or null while it may.
+         * or null before anything is known, how many bytes that comes to
+         * (what's here and what's on its way, 0 when no size is known), and
+         * why it isn't moving, as when it waits for Wi-Fi, or null while it
+         * may.
          */
-        data class Downloading(val fraction: Double?, val waiting: DownloadRules.Wait? = null) : Phase
+        data class Downloading(val fraction: Double?, val bytes: Long = 0, val waiting: DownloadRules.Wait? = null) : Phase
 
         /** Some downloaded and the rest not: Download the rest. */
         data class PartlyDownloaded(val files: Int, val bytes: Long) : Phase
@@ -205,7 +234,10 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 
     /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
     fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
-        if (isDownloading) return Phase.Downloading(fraction(progress), wait)
+        if (isDownloading) {
+            val bytes = files.filter { it.state == DownloadState.Queued || it.state == DownloadState.Done }.sumOf { maxOf(0L, it.sizeBytes) }
+            return Phase.Downloading(fraction(progress), bytes, wait)
+        }
         val missing = missing
         if (missing.isEmpty()) {
             val onDevice = files.filter { it.state == DownloadState.Done }
@@ -248,8 +280,6 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
 
 // The account's database
 
-private val downloadableTypes get() = FileTypes.all.sorted().joinToString(",") { "'$it'" }
-
 private fun downloadRow(row: Row) = DownloadRow(
     fileId = row.long("file_id"), fileType = row.string("file_type"), state = DownloadState.of(row.string("state")) ?: DownloadState.Failed,
     sizeBytes = row.long("size_bytes"), error = row.stringOrNull("error"), replacing = row.boolean("replacing"),
@@ -258,35 +288,84 @@ private fun downloadRow(row: Row) = DownloadRow(
 fun downloads(db: Db): List<DownloadRow> =
     db.query("SELECT file_id, file_type, state, size_bytes, error, replacing FROM downloads ORDER BY requested_at, file_id", read = ::downloadRow)
 
+/**
+ * The Downloads on their way that a transfer can start: not those of a File
+ * this version can't open now (ADR 0037), which the sync's cleanup removes.
+ */
+fun transferable(db: Db): List<DownloadRow> = db.query(
+    """
+    SELECT file_id, file_type, state, size_bytes, error, replacing FROM downloads d
+    WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT ${openableFile("f")})
+    ORDER BY requested_at, file_id
+    """,
+    read = ::downloadRow,
+)
+
 fun download(db: Db, fileId: Long): DownloadRow? =
     db.first("SELECT file_id, file_type, state, size_bytes, error, replacing FROM downloads WHERE file_id = ?", fileId, read = ::downloadRow)
 
-/** Finished Downloads whose File was replaced on the server, which the catalog shows as a size other than the one they were queued at. */
+/**
+ * Finished Downloads whose File was replaced on the server, which the
+ * catalog shows as a size other than the one they were queued at, or as
+ * Tracks that differ in order, size, or duration ([TrackList.key]). Tracks
+ * whose ids alone changed, as after their Book's folder was renamed, hold
+ * the same audio, so their Download stays.
+ */
 fun replacedDownloads(db: Db): List<Long> = db.longs(
     """
     SELECT d.file_id FROM downloads d JOIN book_files f ON f.id = d.file_id
-    WHERE d.state = 'done' AND f.size_bytes != d.catalog_size ORDER BY d.file_id
+    WHERE d.state = 'done' AND (f.size_bytes != d.catalog_size OR f.track_key != d.catalog_tracks) ORDER BY d.file_id
     """,
 )
 
 /** How many Downloads are on their way, for the Downloads tab's badge. */
 fun downloadingCount(db: Db): Int = db.first("SELECT COUNT(*) FROM downloads WHERE state = 'queued'") { it.int(0) } ?: 0
 
-/** Downloads whose File isn't in the catalog copy anymore: deleted on the server, or in a Library the user lost. */
-fun orphanedDownloads(db: Db): List<Long> = db.longs("SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files)")
+/**
+ * Downloads whose File isn't in the catalog copy anymore: deleted on the
+ * server, or in a Library the user lost. So is one whose File now requires
+ * something this version doesn't know (ADR 0037), which it can't open.
+ */
+fun orphanedDownloads(db: Db): List<Long> =
+    db.longs("SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE ${FileRequirements.sql("")})")
+
+/**
+ * Of the [orphanedDownloads], those whose File is still in the catalog copy
+ * but requires something this version doesn't know (ADR 0037), so the log
+ * can say they go for that rather than for leaving the library.
+ */
+fun unsupportedDownloads(db: Db): List<Long> =
+    db.longs("SELECT file_id FROM downloads WHERE file_id IN (SELECT id FROM book_files WHERE NOT ${FileRequirements.sql("")}) ORDER BY file_id")
+
+/**
+ * Of the [orphanedDownloads], those a server speaking an older protocol than
+ * [AppProtocol.TRACKS] leaves out of the catalog, as after it was rolled
+ * back: a Download of several Tracks, so the log can say they go for the
+ * protocol rather than for leaving the library. It still sends a File of one
+ * Track, an MP3 included.
+ */
+fun protocolHiddenDownloads(db: Db, speaks: Int): List<Long> {
+    if (speaks >= AppProtocol.TRACKS) return emptyList()
+    return db.longs(
+        "SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files) AND catalog_tracks != '' ORDER BY file_id",
+    )
+}
 
 /** Every Download with its Book, the newest first, for the Downloads tab. */
 fun storedDownloads(db: Db): List<StoredDownload> {
-    data class Found(val row: DownloadRow, val bookId: Long, val name: String, val cover: String, val progress: Double?)
+    data class Found(val row: DownloadRow, val bookId: Long, val name: String, val cover: String, val progress: Double?, val fileSize: Long)
     val found = db.query(
         """
         SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, f.display_name, f.book_id, f.cover_version,
+            f.size_bytes AS file_size,
             COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                 (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
         FROM downloads d JOIN book_files f ON f.id = d.file_id
         ORDER BY d.requested_at DESC, d.file_id
         """,
-    ) { Found(downloadRow(it), it.long("book_id"), it.string("display_name"), it.string("cover_version"), it.doubleOrNull("progress")) }
+    ) {
+        Found(downloadRow(it), it.long("book_id"), it.string("display_name"), it.string("cover_version"), it.doubleOrNull("progress"), it.long("file_size"))
+    }
     if (found.isEmpty()) return emptyList()
     val books = bookSummaries(db, found.map { it.bookId }.toSet())
     return found.mapNotNull { item ->
@@ -294,7 +373,7 @@ fun storedDownloads(db: Db): List<StoredDownload> {
         StoredDownload(
             fileId = item.row.fileId, book = book, fileType = item.row.fileType, displayName = item.name, state = item.row.state,
             sizeBytes = item.row.sizeBytes, error = item.row.error, coverVersion = item.cover, progress = item.progress,
-            replacing = item.row.replacing,
+            replacing = item.row.replacing, fileSizeBytes = item.fileSize,
         )
     }
 }
@@ -310,7 +389,7 @@ fun totalSize(downloads: List<StoredDownload>): Long = downloads.filter { it.sta
 fun toReadDownloadables(db: Db): List<Pair<Long, Int>> = db.query(
     """
     SELECT ub.book_id,
-        (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND f.file_type IN ($downloadableTypes)) AS files
+        (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND ${openableFile("f")}) AS files
     FROM user_books ub JOIN books b ON b.id = ub.book_id
     WHERE ub.to_read_position IS NOT NULL
     ORDER BY ub.to_read_position, b.id
@@ -386,7 +465,7 @@ fun downloadableFiles(db: Db, seriesId: Long? = null, listId: Long? = null): Lis
     }
     return db.longs(
         """
-        SELECT id FROM book_files WHERE book_id IN ($books) AND file_type IN ($downloadableTypes)
+        SELECT id FROM book_files WHERE book_id IN ($books) AND ${openableFile("")}
         ORDER BY book_id, file_role = 'supplement', position
         """,
     )
@@ -408,7 +487,7 @@ private const val BOOK_DOWNLOADS_SQL = """
     FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
 """
 
-private val bookDownloadsFilter get() = "(d.file_id IS NOT NULL OR f.file_type IN ($downloadableTypes))"
+private val bookDownloadsFilter get() = "(d.file_id IS NOT NULL OR ${openableFile("f")})"
 
 private fun bookDownloadFile(row: Row) = BookDownloads.File(
     fileId = row.long("id"), sizeBytes = row.long("size_bytes"), state = DownloadState.of(row.stringOrNull("state")),
@@ -437,28 +516,29 @@ fun booksDownloads(db: Db): Map<Long, BookDownloads> = db.query(
     .mapValues { (bookId, files) -> BookDownloads(bookId, files) }
 
 /**
- * Asks for Downloads of fileIds, skipping Files of a type this version
- * doesn't know, and ones already downloaded or on their way. A failed one is
+ * Asks for Downloads of fileIds, skipping Files this version can't open
+ * ([openableFile]), and ones already downloaded or on their way. A failed one is
  * tried again from the start. Returns the Files newly queued.
  */
 suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSeconds()): List<Long> {
     if (fileIds.isEmpty()) return emptyList()
     return write { db ->
         fileIds.withIndex().mapNotNull { (offset, fileId) ->
-            val file = db.first("SELECT file_type, size_bytes FROM book_files WHERE id = ? AND file_type IN ($downloadableTypes)", fileId) {
-                it.string("file_type") to it.long("size_bytes")
+            val file = db.first("SELECT file_type, size_bytes, track_key FROM book_files WHERE id = ? AND ${openableFile("")}", fileId) {
+                Triple(it.string("file_type"), it.long("size_bytes"), it.string("track_key"))
             } ?: return@mapNotNull null
             val existing = db.first("SELECT state FROM downloads WHERE file_id = ?", fileId) { it.string(0) }
             if (existing != null && existing != DownloadState.Failed.raw) return@mapNotNull null
             // In the order asked for, so a Series downloads in order.
             db.execute(
                 """
-                INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, error, requested_at)
-                VALUES (?, ?, 'queued', ?, ?, NULL, ?)
+                INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, catalog_tracks, error, requested_at)
+                VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued', size_bytes = excluded.size_bytes,
-                    catalog_size = excluded.catalog_size, error = NULL, remove_pending = 0, requested_at = excluded.requested_at
+                    catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks, error = NULL, remove_pending = 0,
+                    requested_at = excluded.requested_at
                 """,
-                fileId, file.first, file.second, file.second, at + offset / 1000.0,
+                fileId, file.first, file.second, file.second, file.third, at + offset / 1000.0,
             )
             fileId
         }
@@ -470,12 +550,16 @@ suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSec
  * false when the Download was removed meanwhile, so its file isn't wanted.
  */
 suspend fun CatalogStore.markDownloaded(fileId: Long, sizeBytes: Long, keep: () -> Unit = {}): Boolean = write { db ->
+    markDownloaded(db, fileId, sizeBytes, keep)
+}
+
+internal fun markDownloaded(db: Db, fileId: Long, sizeBytes: Long, keep: () -> Unit): Boolean {
     val queued = db.first("SELECT 1 FROM downloads WHERE file_id = ? AND state = 'queued'", fileId) { true } ?: false
     if (queued) {
         keep()
         db.execute("UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0 WHERE file_id = ?", sizeBytes, fileId)
     }
-    queued
+    return queued
 }
 
 suspend fun CatalogStore.markDownloadFailed(fileId: Long, message: String?) = write { db ->
@@ -489,8 +573,8 @@ suspend fun CatalogStore.requeueDownloads(fileIds: List<Long>) {
 }
 
 /**
- * Queues every replaced Download again at its File's new size, and returns
- * them. Each keeps its file until the new one arrives.
+ * Queues every replaced Download again at its File's new size and Tracks,
+ * and returns them. Each keeps its file until the new one arrives.
  */
 suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
     val replaced = replacedDownloads(db)
@@ -499,7 +583,8 @@ suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
             """
             UPDATE downloads SET state = 'queued', error = NULL, remove_pending = 0, replacing = 1,
                 size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
-                catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id)
+                catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
+                catalog_tracks = (SELECT track_key FROM book_files WHERE id = downloads.file_id)
             WHERE file_id = ?
             """,
             fileId,

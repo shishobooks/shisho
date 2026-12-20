@@ -252,7 +252,7 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
                 Modifier.weight(1f), scale = 0.98f, shape = Theme.controlShape, hint = text(R.string.opens_player),
             ) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                    Box(Modifier.size(42.dp).clip(Theme.shape), Alignment.Center) { Cover(file.book, 42.dp, file = CoverFile(file.fileId, "m4b", file.coverVersion), onImage = onImage) }
+                    Box(Modifier.size(42.dp).clip(Theme.shape), Alignment.Center) { Cover(file.book, 42.dp, file = CoverFile(file.fileId, file.fileType, file.coverVersion), onImage = onImage) }
                     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                         OneLine(file.book.title, style = Type.subheadline.semibold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -365,7 +365,7 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
             },
             artwork = { side ->
                 Box(Modifier.fillMaxWidth(), Alignment.Center) {
-                    Cover(file.book, side, file = CoverFile(file.fileId, "m4b", file.coverVersion), large = true, onImage = onImage)
+                    Cover(file.book, side, file = CoverFile(file.fileId, file.fileType, file.coverVersion), large = true, onImage = onImage)
                 }
             },
             titles = { Titles(file) { route -> model.showFromPlayer(route) } },

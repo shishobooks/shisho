@@ -48,6 +48,13 @@ interface PlayerControls {
     /** Moves to seconds into the File, as the notification's bar does. */
     fun seek(seconds: Double)
 
+    /**
+     * Where positionMs into ExoPlayer's playlist item index is in the File,
+     * in milliseconds: a File of several Tracks plays them as a playlist
+     * (ADR 0035), which the session shows as the one File.
+     */
+    fun fileTimeMs(index: Int, positionMs: Long): Long = positionMs
+
     /** Opens a File, paused and ready to play, as resuming from the system does. */
     fun open(fileId: Long)
 
@@ -196,23 +203,35 @@ class ChapterPlayer(
         if (state.playlist.isEmpty() || controls == null) return restricted.build()
         val shown = metadata
         val bounds = chapter
-        val playlist = state.playlist.map { item ->
+        // A File of several Tracks is ExoPlayer's playlist of them, shown as
+        // the one File: its first item stands for all of them, so moving
+        // from one Track to the next isn't a new item to the car or the
+        // notification, and its place is the File's.
+        val tracks = state.playlist.size > 1
+        val items = if (tracks) state.playlist.take(1) else state.playlist
+        val playlist = items.map { item ->
             item.buildUpon().apply {
                 if (shown != null) setMediaMetadata(shown)
                 if (bounds != null) setDurationUs((bounds.second - bounds.first) * 1000)
             }.build()
         }
         restricted.setPlaylist(playlist)
+        if (tracks) restricted.setCurrentMediaItemIndex(0)
+        val index = state.currentMediaItemIndex
+        val fileTime = { ms: Long -> if (tracks) controls?.fileTimeMs(index, ms) ?: ms else ms }
         if (controls?.interrupted == true) {
             restricted.setPlayWhenReady(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackSuppressionReason(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
         }
+        val position = state.contentPositionMsSupplier
+        val buffered = state.contentBufferedPositionMsSupplier
         if (bounds != null) {
             val length = bounds.second - bounds.first
-            val position = state.contentPositionMsSupplier
-            val buffered = state.contentBufferedPositionMsSupplier
-            restricted.setContentPositionMs { (position.get() - bounds.first).coerceIn(0, length) }
-            restricted.setContentBufferedPositionMs { (buffered.get() - bounds.first).coerceIn(0, length) }
+            restricted.setContentPositionMs { (fileTime(position.get()) - bounds.first).coerceIn(0, length) }
+            restricted.setContentBufferedPositionMs { (fileTime(buffered.get()) - bounds.first).coerceIn(0, length) }
+        } else if (tracks) {
+            restricted.setContentPositionMs { fileTime(position.get()) }
+            restricted.setContentBufferedPositionMs { fileTime(buffered.get()) }
         }
         return restricted.build()
     }

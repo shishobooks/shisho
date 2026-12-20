@@ -42,7 +42,17 @@ data class Account(
      * [addresses].
      */
     @SerialName("addresses") private val savedAddresses: List<String> = emptyList(),
+    /**
+     * The app protocols the server accepts, from its server info, or null
+     * for an account from before the app read them. The account speaks the
+     * highest both sides accept ([AppProtocol.choose]).
+     */
+    val protocolMin: Long? = null,
+    val protocolMax: Long? = null,
 ) {
+    /** The protocol the account speaks to its server. */
+    val appProtocol: Int get() = AppProtocol.choose(protocolMin, protocolMax)
+
     /**
      * The addresses the account reaches its server at, in order of
      * preference: at least one. An account saved before it could have

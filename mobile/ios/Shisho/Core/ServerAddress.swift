@@ -136,11 +136,21 @@ enum ServerAddresses {
         inUse != nil && inUse != failedAt
     }
 
-    /// Whether a stream that failed while playing from failedPlayingAt, its
-    /// URL, plays on, from where it was: another address took over since.
-    static func playAgain(failedPlayingAt stream: URL?, inUse: URL?) -> Bool {
-        guard let stream, let inUse else { return false }
-        return !APIClient.url(stream, isAt: inUse)
+    /// Whether a stream that failed while playing from the address
+    /// failedPlayingAt plays on, from where it was: another address took
+    /// over since. The addresses are compared whole, since one can sit
+    /// under another's path.
+    static func playAgain(failedPlayingAt: URL?, inUse: URL?) -> Bool {
+        failedPlayingAt != nil && inUse != nil && inUse != failedPlayingAt
+    }
+
+    /// Whether a paused stream loaded from the address loadedFrom loads
+    /// again before it plays: another address took over since, as after a
+    /// switch while it was paused, and the old one may not answer for the
+    /// rest. The addresses are compared whole, since one can sit under
+    /// another's path.
+    static func loadAgain(loadedFrom: URL?, inUse: URL?) -> Bool {
+        loadedFrom != nil && inUse != nil && inUse != loadedFrom
     }
 
     /// Whether another server answering at address means the account's

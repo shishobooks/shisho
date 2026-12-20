@@ -70,6 +70,12 @@ final class AudioPlayer {
 
     @ObservationIgnored private let session: AccountSession
     @ObservationIgnored private let requestSync: @MainActor () -> Void
+    /// Asks for a sync now, which rechecks the app protocol when its
+    /// argument says so.
+    @ObservationIgnored var onNeedsSync: ((_ recheckProtocol: Bool) -> Void)?
+    /// The File left the catalog, as when a sync removes it, and was
+    /// closed.
+    @ObservationIgnored var onFileGone: (@MainActor () -> Void)?
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var ready = false
@@ -111,9 +117,11 @@ final class AudioPlayer {
     @ObservationIgnored private var retriedStop = false
     /// When the player played again after a failure, until it plays.
     @ObservationIgnored private var retriedAt: Date?
-    /// The stream that failed while playing, which plays on once another
-    /// address takes over (addressChanged).
+    /// The address of the stream that failed while playing, which plays on
+    /// once another address takes over (addressChanged).
     @ObservationIgnored private var failedPlayingAt: URL?
+    /// Whether a play still asks for a sync, once its audio plays.
+    @ObservationIgnored private var syncOncePlaying = false
     /// Counts pauses, so a play waiting on a check doesn't undo one made
     /// meanwhile.
     @ObservationIgnored private var halts = 0
@@ -132,13 +140,18 @@ final class AudioPlayer {
     @ObservationIgnored private var playingDownload = false
     /// Where the stream playing goes, while one is.
     @ObservationIgnored private var streamURL: URL?
-    /// The Tracks the player's audio of several was built from
-    /// (`TrackList.key`), streamed or from a Download, which the catalog's
-    /// can move on from while it plays.
+    /// The address the stream playing was built at, while one is.
+    @ObservationIgnored private var streamAddress: URL?
+    /// The Tracks the player's audio was built from (`TrackList.key`),
+    /// streamed or from a Download, which the catalog's can move on from
+    /// while it plays.
     @ObservationIgnored private var builtTracks: String?
-    /// What a stream of several Tracks was built from (`TrackList.stream`),
-    /// nil when the item isn't one: the catalog can move on from it while
-    /// it plays.
+    /// What `builtTracks` says of one file loaded for a File of several
+    /// Tracks: no `TrackList.key` is.
+    private static let oneFile = "one file"
+    /// What a stream was built from (`TrackList.stream`), nil when the item
+    /// isn't one or its server sent no Tracks: the catalog can move on from
+    /// it while it plays.
     @ObservationIgnored private var builtStream: String?
     /// Streams the next item even with a Download on the device, whose
     /// Tracks ended before the catalog's do.
@@ -266,9 +279,25 @@ final class AudioPlayer {
         // A stream stays on the address in use now; one built again, as
         // after it stops, goes to the one in use then.
         streamURL = address.map { session.client.streamURL(fileID: file.fileID, at: $0) }
+        streamAddress = address
         let parts = trackParts(file, local: local, at: address)
-        builtTracks = parts == nil ? nil : local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
-        builtStream = parts == nil || local != nil ? nil : TrackList.stream(file.tracks)
+        if parts != nil {
+            builtTracks = local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
+            builtStream = local == nil ? TrackList.stream(file.tracks) : nil
+        } else {
+            // A File loaded as one file is its one Track, when the server
+            // gave it: one that gains Tracks, as after a Scan, plays on into
+            // them too. A Download of one file whose File has several Tracks
+            // now ends before they do, whatever they are.
+            // One file loaded before the catalog listed its Tracks, as from
+            // a server speaking protocol 1, is keyed as one Track is, so
+            // Tracks that arrive later are told apart from it, and its
+            // stream as one of no Tracks, so a paused one loads again from
+            // them rather than asking for a file the server no longer has.
+            let one = file.tracks.count == 1 ? file.tracks : nil
+            builtTracks = one.map(TrackList.key) ?? (file.isMultiTrack ? Self.oneFile : TrackList.key([]))
+            builtStream = local == nil ? TrackList.stream(one ?? []) : nil
+        }
         if let parts {
             let cookies = address.map { session.client.streamCookies(at: $0) }
             Task { [weak self] in
@@ -370,7 +399,7 @@ final class AudioPlayer {
     /// while playing plays on. One still playing goes on where it is.
     func addressChanged(to address: URL?) {
         guard let address, !playingDownload else { return }
-        if isPlaying, isBuffering || waitingSince != nil, player != nil, let streamURL, !APIClient.url(streamURL, isAt: address) {
+        if isPlaying, isBuffering || waitingSince != nil, player != nil, let streamAddress, streamAddress != address {
             log("file \(file?.fileID ?? 0): the stream waits at an address no longer in use, loading it again")
             pendingSeek = currentPosition()
             teardownItem()
@@ -411,15 +440,22 @@ final class AudioPlayer {
         // Failed at an address since left for another: it plays on at the
         // one in use, as the stream it was would have.
         if isPlaying, !playingDownload, session.client.reachability.allowsRequests,
-           ServerAddresses.playAgain(failedPlayingAt: streamURL, inUse: session.client.addressInUse) {
+           ServerAddresses.playAgain(failedPlayingAt: streamAddress, inUse: session.client.addressInUse) {
             log("file \(file?.fileID ?? 0): the stream failed at an address no longer in use, loading it again: \(failure)")
             pendingSeek = currentPosition()
             teardownItem()
             play()
             return
         }
-        failedPlayingAt = isPlaying && !playingDownload ? streamURL : nil
+        failedPlayingAt = isPlaying && !playingDownload ? streamAddress : nil
         streamFailed()
+        // Or the server turned the stream away for what the app knows of
+        // it: the protocol, which it may accept no more, or a Track whose id
+        // a Scan changed (ADR 0037). The player doesn't say which, and a
+        // sync puts both right, so playing again builds the stream anew.
+        if !playingDownload, session.client.reachability.allowsRequests {
+            onNeedsSync?(true)
+        }
         isPlaying = false
         isBuffering = false
         error = String(localized: "This audiobook couldn't be played. Check your connection to the server and try again.")
@@ -445,10 +481,11 @@ final class AudioPlayer {
             teardownItem()
         }
         // A stream loaded before its File finished downloading gives way to
-        // the Download, from the same place, and one whose Tracks changed
-        // while it played to a stream of the new ones.
+        // the Download, from the same place, one whose Tracks changed while
+        // it played to a stream of the new ones, and one from an address no
+        // longer in use to one from the address in use.
         if player != nil, !isPlaying, !playingDownload,
-           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) {
+           session.downloads.localFile(fileID: file.fileID) != nil || streamIsStale(file.tracks) || streamLeftItsAddress {
             pendingSeek = currentPosition()
             teardownItem()
         }
@@ -509,6 +546,13 @@ final class AudioPlayer {
         sitting = next
         persistSitting(recording: ended)
         updateNowPlaying()
+        // Tracks the server changed while it was paused, as by a Scan
+        // finding one more, arrive while it plays, so it plays on into them
+        // rather than ending where the old ones did (reachedEnd). Asked for
+        // once audio plays (tick): a sync that failed while the stream
+        // started would stop it for want of a connection, though what it
+        // has loaded could play.
+        syncOncePlaying = true
     }
 
     func pause() {
@@ -523,6 +567,7 @@ final class AudioPlayer {
         guard file != nil else { return }
         halts += 1
         failedPlayingAt = nil
+        syncOncePlaying = false
         player?.pause()
         retriedAt = nil
         let wasPlaying = isPlaying
@@ -830,6 +875,10 @@ final class AudioPlayer {
         retryAfterStop(player, at: now)
         if isPlaying {
             let buffering = player.timeControlStatus != .playing
+            if !buffering, syncOncePlaying {
+                syncOncePlaying = false
+                requestSync()
+            }
             noteWaiting(buffering, player: player, at: now)
             if buffering != isBuffering {
                 isBuffering = buffering
@@ -1049,6 +1098,7 @@ final class AudioPlayer {
         guard file?.fileID == fileID else { return }
         guard let updated else {
             close()
+            onFileGone?()
             return
         }
         if updated != file {
@@ -1243,6 +1293,12 @@ final class AudioPlayer {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             done()
         }
+    }
+
+    /// Whether the stream loaded comes from another address than the one in
+    /// use, as after a switch while it was paused.
+    private var streamLeftItsAddress: Bool {
+        player != nil && !playingDownload && ServerAddresses.loadAgain(loadedFrom: streamAddress, inUse: session.client.addressInUse)
     }
 
     /// Whether the stream loaded was built from other Tracks than tracks.

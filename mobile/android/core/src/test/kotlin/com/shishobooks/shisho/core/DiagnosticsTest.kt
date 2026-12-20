@@ -18,17 +18,18 @@ class DiagnosticsTest {
         for (secret in listOf("shisho.lan", "abc.def", "192.168.1.20", "fe80")) assertFalse(secret in text, secret)
         assertTrue("server 0.12.0" in text)
         assertTrue("[sync]" in text)
+        assertTrue("App: 0.1.0 (1), protocols 1 to 2\n" in text, "the protocols it speaks")
     }
 
     /** Each account says how many of its changes haven't reached its server, in iOS's words. */
     @Test
     fun eachAccountSaysWhatsWaitingToSync() {
         val text = diagnostics.export(
-            listOf(Diagnostics.AccountSummary("0.12.0", listOf("stats"), pendingEvents = 3)), emptyList(), titles = null,
+            listOf(Diagnostics.AccountSummary("0.12.0", listOf("stats"), pendingEvents = 3, appProtocol = 2)), emptyList(), titles = null,
             appVersion = "0.1.0 (1)", device = "Pixel", system = "Android 16",
         )
         assertTrue(
-            "Account 1: server 0.12.0, protocol ${Installation.APP_PROTOCOL}, capabilities: stats, changes waiting to sync: 3\n" in text,
+            "Account 1: server 0.12.0, protocol 2, capabilities: stats, changes waiting to sync: 3\n" in text,
             text,
         )
     }
@@ -51,7 +52,7 @@ class DiagnosticsTest {
         )
         assertTrue("changes waiting to sync: 0, addresses: address 1 (local), address 2 (internet), in use: address 2\n" in text, text)
         assertTrue("addresses: address 1 (internet), in use: none answering\n" in text, text)
-        assertTrue("Account 3: server 0.12.0, protocol ${Installation.APP_PROTOCOL}, capabilities: none beyond the protocol's, changes waiting to sync: 0, addresses: address 1 (local)\n" in text, text)
+        assertTrue("Account 3: server 0.12.0, protocol 1, capabilities: none beyond the protocol's, changes waiting to sync: 0, addresses: address 1 (local)\n" in text, text)
         assertFalse("books.example.com" in text)
     }
 

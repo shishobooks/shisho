@@ -500,6 +500,23 @@ final class CatalogStore: Sendable {
                         CatalogStore.galleryAuthors(book), book.coverVersion,
                         CatalogStore.timestamp(book.createdAt) ?? 0, book.description, book.filepath, generation]
         )
+        // The lengths the Files had, which a Scan that adds or takes away a
+        // Track changes: 0 where none was known, and for a File not in the
+        // catalog with places kept here, as one coming back after the
+        // protocol left it out, or arriving from another Book whose entry
+        // came first without it.
+        var lengths: [Int: Double] = [:]
+        if book.files.contains(where: { ($0.audiobookDurationSeconds ?? 0) > 0 }) {
+            let ids = book.files.map { String($0.id) }.joined(separator: ",")
+            for id in try Int.fetchAll(db, sql: """
+                SELECT file_id FROM local_positions WHERE file_id IN (\(ids)) AND file_id NOT IN (SELECT id FROM book_files)
+                """) {
+                lengths[id] = 0
+            }
+            for row in try Row.fetchAll(db, sql: "SELECT id, COALESCE(duration_seconds, 0) AS length FROM book_files WHERE id IN (\(ids))") {
+                lengths[row["id"]] = row["length"]
+            }
+        }
         for table in ["book_authors", "book_series", "book_files"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE book_id = ?", arguments: [book.id])
         }
@@ -537,6 +554,9 @@ final class CatalogStore: Sendable {
                             CatalogStore.tracksJSON(file.tracks.map(AudioTrack.init)), TrackList.key(file.tracks.map(AudioTrack.init)),
                             CatalogStore.namesJSON(file.requires)]
             )
+            if let was = lengths[file.id], let now = file.audiobookDurationSeconds, now > 0, abs(was - now) > 1e-6 {
+                try rescalePlaces(fileID: file.id, to: now, in: db)
+            }
             try db.execute(sql: "DELETE FROM book_file_chapters WHERE file_id = ?", arguments: [file.id])
             for (index, chapter) in file.chapters.enumerated() {
                 try db.execute(

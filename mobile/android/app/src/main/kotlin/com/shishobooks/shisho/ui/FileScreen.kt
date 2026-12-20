@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,10 +35,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.AudioTrack
 import com.shishobooks.shisho.core.BookDetail
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileChapter
@@ -47,6 +50,7 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ReaderTypes
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.TrackList
 import com.shishobooks.shisho.core.book as readBook
 import com.shishobooks.shisho.core.download as readDownload
 import com.shishobooks.shisho.core.fileChapters
@@ -88,7 +92,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
                 item("file.top") {
                     Column(Modifier.width(width)) {
                         FileHero(book, file) { tint = it }
-                        FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download?.value, Modifier.padding(top = 20.dp))
+                        FileActions(file.id, file.label, file.isSupported, download?.value, file.sizeBytes, Modifier.padding(top = 20.dp))
                         listen?.value?.let {
                             val available = LocalModel.current.canOpen(it.fileId)
                             ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
@@ -103,6 +107,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
                 item("file.rest") {
                     Column(Modifier.width(width)) {
                         Chapters(file, chapters.orEmpty())
+                        Tracks(file)
                         Heading(text(R.string.on_disk))
                         Rows(diskRows(file), Modifier.testTag("file.disk"))
                     }
@@ -168,6 +173,7 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) ->
         )
         Narrators(file, Modifier.padding(top = 4.dp).testTag("file.narrators"), Type.callout, TextAlign.Center)
         val facts = listOfNotNull(
+            resources.tracks(file.tracks.size),
             file.durationSeconds?.takeIf { it > 0 }?.let(Format::duration),
             file.pageCount?.takeIf { it > 0 }?.let(resources::pages),
             file.wordCount?.takeIf { it > 0 }?.let(resources::words),
@@ -193,10 +199,13 @@ private fun Chapters(file: BookDetail.File, chapters: List<FileChapter>) {
             // As tall as the chapters up to a bound, as on the web, then
             // scrolling within it: a long list would push the rest of the
             // page far down. Lazy, since an EPUB can have thousands.
+            // Every start as wide as the last, so the play buttons and
+            // Tracks beside them line up.
+            val longest = chapters.maxOfOrNull { it.startSeconds ?: 0.0 } ?: 0.0
             LazyColumn(Modifier.testTag("file.chapters.list").heightIn(max = 460.dp)) {
                 itemsIndexed(chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     if (index > 0) Hairline()
-                    ChapterRow(file, chapter)
+                    ChapterRow(file, chapter, longest)
                 }
             }
         }
@@ -209,10 +218,10 @@ private fun Chapters(file: BookDetail.File, chapters: List<FileChapter>) {
  * under the chapters they belong to.
  */
 @Composable
-private fun ChapterRow(file: BookDetail.File, chapter: FileChapter) {
-    val seconds = chapter.startSeconds?.takeIf { FileTypes.isAudiobook(file.fileType) }
+private fun ChapterRow(file: BookDetail.File, chapter: FileChapter, longest: Double) {
+    val seconds = chapter.startSeconds?.takeIf { FileTypes.isAudiobook(file.fileType) && file.isSupported }
     if (seconds != null) {
-        AudioChapterRow(file, chapter, seconds)
+        AudioChapterRow(file, chapter, seconds, longest)
         return
     }
     val page = chapter.startPage?.takeIf { file.fileType == "cbz" || file.fileType == "pdf" }
@@ -232,11 +241,17 @@ private fun ChapterRow(file: BookDetail.File, chapter: FileChapter) {
     }
 }
 
-/** An audiobook's chapter, which plays the File from the chapter's start. */
+/**
+ * An audiobook's chapter, which plays the File from the chapter's start,
+ * saying which of several Tracks it starts in, as the web's chapter rows
+ * do. Its start is as wide as the File's last, and read unpadded.
+ */
 @Composable
-private fun AudioChapterRow(file: BookDetail.File, chapter: FileChapter, seconds: Double) {
+private fun AudioChapterRow(file: BookDetail.File, chapter: FileChapter, seconds: Double, longest: Double) {
     val model = LocalModel.current
     val clock = Format.clock(seconds)
+    val track = if (file.tracks.size > 1) text(R.string.track_number, TrackList.index(seconds, file.tracks) + 1) else null
+    val spoken = listOfNotNull(track, clock).joinToString(", ")
     val hint = text(R.string.plays_from_chapter)
     val play = { model.listen(file.id, seconds) }
     Row(
@@ -246,7 +261,7 @@ private fun AudioChapterRow(file: BookDetail.File, chapter: FileChapter, seconds
             // and its words (mobile/AGENTS.md).
             .clearAndSetSemantics {
                 contentDescription = chapter.title
-                stateDescription = clock
+                stateDescription = spoken
                 role = Role.Button
                 onClick(hint) {
                     play()
@@ -259,9 +274,87 @@ private fun AudioChapterRow(file: BookDetail.File, chapter: FileChapter, seconds
             .padding(horizontal = 14.dp, vertical = 12.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
-        Text(chapter.title, Modifier.weight(1f), style = Type.subheadline)
-        Icon(Lucide.Play, 14.dp, tint = Theme.mutedForeground)
-        Text(clock, color = Theme.mutedForeground, style = Type.footnote.copy(fontFamily = Theme.geistMono))
+        val start: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Lucide.Play, 14.dp, tint = Theme.mutedForeground)
+                Text(Format.clock(seconds, asWideAs = longest), color = Theme.mutedForeground, style = Type.footnote.copy(fontFamily = Theme.geistMono))
+            }
+        }
+        val trackLabel: @Composable () -> Unit = {
+            if (track != null) Text(track, color = Theme.mutedForeground, style = Type.footnote, maxLines = 1, softWrap = false)
+        }
+        if (Theme.largeText) {
+            // The Track and start under the title at large text, so the
+            // title keeps the row's width.
+            Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+                Text(chapter.title, style = Type.subheadline)
+                trackLabel()
+                start()
+            }
+        } else {
+            Text(chapter.title, Modifier.weight(1f), style = Type.subheadline)
+            trackLabel()
+            start()
+        }
+    }
+}
+
+// Tracks
+
+/**
+ * The Tracks an audiobook File plays in order, as the web's Tracks section
+ * lists them: each one's place, path within the Book folder with its title
+ * tag beneath, and length. A File of one Track has nothing to list that On
+ * disk doesn't.
+ */
+@Composable
+private fun Tracks(file: BookDetail.File) {
+    if (!FileTypes.isAudiobook(file.fileType)) return
+    val heading = resources().tracks(file.tracks.size) ?: return
+    Heading(heading)
+    // Not lazy, as the chapters are: the page's own list holds it, and an
+    // audiobook's Tracks number in the hundreds at most.
+    Card(Modifier.testTag("file.tracks").fillMaxWidth()) {
+        Column {
+            file.tracks.sortedBy { it.sortOrder }.forEachIndexed { index, track ->
+                if (index > 0) Hairline()
+                TrackRow(index + 1, track)
+            }
+        }
+    }
+}
+
+/** One of a File's Tracks: its place, its path within the Book folder with its title tag beneath, and its length. */
+@Composable
+private fun TrackRow(place: Int, track: AudioTrack) {
+    val label = text(R.string.track_number, place)
+    val length = Format.clock(track.duration)
+    val title = track.title?.takeIf { it.isNotEmpty() }
+    Row(
+        Modifier
+            .testTag("file.track")
+            .clearAndSetSemantics {
+                contentDescription = label
+                stateDescription = listOfNotNull(track.relativePath.takeIf { it.isNotEmpty() }, title, length).joinToString(", ")
+            }
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Text(
+            Format.number(place.toDouble()), Modifier.widthIn(min = 24.dp), color = Theme.mutedForeground,
+            style = Type.subheadline.tabular, textAlign = TextAlign.End,
+        )
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            // A catalog kept before the feed sent paths has none; its title
+            // tag, if any, names it until the Book is sent again.
+            if (track.relativePath.isNotEmpty()) {
+                Text(track.relativePath, style = Type.subheadline, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+            if (title != null) Text(title, color = Theme.mutedForeground, style = Type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(length, color = Theme.mutedForeground, style = Type.footnote.copy(fontFamily = Theme.geistMono))
     }
 }
 
@@ -316,7 +409,7 @@ private fun editionRows(file: BookDetail.File): List<FactRow> = buildList {
     // Left to right is how nearly every book runs, so only right to left
     // says something.
     if (file.readingDirection == "rtl") add(FactRow(text(R.string.label_reading_direction), text(R.string.right_to_left)))
-    // Audiobooks were often sold abridged, so an M4B always says which.
+    // Audiobooks were often sold abridged, so one always says which.
     if (FileTypes.isAudiobook(file.fileType) || file.abridged == true) {
         val abridged = when (file.abridged) {
             true -> R.string.yes
@@ -344,11 +437,15 @@ private fun diskRows(file: BookDetail.File): List<FactRow> {
         file.durationSeconds?.takeIf { it > 0 }?.let { add(FactRow(text(R.string.label_duration), Format.duration(it))) }
         // Exact here, where the web gives it on hover.
         file.wordCount?.takeIf { it > 0 }?.let { add(FactRow(text(R.string.label_words), resources.exactWords(it))) }
+        val tracks = resources.tracks(file.tracks.size)
+        tracks?.let { add(FactRow(text(R.string.label_tracks), it)) }
         file.codec?.let { add(FactRow(text(R.string.label_codec), it)) }
         file.bitrate?.takeIf { it > 0 }?.let { add(FactRow(text(R.string.label_bitrate), Format.bitrate(it))) }
         if (file.filepath.isNotEmpty()) {
-            add(FactRow(text(R.string.label_file), file.filepath.substringAfterLast('/'), monospaced = true))
-            add(FactRow(text(R.string.label_folder), file.filepath.substringBeforeLast('/', "").ifEmpty { "/" }, monospaced = true, muted = true))
+            // A File of Tracks has no one file to name; the Tracks section
+            // lists them.
+            if (tracks == null) add(FactRow(text(R.string.label_file), file.filepath.substringAfterLast('/'), monospaced = true))
+            add(FactRow(text(R.string.label_folder), TrackList.folder(file.filepath, file.tracks), monospaced = true, muted = true))
         }
         file.modifiedAt?.let { add(FactRow(text(R.string.label_modified), moment(it))) }
         file.addedAt?.let { add(FactRow(text(R.string.label_added), moment(it))) }

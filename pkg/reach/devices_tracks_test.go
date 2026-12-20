@@ -7,6 +7,7 @@ import (
 
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/delivery"
+	"github.com/shishobooks/shisho/pkg/devices"
 	"github.com/shishobooks/shisho/pkg/ffmpeg/ffmpegtest"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
@@ -147,4 +148,59 @@ func TestListings_MP3AsM4BListsBooksOfTracks(t *testing.T) {
 	line := lineFor(t, lines, reader.ID)
 	require.Len(t, line.Deliveries, 1)
 	assert.Equal(t, models.FileTypeM4B, line.Deliveries[0].DeliveredFileType)
+}
+
+// A Shisho app Device follows no Delivery Rules (ADR 0022): it gets every
+// main File as it is, a File of several Tracks included, since the app
+// downloads one Track at a time rather than a zip of them (ADR 0037). An
+// app that last spoke protocol 1, or never said, can't see that File, and
+// doesn't know MP3.
+func TestBookDevices_AppDeviceGetsEveryFileAsItIs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	lib := f.library("Audio")
+	_, err := delivery.NewService(f.db).SaveUserDefault(ctx, f.user.ID, []delivery.Rule{
+		{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeKePub},
+		{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3},
+	})
+	require.NoError(t, err)
+	app, err := f.devices.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+		Name: "Pixel", InstallationID: "install-1", AppVersion: "0.2.0 (1)", AppPlatform: devices.AppPlatformAndroid, AppProtocol: 2,
+	})
+	require.NoError(t, err)
+	older, err := f.devices.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+		Name: "iPhone", InstallationID: "install-2", AppVersion: "0.1.0 (1)", AppPlatform: devices.AppPlatformIOS, AppProtocol: 1,
+	})
+	require.NoError(t, err)
+	b := f.mp3Book(lib, "Parts", 2)
+	mp3 := f.loadBook(b).Files[0]
+	epub := f.addFile(b, models.FileTypeEPUB)
+	book := f.loadBook(b)
+
+	lines, err := f.svc.BookDevices(ctx, f.user, book)
+	require.NoError(t, err)
+	line := lineFor(t, lines, app.ID)
+	assert.Empty(t, line.NotDeliveredReason)
+	assert.ElementsMatch(t, []BookDelivery{
+		{FileID: mp3.ID, SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3},
+		{FileID: epub.ID, SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
+	}, line.Deliveries)
+
+	assert.Equal(t, []BookDelivery{
+		{FileID: epub.ID, SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
+	}, lineFor(t, lines, older.ID).Deliveries, "protocol 1 never sees the File of several Tracks")
+
+	// A book whose only File is one of several Tracks gives that app nothing.
+	lines, err = f.svc.BookDevices(ctx, f.user, f.loadBook(f.mp3Book(lib, "Only Parts", 2)))
+	require.NoError(t, err)
+	assert.Empty(t, lineFor(t, lines, older.ID).Deliveries)
+	assert.Equal(t, NotDeliveredNeedsNewerApp, lineFor(t, lines, older.ID).NotDeliveredReason)
+	assert.Len(t, lineFor(t, lines, app.ID).Deliveries, 1)
+
+	// Nor does it know MP3, even of one Track.
+	lines, err = f.svc.BookDevices(ctx, f.user, f.loadBook(f.mp3Book(lib, "Whole", 1)))
+	require.NoError(t, err)
+	assert.Equal(t, NotDeliveredNeedsNewerApp, lineFor(t, lines, older.ID).NotDeliveredReason)
+	assert.Len(t, lineFor(t, lines, app.ID).Deliveries, 1)
 }

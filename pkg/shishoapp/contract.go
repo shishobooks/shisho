@@ -13,6 +13,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/devices"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 )
 
@@ -68,8 +69,9 @@ const (
 // several Tracks (ADR 0037): its feed lists each audiobook File's Tracks
 // and what each File requires, and each Track downloads and streams on its
 // own. An app speaking an older one never sees such a File: the feed leaves
-// it out of its Book, and the File routes refuse it as missing.
-const ProtocolTracks = 2
+// it out of its Book, and the File routes refuse it as missing. It's
+// devices.AppProtocolTracks, which the book page's Devices tab also reads.
+const ProtocolTracks = devices.AppProtocolTracks
 
 // opensMultiTrack reports whether an app speaking protocol can open a File
 // of several Tracks.

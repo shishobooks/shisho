@@ -71,6 +71,7 @@ class ApiClient private constructor(
     private val credential: String?,
     private val installation: Installation,
     instanceId: String,
+    appProtocol: Int,
     /** Called with each capability list a server response carries, from any thread. */
     private val onCapabilities: ((List<String>) -> Unit)?,
     /** Called once with the instance an account without one learns. */
@@ -87,18 +88,18 @@ class ApiClient private constructor(
      * finds the one that answers as its server.
      */
     constructor(
-        addresses: List<String>, credential: String?, installation: Installation, instanceId: String = "",
+        addresses: List<String>, credential: String?, installation: Installation, instanceId: String = "", appProtocol: Int = AppProtocol.FIRST,
         onCapabilities: ((List<String>) -> Unit)? = null, onInstance: ((String) -> Unit)? = null, onServerReplaced: (() -> Unit)? = null,
-    ) : this(addresses, null, credential, installation, instanceId, onCapabilities, onInstance, onServerReplaced)
+    ) : this(addresses, null, credential, installation, instanceId, appProtocol, onCapabilities, onInstance, onServerReplaced)
 
     /**
      * A client for one address, in use from the start: a sign-in's, which is
      * the server's answer there itself, or one for a Device just signed in.
      */
     constructor(
-        baseUrl: String, credential: String?, installation: Installation, instanceId: String = "",
+        baseUrl: String, credential: String?, installation: Installation, instanceId: String = "", appProtocol: Int = AppProtocol.FIRST,
         onCapabilities: ((List<String>) -> Unit)? = null, onInstance: ((String) -> Unit)? = null,
-    ) : this(listOf(baseUrl), baseUrl, credential, installation, instanceId, onCapabilities, onInstance, null)
+    ) : this(listOf(baseUrl), baseUrl, credential, installation, instanceId, appProtocol, onCapabilities, onInstance, null)
 
     /**
      * Whether the server can be reached, which every request reads and
@@ -114,6 +115,20 @@ class ApiClient private constructor(
      * account from before servers had one, until a response says.
      */
     private var instance = instanceId
+
+    /**
+     * The app protocol every request names (ADR 0020), the account's choice
+     * for its server ([AppProtocol.choose]), which changes when the
+     * server's range does.
+     */
+    @Volatile
+    var speaks: Int = appProtocol
+        private set
+
+    /** Names appProtocol on every request from now on, the player's included. */
+    fun speak(appProtocol: Int) {
+        speaks = appProtocol
+    }
 
     private var addressList = addresses
     private var inUse = inUse
@@ -174,6 +189,18 @@ class ApiClient private constructor(
     }
 
     // Requests
+
+    /**
+     * The server info: the app protocols the server accepts, and what it
+     * offers the protocol this request names. It needs no sign-in, so a
+     * sign-in reads it first to pick the protocol to sign in with.
+     */
+    suspend fun serverInfo(): ServerInfo {
+        val body = data("mobile/server", readsCapabilities = false)
+        val info = parse { ShishoJson.decodeFromString(ServerInfo.serializer(), body.decodeToString()) }
+        if (info == null || info.protocolMax <= 0) throw ApiError.ServerPredatesApp
+        return info
+    }
 
     suspend fun signIn(username: String, password: String): SignInResponse {
         val payload = SignInPayload(
@@ -542,8 +569,11 @@ class ApiClient private constructor(
     /** One day's Reading Sessions and finishes, day as YYYY-MM-DD. */
     suspend fun statsDay(day: String): StatsDayResponse = statsDayResponse(data("mobile/stats/day", query = listOf("day" to day)))
 
-    /** A File fetched to the device: how many bytes it has, and the name the server gave it. */
-    data class Fetched(val bytes: Long, val filename: String?)
+    /**
+     * A File fetched to the device: how many bytes it has, the name the
+     * server gave it, and what it served it as.
+     */
+    data class Fetched(val bytes: Long, val filename: String?, val contentType: String? = null)
 
     /**
      * Downloads a File as it is into into, carrying on from what's there
@@ -553,6 +583,13 @@ class ApiClient private constructor(
      */
     suspend fun download(fileId: Long, into: File, progress: (Double?) -> Unit = {}): Fetched =
         transfer("mobile/files/$fileId/download", into, resume = true, timeoutSeconds = null, progress = progress)
+
+    /**
+     * Downloads one of an audiobook File's Tracks into into, from a server
+     * speaking app protocol 2 (ADR 0037), as [download] does a File.
+     */
+    suspend fun downloadTrack(fileId: Long, trackId: Long, into: File, progress: (Double?) -> Unit = {}): Fetched =
+        transfer("mobile/files/$fileId/tracks/$trackId/download", into, resume = true, timeoutSeconds = null, progress = progress)
 
     /**
      * The File as the server generates it to share, with Shisho's current
@@ -681,7 +718,7 @@ class ApiClient private constructor(
                             if (total != null && got != total) throw ApiError.Unreachable("ended after $got of $total bytes")
                             validator.delete()
                             progress(1.0)
-                            Fetched(got, filename(response.header("Content-Disposition")))
+                            Fetched(got, filename(response.header("Content-Disposition")), response.header("Content-Type"))
                         }
                     } finally {
                         stopping.cancel()
@@ -706,6 +743,14 @@ class ApiClient private constructor(
      */
     fun fileUrl(fileId: Long, kind: String, address: String? = addressInUse): String? =
         address?.toHttpUrl()?.newBuilder()?.addPathSegments("mobile/files/$fileId/$kind")?.build()?.toString()
+
+    /**
+     * One of an audiobook File's Tracks on the server, from one speaking app
+     * protocol 2 (ADR 0037), as [fileUrl] gives a File: "download" or
+     * "stream".
+     */
+    fun trackUrl(fileId: Long, trackId: Long, kind: String, address: String? = addressInUse): String? =
+        address?.toHttpUrl()?.newBuilder()?.addPathSegments("mobile/files/$fileId/tracks/$trackId/$kind")?.build()?.toString()
 
     /**
      * The headers every request names the app and the account with, for
@@ -765,7 +810,7 @@ class ApiClient private constructor(
     /** What names the app, and with account, the account: its credential and instance. */
     private fun identityHeaders(account: Boolean): Headers {
         val headers = Headers.Builder()
-            .add("X-Shisho-App-Protocol", Installation.APP_PROTOCOL.toString())
+            .add("X-Shisho-App-Protocol", speaks.toString())
             // For the server's access log.
             .add("X-Shisho-App-Version", installation.appVersion)
             // For the Device list, which names the app's platform.
@@ -810,7 +855,10 @@ class ApiClient private constructor(
         if (isInUse(address)) reachability.answered()
         if (readsCapabilities) {
             response.headers["X-Shisho-Capabilities"]?.let { listed ->
-                onCapabilities?.invoke(listed.split(",").map { it.trim() }.filter { it.isNotEmpty() })
+                // What the list means depends on the protocol this request
+                // named, which may have changed since.
+                val named = request.header("X-Shisho-App-Protocol")?.toIntOrNull() ?: AppProtocol.FIRST
+                onCapabilities?.invoke(AppProtocol.capabilities(listed.split(",").map { it.trim() }.filter { it.isNotEmpty() }, named))
             }
         }
         response.headers["X-Shisho-Instance"]?.takeIf { it.isNotEmpty() }?.let { served ->

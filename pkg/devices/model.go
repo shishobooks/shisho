@@ -46,10 +46,13 @@ type Device struct {
 	// Shisho app Device. The installation keeps it across signing out and
 	// back in. AppVersion is the app version it last reported, and
 	// AppPlatform the platform, which an app from before it was reported
-	// leaves nil. All are nil for other Device types.
+	// leaves nil. AppProtocol is the app protocol it last spoke, which
+	// decides what of the catalog it sees (ADR 0037), nil until it next
+	// signs in or syncs. All are nil for other Device types.
 	InstallationID *string `bun:"installation_id" json:"-"`
 	AppVersion     *string `bun:"app_version" json:"app_version"`
 	AppPlatform    *string `bun:"app_platform" json:"app_platform" tstype:"AppPlatform"`
+	AppProtocol    *int    `bun:"app_protocol" json:"app_protocol"`
 
 	Owner        *models.UserRef `bun:"rel:belongs-to,join:user_id=id" json:"-"`
 	ScopeLibrary *models.Library `bun:"rel:belongs-to,join:scope_library_id=id" json:"-"`
@@ -93,6 +96,17 @@ const (
 	// Delivery Rules: it reaches every Library its owner can (ADR 0022).
 	DeviceTypeShishoApp = "shisho_app"
 )
+
+// AppProtocolTracks is the first app protocol whose apps can open a File
+// of several Tracks, and the first whose apps know MP3 (ADR 0037).
+const AppProtocolTracks = 2
+
+// OpensTracks reports whether a Shisho app Device's app, by the protocol
+// it last spoke, opens Files of several Tracks and MP3 Files. One that
+// hasn't said since the server began keeping it is taken as older.
+func (d *Device) OpensTracks() bool {
+	return d.AppProtocol != nil && *d.AppProtocol >= AppProtocolTracks
+}
 
 const (
 	//tygo:emit export type AppPlatform = typeof AppPlatformIOS | typeof AppPlatformAndroid;
