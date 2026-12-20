@@ -327,3 +327,37 @@ func TestDayOnly_LastReadKeepsTheDayAClockChangeSkippedPartOf(t *testing.T) {
 	require.NotNil(t, ended.EndDay)
 	assert.Equal(t, "2009-06-19", *ended.EndDay)
 }
+
+// Reading in Shisho just after midnight on the next day is later than any
+// listening that knows only its day before it, even where the placeholder,
+// placed in a zone that skipped its time of day, lands after it.
+func TestDayOnly_ReadingOnTheNextDayIsLaterThanASkippedTime(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Asia/Dhaka")
+	book := createBook(t, f.db, "Dune")
+	audio := f.addFile(book, models.FileTypeM4B)
+	rt := seedReadThrough(t, f.db, f.user, book, "2009-06-01", "", models.ReadThroughOutcomeUnderway)
+	// Ends at 23:30 on the 19th, which Dhaka skipped, so placed it reads as
+	// 00:30 on the 20th.
+	f.daySession(audio, rt, "2009-06-19", 690, 0.1, 0.9)
+	// 00:15 on the 20th in Dhaka, which was 7 hours ahead of UTC then.
+	at := time.Date(2009, 6, 19, 17, 15, 0, 0, time.UTC)
+	seconds := 600.0
+	_, err := NewService(f.db).UpdatePosition(f.ctx, PositionUpdate{
+		UserID: f.user.ID, FileID: audio.ID, Source: models.ReadingSourceWebReader,
+		Locator: models.ReadingLocator{Seconds: &seconds}, Percentage: 0.95, OccurredAt: &at,
+	})
+	require.NoError(t, err)
+
+	reading := f.bookReading(book)
+	assert.Nil(t, reading.LastReadDay, "the update on the 20th is later")
+	require.NotNil(t, reading.LastReadAt)
+	assert.True(t, at.Equal(*reading.LastReadAt), "got %s", reading.LastReadAt)
+
+	require.NoError(t, NewService(f.db).End(f.ctx, f.user.ID, book.ID, models.ReadThroughOutcomeFinished, "2009-06-30"))
+	var ended models.ReadThrough
+	require.NoError(t, f.db.NewSelect().Model(&ended).Where("id = ?", rt.ID).Scan(f.ctx))
+	require.NotNil(t, ended.EndDay)
+	assert.Equal(t, "2009-06-20", *ended.EndDay)
+}

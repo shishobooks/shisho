@@ -256,20 +256,26 @@ type lastRead struct {
 }
 
 // lastReadOf picks the later of update, the latest update logged, and
-// dayOnly, the latest placeholder of a Session that knows only its day,
-// comparing the placeholder as the time of day it stands for in loc. An
-// update at the same moment wins, since its time is known.
+// dayOnly, the latest placeholder of a Session that knows only its day. The
+// one on the later day in loc wins. On the same day the placeholder, placed in
+// loc, breaks the tie, and an update at the same moment wins, since its time
+// is known.
 func lastReadOf(update, dayOnly *time.Time, loc *time.Location) lastRead {
 	if dayOnly == nil {
 		return lastRead{At: update}
 	}
-	placed := InZone(*dayOnly, loc)
-	if update != nil && !placed.After(*update) {
-		return lastRead{At: update}
-	}
 	// The placeholder stands for a time of day on the Session's day in UTC.
-	// Placed in loc it can land on the next day, where loc skipped that time.
+	// Placed in loc it can land on the next day, where loc skipped that time,
+	// so the day comes from the placeholder as stored.
 	day := dayOnly.UTC().Format(time.DateOnly)
+	placed := InZone(*dayOnly, loc)
+	if update != nil {
+		// Days are YYYY-MM-DD, so they compare as strings.
+		updateDay := update.In(loc).Format(time.DateOnly)
+		if updateDay > day || (updateDay == day && !placed.After(*update)) {
+			return lastRead{At: update}
+		}
+	}
 	return lastRead{At: &placed, Day: &day}
 }
 
