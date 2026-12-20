@@ -12,14 +12,48 @@ final class JournalStoreTests: XCTestCase {
     override func setUpWithError() throws {
         store = try temporaryStore()
         try store.startOverIfNeeded()
-        try store.apply(page("""
+        try store.apply(harbor())
+    }
+
+    private func harbor(duration: Int = 600, cursor: Int = 2) throws -> Shishoapp.FeedResponse {
+        try page("""
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
          {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights","sort_title":"Harbor Lights",
           "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[{"id":5,"file_type":"m4b","file_role":"main","size_bytes":10,
-          "audiobook_duration_seconds":600,"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
+          "audiobook_duration_seconds":\(duration),"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
           {"id":12,"parent_id":11,"title":"Two, part one","start_timestamp_ms":300000},{"id":11,"title":"Two","start_timestamp_ms":300000}]}]}}],
-         "cursor":2}
+         "cursor":\(cursor)}
+        """)
+    }
+
+    private func percentage(in table: String) throws -> Double? {
+        try store.pool.read { try Double.fetchOne($0, sql: "SELECT percentage FROM \(table) WHERE file_id = 5") }
+    }
+
+    /// A File whose length changes, as when a Scan adds a Track, keeps its
+    /// places' seconds and shows them as a share of the new length, as the
+    /// server rescales its own (MergeAudioFiles): the cover's percent agrees
+    /// with the Listen card's. A place given only as a percentage is scaled
+    /// by the old length over the new.
+    func testAFileThatGrowsShowsItsPlacesByTheNewLength() throws {
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":3,"read_through":{"id":3,"book_id":1,"begin_day":"2026-05-01","outcome":"underway","paused":false}},
+         {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.5,
+          "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":3}
         """))
+        XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.5)
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+
+        try store.apply(harbor(duration: 1200, cursor: 4))
+        XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.25, "this device's place")
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+        XCTAssertEqual(try percentage(in: "reading_positions"), 0.25, "the server's, by its percentage")
+
+        // The same length again changes nothing, as a place at the very end
+        // stays finished.
+        try store.recordPosition(fileID: 5, seconds: 1199.5, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
+        try store.apply(harbor(duration: 1200, cursor: 5))
+        XCTAssertEqual(try percentage(in: "local_positions"), 1)
     }
 
     private func page(_ json: String) throws -> Shishoapp.FeedResponse {

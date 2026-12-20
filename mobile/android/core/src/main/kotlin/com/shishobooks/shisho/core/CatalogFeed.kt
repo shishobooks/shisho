@@ -7,6 +7,7 @@ import com.shishobooks.shisho.api.shishoapp.FeedEntry
 import com.shishobooks.shisho.api.shishoapp.FeedKind
 import com.shishobooks.shisho.api.shishoapp.FeedList
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
+import kotlin.math.abs
 import kotlinx.serialization.builtins.ListSerializer
 
 /** What applying feed entries touched, so the search index follows. */
@@ -268,6 +269,11 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         book.id, book.libraryId, book.title, book.subtitle, book.sortTitle, galleryAuthors(book), book.coverVersion,
         timestamp(book.createdAt) ?: 0.0, book.description, book.filepath, generation,
     )
+    // The lengths the Files had, which a Scan that adds or takes away a
+    // Track changes; a File may arrive from another Book.
+    val lengths = db.query(
+        "SELECT id, duration_seconds FROM book_files WHERE id IN (${idList(book.files.map { it.id })}) AND duration_seconds > 0",
+    ) { it.long(0) to it.double(1) }.toMap()
     for (table in listOf("book_authors", "book_series", "book_genres", "book_tags", "book_files")) {
         db.execute("DELETE FROM $table WHERE book_id = ?", book.id)
     }
@@ -308,6 +314,9 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
             file.filepath, timestamp(file.fileModifiedAt), timestamp(file.createdAt), namesJson(file.pages),
             TrackList.encode(tracks), TrackList.key(tracks), namesJson(file.requires),
         )
+        val was = lengths[file.id]
+        val now = file.audiobookDurationSeconds
+        if (was != null && now != null && now > 0 && abs(was - now) > 1e-6) rescalePlaces(db, file.id, was, now)
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(
                 "INSERT INTO book_file_chapters (file_id, position, chapter_id, parent_id, title, start_ms, start_page, href) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

@@ -71,3 +71,29 @@ internal fun dropOutdatedProgress(db: Db, ownDeviceId: String) {
     )
     if (outdated.isNotEmpty()) db.execute("DELETE FROM local_progress WHERE file_id IN (${idList(outdated)})")
 }
+
+/**
+ * A File's length changed, from was to now, as when a Scan adds or takes
+ * away a Track: its places here and the server's place copied here show
+ * their seconds as a share of the new length, as the server rescales its own
+ * (MergeAudioFiles in pkg/reading), so covers and lists agree with the
+ * Listen card, which works from seconds. A place given only as a
+ * percentage is scaled by the old length over the new.
+ */
+internal fun rescalePlaces(db: Db, fileId: Long, was: Double, now: Double) {
+    val scale = was / now
+    db.execute(
+        """
+        UPDATE local_positions SET
+            percentage = MIN(1, seconds / ?),
+            offer_percentage = CASE WHEN offer_seconds IS NOT NULL THEN MIN(1, offer_seconds / ?) ELSE offer_percentage END
+        WHERE file_id = ?
+        """,
+        now, now, fileId,
+    )
+    db.execute(
+        "UPDATE reading_positions SET percentage = CASE WHEN seconds IS NOT NULL THEN MIN(1, seconds / ?) ELSE MIN(1, percentage * ?) END WHERE file_id = ?",
+        now, scale, fileId,
+    )
+    keepLocalProgress(db, fileId)
+}

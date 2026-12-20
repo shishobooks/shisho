@@ -500,6 +500,15 @@ final class CatalogStore: Sendable {
                         CatalogStore.galleryAuthors(book), book.coverVersion,
                         CatalogStore.timestamp(book.createdAt) ?? 0, book.description, book.filepath, generation]
         )
+        // The lengths the Files had, which a Scan that adds or takes away a
+        // Track changes; a File may arrive from another Book.
+        var lengths: [Int: Double] = [:]
+        if !book.files.isEmpty {
+            let ids = book.files.map { String($0.id) }.joined(separator: ",")
+            for row in try Row.fetchAll(db, sql: "SELECT id, duration_seconds FROM book_files WHERE id IN (\(ids)) AND duration_seconds > 0") {
+                lengths[row["id"]] = row["duration_seconds"]
+            }
+        }
         for table in ["book_authors", "book_series", "book_files"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE book_id = ?", arguments: [book.id])
         }
@@ -537,6 +546,9 @@ final class CatalogStore: Sendable {
                             CatalogStore.tracksJSON(file.tracks.map(AudioTrack.init)), TrackList.key(file.tracks.map(AudioTrack.init)),
                             CatalogStore.namesJSON(file.requires)]
             )
+            if let was = lengths[file.id], let now = file.audiobookDurationSeconds, now > 0, abs(was - now) > 1e-6 {
+                try rescalePlaces(fileID: file.id, from: was, to: now, in: db)
+            }
             try db.execute(sql: "DELETE FROM book_file_chapters WHERE file_id = ?", arguments: [file.id])
             for (index, chapter) in file.chapters.enumerated() {
                 try db.execute(

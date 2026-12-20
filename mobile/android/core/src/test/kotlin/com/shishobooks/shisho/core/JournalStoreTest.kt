@@ -29,16 +29,16 @@ class JournalStoreTest {
         apply(harborPage())
     }
 
-    private fun harborPage() =
+    private fun harborPage(duration: Int = 600, cursor: Int = 2) =
             CatalogFixture.page(
                 """
                 {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
                  {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights","sort_title":"Harbor Lights",
                   "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[],"series":[],"genres":[],"tags":[],
                   "files":[{"id":5,"file_type":"m4b","file_role":"main","size_bytes":10,
-                  "audiobook_duration_seconds":600,"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
+                  "audiobook_duration_seconds":$duration,"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
                   {"id":12,"parent_id":11,"title":"Two, part one","start_timestamp_ms":300000},{"id":11,"title":"Two","start_timestamp_ms":300000}]}]}}],
-                 "cursor":2}
+                 "cursor":$cursor}
                 """,
             )
 
@@ -60,6 +60,38 @@ class JournalStoreTest {
     }
 
     private suspend fun CatalogStore.choice() = read { db -> PlaceRules.open(localPlace(db, 5), serverPlace(db, 5), "me") }
+
+    /**
+     * A File whose length changes, as when a Scan adds a Track, keeps its
+     * places' seconds and shows them as a share of the new length, as the
+     * server rescales its own (MergeAudioFiles): the cover's percent agrees
+     * with the Listen card's. A place given only as a percentage is scaled
+     * by the old length over the new.
+     */
+    @Test
+    fun aFileThatGrowsShowsItsPlacesByTheNewLength() = runTest {
+        val store = harbor()
+        store.apply(
+            CatalogFixture.page(
+                """{"entries":[{"kind":"read_through","id":3,"read_through":{"id":3,"book_id":1,"begin_day":"2026-05-01","outcome":"underway","paused":false}},
+                 {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.5,
+                  "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":3}""",
+            ),
+        )
+        assertEquals(0.5, store.read { books(it, null) }.single().progress)
+        store.recordPosition(5, 300.0, 0.5, now, atEnd = false, sitting = null)
+
+        store.apply(harborPage(duration = 1200, cursor = 4))
+        assertEquals(0.25, store.read { books(it, null) }.single().progress, "this device's place")
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM reading_positions WHERE file_id = 5") { it.double(0) } }, "the server's, by its percentage")
+
+        // The same length again changes nothing, as a place at the very end
+        // stays finished.
+        store.recordPosition(5, 1199.5, 1.0, now + 1, atEnd = true, sitting = null)
+        store.apply(harborPage(duration = 1200, cursor = 5))
+        assertEquals(1.0, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+    }
 
     @Test
     fun theFeedCarriesChaptersAndPositions() = runTest {
