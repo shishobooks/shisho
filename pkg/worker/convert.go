@@ -559,21 +559,22 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 
 	previous := p.records.get(c.key, path)
-	destPath := outputDestination(filepath.Join(filepath.Dir(path), filepath.Base(output)), previous)
+	destPath, free := outputDestination(filepath.Join(filepath.Dir(path), filepath.Base(output)), previous)
 	record.Outcome = models.PluginConversionConverted
 	record.OutputPath = &destPath
 
-	if existing, err := os.Lstat(destPath); err == nil {
+	if !free {
 		p.log.info("converter output already exists, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 		// A file there is found rather than made, unless it's the copy this
 		// converter made from an earlier version of the source, as Shisho
 		// placed it, or one from before Shisho kept track. That one is still
 		// its output, so it isn't offered back to it, but it isn't a copy of
 		// this version either: unknown, so the source isn't deleted for it.
+		// It keeps its fingerprint, so replacing it later is still noticed.
 		record.OutputPlaced = new(false)
-		if previous != nil && previous.OutputPath != nil && *previous.OutputPath == destPath &&
-			(previous.OutputPlaced == nil || (previous.MadeOutput() && previous.OutputUnchanged(existing))) {
+		if existing, err := os.Lstat(destPath); err == nil && ownsOutputAt(previous, destPath, existing) {
 			record.OutputPlaced = nil
+			record.OutputSize, record.OutputModifiedAt = previous.OutputSize, previous.OutputModifiedAt
 		}
 		p.save(ctx, record)
 		p.claim(path, destPath)
@@ -584,6 +585,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		p.ignore(destPath)
 	}
 	// Never replaces a file that appeared at destPath since it was checked.
+	// The attempt isn't recorded then, so the next Scan tries again.
 	if err := fileutils.MoveNoReplace(output, destPath); err != nil {
 		p.log.warn("converter: failed to move output", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"source": output,
@@ -611,34 +613,48 @@ const maxConvertedOutputNames = 100
 // name ends with, before its extension.
 var convertedSuffixRE = regexp.MustCompile(` \(converted(?: [0-9]+)?\)$`)
 
-// outputDestination returns where an output named path goes. A file the
-// converter didn't make that already has that name, such as a supplement
-// Organize named after its Book's main file, is never taken for the copy:
-// the copy goes beside it as "Name (converted)", then "Name (converted 2)"
-// and so on. A name holding this source's earlier copy, unchanged, is still
-// its own. With every name taken, path is returned, and the output is
-// discarded.
-func outputDestination(path string, previous *models.PluginConversion) string {
-	usable := func(candidate string) bool {
+// outputDestination returns where an output named path goes, and whether
+// that name is free. A file the converter didn't make that already has the
+// name, such as a supplement Organize named after its Book's main file, is
+// never taken for the copy: the copy goes beside it as "Name (converted)",
+// then "Name (converted 2)" and so on. A name holding this source's earlier
+// copy is still its own, and isn't free. With every name taken, path is
+// returned, not free, and the output is discarded.
+func outputDestination(path string, previous *models.PluginConversion) (string, bool) {
+	usable := func(candidate string) (ok, free bool) {
 		info, err := os.Lstat(candidate)
 		if errors.Is(err, fs.ErrNotExist) {
-			return true
+			return true, true
 		}
-		if err != nil || !previous.PlacedOutputAt(candidate) {
-			return false
-		}
-		// From before Shisho kept track: unknown, so still counted as its own.
-		return previous.OutputPlaced == nil || previous.OutputUnchanged(info)
+		return err == nil && ownsOutputAt(previous, candidate, info), false
 	}
-	if usable(path) {
-		return path
+	if ok, free := usable(path); ok {
+		return path, free
 	}
 	for n := 1; n <= maxConvertedOutputNames; n++ {
-		if candidate := convertedOutputName(path, n); candidate != path && usable(candidate) {
-			return candidate
+		candidate := convertedOutputName(path, n)
+		if candidate == path {
+			continue
+		}
+		if ok, free := usable(candidate); ok {
+			return candidate, free
 		}
 	}
-	return path
+	return path, false
+}
+
+// ownsOutputAt reports whether info, the file at path, is the copy previous
+// records there: the one Shisho placed, unchanged since, or one from before
+// Shisho kept track, which counts as its own when there's no fingerprint to
+// check it against.
+func ownsOutputAt(previous *models.PluginConversion, path string, info os.FileInfo) bool {
+	if !previous.PlacedOutputAt(path) {
+		return false
+	}
+	if previous.OutputSize == nil {
+		return previous.OutputPlaced == nil
+	}
+	return previous.OutputUnchanged(info)
 }
 
 // convertedOutputName returns path named as the nth fallback for a copy:

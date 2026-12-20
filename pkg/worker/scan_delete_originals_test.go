@@ -228,6 +228,31 @@ func TestScanConvert_AReplacedCopyIsntTakenForTheNewOne(t *testing.T) {
 	assert.True(t, record.MadeOutput())
 }
 
+// A copy kept for a changed source keeps its fingerprint, so replacing it
+// later is still noticed.
+func TestScanConvert_AReplacedCopyIsNoticedAfterAChangedSourceKeptIt(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+	require.NoError(t, e.runScan())
+	require.Nil(t, e.conversionFor("qa-comic", source).OutputPlaced, "the earlier copy is kept, as unknown")
+
+	require.NoError(t, os.Remove(output))
+	e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
+	later = later.Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+	require.NoError(t, e.runScan())
+
+	copied := filepath.Join(e.library, "Saga", "Comic (converted).cbz")
+	assertExists(t, copied)
+	assert.Equal(t, copied, *e.conversionFor("qa-comic", source).OutputPath)
+}
+
 func TestDeleteOriginals_KeepsAChangedOriginal(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
