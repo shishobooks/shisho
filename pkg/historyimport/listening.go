@@ -31,11 +31,13 @@ type rowListening struct {
 	extra     int
 	going     bool
 	// identified are, by pass, the Read-through an earlier import of the
-	// pass's listening made, 0 for none, with its outcome, and newIn
-	// whether the pass has listening the user has no Session of.
+	// pass's listening made, 0 for none, with its outcome, newIn whether
+	// the pass has listening the user has no Session of, and newEnd the
+	// last day of it.
 	identified        []int
 	identifiedOutcome []string
 	newIn             []bool
+	newEnd            []string
 	// outcomes are each pass's outcome: the export's, the one the user
 	// chose instead, or for one that stopped partway, the one decided for
 	// it, empty until the user answers. asks says whether the user is
@@ -66,7 +68,7 @@ type partsGroup struct {
 	passes     []models.HistoryImportPass
 	finishes   []string
 	identified []int
-	fresh      []bool
+	freshEnd   []string
 	outcomes   []string
 	asks       []bool
 	fromShisho []bool
@@ -191,6 +193,7 @@ func (s *Service) listenings(ctx context.Context, userID int, rows []*models.His
 		l.identified = make([]int, len(passes))
 		l.identifiedOutcome = make([]string, len(passes))
 		l.newIn = make([]bool, len(passes))
+		l.newEnd = make([]string, len(passes))
 		l.outcomes = make([]string, len(passes))
 		l.asks = make([]bool, len(passes))
 		l.fromShisho = make([]bool, len(passes))
@@ -202,6 +205,7 @@ func (s *Service) listenings(ctx context.Context, userID int, rows []*models.His
 			}
 			if !ok {
 				l.newIn[st.Pass] = true
+				l.newEnd[st.Pass] = max(l.newEnd[st.Pass], st.EndDay)
 				continue
 			}
 			// A stretch an earlier import held on another pass's
@@ -221,8 +225,8 @@ func (s *Service) listenings(ctx context.Context, userID int, rows []*models.His
 			// outcome until there's new listening, and one finished since
 			// stays finished.
 			// One still going that listening after its finish goes on stays
-			// going.
-			going := l.going && p == len(passes)-1 && l.identifiedOutcome[p] == models.ReadThroughOutcomeUnderway
+			// going, unless the user says so here, which they can change.
+			going := l.going && p == len(passes)-1 && l.identifiedOutcome[p] == models.ReadThroughOutcomeUnderway && choice == ""
 			if l.identified[p] != 0 && (l.identifiedOutcome[p] == models.ReadThroughOutcomeFinished || !l.newIn[p] || going) {
 				l.outcomes[p] = l.identifiedOutcome[p]
 				l.fromShisho[p] = true
@@ -446,8 +450,27 @@ func (s *Service) combineParts(ctx context.Context, userID int, rows []*models.H
 			continue
 		}
 		g.combine(members, out)
+		// The Book's ended Read-through over the same days says how
+		// combined listening that isn't finished went, as for one title,
+		// and not how listening after a finish went.
+		overlapping := map[int]string{}
+		for k, pass := range g.passes {
+			extra := slices.ContainsFunc(members, func(r *models.HistoryImportRow) bool { return out[r.ID].extra == k })
+			if !g.asks[k] || g.identified[k] != 0 || extra {
+				continue
+			}
+			outcome, err := s.endedOverlapping(ctx, userID, members[0], pass)
+			if err != nil {
+				return err
+			}
+			if outcome != "" {
+				overlapping[k] = outcome
+			}
+		}
+		g.endedOverlapping(overlapping)
 		// Listening after the combined finish the user says is still going
-		// is part of it, as for one title.
+		// is part of it, as for one title. The days it adds don't change
+		// what the Book's Read-throughs said about the days before.
 		if last := len(g.passes) - 1; last >= 0 && g.outcomes[last] == models.ReadThroughOutcomeUnderway {
 			folded := false
 			for _, row := range members {
@@ -459,27 +482,20 @@ func (s *Service) combineParts(ctx context.Context, userID int, rows []*models.H
 			}
 			if folded {
 				g.combine(members, out)
-			}
-		}
-		// The Book's ended Read-through over the same days says how
-		// combined listening that isn't finished went, as for one title,
-		// and not how listening after a finish went.
-		for k, pass := range g.passes {
-			extra := slices.ContainsFunc(members, func(r *models.HistoryImportRow) bool { return out[r.ID].extra == k })
-			if !g.asks[k] || g.identified[k] != 0 || extra {
-				continue
-			}
-			outcome, err := s.endedOverlapping(ctx, userID, members[0], pass)
-			if err != nil {
-				return err
-			}
-			if outcome != "" {
-				g.passes[k].Outcome, g.outcomes[k] = outcome, outcome
-				g.asks[k], g.fromShisho[k] = false, true
+				g.endedOverlapping(overlapping)
 			}
 		}
 	}
 	return nil
+}
+
+// endedOverlapping gives the combined passes at the places in outcomes
+// how the Book's ended Read-through over the same days says they went.
+func (g *partsGroup) endedOverlapping(outcomes map[int]string) {
+	for k, outcome := range outcomes {
+		g.passes[k].Outcome, g.outcomes[k] = outcome, outcome
+		g.asks[k], g.fromShisho[k] = false, true
+	}
 }
 
 // allNumbered reports whether rows each say which part of one book they
@@ -538,13 +554,13 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 	g.passes = make([]models.HistoryImportPass, n)
 	g.finishes = make([]string, n)
 	g.identified = make([]int, n)
-	g.fresh = make([]bool, n)
+	g.freshEnd = make([]string, n)
 	g.outcomes = make([]string, n)
 	g.asks = make([]bool, n)
 	g.fromShisho = make([]bool, n)
 	for k := range n {
 		var pass models.HistoryImportPass
-		finished, newIn, identifiedOutcome := true, false, ""
+		finished, newIn, going, identifiedOutcome := true, false, false, ""
 		have := map[int]bool{}
 		for _, row := range rows {
 			l := out[row.ID]
@@ -564,6 +580,8 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 			}
 			have[row.Data.Listening.Part] = true
 			newIn = newIn || l.newIn[k]
+			g.freshEnd[k] = max(g.freshEnd[k], l.newEnd[k])
+			going = going || l.going && k == n-1
 			if g.identified[k] == 0 && l.identified[k] != 0 {
 				g.identified[k], identifiedOutcome = l.identified[k], l.identifiedOutcome[k]
 			}
@@ -575,7 +593,6 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 				finished = finished && have[part]
 			}
 		}
-		g.fresh[k] = newIn
 		choice := ""
 		if k < len(choices) {
 			choice = lastUnderway(choices[k].PartsOutcome, k, n, g.outcomes[:k])
@@ -584,8 +601,11 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 		if finished {
 			g.finishes[k] = models.HistoryImportFinishEnd
 		}
+		// As for one title, one still going that listening after its finish
+		// goes on stays going, unless the user says so here.
+		going = going && identifiedOutcome == models.ReadThroughOutcomeUnderway && choice == ""
 		switch {
-		case g.identified[k] != 0 && (identifiedOutcome == models.ReadThroughOutcomeFinished || !newIn):
+		case g.identified[k] != 0 && (identifiedOutcome == models.ReadThroughOutcomeFinished || !newIn || going):
 			g.outcomes[k], g.fromShisho[k] = identifiedOutcome, true
 		case finished:
 			g.outcomes[k] = cmp.Or(choice, models.ReadThroughOutcomeFinished)
@@ -652,13 +672,13 @@ func importIdentified(l *rowListening, n int) []int {
 	return l.identified[:n]
 }
 
-// importFresh are, by pass, whether the first n passes importPasses brings
-// have listening the user has no Session of.
-func importFresh(l *rowListening, n int) []bool {
+// importFreshEnd are, by pass, the last day of the listening of the first
+// n passes importPasses brings the user has no Session of, empty for none.
+func importFreshEnd(l *rowListening, n int) []string {
 	if l.combined() {
-		return l.parts.fresh[:n]
+		return l.parts.freshEnd[:n]
 	}
-	return l.newIn[:n]
+	return l.newEnd[:n]
 }
 
 // importBorrowed are, by pass, whether the first n passes importPasses

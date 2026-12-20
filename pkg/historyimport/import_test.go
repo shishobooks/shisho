@@ -1181,3 +1181,22 @@ func TestImport_AStaleRemoveReferenceChoiceChangesNothing(t *testing.T) {
 	require.NotNil(t, status)
 	assert.Equal(t, models.ReadingStatusReference, *status)
 }
+
+func TestImport_PickingTheSameBookAgainKeepsTheReferenceChoice(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPost, fmt.Sprintf("/books/%d/reference", book.ID), reading.MarkReferencePayload{})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	row := api.mustUpload(storyGraph(t, map[string]string{
+		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/20-",
+	})).Rows[0]
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Reference: strp(reading.ReferenceChoiceFinish)})
+
+	draft := api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	assert.Zero(t, draft.Undecided, "the choice was about this Book")
+	if assert.NotNil(t, draft.Rows[0].Reference) {
+		assert.Equal(t, reading.ReferenceChoiceFinish, *draft.Rows[0].Reference)
+	}
+}

@@ -593,7 +593,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	if l != nil {
 		item.Listening = importListening(row, l)
 		item.Identified = importIdentified(l, len(item.Passes))
-		item.Fresh = importFresh(l, len(item.Passes))
+		item.FreshEnd = importFreshEnd(l, len(item.Passes))
 		item.Borrowed = importBorrowed(l, len(item.Passes))
 	}
 	if row.Reference != nil {
@@ -857,7 +857,8 @@ func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 
 // RowSessions lists the stretches of listening of a row of the user's
 // draft, in the order they ran: none for a row that isn't Audible's. It
-// reads that row alone, as an Audible draft's stretches run to many.
+// reads that row and the others going to its Book alone, as an Audible
+// draft's stretches run to many.
 func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]HistoryImportRowSession, error) {
 	imp := &models.HistoryImport{}
 	err := s.db.NewSelect().Model(imp).Column("hi.id").
@@ -877,9 +878,22 @@ func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]History
 		return nil, errors.WithStack(err)
 	}
 	stretches := row.Stretches
-	// Listening after a finish made a pass of its own is on that pass.
+	// Listening after a finish made a pass of its own is on that pass, and
+	// listening after one still going is on it, which for titles combined
+	// takes the others going to the Book.
 	if row.Data.Listening != nil {
-		listenings, err := s.listenings(ctx, userID, []*models.HistoryImportRow{row})
+		rows := []*models.HistoryImportRow{row}
+		if book := rowBook(row); book != nil {
+			rows = nil
+			err := s.db.NewSelect().Model(&rows).
+				Where("hir.history_import_id = ? AND hir.target = ? AND hir.target_book_id = ?", imp.ID, models.HistoryImportTargetBook, *book).
+				OrderExpr("hir.position").
+				Scan(ctx)
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+		}
+		listenings, err := s.listenings(ctx, userID, rows)
 		if err != nil {
 			return nil, err
 		}
@@ -955,6 +969,10 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			}
 		}
 		row.JoinsUnlinked = row.TargetReadThroughID != nil
+		// A Reference choice is about the Book, so the same one keeps it.
+		if sameTarget(&before, row) {
+			row.Reference = before.Reference
+		}
 		confirm = *payload.Target != models.HistoryImportTargetSkip
 		// The choices a plan asked for were about the passes it paired on
 		// the old target, so a new one starts from the defaults, as does

@@ -72,10 +72,11 @@ type ImportItem struct {
 	// of the same listening made it, so the pass is that Read-through,
 	// whatever its outcome or days say.
 	Identified []int
-	// Fresh are, by each pass's place in Passes, whether the pass has
-	// listening the user has no Reading Session of yet, which is all that
-	// moves the days of the Read-through it shares listening with.
-	Fresh []bool
+	// FreshEnd are, by each pass's place in Passes, the last day of the
+	// pass's listening the user has no Reading Session of yet, empty for
+	// none: only new listening moves the end day of the Read-through it
+	// shares listening with, to cover it.
+	FreshEnd []string
 	// Borrowed are, by each pass's place in Passes, whether the pass is
 	// another item's, which this one brings only to combine with it, as
 	// Audible titles that combine each bring every pass of the whole: the
@@ -83,10 +84,13 @@ type ImportItem struct {
 	Borrowed []bool
 }
 
-// fresh reports whether the item's pass at place has listening the user
-// has no Reading Session of yet.
-func (item ImportItem) fresh(place int) bool {
-	return place >= 0 && place < len(item.Fresh) && item.Fresh[place]
+// freshEnd is the last day of the listening of the item's pass at place
+// the user has no Reading Session of yet, empty for none.
+func (item ImportItem) freshEnd(place int) string {
+	if place >= 0 && place < len(item.FreshEnd) {
+		return item.FreshEnd[place]
+	}
+	return ""
 }
 
 // borrowed reports whether the item's pass at place is another item's.
@@ -593,7 +597,7 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 					reopen = false
 				}
 			}
-			plan.Combines = append(plan.Combines, listeningCombine(p.rt, p.pass, incoming[k], k, reopen, item.fresh(k)))
+			plan.Combines = append(plan.Combines, listeningCombine(p.rt, p.pass, incoming[k], k, reopen, item.freshEnd(k)))
 			continue
 		}
 		plan.Combines = append(plan.Combines, combineOf(p.rt, p.pass, incoming[k], k, pairing.Match == PassesConflict, known[k]))
@@ -889,9 +893,10 @@ func pairImport(existing []Pass, merged [][]models.ReadThroughPass, ids [][]int,
 // partway ends or reopens it; one finished stays so, and one ended stays
 // so unless reopen, as a Book can have only one Read-through underway. Its
 // days stay, with any missing filled in, and an outcome it takes brings the
-// end day, as does new listening (fresh) that ended later, which it
-// covers. Listening it has already leaves an end day the user moved.
-func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, reopen, fresh bool) ImportCombine {
+// end day, and new listening that ended later (on freshEnd) moves the end
+// of one ended there to cover it. Listening it has already leaves an end
+// day the user moved.
+func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, reopen bool, freshEnd string) ImportCombine {
 	outcome := pass.Outcome
 	if incoming.Outcome != pass.Outcome && pass.Outcome != models.ReadThroughOutcomeFinished &&
 		(incoming.Outcome != models.ReadThroughOutcomeUnderway || reopen) {
@@ -906,8 +911,10 @@ func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, re
 		days.EndDay = nil
 	case outcome != pass.Outcome:
 		days.EndDay = incoming.EndDay
-	case days.EndDay == nil || fresh && incoming.EndDay != nil && *incoming.EndDay > *days.EndDay:
+	case days.EndDay == nil:
 		days.EndDay = incoming.EndDay
+	case incoming.EndDay != nil && freshEnd > *days.EndDay:
+		days.EndDay = &freshEnd
 	}
 	// A beginning the user moved past the end the export now gives yields
 	// to the export's, as days never run backward.
@@ -981,7 +988,7 @@ func planUnlinked(group []*models.ReadThrough, item ImportItem) ImportPlan {
 		}
 		paired[pairing.Existing] = true
 		if byListening[k] {
-			plan.Combines = append(plan.Combines, listeningCombine(group[pairing.Existing], current[pairing.Existing], incoming[k], k, true, item.fresh(k)))
+			plan.Combines = append(plan.Combines, listeningCombine(group[pairing.Existing], current[pairing.Existing], incoming[k], k, true, item.freshEnd(k)))
 			continue
 		}
 		plan.Combines = append(plan.Combines, combineOf(group[pairing.Existing], current[pairing.Existing], incoming[k], k, pairing.Match == PassesConflict, known[k]))
