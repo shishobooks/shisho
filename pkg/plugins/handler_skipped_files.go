@@ -18,29 +18,22 @@ import (
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/version"
 )
 
-// skippingConverter is an input converter enabled for a library, and the
-// attempt it makes on a file now.
+// skippingConverter is an input converter, and the attempt it makes on a
+// file now.
 type skippingConverter struct {
 	name    string
 	attempt ConversionAttempt
 }
 
-// libraryConverters returns the input converters enabled for library by
-// plugin key. With scope set, it returns that one plugin whether or not it's
-// enabled anywhere (pluginConverter), as its own page lists and retries what
-// it skips. There are none without a manager, as in Demo Mode.
-func (m *Manager) libraryConverters(ctx context.Context, library *models.Library, scope, pluginID string) (map[string]skippingConverter, error) {
+// libraryConverters returns the input converters enabled for library, the
+// ones its scans run, by plugin key. There are none without a manager, as in
+// Demo Mode.
+func (m *Manager) libraryConverters(ctx context.Context, library *models.Library) (map[string]skippingConverter, error) {
 	if m == nil {
 		return nil, nil
-	}
-	if scope != "" {
-		c, ok, err := m.pluginConverter(ctx, scope, pluginID)
-		if err != nil || !ok {
-			return nil, err
-		}
-		return map[string]skippingConverter{pluginKey(scope, pluginID): c}, nil
 	}
 	runtimes, err := m.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, library.ID)
 	if err != nil {
@@ -60,61 +53,79 @@ func (m *Manager) libraryConverters(ctx context.Context, library *models.Library
 	return converters, nil
 }
 
-// pluginConverter returns the attempt an installed input converter makes on
-// a file now, from its loaded runtime, or for one that isn't loaded, such as
-// a disabled plugin, from its files on disk, which it would load as. It
-// reports false for a plugin that isn't an input converter or whose files
-// can't be read.
-func (m *Manager) pluginConverter(ctx context.Context, scope, pluginID string) (skippingConverter, bool, error) {
+// pluginConverter returns one installed input converter by plugin key,
+// whether or not it's enabled anywhere, as its own page lists and retries
+// what it skips: enabling it again skips the same files. The attempt comes
+// from its loaded runtime or, for one that isn't loaded, such as a disabled
+// plugin, from its files on disk, as it would load. There is none for a
+// plugin that isn't an input converter, whose files are gone or don't parse,
+// or that needs a newer Shisho, nor without a manager, as in Demo Mode.
+func (m *Manager) pluginConverter(ctx context.Context, scope, pluginID string) (map[string]skippingConverter, error) {
+	if m == nil {
+		return nil, nil
+	}
+	found := func(name string, attempt ConversionAttempt) map[string]skippingConverter {
+		return map[string]skippingConverter{pluginKey(scope, pluginID): {name: name, attempt: attempt}}
+	}
 	if rt := m.GetRuntime(scope, pluginID); rt != nil {
 		if rt.Manifest().Capabilities.InputConverter == nil {
-			return skippingConverter{}, false, nil
+			return nil, nil
 		}
 		attempt, err := m.service.CurrentConversionAttempt(ctx, rt)
 		if err != nil {
-			return skippingConverter{}, false, err
+			return nil, err
 		}
-		return skippingConverter{name: rt.Manifest().Name, attempt: attempt}, true, nil
+		return found(rt.Manifest().Name, attempt), nil
 	}
-	dir := filepath.Join(m.pluginDir, scope, pluginID)
-	manifestData, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if err != nil {
-		return skippingConverter{}, false, nil //nolint:nilerr // a plugin whose files are gone skips nothing
+	dir := m.liveDir(scope, pluginID)
+	manifestData, err := readPluginFile(filepath.Join(dir, "manifest.json"))
+	if err != nil || manifestData == nil {
+		return nil, err
 	}
 	manifest, err := ParseManifest(manifestData)
-	if err != nil || manifest.Capabilities.InputConverter == nil {
-		return skippingConverter{}, false, nil //nolint:nilerr // nor does one whose manifest doesn't parse
-	}
-	mainJS, err := os.ReadFile(filepath.Join(dir, "main.js"))
 	if err != nil {
-		return skippingConverter{}, false, nil //nolint:nilerr // nor one with no code
+		return nil, nil //nolint:nilerr // a manifest that does not parse declares nothing
+	}
+	if manifest.Capabilities.InputConverter == nil ||
+		(manifest.MinShishoVersion != "" && !version.IsCompatible(manifest.MinShishoVersion)) {
+		return nil, nil
+	}
+	mainJS, err := readPluginFile(filepath.Join(dir, "main.js"))
+	if err != nil || mainJS == nil {
+		return nil, err
 	}
 	settingsHash, err := m.service.SettingsHash(ctx, scope, pluginID)
 	if err != nil {
-		return skippingConverter{}, false, err
+		return nil, err
 	}
-	return skippingConverter{name: manifest.Name, attempt: ConversionAttempt{
+	return found(manifest.Name, ConversionAttempt{
 		Version:      manifest.Version,
 		CodeHash:     codeHash(manifestData, mainJS),
 		SettingsHash: settingsHash,
-	}}, true, nil
+	}), nil
 }
 
-// skippedFiles returns the files under library's paths that its enabled
-// input converters skip as they are now (ConversionAttempt.Skips), or that
-// one plugin skips, enabled or not, when scope is set (libraryConverters). A
-// record of a plugin whose code or settings have changed since isn't listed,
-// as the next scan offers the file again. Nor is one whose source is gone
-// (sourceExists).
-func (m *Manager) skippedFiles(ctx context.Context, library *models.Library, scope, pluginID string) ([]SkippedFile, error) {
-	if len(library.LibraryPaths) == 0 {
+// readPluginFile reads one of an installed plugin's files, nil with no
+// error when it's gone. Any other read failure is the server's.
+func readPluginFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	converters, err := m.libraryConverters(ctx, library, scope, pluginID)
 	if err != nil {
-		return nil, err
+		return nil, errors.WithStack(err)
 	}
-	if len(converters) == 0 {
+	return data, nil
+}
+
+// skippedFiles returns the files under library's paths that converters skip
+// as they are now (ConversionAttempt.Skips): the ones its scans run
+// (libraryConverters), or one plugin (pluginConverter). A record whose
+// plugin's code or settings have changed since isn't listed, as the next
+// scan offers the file again. Nor is one whose source is gone or has changed
+// since (sourceSkipped).
+func skippedFiles(ctx context.Context, svc *Service, library *models.Library, converters map[string]skippingConverter, scope, pluginID string) ([]SkippedFile, error) {
+	if len(library.LibraryPaths) == 0 || len(converters) == 0 {
 		return nil, nil
 	}
 
@@ -122,7 +133,7 @@ func (m *Manager) skippedFiles(ctx context.Context, library *models.Library, sco
 	for _, lp := range library.LibraryPaths {
 		roots = append(roots, lp.Filepath)
 	}
-	records, err := m.service.listSkipsUnder(ctx, roots, scope, pluginID)
+	records, err := svc.listSkipsUnder(ctx, roots, scope, pluginID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,11 +147,11 @@ func (m *Manager) skippedFiles(ctx context.Context, library *models.Library, sco
 		if !ok {
 			continue
 		}
-		exists, err := sourceExists(record)
+		skipped, err := sourceSkipped(record)
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
+		if !skipped {
 			continue
 		}
 		items = append(items, SkippedFile{
@@ -159,11 +170,12 @@ func (m *Manager) skippedFiles(ctx context.Context, library *models.Library, sco
 	return items, nil
 }
 
-// sourceExists reports whether record's source is still on disk, as the
-// scan sees it. A scan keeps the record of a source that is gone while the
-// source's earlier output is still there, and that source isn't skipped.
-func sourceExists(record *models.PluginConversion) (bool, error) {
-	_, err := os.Stat(record.SourcePath)
+// sourceSkipped reports whether record's source is still on disk unchanged,
+// as the scan sees it, so the scan skips it. A scan keeps the record of a
+// source that is gone while the source's earlier output is still there, and
+// offers a changed source again.
+func sourceSkipped(record *models.PluginConversion) (bool, error) {
+	info, err := os.Stat(record.SourcePath)
 	// A folder on the way that became a file is gone too.
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
@@ -171,7 +183,7 @@ func sourceExists(record *models.PluginConversion) (bool, error) {
 	if err != nil {
 		return false, errors.WithStack(err)
 	}
-	return true, nil
+	return record.SourceUnchanged(info), nil
 }
 
 // pathInLibrary returns path relative to the library folder it's in, the
@@ -223,7 +235,11 @@ func (h *handler) listLibrarySkippedFiles(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	items, err := h.manager.skippedFiles(ctx, library, "", "")
+	converters, err := h.manager.libraryConverters(ctx, library)
+	if err != nil {
+		return err
+	}
+	items, err := skippedFiles(ctx, h.service, library, converters, "", "")
 	if err != nil {
 		return err
 	}
@@ -231,7 +247,8 @@ func (h *handler) listLibrarySkippedFiles(c echo.Context) error {
 }
 
 // listPluginSkippedFiles lists the files one input converter skips, in the
-// libraries the user can access.
+// libraries the user can access, whether or not it's enabled
+// (pluginConverter).
 func (h *handler) listPluginSkippedFiles(c echo.Context) error {
 	ctx := c.Request().Context()
 	scope := c.Param("scope")
@@ -251,9 +268,13 @@ func (h *handler) listPluginSkippedFiles(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	converters, err := h.manager.pluginConverter(ctx, scope, id)
+	if err != nil {
+		return err
+	}
 	var items []SkippedFile
 	for _, library := range accessible {
-		found, err := h.manager.skippedFiles(ctx, library, scope, id)
+		found, err := skippedFiles(ctx, h.service, library, converters, scope, id)
 		if err != nil {
 			return err
 		}
@@ -286,12 +307,13 @@ func (h *handler) retrySkippedFile(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	// Only a file this library lists as skipped. Forgetting any other record
-	// could offer a plugin a file it already converted.
+	// Only a file listed as skipped, in this library, on its plugin's page.
+	// Forgetting any other record could offer a plugin a file it already
+	// converted.
 	if _, ok := pathInLibrary(library, record.SourcePath); !ok {
 		return errcodes.NotFound("Skipped file")
 	}
-	converters, err := h.manager.libraryConverters(ctx, library, record.Scope, record.PluginID)
+	converters, err := h.manager.pluginConverter(ctx, record.Scope, record.PluginID)
 	if err != nil {
 		return err
 	}
@@ -299,11 +321,11 @@ func (h *handler) retrySkippedFile(c echo.Context) error {
 	if !ok || !converter.attempt.Skips(record) {
 		return errcodes.NotFound("Skipped file")
 	}
-	exists, err := sourceExists(record)
+	skipped, err := sourceSkipped(record)
 	if err != nil {
 		return err
 	}
-	if !exists {
+	if !skipped {
 		return errcodes.NotFound("Skipped file")
 	}
 	forgotten, err := h.service.ForgetSkip(ctx, record.ID, converter.attempt)

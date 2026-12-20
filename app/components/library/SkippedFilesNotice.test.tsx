@@ -178,7 +178,7 @@ describe("SkippedFilesNotice", () => {
     );
     expect(
       await screen.findByText(
-        "skip-me.acsm will be offered to Picky on the next scan.",
+        "skip-me.acsm will be offered to Picky the next time a scan runs it.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -231,7 +231,7 @@ describe("SkippedFilesNotice", () => {
     });
     expect(
       await screen.findByText(
-        "a.acsm will be offered to Picky on the next scan.",
+        "a.acsm will be offered to Picky the next time a scan runs it.",
       ),
     ).toBeInTheDocument();
     expect(

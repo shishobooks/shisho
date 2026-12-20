@@ -486,7 +486,7 @@ export const useSetPluginOrder = () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.PluginOrder, variables.hookType],
       });
-      // A converter turned off no longer lists what it skipped.
+      // A Library no longer lists what a converter turned off for it skips.
       invalidateSkippedFiles(queryClient);
     },
   });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -840,11 +841,7 @@ dispatchLoop:
 	// otherwise take their supplement entries for missing files. Their
 	// copies are organized below, into the names the originals free.
 	copyBooks := w.deleteConvertedOriginals(ctx, library, nil, jobConversionLog(jobLog), w.ignoreMonitorPath)
-	if library.OrganizeFileStructure {
-		for bookID := range copyBooks {
-			booksToOrganize[bookID] = struct{}{}
-		}
-	}
+	maps.Copy(booksToOrganize, copyBooks)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

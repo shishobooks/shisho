@@ -58,7 +58,7 @@ export const SkippedFilesList = ({ files, show }: SkippedFilesListProps) => {
     try {
       await retry.mutateAsync(file);
       toast.success(
-        `${fileName(file.path)} will be offered to ${file.plugin_name} on the next scan.`,
+        `${fileName(file.path)} will be offered to ${file.plugin_name} the next time a scan runs it.`,
       );
     } catch (err) {
       toastRequestError(err, "Failed to try the file again");

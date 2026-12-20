@@ -694,7 +694,6 @@ func TestDeleteOriginals_ACopyTakesTheNameItsOriginalFrees(t *testing.T) {
 
 	assertNotExists(t, numbered)
 	assert.True(t, e.hasFileAt(source), "the copy takes the name the original freed")
-	assert.False(t, e.hasFileAt(numbered))
 	assert.Equal(t, source, *e.conversionFor("qa-comic", source).OutputPath)
 }
 

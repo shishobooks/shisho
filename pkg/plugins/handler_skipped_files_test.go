@@ -64,14 +64,16 @@ func (e *skippedFilesEnv) save(path, outcome string, edit func(*models.PluginCon
 	e.t.Helper()
 	require.NoError(e.t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(e.t, os.WriteFile(path, []byte("source"), 0o600))
+	info, err := os.Stat(path)
+	require.NoError(e.t, err)
 	attempt, err := e.svc.CurrentConversionAttempt(e.t.Context(), e.rt)
 	require.NoError(e.t, err)
 	record := &models.PluginConversion{
 		Scope:            "test",
 		PluginID:         "hooks-converter",
 		SourcePath:       path,
-		SourceSize:       10,
-		SourceModifiedAt: time.Now(),
+		SourceSize:       info.Size(),
+		SourceModifiedAt: info.ModTime(),
 		PluginVersion:    attempt.Version,
 		CodeHash:         attempt.CodeHash,
 		SettingsHash:     attempt.SettingsHash,
@@ -86,7 +88,9 @@ func (e *skippedFilesEnv) save(path, outcome string, edit func(*models.PluginCon
 
 func (e *skippedFilesEnv) listed(library *models.Library) []SkippedFile {
 	e.t.Helper()
-	items, err := e.mgr.skippedFiles(e.t.Context(), library, "", "")
+	converters, err := e.mgr.libraryConverters(e.t.Context(), library)
+	require.NoError(e.t, err)
+	items, err := skippedFiles(e.t.Context(), e.svc, library, converters, "", "")
 	require.NoError(e.t, err)
 	return items
 }
@@ -177,6 +181,23 @@ func TestSkippedFiles_HiddenWhileTheConverterIsDisabled(t *testing.T) {
 		}))
 		assert.Empty(t, env.listed(env.library))
 	})
+}
+
+// A source replaced since it was skipped is offered again on the next scan,
+// so it leaves the lists, and Try again has nothing to forget.
+func TestSkippedFiles_HiddenOnceTheSourceChanges(t *testing.T) {
+	t.Parallel()
+	env := newSkippedFilesEnv(t)
+	h := &handler{service: env.svc, manager: env.mgr}
+	record := env.save(env.root+"/skip.pdf", models.PluginConversionDeclined, nil)
+	require.Len(t, env.listed(env.library), 1)
+
+	require.NoError(t, os.WriteFile(record.SourcePath, []byte("a good copy"), 0o600))
+	assert.Empty(t, env.listed(env.library))
+	_, err := env.request(h.retrySkippedFile, nil, http.MethodPost, "/", map[string]string{
+		"id": strconv.Itoa(env.library.ID), "skippedFileId": strconv.Itoa(record.ID),
+	})
+	assertErrcode(t, err, http.StatusNotFound, "not_found", "Skipped file not found.")
 }
 
 // The plugin's own page still lists what it skips while it's disabled,

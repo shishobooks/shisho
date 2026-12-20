@@ -113,8 +113,6 @@ describe("FileDownloadControl", () => {
     },
   );
 
-  // "Original" names the file an Input Conversion came from, so a CBZ made
-  // from a CBR would read wrongly with it. Only Conversions are marked.
   it("heads the menu with the File's own title and marks only the Conversions", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderControl({

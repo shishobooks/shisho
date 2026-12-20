@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -791,9 +790,7 @@ func (m *Monitor) processPendingEvents() {
 			m.log.Err(err).Warn("failed to load library to delete converted originals", logger.Data{"library_id": libraryID})
 			continue
 		}
-		// The copies take the names their deleted originals free when
-		// organized in Step 3.
-		maps.Copy(booksToOrganize, m.worker.deleteConvertedOriginals(ctx, library, slices.Concat(paths, produced), log, m.IgnorePath))
+		m.worker.deleteConvertedOriginals(ctx, library, slices.Concat(paths, produced), log, m.IgnorePath)
 	}
 
 	// ── Step 2: process REMOVE events second ────────────────────────────────

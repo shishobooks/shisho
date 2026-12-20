@@ -27,9 +27,11 @@ import (
 // ignore, when set, is called with each source before it's deleted, so the
 // monitor doesn't take the deletion for a change.
 //
-// It returns the Books whose copies lost their original. The caller
-// organizes them, since a copy organized while its original held its name
-// took a numbered one, and the deletion frees the name.
+// In a Library that organizes, it returns the Books whose copies lost their
+// original, for the Scan to organize: a copy organized while its original
+// held its name took a numbered one, and the deletion frees the name. The
+// monitor ignores them: the originals it deletes are new files whose copies
+// it imported in the same batch, and organizes after.
 func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, batch []string, log conversionLog, ignore func(path string)) map[int]struct{} {
 	if w.pluginManager == nil || w.pluginService == nil {
 		return nil
@@ -93,6 +95,9 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 		w.removeOriginalsSidecar(ctx, aliases, log)
 		for _, path := range aliases {
 			w.removeSupplementEntries(ctx, path, log)
+		}
+		if !library.OrganizeFileStructure {
+			continue
 		}
 		copyFile, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: record.OutputPath, LibraryID: &library.ID})
 		if err != nil {
