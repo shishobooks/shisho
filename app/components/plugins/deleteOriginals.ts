@@ -24,7 +24,7 @@ export const toastDeleteOriginalsFailed = (
   // A Demo Mode rejection is already reported.
   if (isDemoModeError(error)) return;
   toast.error(
-    `Couldn't turn on Delete originals after converting for ${pluginName}`,
+    `Couldn't turn on "Delete originals after converting" for ${pluginName}`,
     {
       description: `${requestErrorMessage(error, "Shisho couldn't save the setting.")} Turn it on from ${pluginName}'s page under Administration > Plugins.`,
     },

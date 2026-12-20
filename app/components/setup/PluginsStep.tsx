@@ -36,14 +36,21 @@ interface PluginsStepProps {
   onFinish: () => void;
 }
 
-/** "We found 12 CBR files, which need a plugin to read." */
-const foundFilesLine = (matches: UnopenedFilePlugin[]) => {
+/**
+ * "We found 12 CBR files, which need a plugin to read." A walk that stopped
+ * early counted only the files it reached, so it found at least that many.
+ */
+const foundFilesLine = (
+  matches: UnopenedFilePlugin[],
+  stoppedEarly: boolean,
+) => {
   const found = foundFilesOf(matches);
+  const weFound = stoppedEarly ? "We found at least" : "We found";
   if (found.length === 1) {
     const ext = found[0].extension.toUpperCase();
-    return `We found ${formatCount(found[0].count, `${ext} file, which needs`, `${ext} files, which need`)} a plugin to read.`;
+    return `${weFound} ${formatCount(found[0].count, `${ext} file, which needs`, `${ext} files, which need`)} a plugin to read.`;
   }
-  return `We found ${describeFoundFiles(found)}, which need a plugin to read.`;
+  return `${weFound} ${describeFoundFiles(found)}, which need a plugin to read.`;
 };
 
 export const PluginsStep = ({
@@ -161,7 +168,10 @@ export const PluginsStep = ({
               className="text-sm text-muted-foreground"
               id={`${fileTypesId}-found`}
             >
-              {foundFilesLine(choices.fileTypes)}
+              {foundFilesLine(
+                choices.fileTypes,
+                Boolean(detected?.stopped_early),
+              )}
             </p>
           </div>
           {choices.fileTypes.map(({ plugin, version }) =>

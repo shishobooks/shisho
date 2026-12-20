@@ -14,7 +14,7 @@ describe("toastDeleteOriginalsFailed", () => {
       new ShishoAPIError("The database is locked.", "conflict", 409),
     );
     expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't turn on Delete originals after converting for CBR Converter",
+      'Couldn\'t turn on "Delete originals after converting" for CBR Converter',
       {
         description:
           "The database is locked. Turn it on from CBR Converter's page under Administration > Plugins.",

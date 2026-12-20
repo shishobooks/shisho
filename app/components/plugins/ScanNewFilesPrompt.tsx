@@ -13,6 +13,8 @@ interface ScanNewFilesPromptProps {
    * there is nothing to offer.
    */
   pluginName: string | null;
+  /** Whether the scan deletes each original the plugin converts. */
+  deletesOriginals: boolean;
   onClose: () => void;
 }
 
@@ -25,6 +27,7 @@ interface ScanNewFilesPromptProps {
  */
 export const ScanNewFilesPrompt = ({
   pluginName,
+  deletesOriginals,
   onClose,
 }: ScanNewFilesPromptProps) => {
   // Any role may list its own libraries, and with access to every library
@@ -74,7 +77,7 @@ export const ScanNewFilesPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Scan now"
-      description={`${pluginName ?? "The plugin"} opens files Shisho can't open on its own. Scanning your libraries now brings them in as books. Otherwise they come in with the next scan.`}
+      description={`${pluginName ?? "The plugin"} opens files Shisho can't open on its own. Scanning your libraries now brings them in as books. Otherwise they come in with the next scan.${deletesOriginals ? " Either way, each original is deleted once its copy is imported." : ""}`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {

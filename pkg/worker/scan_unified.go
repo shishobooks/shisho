@@ -3292,11 +3292,11 @@ func deriveInitialTitle(path string, isRootLevelFile bool, metadata *mediafile.P
 	}
 
 	// If title is empty after stripping, fall back to raw filename, without
-	// the suffix the official CBR Converter gives a .cbz it converts.
+	// the " (converted)" a converter's copy can be given.
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), models.FileExtensionForPath(path))
 		if fileType == models.FileTypeCBZ {
-			title = strings.TrimSuffix(title, " (converted)")
+			title = convertedSuffixRE.ReplaceAllString(title, "")
 		}
 	}
 

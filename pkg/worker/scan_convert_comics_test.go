@@ -130,6 +130,7 @@ func TestDeriveInitialTitle_LeavesOutConverted(t *testing.T) {
 	// A name that is all parenthesized parts falls back to the file name,
 	// still without the suffix the CBR Converter adds.
 	assert.Equal(t, "(Special)", deriveInitialTitle("/library/(Special) (converted).cbz", true, nil))
+	assert.Equal(t, "(Special)", deriveInitialTitle("/library/(Special) (converted 2).cbz", true, nil))
 }
 
 func TestScanConvert_NothingToDoIsRememberedAndNotSkipped(t *testing.T) {
@@ -139,7 +140,7 @@ func TestScanConvert_NothingToDoIsRememberedAndNotSkipped(t *testing.T) {
 	plain := e.writeZIPComic("Plain/Comic.cbz", "Plain")
 
 	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-comic", "converter has nothing to do", plain), 1)
+	assert.Empty(t, logsWith(logs, "", "qa-comic", "", plain), "a file with nothing to do adds no job log lines")
 	assert.Empty(t, logsWith(logs, "", "", "converter declined file", plain))
 	logs = e.runScanWithJob()
 	assert.Equal(t, 1, e.callCount("qa-comic", plain), "the second scan doesn't ask again")

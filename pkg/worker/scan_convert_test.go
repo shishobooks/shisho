@@ -660,7 +660,7 @@ func TestScanConvert_UndeclaredOutputExtensionIsDropped(t *testing.T) {
 	assertExists(t, filepath.Join(e.library, "Other", "other.epub"))
 }
 
-func TestScanConvert_ExistingOutputNameIsSkipped(t *testing.T) {
+func TestScanConvert_ATakenOutputNameGetsConvertedInstead(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
 	e.installQAPlugin("qa-wrap")
@@ -671,13 +671,59 @@ func TestScanConvert_ExistingOutputNameIsSkipped(t *testing.T) {
 	source := e.writeFile("Book/book.qaw", "some text")
 
 	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter output already exists, skipping", existing), 1)
+	copied := filepath.Join(bookDir, "book (converted).epub")
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter produced file", copied), 1)
+	assertExists(t, copied)
 	after, err := os.ReadFile(existing)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 
 	require.NoError(t, e.runScan())
 	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+	assertExists(t, copied)
+	assertNotExists(t, filepath.Join(bookDir, "book (converted) (converted).epub"))
+}
+
+func TestScanConvert_ATakenConvertedNameIsNumbered(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	existing := testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Already Here"})
+	taken := testgen.GenerateEPUB(t, bookDir, "book (converted).epub", testgen.EPUBOptions{Title: "Also Here"})
+	before, err := os.ReadFile(taken)
+	require.NoError(t, err)
+	source := e.writeFile("Book/book.qaw", "some text")
+
+	require.NoError(t, e.runScan())
+	assertExists(t, existing)
+	after, err := os.ReadFile(taken)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	assertExists(t, filepath.Join(bookDir, "book (converted 2).epub"))
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+}
+
+func TestConvertedOutputName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		path string
+		n    int
+		want string
+	}{
+		{"/l/Saga.cbz", 1, "/l/Saga (converted).cbz"},
+		{"/l/Saga.cbz", 2, "/l/Saga (converted 2).cbz"},
+		{"/l/Saga (converted).cbz", 1, "/l/Saga (converted).cbz"},
+		{"/l/Saga (converted).cbz", 2, "/l/Saga (converted 2).cbz"},
+		{"/l/Saga (converted 2).cbz", 3, "/l/Saga (converted 3).cbz"},
+		{"/l/Book.kepub.epub", 1, "/l/Book (converted).kepub.epub"},
+		{"/l/notes", 1, "/l/notes (converted)"},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, convertedOutputName(tt.path, tt.n), "%s, %d", tt.path, tt.n)
+	}
 }
 
 func TestMonitor_ConvertsNewFileWithoutAScan(t *testing.T) {

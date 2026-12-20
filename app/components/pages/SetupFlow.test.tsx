@@ -938,6 +938,16 @@ describe("Setup", () => {
       ).toBeNull();
     });
 
+    it("says it found at least as many files when it looked through part of the folders", async () => {
+      await openPluginsStep({ detected: { ...CBRS, stopped_early: true } });
+
+      expect(
+        screen.getByRole("group", { name: "Open the files we found" }),
+      ).toHaveTextContent(
+        "We found at least 12 CBR files, which need a plugin to read.",
+      );
+    });
+
     it("waits for the folders as they are, not an earlier set's answer", async () => {
       const server = newServer({
         available: [...OFFICIAL, cbrConverter()],
@@ -1122,7 +1132,7 @@ describe("Setup", () => {
       await flush();
 
       expect(toast.error).toHaveBeenCalledWith(
-        "Couldn't turn on Delete originals after converting for CBR Converter",
+        'Couldn\'t turn on "Delete originals after converting" for CBR Converter',
         expect.objectContaining({
           description:
             "The database is locked. Turn it on from CBR Converter's page under Administration > Plugins.",

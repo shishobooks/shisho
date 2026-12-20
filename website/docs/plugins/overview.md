@@ -62,7 +62,7 @@ Shisho deletes originals from disk. They don't go to a trash folder and can't be
 
 When it is on, Shisho deletes an original once its copy has been imported as a book's file, during the scan or as soon as the file watcher imports the copy, and the original no longer appears in that book's supplements. Turning it on also covers files converted earlier: Shisho shows how many originals the next scan will delete and asks you to confirm.
 
-Shisho deletes an original only if Shisho itself put the copy in the folder, neither file has changed since, the copy was imported, and the plugin is enabled for that library. So it keeps an original when a file with the copy's name was already there, when either file was changed or replaced, when the copy is gone or failed to import, while the plugin is disabled or set to **Never** for that library, and when the original is itself a book's main file or audiobook track.
+Shisho deletes an original only if Shisho itself put the copy in the folder, neither file has changed since, the copy was imported, and the plugin is enabled for that library. So it keeps an original when either file was changed or replaced, when the copy is gone or failed to import, while the plugin is disabled or set to **Never** for that library, while the installed version of the plugin doesn't say its copies can replace the originals, and when the original is itself a book's main file or audiobook track.
 
 The scan's job log names each original it deletes; the file watcher's deletions go to the server log. One Shisho can't delete, for example in a read-only folder, is a warning in the log; both files stay, and the next scan tries again.
 
