@@ -543,7 +543,7 @@ class BookDownloadsTest {
         assertEquals(listOf(11L), paused.cancellable)
         assertTrue(paused.isPaused)
         val some = book(file(10, 300, DownloadState.Queued), file(11, 100, DownloadState.Queued, paused = true))
-        assertEquals(BookDownloads.Phase.Downloading(150.0 / 400), some.phase(mapOf(10L to 0.5)))
+        assertEquals(BookDownloads.Phase.Downloading(150.0 / 400, bytes = 400), some.phase(mapOf(10L to 0.5)))
         assertFalse(some.isPaused)
         assertFalse(book(file(10, 300, DownloadState.Done)).isPaused, "nothing on its way is nothing paused")
     }

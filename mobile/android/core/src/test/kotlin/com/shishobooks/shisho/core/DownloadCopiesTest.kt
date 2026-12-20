@@ -48,6 +48,23 @@ class DownloadCopiesTest {
 
     private suspend fun row() = store.read { download(it, 10) }
 
+    /** A paused File of several Tracks carries on from the Tracks gathered, and a part only with its validator. */
+    @Test
+    fun whatAFileOfSeveralTracksCarriesOnFrom() = runTest {
+        setUp()
+        store.queueDownloads(listOf(10))
+        publish(2, "bb")
+        assertEquals(DownloadCopies.Gathered(2, 6), copies.kept(10))
+        val third = AudioTrack(103, 3, 3.0, 3)
+        val part = copies.part(10, "mp3", third).apply {
+            parentFile?.mkdirs()
+            writeText("cc")
+        }
+        assertEquals(DownloadCopies.Gathered(2, 6), copies.kept(10), "a part without a validator starts over")
+        ApiClient.validatorFile(part).writeText("etag")
+        assertEquals(DownloadCopies.Gathered(4, 6), copies.kept(10))
+    }
+
     @Test
     fun aDownloadIsCompleteOnlyWithEveryTrack() = runTest {
         setUp()

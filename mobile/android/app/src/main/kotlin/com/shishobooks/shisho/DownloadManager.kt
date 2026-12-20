@@ -419,9 +419,14 @@ class DownloadManager(
         }
     }
 
-    /** How far a File being paused got ([DownloadRules.pausedFraction]). */
+    /**
+     * How far a File being paused got ([DownloadRules.pausedFraction]). One
+     * of several Tracks goes by what's on the device ([DownloadCopies.kept]),
+     * as the Track under way may start over.
+     */
     private suspend fun pausedFraction(fileId: Long, live: Double?): Double? {
         val row = store.read { download(it, fileId) } ?: return null
+        copies.kept(fileId)?.let { return DownloadRules.keptFraction(it.done, true, it.total) }
         val partial = File(folder, DownloadRules.partialName(fileId))
         return DownloadRules.pausedFraction(
             live, partial.takeIf(File::exists)?.length(), ApiClient.validatorFile(partial).exists(), row.sizeBytes,

@@ -146,6 +146,24 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
     }
 
     /**
+     * How much of a File of several Tracks its next transfer carries on
+     * from, as for a paused one's progress: the Tracks gathered, and what a
+     * part fetched against a validator ([ApiClient.validatorFile]) holds. A
+     * part without one starts over. Null for any other File.
+     */
+    suspend fun kept(fileId: Long): Gathered? {
+        val (tracks, fileType) = store.read { db -> fileTracks(db, fileId) to download(db, fileId)?.fileType }
+        if (fileType == null || tracks.size <= 1) return null
+        val staging = staging(fileId, fileType)
+        val missing = tracks.filter { !File(staging, TrackList.fileName(it, fileType)).isFile }
+        val partway = missing.sumOf { track ->
+            val part = part(fileId, fileType, track)
+            if (part.isFile && ApiClient.validatorFile(part).isFile) minOf(part.length(), maxOf(0L, track.sizeBytes)) else 0L
+        }
+        return gathered(tracks, missing).let { it.copy(done = it.done + partway) }
+    }
+
+    /**
      * The finished Downloads of several Tracks whose folder doesn't hold
      * every Track, whole: one played closed up would put every time after
      * the gap in the wrong place, and sync it. Queued again, only what's

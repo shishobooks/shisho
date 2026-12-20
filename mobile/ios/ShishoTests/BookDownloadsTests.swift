@@ -77,7 +77,7 @@ final class BookDownloadsTests: XCTestCase {
         XCTAssertTrue(paused.isPaused)
         let some = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false),
                          File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
-        XCTAssertEqual(some.phase(progress: [10: 0.5]), .downloading(150.0 / 400))
+        XCTAssertEqual(some.phase(progress: [10: 0.5]), .downloading(150.0 / 400, bytes: 400))
         XCTAssertFalse(some.isPaused)
         XCTAssertFalse(book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false)]).isPaused,
                        "nothing on its way is nothing paused")
