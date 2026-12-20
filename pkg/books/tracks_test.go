@@ -185,3 +185,27 @@ func TestApplyAudioRegroup_ClearsTheHashWithTheFirstTrack(t *testing.T) {
 	regroup(moved(rows[1]))
 	assert.Zero(t, hashes(), "the first Track left")
 }
+
+// A path two libraries share, as when two libraries read the same folder,
+// is a Track of each library's own File.
+func TestRetrieveFileIDByTrackPath_InTheGivenLibrary(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	svc := NewService(db, appsettings.NewService(db))
+	_, bookA := setupTestLibraryAndBook(t, db)
+	_, bookB := setupTestLibraryAndBook(t, db)
+	bookB.Filepath = bookA.Filepath
+	_, err := db.NewUpdate().Model(bookB).Column("filepath").WherePK().Exec(context.Background())
+	require.NoError(t, err)
+
+	tracks := []testTrack{{"01.mp3", silentAudio}, {"02.mp3", silentAudio}}
+	fileA := setupTrackFile(t, db, bookA, models.FileTypeMP3, tracks...)
+	fileB := setupTrackFile(t, db, bookB, models.FileTypeMP3, tracks...)
+	path := filepath.Join(bookA.Filepath, "02.mp3")
+
+	for _, f := range []*models.File{fileA, fileB} {
+		id, err := svc.RetrieveFileIDByTrackPath(context.Background(), f.LibraryID, path)
+		require.NoError(t, err)
+		assert.Equal(t, f.ID, id)
+	}
+}

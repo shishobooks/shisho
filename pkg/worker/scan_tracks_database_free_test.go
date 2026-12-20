@@ -88,8 +88,8 @@ func TestScanTracks_MergeReadsTracksWithTheDatabaseFree(t *testing.T) {
 	assert.Empty(t, blocked, "Tracks read while a transaction held the database")
 }
 
-// A Split and a Combine read the Tracks, to name the Files and to scan them
-// again, with no transaction open.
+// A Split and a Combine read the Tracks, to name the Files, to find a
+// length never stored, and to scan them again, with no transaction open.
 func TestSplitAndCombine_ReadTracksWithTheDatabaseFree(t *testing.T) {
 	t.Parallel()
 	testgen.SkipIfNoFFmpeg(t)
@@ -122,6 +122,9 @@ func TestSplitAndCombine_ReadTracksWithTheDatabaseFree(t *testing.T) {
 			ids = append(ids, f.ID)
 		}
 	}
+	// The first File's length is read from disk.
+	tc.exec(`UPDATE file_tracks SET duration_seconds = 0 WHERE file_id = ?`, file.ID)
+	tc.exec(`UPDATE files SET audiobook_duration_seconds = NULL WHERE id = ?`, file.ID)
 	rec = postJSON(tc.ctx, t, e, "/books/"+strconv.Itoa(file.BookID)+"/combine-files", books.CombineFilesPayload{FileIDs: ids})
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	require.Len(t, tc.mainAudioFiles(), 1)

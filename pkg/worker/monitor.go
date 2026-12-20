@@ -1172,7 +1172,7 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 		} else if isAudioPath(path) {
 			// A Track other than its File's first: the File's scan regroups
 			// what is left.
-			fileID, err = m.worker.bookService.RetrieveFileIDByTrackPath(ctx, path)
+			fileID, err = m.worker.bookService.RetrieveFileIDByTrackPath(ctx, event.LibraryID, path)
 		}
 		if err != nil {
 			// File not in DB (never scanned or already cleaned up).

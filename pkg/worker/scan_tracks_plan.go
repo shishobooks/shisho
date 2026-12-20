@@ -259,7 +259,7 @@ func orderTracks(tracks []*diskTrack, bookDir string) []*diskTrack {
 	ordered := slices.Clone(tracks)
 	if byTags(ordered) {
 		slices.SortStableFunc(ordered, func(a, b *diskTrack) int {
-			if d := ptrValue(a.track.DiscNumber) - ptrValue(b.track.DiscNumber); d != 0 {
+			if d := deref(a.track.DiscNumber) - deref(b.track.DiscNumber); d != 0 {
 				return d
 			}
 			return *a.track.TrackNumber - *b.track.TrackNumber
@@ -284,7 +284,7 @@ func byTags(tracks []*diskTrack) bool {
 		if t.track.TrackNumber == nil || (t.track.DiscNumber != nil) != withDiscs {
 			return false
 		}
-		pair := [2]int{ptrValue(t.track.DiscNumber), *t.track.TrackNumber}
+		pair := [2]int{deref(t.track.DiscNumber), *t.track.TrackNumber}
 		if seen[pair] {
 			return false
 		}

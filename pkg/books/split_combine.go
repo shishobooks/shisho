@@ -20,7 +20,7 @@ var (
 	ErrCombineNotAudiobook  = errors.New("only main audiobook Files can be combined")
 	ErrCombineOtherBook     = errors.New("only Files of one Book can be combined")
 	ErrCombineMixedTypes    = errors.New("only Files of one File Type can be combined")
-	ErrCombineUnknownLength = errors.New("only Files of a known length can be combined")
+	ErrCombineUnknownLength = errors.New("only the last of the Files combined may be of a length that can't be read")
 )
 
 // AudioSplit is a user's Split of an audiobook File into one File per
