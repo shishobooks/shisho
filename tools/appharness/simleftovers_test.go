@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -230,6 +231,22 @@ func TestListEveryDeviceFailsWithNoSimulatorsListed(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// An empty default set means simctl is broken, even when another set has
+// simulators: the harness always keeps a base there.
+func TestListEveryDeviceFailsWhenTheDefaultSetIsEmpty(t *testing.T) {
+	t.Parallel()
+	previews := t.TempDir()
+
+	_, err := listEveryDevice([]string{previews}, func(set string) (map[string]simctlDevice, error) {
+		if set == previews {
+			return devicesOf(aliveUDID)()
+		}
+		return devicesOf()()
+	})
+
+	assert.Error(t, err)
+}
+
 func TestListEveryDeviceFailsOnAUDIDThatIsNotOne(t *testing.T) {
 	t.Parallel()
 	for _, udid := range []string{"", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "not-a-udid"} {
@@ -241,9 +258,18 @@ func TestListEveryDeviceFailsOnAUDIDThatIsNotOne(t *testing.T) {
 	}
 }
 
+// shortTempDir returns a temp folder short enough to bind Unix sockets in,
+// whose paths are limited to 104 bytes on macOS. t.TempDir's are longer.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "sl")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 // launchdDirIn makes a socket folder of a booted simulator's launchd_sim in
-// tmp, holding the files named, and returns their paths. Regular files
-// stand in for the sockets: the sweep goes by name.
+// tmp, holding a Unix socket for each name, and returns their paths.
 func launchdDirIn(t *testing.T, tmp, suffix string, age time.Duration, names ...string) (string, []string) {
 	t.Helper()
 	dir := filepath.Join(tmp, simulatorLaunchdDirPrefix+suffix)
@@ -251,12 +277,20 @@ func launchdDirIn(t *testing.T, tmp, suffix string, age time.Duration, names ...
 	var paths []string
 	for _, name := range names {
 		path := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		require.NoError(t, err)
+		listener.SetUnlinkOnClose(false)
+		require.NoError(t, listener.Close())
 		paths = append(paths, path)
 	}
+	agedDir(t, dir, age)
+	return dir, paths
+}
+
+func agedDir(t *testing.T, dir string, age time.Duration) {
+	t.Helper()
 	when := time.Now().Add(-age)
 	require.NoError(t, os.Chtimes(dir, when, when))
-	return dir, paths
 }
 
 func heldOf(paths ...string) func() (map[string]bool, error) {
@@ -271,7 +305,7 @@ func heldOf(paths ...string) func() (map[string]bool, error) {
 
 func TestSweepSimulatorLaunchdDirsRemovesOnlyThoseNoSimulatorHolds(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := shortTempDir(t)
 	dead, _ := launchdDirIn(t, tmp, "dead", time.Hour, "com.apple.testmanagerd.unix-domain.socket")
 	live, sockets := launchdDirIn(t, tmp, "live", time.Hour, "com.apple.webinspectord_sim.socket")
 
@@ -284,7 +318,7 @@ func TestSweepSimulatorLaunchdDirsRemovesOnlyThoseNoSimulatorHolds(t *testing.T)
 
 func TestSweepSimulatorLaunchdDirsKeepsNewFolders(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := shortTempDir(t)
 	booting, _ := launchdDirIn(t, tmp, "booting", time.Minute, "com.apple.testmanagerd.remote-automation.uds")
 
 	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), heldOf())
@@ -295,24 +329,28 @@ func TestSweepSimulatorLaunchdDirsKeepsNewFolders(t *testing.T) {
 
 func TestSweepSimulatorLaunchdDirsKeepsFoldersThatAreNotASimulators(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := shortTempDir(t)
 	host, _ := launchdDirIn(t, tmp, "host", time.Hour, "Listeners")
 	mixed, _ := launchdDirIn(t, tmp, "mixed", time.Hour, "com.apple.webinspectord_sim.socket", "other")
 	empty, _ := launchdDirIn(t, tmp, "empty", time.Hour)
+	// A file named like a simulator's socket that isn't a socket.
+	file, _ := launchdDirIn(t, tmp, "file", time.Hour)
+	require.NoError(t, os.WriteFile(filepath.Join(file, "com.apple.webinspectord_sim.socket"), []byte("x"), 0o600))
+	agedDir(t, file, time.Hour)
 	other := filepath.Join(tmp, "com.apple.CoreSimulator.SimDevice."+goneUDID)
 	require.NoError(t, os.MkdirAll(other, 0o700))
 
 	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), heldOf())
 
 	assert.Zero(t, removed)
-	for _, dir := range []string{host, mixed, empty, other} {
+	for _, dir := range []string{host, mixed, empty, file, other} {
 		assert.DirExists(t, dir)
 	}
 }
 
 func TestSweepSimulatorLaunchdDirsRemovesNothingWhenHeldSocketsFail(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := shortTempDir(t)
 	dead, _ := launchdDirIn(t, tmp, "dead", time.Hour, "com.apple.testmanagerd.unix-domain.socket")
 
 	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), func() (map[string]bool, error) {
@@ -325,9 +363,9 @@ func TestSweepSimulatorLaunchdDirsRemovesNothingWhenHeldSocketsFail(t *testing.T
 
 func TestParseHeldSocketsReadsThePaths(t *testing.T) {
 	t.Parallel()
-	out := "p92286\nf5\nn/private/var/tmp/com.apple.launchd.A/com.apple.webinspectord_sim.socket\nf6\nn->0x1234\np99423\nf7\nn/private/var/tmp/com.apple.launchd.B/com.apple.testmanagerd.unix-domain.socket\n"
+	out := "p92286\nf5\nn/private/var/tmp/com.apple.launchd.A/com.apple.webinspectord_sim.socket\nf6\nn->0x1234\np99423\nf7\nn/var/tmp/com.apple.launchd.B/com.apple.testmanagerd.unix-domain.socket\n"
 
-	held, err := parseHeldSockets(out)
+	held, err := parseHeldSockets(out, []string{"92286", "99423"})
 
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{
@@ -336,11 +374,21 @@ func TestParseHeldSocketsReadsThePaths(t *testing.T) {
 	}, held)
 }
 
-// Every running simulator holds its sockets, so none means lsof failed.
-func TestParseHeldSocketsFailsOnNoPaths(t *testing.T) {
+// Every running simulator holds its sockets, so one listed without them
+// means lsof didn't get to it.
+func TestParseHeldSocketsFailsWhenASimulatorHasNone(t *testing.T) {
 	t.Parallel()
+	both := []string{"92286", "99423"}
+	for name, c := range map[string]struct {
+		out  string
+		pids []string
+	}{
+		"no paths":    {"p92286\nf6\nn->0x1234\n", both[:1]},
+		"other paths": {"p92286\nf6\nn/private/var/tmp/com.apple.CoreSimulator.SimDevice.X/syslogsock\n", both[:1]},
+		"one missing": {"p92286\nf5\nn/private/var/tmp/com.apple.launchd.A/com.apple.webinspectord_sim.socket\n", both},
+	} {
+		_, err := parseHeldSockets(c.out, c.pids)
 
-	_, err := parseHeldSockets("p92286\nf6\nn->0x1234\n")
-
-	assert.Error(t, err)
+		assert.Error(t, err, name)
+	}
 }

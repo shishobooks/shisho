@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -80,13 +81,17 @@ func otherDeviceSets() []string {
 
 // listEveryDevice returns the simulators of the default device set and of
 // each of sets that exists, by UDID, failing when any listing fails. A
-// listing that decodes but isn't whole also fails: one with no simulators
-// at all (the harness always keeps a base, so simctl is broken) or with a
-// UDID that isn't one, which would make every folder look orphaned.
+// listing that decodes but isn't whole also fails, since it would make
+// every folder look orphaned: a default set with no simulators (the harness
+// always keeps a base there, so simctl is broken) or a UDID that isn't one.
 func listEveryDevice(sets []string, list func(set string) (map[string]simctlDevice, error)) (map[string]simctlDevice, error) {
 	all, err := list("")
 	if err != nil {
 		return nil, err
+	}
+	// Checked before the other sets join it, which can't vouch for it.
+	if len(all) == 0 {
+		return nil, errors.New("simctl listed no simulators")
 	}
 	for _, set := range sets {
 		// simctl fails on a set that was never made, which has no simulators.
@@ -98,9 +103,6 @@ func listEveryDevice(sets []string, list func(set string) (map[string]simctlDevi
 			return nil, err
 		}
 		maps.Copy(all, devices)
-	}
-	if len(all) == 0 {
-		return nil, errors.New("simctl listed no simulators")
 	}
 	for udid := range all {
 		if !simulatorUDIDRE.MatchString(udid) {
@@ -225,7 +227,7 @@ func sweepSimulatorLaunchdDirs(tmp string, now time.Time, held func() (map[strin
 		}
 		var paths []string
 		for _, c := range contents {
-			if !simulatorLaunchdSockets[c.Name()] {
+			if !simulatorLaunchdSockets[c.Name()] || c.Type()&fs.ModeSocket == 0 {
 				paths = nil
 				break
 			}
@@ -247,7 +249,11 @@ func sweepSimulatorLaunchdDirs(tmp string, now time.Time, held func() (map[strin
 		if slices.ContainsFunc(paths, func(p string) bool { return inUse[p] }) {
 			continue
 		}
-		if os.RemoveAll(dir) == nil {
+		// Only the sockets judged, then the folder only if that empties it.
+		for _, p := range paths {
+			_ = os.Remove(p)
+		}
+		if os.Remove(dir) == nil {
 			removed++
 		}
 	}
@@ -265,25 +271,45 @@ func heldSimulatorSockets(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	pids := strings.Join(strings.Fields(string(out)), ",")
-	// lsof exits 1 when one of the processes holds no socket, so its output
-	// is what's judged.
-	out, _ = exec.CommandContext(ctx, "lsof", "-a", "-U", "-p", pids, "-F", "n").Output() //nolint:gosec // pgrep's pids.
-	return parseHeldSockets(string(out))
+	pids := strings.Fields(string(out))
+	// lsof exits 1 when it finds nothing for one of the processes, which
+	// can be one that exited since, and also on errors partway, so its exit
+	// status says little: parseHeldSockets checks it covered every one.
+	out, _ = exec.CommandContext(ctx, "lsof", "-a", "-U", "-p", strings.Join(pids, ","), "-F", "pn").Output() //nolint:gosec // pgrep's pids.
+	return parseHeldSockets(string(out), pids)
 }
 
-// parseHeldSockets reads the socket paths from `lsof -F n` output. Every
-// running simulator holds its sockets, so output with none means lsof
-// failed.
-func parseHeldSockets(out string) (map[string]bool, error) {
+// parseHeldSockets reads the socket paths from `lsof -F pn` output for
+// pids. Every running simulator holds at least one of
+// simulatorLaunchdSockets, so it fails when one of pids holds none: lsof
+// stopped early, or the process exited and its sockets can't be told apart.
+func parseHeldSockets(out string, pids []string) (map[string]bool, error) {
 	held := map[string]bool{}
+	covered := map[string]bool{}
+	pid := ""
 	for line := range strings.Lines(out) {
-		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "n"); ok && strings.HasPrefix(path, "/") {
-			held[path] = true
+		line = strings.TrimRight(line, "\n")
+		if p, ok := strings.CutPrefix(line, "p"); ok {
+			pid = p
+			continue
+		}
+		path, ok := strings.CutPrefix(line, "n")
+		if !ok || !strings.HasPrefix(path, "/") {
+			continue
+		}
+		// lsof can name /private/var by its /var link.
+		if rest, ok := strings.CutPrefix(path, "/var/"); ok {
+			path = "/private/var/" + rest
+		}
+		held[path] = true
+		if simulatorLaunchdSockets[filepath.Base(path)] {
+			covered[pid] = true
 		}
 	}
-	if len(held) == 0 {
-		return nil, errors.New("lsof listed no sockets for the running simulators")
+	for _, p := range pids {
+		if !covered[p] {
+			return nil, errors.Errorf("lsof listed none of simulator process %s's sockets", p)
+		}
 	}
 	return held, nil
 }
