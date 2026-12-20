@@ -59,6 +59,17 @@ describe("combinableFileGroups", () => {
     ]);
   });
 
+  it("lists each group's Files in natural order of their paths", () => {
+    const at = (id: number, filepath: string): File =>
+      ({ ...file(id, FileTypeM4B), filepath }) as File;
+    const groups = combinableFileGroups([
+      at(1, "/lib/Saga Part 2/Saga Part 2.m4b"),
+      at(2, "/lib/saga part 10/Saga Part 10.m4b"),
+      at(3, "/lib/Saga Part 1/Saga Part 1.m4b"),
+    ]);
+    expect(groups[0].files.map((f) => f.id)).toEqual([3, 1, 2]);
+  });
+
   it("is empty when no File Type has two audiobook Files", () => {
     expect(
       combinableFileGroups([file(1, FileTypeM4B), file(2, FileTypeMP3)]),

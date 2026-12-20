@@ -19,7 +19,6 @@ import (
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/chapters"
 	"github.com/shishobooks/shisho/pkg/fileutils"
-	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/search"
@@ -70,8 +69,8 @@ func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) 
 	return ids, nil
 }
 
-// CombineAudioFiles combines main audiobook Files of one Book, File Type and
-// Book folder into one File pinned combined, whose Tracks are theirs in the
+// CombineAudioFiles combines main audiobook Files of one Book and File Type
+// into one File pinned combined, whose Tracks are theirs in the
 // order given (ADR 0035). The first File keeps its id and the others merge
 // into it, giving it their reading record, as an automatic merge does. The
 // File is scanned again, which rebuilds its default chapters and organizes
@@ -85,7 +84,7 @@ func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []in
 		}
 		files = append(files, f)
 	}
-	if err := w.checkCombinable(ctx, bookID, files); err != nil {
+	if err := checkCombinable(bookID, files); err != nil {
 		return err
 	}
 	target := files[0]
@@ -101,20 +100,31 @@ func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []in
 	var at float64
 	for i, f := range files {
 		shifts[f.ID] = at
+		rows, err := w.combineTrackRows(ctx, f)
+		if err != nil {
+			return err
+		}
 		var duration float64
-		for _, t := range combineTrackRows(f) {
+		unknown := false
+		for _, t := range rows {
 			list.Tracks = append(list.Tracks, t)
 			duration += t.DurationSeconds
+			unknown = unknown || t.DurationSeconds <= 0
 		}
-		// Where the next File starts is where its reading record goes.
-		if duration <= 0 {
+		// Where the next File starts is where its reading record goes, so
+		// only the last File may be of a length no one can read.
+		if unknown && i < len(files)-1 {
 			return books.ErrCombineUnknownLength
 		}
-		if i > 0 {
-			before := 0.0
-			if f.AudiobookDurationSeconds != nil {
-				before = *f.AudiobookDurationSeconds
-			}
+		// A length read from disk stands in for one never stored, so the
+		// File's positions kept as percentages alone turn into times.
+		before := duration
+		if f.AudiobookDurationSeconds != nil && *f.AudiobookDurationSeconds > 0 {
+			before = *f.AudiobookDurationSeconds
+		}
+		if i == 0 {
+			list.ReadDurationSeconds = before
+		} else {
 			list.Merges = append(list.Merges, books.AudioMerge{FileID: f.ID, BookID: f.BookID, ShiftSeconds: at, DurationSeconds: before, UpdatedAt: f.UpdatedAt})
 		}
 		at += duration
@@ -369,10 +379,10 @@ func words(s string) []word {
 }
 
 // checkCombinable refuses Files a Combine can't join: any that isn't a main
-// audiobook File of the Book, Files of different File Types, and Files in
-// different Book folders or directly in a library folder, which no
-// regroup of one Book directory would keep together.
-func (w *Worker) checkCombinable(ctx context.Context, bookID int, files []*models.File) error {
+// audiobook File of the Book, and Files of different File Types. Files in
+// different Book folders, or directly in a library folder, may be joined:
+// the File is pinned, and each folder's regroup keeps its Tracks elsewhere.
+func checkCombinable(bookID int, files []*models.File) error {
 	for _, f := range files {
 		if f.BookID != bookID {
 			return books.ErrCombineOtherBook
@@ -384,34 +394,42 @@ func (w *Worker) checkCombinable(ctx context.Context, bookID int, files []*model
 			return books.ErrCombineMixedTypes
 		}
 	}
-	library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &files[0].LibraryID})
-	if err != nil {
-		return errors.Wrap(err, "failed to retrieve library")
-	}
-	roots := libraryRoots(library)
-	dir := fileutils.AudioBookDir(files[0].Filepath, roots)
-	if isLibraryRoot(dir, roots) {
-		return books.ErrCombineSeparateFolders
-	}
-	for _, f := range files[1:] {
-		if fileutils.AudioBookDir(f.Filepath, roots) != dir {
-			return books.ErrCombineSeparateFolders
-		}
-	}
 	return nil
 }
 
 // combineTrackRows returns a File's Tracks in play order, or one standing
-// for the File itself when it has none stored yet.
-func combineTrackRows(f *models.File) []*models.FileTrack {
-	if len(f.Tracks) > 0 {
-		return fileTrackRows(f)
+// for the File itself when it has none stored yet. A Track whose length
+// isn't stored is read for it, since the Files after it start where it
+// ends.
+func (w *Worker) combineTrackRows(ctx context.Context, f *models.File) ([]*models.FileTrack, error) {
+	rows := fileTrackRows(f)
+	if len(f.Tracks) == 0 {
+		t := &models.FileTrack{Filepath: f.Filepath, FilesizeBytes: f.FilesizeBytes, FileModifiedAt: f.FileModifiedAt}
+		if f.AudiobookDurationSeconds != nil {
+			t.DurationSeconds = *f.AudiobookDurationSeconds
+		}
+		rows = []*models.FileTrack{t}
 	}
-	t := &models.FileTrack{Filepath: f.Filepath, FilesizeBytes: f.FilesizeBytes, FileModifiedAt: f.FileModifiedAt}
-	if f.AudiobookDurationSeconds != nil {
-		t.DurationSeconds = *f.AudiobookDurationSeconds
+	for i, t := range rows {
+		if t.DurationSeconds > 0 {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		md, err := w.parseAudioTrack(ctx, t.Filepath, f.FileType)
+		if err != nil {
+			logger.FromContext(ctx).Warn("failed to read the length of a Track to combine", logger.Data{"file_id": f.ID, "path": t.Filepath, "error": err.Error()})
+			continue
+		}
+		if md.Duration <= 0 {
+			continue
+		}
+		read := *t
+		read.DurationSeconds = md.Duration.Seconds()
+		rows[i] = &read
 	}
-	return []*models.FileTrack{t}
+	return rows, nil
 }
 
 // splitEditedChapters returns each Track's share of a File's edited
@@ -437,7 +455,7 @@ func splitEditedChapters(file *models.File) ([][]mediafile.ParsedChapter, string
 	}
 	for _, part := range s.parts {
 		slices.SortStableFunc(part, func(a, b mediafile.ParsedChapter) int {
-			return cmp.Compare(ptrValue(a.StartTimestampMs), ptrValue(b.StartTimestampMs))
+			return cmp.Compare(deref(a.StartTimestampMs), deref(b.StartTimestampMs))
 		})
 	}
 	return s.parts, *file.ChapterSource
@@ -484,13 +502,6 @@ func chapterStartMs(ch *models.Chapter, parentMs int64) int64 {
 		return parentMs
 	}
 	return *ch.StartTimestampMs
-}
-
-func ptrValue(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 // rescanRegroupedFiles scans Files a Split or Combine changed. A failure

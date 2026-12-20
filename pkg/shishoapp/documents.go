@@ -173,11 +173,12 @@ func tagNamespaces(library *models.Library) []string {
 func trackDocuments(file *models.File) []FeedTrack {
 	tracks := slices.Clone(file.Tracks)
 	models.SortTracks(tracks)
+	paths := models.TrackPathsInBook(tracks)
 	out := make([]FeedTrack, 0, len(tracks))
-	for _, track := range tracks {
+	for i, track := range tracks {
 		out = append(out, FeedTrack{
 			ID: track.ID, SortOrder: track.SortOrder, DurationSeconds: track.DurationSeconds, SizeBytes: track.FilesizeBytes,
-			RelativePath: track.PathInBook(), Title: track.Title,
+			RelativePath: paths[i], Title: track.Title,
 		})
 	}
 	return out

@@ -212,9 +212,11 @@ func sameNameSet(a, b []string) bool {
 	return slices.Equal(a, b)
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+// deref returns what p points to, or T's zero value when p is nil.
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
 	}
-	return *s
+	return *p
 }

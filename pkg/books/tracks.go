@@ -58,6 +58,10 @@ type AudioTrackList struct {
 	// whose stored duration no longer matches was changed by someone else,
 	// and the regroup is refused as stale.
 	DurationSeconds *float64
+	// ReadDurationSeconds is the File's duration read from its Tracks, which
+	// rescales its stored percentages in place of DurationSeconds when no
+	// duration was stored.
+	ReadDurationSeconds float64
 	// UpdatedAt is when the File was changed last, as the regroup read it.
 	// A File changed since, by an edit or another scan, is a stale plan.
 	UpdatedAt time.Time
@@ -289,8 +293,8 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 	for i, m := range list.Merges {
 		merges[i] = reading.AudioFileMerge{FileID: m.FileID, ShiftSeconds: m.ShiftSeconds, DurationSeconds: m.DurationSeconds}
 	}
-	oldDuration := 0.0
-	if list.DurationSeconds != nil {
+	oldDuration := list.ReadDurationSeconds
+	if list.DurationSeconds != nil && *list.DurationSeconds > 0 {
 		oldDuration = *list.DurationSeconds
 	}
 	if err := reading.MergeAudioFiles(ctx, tx, list.FileID, oldDuration, duration, merges); err != nil {
@@ -817,15 +821,15 @@ func (svc *Service) UpdateTrackRows(ctx context.Context, tracks []*models.FileTr
 	}))
 }
 
-// RetrieveFileIDByTrackPath returns the id of the File one of whose Tracks
-// is at path, in any library.
-func (svc *Service) RetrieveFileIDByTrackPath(ctx context.Context, path string) (int, error) {
+// RetrieveFileIDByTrackPath returns the id of the File of a library one of
+// whose Tracks is at path.
+func (svc *Service) RetrieveFileIDByTrackPath(ctx context.Context, libraryID int, path string) (int, error) {
 	var fileID int
 	err := svc.db.NewSelect().
 		Model((*models.FileTrack)(nil)).
 		Column("ft.file_id").
+		Where("ft.library_id = ?", libraryID).
 		Where("ft.filepath = ?", path).
-		Limit(1).
 		Scan(ctx, &fileID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errcodes.NotFound("File")

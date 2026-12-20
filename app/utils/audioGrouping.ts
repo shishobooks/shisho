@@ -17,8 +17,16 @@ export interface CombinableFileGroup {
   files: File[];
 }
 
+// Paths compare as a file browser lists them: ignoring case, with numbers
+// by value, so "Part 2" comes before "Part 10".
+const pathOrder = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 /** A Book's main audiobook Files by File Type, for each type with two or
- *  more, in the order the Book lists them. */
+ *  more, each in natural order of its path, which is usually the order its
+ *  parts play in. */
 export const combinableFileGroups = (
   files: File[] | undefined,
 ): CombinableFileGroup[] => {
@@ -32,5 +40,12 @@ export const combinableFileGroups = (
       groups.push({ fileType: file.file_type, files: [file] });
     }
   }
-  return groups.filter((g) => g.files.length >= 2);
+  return groups
+    .filter((g) => g.files.length >= 2)
+    .map((g) => ({
+      ...g,
+      files: [...g.files].sort((a, b) =>
+        pathOrder.compare(a.filepath ?? "", b.filepath ?? ""),
+      ),
+    }));
 };

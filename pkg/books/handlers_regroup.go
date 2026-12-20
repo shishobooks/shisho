@@ -107,8 +107,7 @@ func regroupError(err error) error {
 		{ErrCombineNotAudiobook, "Only audiobook Files can be combined."},
 		{ErrCombineOtherBook, "Only Files of this Book can be combined."},
 		{ErrCombineMixedTypes, "Only Files of one File Type can be combined."},
-		{ErrCombineSeparateFolders, "Only Files in one Book folder can be combined."},
-		{ErrCombineUnknownLength, "A File's length isn't known yet. Rescan it, then combine the Files."},
+		{ErrCombineUnknownLength, "A File's length can't be read. Rescan it or put it last, then combine the Files."},
 	}
 	for _, r := range refusals {
 		if errors.Is(err, r.err) {

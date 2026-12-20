@@ -16,12 +16,11 @@ import (
 // Refusals of a Split or a Combine (ADR 0035), each a File whose current
 // state can't be regrouped that way.
 var (
-	ErrSplitNeedsTracks       = errors.New("only a main audiobook File of several Tracks can be split")
-	ErrCombineNotAudiobook    = errors.New("only main audiobook Files can be combined")
-	ErrCombineOtherBook       = errors.New("only Files of one Book can be combined")
-	ErrCombineMixedTypes      = errors.New("only Files of one File Type can be combined")
-	ErrCombineSeparateFolders = errors.New("only Files in one Book folder can be combined")
-	ErrCombineUnknownLength   = errors.New("only Files of a known length can be combined")
+	ErrSplitNeedsTracks     = errors.New("only a main audiobook File of several Tracks can be split")
+	ErrCombineNotAudiobook  = errors.New("only main audiobook Files can be combined")
+	ErrCombineOtherBook     = errors.New("only Files of one Book can be combined")
+	ErrCombineMixedTypes    = errors.New("only Files of one File Type can be combined")
+	ErrCombineUnknownLength = errors.New("only the last of the Files combined may be of a length that can't be read")
 )
 
 // AudioSplit is a user's Split of an audiobook File into one File per

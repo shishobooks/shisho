@@ -76,6 +76,33 @@ func TestFeed_ATrackInADiscFolderIsNamedWithIt(t *testing.T) {
 	assert.Equal(t, []string{"CD1/01.mp3", "CD2/01.mp3"}, paths)
 }
 
+// A Track in another Book folder than its File's first, as after the user
+// combined parts that were Books of their own folders, is named after that
+// folder.
+func TestFeed_ATrackInAnotherBookFolderIsNamedWithIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	root := t.TempDir()
+	f.addLibrary(1, "Mine")
+	f.addBook(1, 1, "Saga")
+	first := filepath.Join(root, "Saga Part 1", "Saga Part 1.m4b")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (11, 1, 1, ?, 'm4b', 2)`, first)
+	f.exec(`INSERT INTO file_tracks (library_id, file_id, sort_order, filepath, filesize_bytes, duration_seconds) VALUES
+		(1, 11, 1, ?, 1, 1), (1, 11, 2, ?, 1, 1)`, first, filepath.Join(root, "Saga Part 2", "Saga Part 2.m4b"))
+	f.addUser()
+	credential := f.signIn()
+
+	entry := entryOf(f.changes(credential, 0, 0), FeedKindBook, 1)
+	require.NotNil(t, entry)
+	require.NotNil(t, entry.Book)
+	require.Len(t, entry.Book.Files, 1)
+	var paths []string
+	for _, track := range entry.Book.Files[0].Tracks {
+		paths = append(paths, track.RelativePath)
+	}
+	assert.Equal(t, []string{"Saga Part 1.m4b", "Saga Part 2/Saga Part 2.m4b"}, paths)
+}
+
 // Released apps speak protocol 1, which can't open a File of several
 // Tracks (ADR 0037): its feed leaves them out of their Book, which stays
 // with whatever else it has, and a single-Track MP3 goes out as it is.

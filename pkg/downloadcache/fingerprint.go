@@ -182,11 +182,11 @@ type FingerprintCover struct {
 
 // chapterNaturalLess returns a less function for sorting chapters by their
 // natural position field, matching how pkg/filegen writes chapters on download:
-// CBZ/PDF by StartPage, M4B by StartTimestampMs, everything else by SortOrder.
-// Ties break on SortOrder so the result is stable.
+// CBZ/PDF by StartPage, audiobooks (M4B, MP3) by StartTimestampMs, everything
+// else by SortOrder. Ties break on SortOrder so the result is stable.
 func chapterNaturalLess(chapters []*models.Chapter, fileType string) func(i, j int) bool {
-	switch fileType {
-	case models.FileTypeCBZ, models.FileTypePDF:
+	switch {
+	case fileType == models.FileTypeCBZ || fileType == models.FileTypePDF:
 		return func(i, j int) bool {
 			ai := 0
 			if chapters[i].StartPage != nil {
@@ -201,7 +201,7 @@ func chapterNaturalLess(chapters []*models.Chapter, fileType string) func(i, j i
 			}
 			return chapters[i].SortOrder < chapters[j].SortOrder
 		}
-	case models.FileTypeM4B:
+	case models.IsAudiobookFileType(fileType):
 		return func(i, j int) bool {
 			var ai int64
 			if chapters[i].StartTimestampMs != nil {

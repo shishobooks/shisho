@@ -46,8 +46,20 @@ type testContext struct {
 // and all necessary services initialized.
 func newTestContext(t *testing.T) *testContext {
 	t.Helper()
+	return newTestContextOn(t, testdb.NewShared(t))
+}
 
-	db := testdb.NewShared(t)
+// newTestContextWithOneConnection is newTestContext on a database of one
+// connection, as the server runs, so a query waits while a transaction
+// holds it.
+func newTestContextWithOneConnection(t *testing.T) *testContext {
+	t.Helper()
+	return newTestContextOn(t, testdb.New(t))
+}
+
+// newTestContextOn creates a test context on db.
+func newTestContextOn(t *testing.T, db *bun.DB) *testContext {
+	t.Helper()
 
 	// Create services
 	appSettingsService := appsettings.NewService(db)

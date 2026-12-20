@@ -1020,6 +1020,32 @@ func TestComputeFingerprint_ChapterOrderStableAgainstSortOrderDrift(t *testing.T
 		assert.Equal(t, hNorm, hDrift, "M4B fingerprint must be stable against SortOrder drift")
 	})
 
+	t.Run("MP3: sort_order drift does not change the fingerprint", func(t *testing.T) {
+		t.Parallel()
+		normalized := &models.File{
+			FileType: models.FileTypeMP3,
+			Chapters: []*models.Chapter{
+				{Title: "A", SortOrder: 0, StartTimestampMs: int64Ptr(0)},
+				{Title: "B", SortOrder: 1, StartTimestampMs: int64Ptr(3000)},
+				{Title: "C", SortOrder: 2, StartTimestampMs: int64Ptr(7000)},
+			},
+		}
+		drifted := &models.File{
+			FileType: models.FileTypeMP3,
+			Chapters: []*models.Chapter{
+				{Title: "C", SortOrder: 0, StartTimestampMs: int64Ptr(7000)},
+				{Title: "A", SortOrder: 1, StartTimestampMs: int64Ptr(0)},
+				{Title: "B", SortOrder: 2, StartTimestampMs: int64Ptr(3000)},
+			},
+		}
+
+		fpNorm, _ := ComputeFingerprint(book, normalized)
+		fpDrift, _ := ComputeFingerprint(book, drifted)
+		hNorm, _ := fpNorm.Hash()
+		hDrift, _ := fpDrift.Hash()
+		assert.Equal(t, hNorm, hDrift, "MP3 fingerprint must be stable against SortOrder drift")
+	})
+
 	t.Run("CBZ: sort_order drift does not change the fingerprint", func(t *testing.T) {
 		t.Parallel()
 		startPage0 := 0

@@ -73,6 +73,9 @@ type ScanCache struct {
 	// the parallel worker pool starts. During the parallel scan itself the
 	// map is read-only, so a regular map is safe without synchronization.
 	knownFiles map[string]*models.File
+	// trackOwners maps the path of each known File's Tracks other than its
+	// first to the File.
+	trackOwners map[string]*models.File
 	// knownTracks holds the paths of every File's Tracks, loaded with
 	// knownFiles and read-only after.
 	knownTracks map[string]struct{}
@@ -122,9 +125,21 @@ func (c *ScanCache) SetAliasLister(lister AliasLister) {
 // Replaces any previously-set knownFiles map (e.g. from NewScanCache).
 func (c *ScanCache) LoadKnownFiles(files []*models.File) {
 	c.knownFiles = make(map[string]*models.File, len(files))
+	c.trackOwners = map[string]*models.File{}
 	for _, f := range files {
 		c.knownFiles[f.Filepath] = f
+		for _, t := range f.Tracks {
+			if t.Filepath != f.Filepath {
+				c.trackOwners[t.Filepath] = f
+			}
+		}
 	}
+}
+
+// KnownTrackOwner returns the known File one of whose Tracks other than its
+// first is at path, as the File was when the Scan started, or nil.
+func (c *ScanCache) KnownTrackOwner(path string) *models.File {
+	return c.trackOwners[path]
 }
 
 // LoadKnownTrackPaths records the paths of the library's Tracks.

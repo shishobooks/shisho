@@ -229,6 +229,11 @@ func isLibraryRoot(dir string, roots []string) bool {
 	return slices.Contains(roots, filepath.Clean(dir))
 }
 
+// withinRoots reports whether path is inside one of a library's roots.
+func withinRoots(path string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool { return fileutils.IsWithin(path, root) })
+}
+
 // listAudioPathsForBookDir lists the audio files of a Book directory: those
 // directly in it and in its disc folders, which pass the content check the
 // library walk applies. Known paths skip the check, as in the walk, so a
@@ -303,7 +308,7 @@ func (w *Worker) regroupAudioBookDirs(ctx context.Context, library *models.Libra
 		go func(dir string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := w.regroupAudioBookDir(ctx, library, dir, byDir[dir], cache, &cacheMu, logInfo, logWarn); err != nil {
+			if _, err := w.regroupAudioBookDir(ctx, library, dir, byDir[dir], cache, &cacheMu, logInfo, logWarn); err != nil && !errors.Is(err, books.ErrStaleAudioRegroup) {
 				logWarn("failed to group audio files into Files", logger.Data{"dir": dir, "error": err.Error()})
 			}
 		}(dir)
@@ -332,7 +337,8 @@ func (w *Worker) regroupAudioBookDirs(ctx context.Context, library *models.Libra
 // stores the result: Track lists, merges, and Files moving to the Book of
 // the directory. The decisions go into ctx's audioPlans for the scans of
 // those Files, and are returned. Disk reads come first, outside any
-// transaction.
+// transaction. A plan the Files changed under stores nothing and returns
+// books.ErrStaleAudioRegroup.
 func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Library, bookDir string, paths []string, cache *ScanCache, cacheMu *sync.Mutex, logInfo, logWarn func(string, logger.Data)) ([]*audioGroupPlan, error) {
 	plans := audioPlansFrom(ctx)
 	if plans == nil {
@@ -356,6 +362,17 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 		}
 		paths = listed
 	}
+	return w.regroupAudioFiles(ctx, library, bookDir, stored, paths, cache, cacheMu, logInfo, logWarn)
+}
+
+// regroupAudioFiles regroups stored, the audiobook Files with Tracks in
+// bookDir, and the audio files at paths, as regroupAudioBookDir describes.
+// bookDir may be a library folder only when stored is one File the user
+// combined there: its Tracks gone from disk are dropped.
+func (w *Worker) regroupAudioFiles(ctx context.Context, library *models.Library, bookDir string, stored []*models.File, paths []string, cache *ScanCache, cacheMu *sync.Mutex, logInfo, logWarn func(string, logger.Data)) ([]*audioGroupPlan, error) {
+	plans := audioPlansFrom(ctx)
+	roots := libraryRoots(library)
+	atRoot := isLibraryRoot(bookDir, roots)
 	var mains []*models.File
 	keptSupplements := map[string]bool{}
 	var legacySupplements []*models.File
@@ -414,6 +431,26 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 		withTracks = append(withTracks, f)
 	}
 	mains = withTracks
+
+	// A File the user split or combined keeps its Tracks in other folders
+	// of the library, as after combining parts that were Books of their own
+	// folders. They are read here with this directory's, so its plan holds
+	// them all.
+	listed := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		listed[path] = true
+	}
+	for _, f := range mains {
+		if !isPinnedFile(f) {
+			continue
+		}
+		for _, row := range f.Tracks {
+			if !listed[row.Filepath] && fileutils.AudioBookDir(row.Filepath, roots) != bookDir && withinRoots(row.Filepath, roots) {
+				listed[row.Filepath] = true
+				paths = append(paths, row.Filepath)
+			}
+		}
+	}
 
 	// Files whose folder moved: their Tracks are gone from where they were
 	// and here under the same names and sizes.
@@ -617,10 +654,10 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	})
 	if err != nil {
 		if errors.Is(err, books.ErrStaleAudioRegroup) {
-			// Another scan regrouped these Files first; the next Scan
-			// plans again from what it stored.
+			// Another scan or an edit changed these Files first; the next
+			// Scan plans again from what was stored. The caller learns of
+			// it, since what it would do with the Files assumed the plan.
 			logInfo("audiobook Files changed while being regrouped", logger.Data{"dir": bookDir})
-			return nil, nil
 		}
 		return nil, err
 	}
@@ -660,6 +697,16 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 			}
 			continue
 		}
+		// The Book of a File whose first Track was directly in a library
+		// folder is kept beside that Track, so it follows the File.
+		if oldPath != newPath && isLibraryRoot(fileutils.AudioBookDir(oldPath, roots), roots) {
+			if err := w.syncBookFilepathAfterMove(ctx, plan.file, oldPath, newPath, cache); err != nil {
+				logWarn("failed to move Book with its audiobook File", logger.Data{"file_id": plan.file.ID, "error": err.Error()})
+			}
+		}
+		if atRoot {
+			continue
+		}
 		if err := w.moveFileToBookDir(ctx, plan.file, bookDir, takesDetailsOf[plan.file.ID], logInfo, logWarn); err != nil {
 			logWarn("failed to move audiobook File to its Book", logger.Data{"file_id": plan.file.ID, "error": err.Error()})
 		}
@@ -667,7 +714,20 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 
 	plans.mu.Lock()
 	defer plans.mu.Unlock()
-	plans.dirs[bookDir] = true
+	if !atRoot {
+		plans.dirs[bookDir] = true
+	}
+	// A File combined across Book folders is regrouped with each. The one
+	// regrouped after another stored its changed Tracks finds nothing
+	// changed, but the File's scan still has to read them.
+	for _, plan := range groups {
+		if plan.file == nil {
+			continue
+		}
+		if prev := plans.byFileID[plan.file.ID]; prev != nil && prev.changed {
+			plan.changed = true
+		}
+	}
 	// The Files whose Tracks changed are read next; what the regroup read
 	// of their Tracks spares parsing them again. Only the first Track with
 	// art keeps its cover bytes, since the File's cover is that one, and
@@ -1323,7 +1383,7 @@ func (w *Worker) scanAudioPathOutsidePlan(ctx context.Context, opts ScanOptions,
 	roots := libraryRoots(library)
 	dir := fileutils.AudioBookDir(path, roots)
 	if isLibraryRoot(dir, roots) {
-		return ctx, nil, false, nil
+		return w.scanRootTrackOfAFile(ctx, opts, roots, cache)
 	}
 	ctx = withAudioPlans(ctx)
 	plans := audioPlansFrom(ctx)
@@ -1331,6 +1391,11 @@ func (w *Worker) scanAudioPathOutsidePlan(ctx context.Context, opts ScanOptions,
 		log := logger.FromContext(ctx)
 		var mu sync.Mutex
 		groups, err := w.regroupAudioBookDir(ctx, library, dir, nil, nil, &mu, scanInfo(log, opts.JobLog), scanWarn(ctx, log, opts.JobLog))
+		if errors.Is(err, books.ErrStaleAudioRegroup) {
+			// Whoever changed the directory's Files scans them; the path
+			// is left to the next Scan rather than made a File meanwhile.
+			return ctx, nil, true, nil
+		}
 		if err != nil {
 			return ctx, nil, true, err
 		}
@@ -1354,6 +1419,68 @@ func (w *Worker) scanAudioPathOutsidePlan(ctx context.Context, opts ScanOptions,
 	opts.FilePath = primary
 	result, err := w.scanFileByPath(ctx, opts, cache)
 	return ctx, result, true, err
+}
+
+// scanRootTrackOfAFile handles an audio path directly in a library root
+// that is a Track of a File other than its first, as when the user combined
+// Files there: it scans that File rather than making the Track a File. A
+// Scan of the whole library scans the File through its first Track's path
+// or its Book directory's regroup, so it skips the path, unless that first
+// Track is gone or out of the library: then the File's first Track left in
+// the library scans it. So does a File's first Track when another of its
+// Tracks left the library, which an unchanged File's scan would miss. It
+// reports handled false for any other path, which the caller scans as its
+// own File.
+func (w *Worker) scanRootTrackOfAFile(ctx context.Context, opts ScanOptions, roots []string, cache *ScanCache) (context.Context, *ScanResult, bool, error) {
+	path := opts.FilePath
+	if cache != nil {
+		scan := func(file *models.File) (context.Context, *ScanResult, bool, error) {
+			result, err := w.scanFileByID(ctx, ScanOptions{FileID: file.ID, ForceRefresh: opts.ForceRefresh, JobLog: opts.JobLog}, cache)
+			return ctx, result, true, err
+		}
+		if file := cache.GetKnownFile(path); file != nil {
+			if isPinnedFile(file) && slices.ContainsFunc(file.Tracks, func(t *models.FileTrack) bool { return !withinRoots(t.Filepath, roots) }) {
+				return scan(file)
+			}
+			return ctx, nil, false, nil
+		}
+		if !cache.IsKnownPath(path) {
+			return ctx, nil, false, nil
+		}
+		if file := cache.KnownTrackOwner(path); file != nil && trackToScanFrom(file, roots) == path {
+			return scan(file)
+		}
+		return ctx, nil, true, nil
+	}
+	file, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: &path, LibraryID: &opts.LibraryID})
+	if err == nil && file != nil {
+		return ctx, nil, false, nil
+	}
+	if err != nil && !errors.Is(err, errcodes.NotFound("File")) {
+		return ctx, nil, true, errors.Wrap(err, "failed to check if file exists")
+	}
+	fileID, err := w.bookService.RetrieveFileIDByTrackPath(ctx, opts.LibraryID, path)
+	if errors.Is(err, errcodes.NotFound("File")) {
+		return ctx, nil, false, nil
+	}
+	if err != nil {
+		return ctx, nil, true, err
+	}
+	result, err := w.scanFileByID(ctx, ScanOptions{FileID: fileID, ForceRefresh: opts.ForceRefresh, JobLog: opts.JobLog}, nil)
+	return ctx, result, true, err
+}
+
+// trackToScanFrom returns the path a Scan of the whole library scans a
+// File from: its own when that is on disk in the library, or else its first
+// Track that is, or "" when none is.
+func trackToScanFrom(file *models.File, roots []string) string {
+	paths := append([]string{file.Filepath}, models.TrackPaths(file.Tracks)...)
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil && withinRoots(p, roots) {
+			return p
+		}
+	}
+	return ""
 }
 
 // scanChangedAudioGroups scans the Files a regroup outside a full Scan
@@ -1399,11 +1526,30 @@ func (w *Worker) ensureAudioRegroup(ctx context.Context, file *models.File, logI
 	}
 	roots := libraryRoots(library)
 	dir := fileutils.AudioBookDir(file.Filepath, roots)
-	if isLibraryRoot(dir, roots) || plans.regrouped(dir) {
-		return ctx, file.ID, nil
-	}
 	var mu sync.Mutex
-	groups, err := w.regroupAudioBookDir(ctx, library, dir, nil, nil, &mu, logInfo, logWarn)
+	var groups []*audioGroupPlan
+	combined := isPinnedFile(file) && len(file.Tracks) > 1
+	switch {
+	case isLibraryRoot(dir, roots) || (combined && !withinRoots(file.Filepath, roots)):
+		// Files directly in a library folder are never grouped, so only
+		// one the user combined there has Tracks to look after, as does
+		// one whose first Track's folder left the library: its Tracks
+		// still in the library stay.
+		if !combined {
+			return ctx, file.ID, nil
+		}
+		var paths []string
+		for _, row := range file.Tracks {
+			if fileutils.AudioBookDir(row.Filepath, roots) == dir && withinRoots(row.Filepath, roots) {
+				paths = append(paths, row.Filepath)
+			}
+		}
+		groups, err = w.regroupAudioFiles(ctx, library, dir, []*models.File{file}, paths, nil, &mu, logInfo, logWarn)
+	case plans.regrouped(dir):
+		return ctx, file.ID, nil
+	default:
+		groups, err = w.regroupAudioBookDir(ctx, library, dir, nil, nil, &mu, logInfo, logWarn)
+	}
 	if err != nil {
 		return ctx, file.ID, err
 	}

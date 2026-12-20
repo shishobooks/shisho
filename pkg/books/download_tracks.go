@@ -2,10 +2,11 @@ package books
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -50,25 +51,23 @@ func (d *Download) TrackEntries() []TrackEntry {
 	return entries
 }
 
-// zipTracks names each of tracks, in play order, by its path below the
-// deepest directory holding them all: its file name when they share one
-// directory, and with its disc folder when they don't, since disc folders
-// often repeat a file name.
+// zipTracks names each of tracks, in play order, by its path within its
+// Book folder, as the app shows it: its file name, after its disc folder
+// when it is in one, since disc folders often repeat a file name, and after
+// its Book folder when that isn't the first Track's. A name taken already,
+// as by folders of one name in two library folders, gets a number.
 func zipTracks(tracks []*models.FileTrack) []zipTrack {
-	paths := models.TrackPaths(tracks)
-	root := filepath.Dir(paths[0])
-	for _, path := range paths {
-		for !strings.HasPrefix(path, root+string(filepath.Separator)) && root != filepath.Dir(root) {
-			root = filepath.Dir(root)
+	names := models.TrackPathsInBook(tracks)
+	used := make(map[string]bool, len(names))
+	out := make([]zipTrack, len(tracks))
+	for i, t := range tracks {
+		name := names[i]
+		ext := path.Ext(name)
+		for n := 2; used[name]; n++ {
+			name = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(names[i], ext), n, ext)
 		}
-	}
-	out := make([]zipTrack, len(paths))
-	for i, path := range paths {
-		name, err := filepath.Rel(root, path)
-		if err != nil {
-			name = filepath.Base(path)
-		}
-		out[i] = zipTrack{path: path, name: filepath.ToSlash(name)}
+		used[name] = true
+		out[i] = zipTrack{path: t.Filepath, name: name}
 	}
 	return out
 }

@@ -50,17 +50,21 @@ type FileTrack struct {
 
 	// RelativePath is the Track's path within its Book folder, which the UI
 	// shows: its file name, after its disc folder when it is in one, so
-	// CD1's "01" and CD2's "01" tell apart. It is not stored: MarshalJSON
-	// fills it, since Bun runs no row hooks for a has-many relation.
+	// CD1's "01" and CD2's "01" tell apart, and after its own Book folder
+	// when that isn't its File's. It is not stored: MarshalJSON fills it,
+	// since Bun runs no row hooks for a has-many relation.
 	RelativePath string `bun:"-" json:"relative_path"`
 }
 
 // MarshalJSON writes the Track with its path within its Book folder, empty
-// when its path was blanked, as for a Share Link recipient.
+// when its path was blanked, as for a Share Link recipient. A File sets the
+// path first for a Track outside its first Track's Book folder.
 func (t FileTrack) MarshalJSON() ([]byte, error) {
 	type plain FileTrack
 	p := plain(t)
-	p.RelativePath = t.PathInBook()
+	if p.RelativePath == "" {
+		p.RelativePath = t.PathInBook()
+	}
 	return json.Marshal(p)
 }
 
@@ -71,11 +75,70 @@ func (t FileTrack) PathInBook() string {
 		return ""
 	}
 	path := filepath.Base(t.Filepath)
-	dir := filepath.Dir(t.Filepath)
-	if disc := filepath.Base(dir); IsDiscFolder(disc, filepath.Base(filepath.Dir(dir))) {
+	if disc := t.discFolder(); disc != "" {
 		path = disc + "/" + path
 	}
 	return path
+}
+
+// discFolder returns the name of the disc folder the Track is in, or "".
+func (t FileTrack) discFolder() string {
+	dir := filepath.Dir(t.Filepath)
+	if disc := filepath.Base(dir); IsDiscFolder(disc, filepath.Base(filepath.Dir(dir))) {
+		return disc
+	}
+	return ""
+}
+
+// bookFolder returns the Book folder the Track is in: its folder, or the one
+// above its disc folder.
+func (t FileTrack) bookFolder() string {
+	dir := filepath.Dir(t.Filepath)
+	if t.discFolder() != "" {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+// TrackPathsInBook returns where each of a File's Tracks, given in play
+// order, sits within the File's Book folder, its first Track's. A Track in
+// another Book folder, as when the user combined Books of other folders, is
+// named after that folder too.
+func TrackPathsInBook(tracks []*FileTrack) []string {
+	paths := make([]string, len(tracks))
+	home := ""
+	for i, t := range tracks {
+		if t.Filepath == "" {
+			continue
+		}
+		if home == "" {
+			home = t.bookFolder()
+		}
+		paths[i] = t.PathInBook()
+		if folder := t.bookFolder(); folder != home {
+			paths[i] = filepath.Base(folder) + "/" + paths[i]
+		}
+	}
+	return paths
+}
+
+// withPathsInBook returns copies of tracks, in their own order, whose
+// RelativePath names any Book folder other than the first Track's.
+func withPathsInBook(tracks []*FileTrack) []*FileTrack {
+	ordered := slices.Clone(tracks)
+	SortTracks(ordered)
+	paths := TrackPathsInBook(ordered)
+	byTrack := make(map[*FileTrack]string, len(ordered))
+	for i, t := range ordered {
+		byTrack[t] = paths[i]
+	}
+	out := make([]*FileTrack, len(tracks))
+	for i, t := range tracks {
+		c := *t
+		c.RelativePath = byTrack[t]
+		out[i] = &c
+	}
+	return out
 }
 
 // SortTracks puts Tracks in play order.
