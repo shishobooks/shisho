@@ -422,9 +422,11 @@ func discardWorktreeSimulator(root, purpose string) error {
 
 // runCleanup deletes the simulators, emulator, and iOS build of the
 // worktree at root (worktreebuild.go), the simulators and emulators of
-// worktrees that are gone, and the simulators, emulators, and temp folders
-// of runs that were killed (screenshots.go, worktreeemulator.go,
-// emulator.go, rundir.go), for when a worktree is put away (`mise cleanup`).
+// worktrees that are gone, the simulators, emulators, and temp folders of
+// runs that were killed (screenshots.go, worktreeemulator.go, emulator.go,
+// rundir.go), and the folders CoreSimulator leaves for deleted and stopped
+// simulators (simleftovers.go), for when a worktree is put away (`mise
+// cleanup`).
 // It leaves the fixture cache, which worktrees share.
 func runCleanup(ctx context.Context, root string) error {
 	for _, purpose := range worktreePurposes {
@@ -451,6 +453,8 @@ func runCleanup(ctx context.Context, root string) error {
 	pruneWorktreeEmulatorsExcept("")
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
+	removeDeletedSimulatorLeftovers(ctx)
+	removeDeadSimulatorLaunchdDirs(ctx)
 	sweepLeftoverRunDirs()
 	// Last, so a checkout git can't read still gets everything above.
 	err = removeWorktreeBuild(ctx, dir, root)
@@ -543,7 +547,17 @@ func worktreeGone(root string) bool {
 
 // listDevices returns every simulator by UDID.
 func listDevices(ctx context.Context) (map[string]simctlDevice, error) {
-	out, err := simctl(ctx, "list", "devices", "-j")
+	return listDevicesIn(ctx, "")
+}
+
+// listDevicesIn returns every simulator by UDID, in the device set at the
+// path set, or in the default set when set is "".
+func listDevicesIn(ctx context.Context, set string) (map[string]simctlDevice, error) {
+	args := []string{"list", "devices", "-j"}
+	if set != "" {
+		args = append([]string{"--set", set}, args...)
+	}
+	out, err := simctl(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -568,5 +582,5 @@ func removeSimulator(udid string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, _ = simctl(ctx, "shutdown", udid)
-	_, _ = simctl(ctx, "delete", udid)
+	deleteSimulator(ctx, udid)
 }

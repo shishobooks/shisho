@@ -252,7 +252,7 @@ func findOrMakeBase(ctx context.Context) (string, error) {
 	if dir, err := simulatorStateDir(); err == nil {
 		if used, err := worktreeSimulatorBases(dir); err == nil {
 			for _, udid := range unusedBases(all, used) {
-				_, _ = simctl(ctx, "delete", udid)
+				deleteSimulator(ctx, udid)
 			}
 		}
 	}
@@ -276,7 +276,7 @@ func findOrMakeBase(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if err := setUp(ctx, udid, nil); err != nil {
-		_, _ = simctl(ctx, "delete", udid)
+		deleteSimulator(ctx, udid)
 		return "", err
 	}
 	return udid, nil
