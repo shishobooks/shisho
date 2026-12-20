@@ -15,3 +15,11 @@ export const deriveCapabilityLabels = (
 export const isMetadataEnricher = (
   capabilities: PluginCapabilities | null | undefined,
 ): boolean => Boolean(capabilities?.metadataEnricher);
+
+/**
+ * Whether a plugin opens file types Shisho can't on its own: a converter or
+ * a file parser.
+ */
+export const addsFileTypes = (
+  capabilities: PluginCapabilities | null | undefined,
+): boolean => Boolean(capabilities?.inputConverter || capabilities?.fileParser);

@@ -7,6 +7,7 @@ import {
   capabilityRowProps,
   filterDefsByCapabilities,
 } from "@/components/plugins/capabilityRows";
+import { DeleteOriginalsCheckbox } from "@/components/plugins/DeleteOriginalsCheckbox";
 import { PluginLogo } from "@/components/plugins/PluginLogo";
 import { summarizeCapabilities } from "@/components/setup/capabilitySummary";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,6 @@ export const PluginChoiceCard = ({
   const nameId = useId();
   const checkboxId = useId();
   const detailsId = useId();
-  const deleteOriginalsId = useId();
   const version = plugin.versions.find((v) => v.compatible);
   const capabilities = (version ?? plugin.versions[0])?.capabilities;
   const rows = filterDefsByCapabilities(CAPABILITY_DEFS, capabilities);
@@ -103,33 +103,11 @@ export const PluginChoiceCard = ({
             {summarizeCapabilities(capabilities)}
           </p>
           {deleteOriginals && checked && !installed && (
-            <div className="mt-3 flex items-start gap-2">
-              <Checkbox
-                aria-describedby={`${deleteOriginalsId}-description`}
-                checked={deleteOriginals.checked}
-                className="mt-0.5"
-                id={deleteOriginalsId}
-                onCheckedChange={(value) =>
-                  deleteOriginals.onCheckedChange(value === true)
-                }
-              />
-              <div className="space-y-0.5">
-                <Label
-                  className="cursor-pointer text-sm font-normal"
-                  htmlFor={deleteOriginalsId}
-                >
-                  Delete originals after converting
-                </Label>
-                <p
-                  className="text-xs text-muted-foreground"
-                  id={`${deleteOriginalsId}-description`}
-                >
-                  Once a copy this plugin made is imported, Shisho deletes the
-                  original it was made from. Deleted originals can't be
-                  recovered. You can change this later on the plugin's page.
-                </p>
-              </div>
-            </div>
+            <DeleteOriginalsCheckbox
+              checked={deleteOriginals.checked}
+              className="mt-3"
+              onCheckedChange={deleteOriginals.onCheckedChange}
+            />
           )}
           {rows.length > 0 && (
             <>

@@ -66,14 +66,10 @@ vi.mock("@/hooks/queries/plugins", () => ({
   }),
   useInstallPlugin: () => ({
     isPending: false,
-    mutate: (
-      _variables: unknown,
-      options: { onSuccess: (installed: unknown) => void },
-    ) =>
-      options.onSuccess({
-        capabilities: enricherCapabilities,
-        status: PluginStatusActive,
-      }),
+    mutateAsync: async () => ({
+      capabilities: enricherCapabilities,
+      status: PluginStatusActive,
+    }),
   }),
   usePluginRepositories: () => ({ data: [] }),
 }));

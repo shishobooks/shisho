@@ -18,9 +18,11 @@ Viewing this page, including installed plugins, their settings, and the Discover
 1. Open **Discover**.
 2. Select a plugin to review its description, version history, compatibility, homepage, and declared capabilities.
 3. Select **Install**.
-4. Review the capabilities in the confirmation dialog, then select **Install Plugin**.
+4. Review the capabilities in the confirmation dialog, then select **Install Plugin**. For a converter whose copies can replace the originals, the dialog also offers [Delete originals after converting](#delete-originals-after-converting), unticked.
 
 An incompatible plugin version cannot be installed.
+
+A converter or file parser opens files only as they are scanned, so after you install one while you have a library, Shisho offers to scan your libraries now. Otherwise those files come in with the next scan.
 
 A metadata enricher runs on books as they are scanned, and a normal scan skips files that haven't changed. After you install one while any library has books, Shisho offers to enrich your existing books; see [Scanning a Library for New Metadata](../libraries.md#scanning-a-library-for-new-metadata).
 
@@ -52,7 +54,7 @@ Select **Save** after changing configuration or global metadata field controls. 
 
 ### Delete Originals After Converting
 
-A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**.
+A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. Setup and the install dialog also offer it. It takes effect immediately, with no **Save**.
 
 :::danger[Deleting originals is permanent]
 Shisho deletes originals from disk. They don't go to a trash folder and can't be recovered, so back up any you may want again before turning this on.
