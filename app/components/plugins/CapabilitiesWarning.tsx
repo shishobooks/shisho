@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,10 +18,12 @@ import {
   capabilityRowProps,
   filterDefsByCapabilities,
 } from "./capabilityRows";
+import type { InstallOptions } from "./deleteOriginals";
+import { DeleteOriginalsCheckbox } from "./DeleteOriginalsCheckbox";
 
 interface CapabilitiesWarningProps {
   isPending: boolean;
-  onConfirm: () => void;
+  onConfirm: (options: InstallOptions) => void;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   plugin: AvailablePlugin | null;
@@ -32,10 +36,21 @@ export const CapabilitiesWarning = ({
   open,
   plugin,
 }: CapabilitiesWarningProps) => {
+  const [deleteOriginals, setDeleteOriginals] = useState(false);
+  // Each time the dialog opens the choice starts unticked, as in Setup. Keyed
+  // on the plugin's identity, so a refetched index doesn't untick it.
+  const pluginKey = plugin ? `${plugin.scope}/${plugin.id}` : null;
+  useEffect(() => {
+    if (open) setDeleteOriginals(false);
+  }, [open, pluginKey]);
+
   if (!plugin) return null;
 
   const latestVersion =
     plugin.versions.find((v) => v.compatible) ?? plugin.versions[0];
+  const replacesSource = Boolean(
+    latestVersion?.capabilities?.inputConverter?.replacesSource,
+  );
 
   const rows = filterDefsByCapabilities(
     CAPABILITY_DEFS,
@@ -43,7 +58,14 @@ export const CapabilitiesWarning = ({
   );
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
+    <Dialog
+      // Escape, the overlay and the close button wait out the install too,
+      // so closing never looks like it stopped one.
+      onOpenChange={(next) => {
+        if (next || !isPending) onOpenChange(next);
+      }}
+      open={open}
+    >
       <DialogContent className="overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>Install {plugin.name}?</DialogTitle>
@@ -68,6 +90,16 @@ export const CapabilitiesWarning = ({
             </div>
           )}
 
+          {replacesSource && (
+            <DeleteOriginalsCheckbox
+              checked={deleteOriginals}
+              // Locked once installing starts, since the choice is already
+              // sent.
+              disabled={isPending}
+              onCheckedChange={setDeleteOriginals}
+            />
+          )}
+
           {latestVersion && (
             <div className="text-xs text-muted-foreground">
               Version: {latestVersion.version}
@@ -84,7 +116,13 @@ export const CapabilitiesWarning = ({
           >
             Cancel
           </Button>
-          <Button disabled={isPending} onClick={onConfirm} size="sm">
+          <Button
+            disabled={isPending}
+            onClick={() =>
+              onConfirm({ deleteOriginals: replacesSource && deleteOriginals })
+            }
+            size="sm"
+          >
             {isPending ? "Installing..." : "Install Plugin"}
           </Button>
         </DialogFooter>

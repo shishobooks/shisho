@@ -560,6 +560,12 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 	// Files whose contents don't match their built-in extension, which only
 	// the input converters are offered.
 	var mislabeled []string
+	// Files Shisho can't open, by extension, stored once every folder is
+	// walked so the library page can recommend a plugin that opens them. A
+	// file whose contents aren't its built-in type is counted with the type
+	// they are, so only a converter that reads it is recommended.
+	type unopenedKey struct{ extension, mimeType string }
+	unopened := map[unopenedKey]int{}
 	takesMislabeled := w.mislabeledTaker(ctx, library.ID, jobConversionLog(jobLog))
 
 	// Go through all the library paths to find all the .cbz files.
@@ -595,7 +601,11 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 						return nil
 					}
 				}
-				// Not a built-in or plugin-registered extension, skip.
+				// Not a built-in or plugin-registered extension, so Shisho
+				// can't open it.
+				if ext, counted := fileutils.UnopenedExtension(path); counted {
+					unopened[unopenedKey{extension: ext}]++
+				}
 				return nil
 			}
 			// Skip MIME detection for files and Tracks we already know about:
@@ -619,6 +629,9 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 					return nil
 				}
 				jobLog.Warn("mime type is not expected for extension", logger.Data{"path": path, "mimetype": mimeType})
+				if ext, counted := fileutils.UnopenedExtension(path); counted {
+					unopened[unopenedKey{extension: ext, mimeType: mimeType}]++
+				}
 				return nil
 			}
 
@@ -637,6 +650,13 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 			progress.finish()
 			return nil
 		}
+	}
+	unopenedCounts := make([]libraries.UnopenedFileCount, 0, len(unopened))
+	for key, count := range unopened {
+		unopenedCounts = append(unopenedCounts, libraries.UnopenedFileCount{Extension: key.extension, MIMEType: key.mimeType, FileCount: count})
+	}
+	if err := w.libraryService.ReplaceUnopenedFiles(ctx, library.ID, unopenedCounts); err != nil {
+		jobLog.Warn("failed to store the files Shisho can't open", logger.Data{"error": err.Error()})
 	}
 
 	// Defer supplement-named PDFs so non-supplement files in the same

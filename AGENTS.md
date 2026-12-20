@@ -65,7 +65,7 @@ All tasks are in `mise.toml` (`mise tasks` lists them). The ones with non-obviou
 
 - `mise setup` installs tools and dependencies and generates types. Run it after creating a worktree.
 - `mise start` runs the API with hot reload plus Vite. Several worktrees can run it at once, so each server may land on a different port than usual: read the URL it prints.
-- `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using. `mise start:qa -- -empty` starts it before Setup with the Library watcher on, and `-plugin-index URL` reads the official plugin index from another URL, such as a test index on a branch of the plugins repository.
+- `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using. `mise start:qa -- -empty` starts it before Setup with the Library watcher on, `-plugin-index URL` reads the official plugin index from another URL, such as a test index on a branch of the plugins repository, and `-version 0.14.0` has the server report an older version, so plugins that need a newer one aren't offered.
 - `mise build` is the only way to refresh the frontend embedded in the binary; `pnpm build` alone does not. Never overwrite the tracked `pkg/frontend/dist/placeholder.html` with build output: it lets plain `go build` and `go test ./...` work without a frontend build.
 
 ### Focused checks

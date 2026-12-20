@@ -1,12 +1,12 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
-import { EnrichExistingBooksPrompt } from "@/components/plugins/EnrichExistingBooksPrompt";
-import { isMetadataEnricher } from "@/components/plugins/pluginCapabilities";
+import type { InstallOptions } from "@/components/plugins/deleteOriginals";
+import { InstallFollowUp } from "@/components/plugins/InstallFollowUp";
 import { PluginCapabilitiesSection } from "@/components/plugins/PluginCapabilitiesSection";
 import { PluginConfigForm } from "@/components/plugins/PluginConfigForm";
 import { PluginDangerZone } from "@/components/plugins/PluginDangerZone";
@@ -15,20 +15,19 @@ import { PluginDetailHero } from "@/components/plugins/PluginDetailHero";
 import { PluginHookOrderSection } from "@/components/plugins/PluginHookOrderSection";
 import { PluginSkippedFilesSection } from "@/components/plugins/PluginSkippedFilesSection";
 import { PluginVersionHistory } from "@/components/plugins/PluginVersionHistory";
+import { usePluginInstallFlow } from "@/components/plugins/usePluginInstallFlow";
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog";
 import {
-  useInstallPlugin,
   usePluginRepositories,
   usePluginsAvailable,
   usePluginsInstalled,
   useUpdatePlugin,
   useUpdatePluginVersion,
 } from "@/hooks/queries/plugins";
-import { useCan, useHasAllLibraryAccess } from "@/hooks/useCan";
+import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { firstFailedQuery, toastRequestError } from "@/libraries/api";
-import { PluginStatusActive } from "@/types";
 
 export const PluginDetail = () => {
   const { scope, id } = useParams<{ scope: string; id: string }>();
@@ -38,20 +37,10 @@ export const PluginDetail = () => {
   const { data: repos = [] } = usePluginRepositories();
   const updatePlugin = useUpdatePlugin();
   const updateVersion = useUpdatePluginVersion();
-  const installPlugin = useInstallPlugin();
+  const installFlow = usePluginInstallFlow();
 
   const [configDirty, setConfigDirty] = useState(false);
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
-  // The metadata enricher just installed, to offer enriching existing Books
-  // to a user who can start the scan: the resync button's permissions, and
-  // access to every library, since the scan covers all of them.
-  const canStartJobs = useCan(["jobs:read", "jobs:write"]);
-  const hasAllLibraryAccess = useHasAllLibraryAccess();
-  const canScan = canStartJobs && hasAllLibraryAccess;
-  const [installedEnricher, setInstalledEnricher] = useState<string | null>(
-    null,
-  );
-  const closeEnrichPrompt = useCallback(() => setInstalledEnricher(null), []);
   const { cancelNavigation, proceedNavigation, showBlockerDialog } =
     useUnsavedChanges(configDirty);
 
@@ -91,33 +80,13 @@ export const PluginDetail = () => {
     }
   };
 
-  const handleInstallConfirm = () => {
+  const handleInstallConfirm = (options: InstallOptions) => {
     if (!available) return;
-    const compatibleVersion = available.versions.find((v) => v.compatible);
-    if (!compatibleVersion) return;
-    installPlugin.mutate(
-      {
-        id: available.id,
-        name: available.name,
-        scope: available.scope,
-        version: compatibleVersion.version,
-      },
-      {
-        onError: (err) => {
-          toastRequestError(err, "Failed to install plugin");
-        },
-        onSuccess: (installed) => {
-          setInstallDialogOpen(false);
-          toast.success(`${available.name} installed`);
-          if (
-            installed.status === PluginStatusActive &&
-            isMetadataEnricher(installed.capabilities)
-          ) {
-            setInstalledEnricher(available.name);
-          }
-        },
-      },
-    );
+    const { name } = available;
+    void installFlow.install(available, options, () => {
+      setInstallDialogOpen(false);
+      toast.success(`${name} installed`);
+    });
   };
 
   const handleUpdate = async () => {
@@ -180,7 +149,7 @@ export const PluginDetail = () => {
           canWrite={canWrite}
           id={id}
           installed={installed}
-          isInstalling={installPlugin.isPending}
+          isInstalling={installFlow.isPending}
           isTogglingEnabled={updatePlugin.isPending}
           isUpdating={updateVersion.isPending}
           onInstall={() => setInstallDialogOpen(true)}
@@ -231,18 +200,16 @@ export const PluginDetail = () => {
       />
 
       <CapabilitiesWarning
-        isPending={installPlugin.isPending}
+        isPending={installFlow.isPending}
         onConfirm={handleInstallConfirm}
         onOpenChange={setInstallDialogOpen}
         open={installDialogOpen}
         plugin={available ?? null}
       />
-      {canScan && (
-        <EnrichExistingBooksPrompt
-          onClose={closeEnrichPrompt}
-          pluginName={installedEnricher}
-        />
-      )}
+      <InstallFollowUp
+        followUp={installFlow.followUp}
+        onClose={installFlow.closeFollowUp}
+      />
     </div>
   );
 };

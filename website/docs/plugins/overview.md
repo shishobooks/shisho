@@ -7,7 +7,9 @@ Plugins extend Shisho with file conversion, file parsing, and metadata lookup. T
 Go to **Administration > Plugins**. The page has two tabs:
 
 - **Installed** lists plugins already on this Shisho server, their versions, capabilities, status, source repository, and available updates.
-- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-metadata-plugins).
+- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-plugins).
+
+When a scan finds files Shisho can't open that an official plugin can, such as CBRs or CBZs that are really RAR archives, the library's page tells users with Config Read and Config Write how many there are and links to the plugin. Dismissing a notice hides it only for you, and only in that library.
 
 Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
 
@@ -16,9 +18,11 @@ Viewing this page, including installed plugins, their settings, and the Discover
 1. Open **Discover**.
 2. Select a plugin to review its description, version history, compatibility, homepage, and declared capabilities.
 3. Select **Install**.
-4. Review the capabilities in the confirmation dialog, then select **Install Plugin**.
+4. Review the capabilities in the confirmation dialog. For a converter whose copies can replace the originals, the dialog also offers [Delete originals after converting](#delete-originals-after-converting). Leave it unticked to keep the originals: deleted originals can't be recovered, so back them up before ticking it. Then select **Install Plugin**.
 
 An incompatible plugin version cannot be installed.
+
+A converter or file parser opens files only as they are scanned. After you install one, Shisho offers to scan your libraries now, or those files come in with the next scan. The offer, like the one for metadata enrichers below, goes only to users with Jobs Read, Jobs Write, and access to every library.
 
 A metadata enricher runs on books as they are scanned, and a normal scan skips files that haven't changed. After you install one while any library has books, Shisho offers to enrich your existing books; see [Scanning a Library for New Metadata](../libraries.md#scanning-a-library-for-new-metadata).
 
@@ -50,7 +54,7 @@ Select **Save** after changing configuration or global metadata field controls. 
 
 ### Delete Originals After Converting
 
-A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**.
+A converter keeps each original beside the copy it makes, so a converted file takes up its space twice. If the plugin says its copies can replace the originals, as the CBR Converter does, its detail page has a **Delete originals after converting** switch, off by default. It takes effect immediately, with no **Save**. Setup and the install dialog also offer it.
 
 :::danger[Deleting originals is permanent]
 Shisho deletes originals from disk. They don't go to a trash folder and can't be recovered, so back up any you may want again before turning this on.

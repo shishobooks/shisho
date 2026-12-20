@@ -1,5 +1,5 @@
 import { BadgeCheck, Check, Download, Loader2, Puzzle } from "lucide-react";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -7,17 +7,16 @@ import EmptyState, { NoMatchesState } from "@/components/library/EmptyState";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
+import type { InstallOptions } from "@/components/plugins/deleteOriginals";
 import {
   discoverRowCapabilities,
   filterPlugins,
   sortDiscoverPlugins,
 } from "@/components/plugins/discoverFilters";
-import { EnrichExistingBooksPrompt } from "@/components/plugins/EnrichExistingBooksPrompt";
-import {
-  deriveCapabilityLabels,
-  isMetadataEnricher,
-} from "@/components/plugins/pluginCapabilities";
+import { InstallFollowUp } from "@/components/plugins/InstallFollowUp";
+import { deriveCapabilityLabels } from "@/components/plugins/pluginCapabilities";
 import { PluginRow } from "@/components/plugins/PluginRow";
+import { usePluginInstallFlow } from "@/components/plugins/usePluginInstallFlow";
 import { detectionSummary } from "@/components/setup/detectionSummary";
 import {
   pluginChoices,
@@ -39,7 +38,6 @@ import {
 } from "@/hooks/queries/filesystem";
 import { useLibraries } from "@/hooks/queries/libraries";
 import {
-  useInstallPlugin,
   usePluginOrder,
   usePluginRepositories,
   usePluginsAvailable,
@@ -47,9 +45,8 @@ import {
   useUpdatePluginVersion,
   type AvailablePlugin,
 } from "@/hooks/queries/plugins";
-import { useCan, useHasAllLibraryAccess } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
-import { PluginHookMetadataEnricher, PluginStatusActive } from "@/types";
+import { PluginHookMetadataEnricher } from "@/types";
 
 interface DiscoverTabProps {
   canWrite: boolean;
@@ -65,23 +62,13 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   const installedQuery = usePluginsInstalled();
   const { data: installed = [] } = installedQuery;
   const { data: repos = [] } = usePluginRepositories();
-  const installPlugin = useInstallPlugin();
+  const installFlow = usePluginInstallFlow();
   const updatePluginVersion = useUpdatePluginVersion();
 
   const [capability, setCapability] = useState<string>("all");
   const [installTarget, setInstallTarget] = useState<AvailablePlugin | null>(
     null,
   );
-  // The metadata enricher just installed, to offer enriching existing Books
-  // to a user who can start the scan: the resync button's permissions, and
-  // access to every library, since the scan covers all of them.
-  const canStartJobs = useCan(["jobs:read", "jobs:write"]);
-  const hasAllLibraryAccess = useHasAllLibraryAccess();
-  const canScan = canStartJobs && hasAllLibraryAccess;
-  const [installedEnricher, setInstalledEnricher] = useState<string | null>(
-    null,
-  );
-  const closeEnrichPrompt = useCallback(() => setInstalledEnricher(null), []);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState<string>("all");
 
@@ -219,32 +206,10 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   const recommendedId = useId();
   const restId = useId();
 
-  const handleInstallConfirm = () => {
+  const handleInstallConfirm = (options: InstallOptions) => {
     if (!installTarget) return;
-    const compatibleVersion = installTarget.versions.find((v) => v.compatible);
-    if (!compatibleVersion) return;
-    const { name } = installTarget;
-    installPlugin.mutate(
-      {
-        id: installTarget.id,
-        name,
-        scope: installTarget.scope,
-        version: compatibleVersion.version,
-      },
-      {
-        onError: (err) => {
-          toastRequestError(err, "Failed to install plugin");
-        },
-        onSuccess: (installed) => {
-          setInstallTarget(null);
-          if (
-            installed.status === PluginStatusActive &&
-            isMetadataEnricher(installed.capabilities)
-          ) {
-            setInstalledEnricher(name);
-          }
-        },
-      },
+    void installFlow.install(installTarget, options, () =>
+      setInstallTarget(null),
     );
   };
 
@@ -259,7 +224,7 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
       discoverRowCapabilities(p, installedPlugin),
     );
     const isThisInstalling =
-      installPlugin.isPending &&
+      installFlow.isPending &&
       installTarget?.scope === p.scope &&
       installTarget?.id === p.id;
     const isThisUpdating =
@@ -316,7 +281,7 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
               </Button>
             ) : (
               <Button
-                disabled={installPlugin.isPending}
+                disabled={installFlow.isPending}
                 onClick={() => setInstallTarget(p)}
               >
                 {isThisInstalling ? "Installing…" : "Install"}
@@ -466,7 +431,7 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
       </div>
 
       <CapabilitiesWarning
-        isPending={installPlugin.isPending}
+        isPending={installFlow.isPending}
         onConfirm={handleInstallConfirm}
         onOpenChange={(open) => {
           if (!open) setInstallTarget(null);
@@ -474,12 +439,10 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
         open={!!installTarget}
         plugin={installTarget}
       />
-      {canScan && (
-        <EnrichExistingBooksPrompt
-          onClose={closeEnrichPrompt}
-          pluginName={installedEnricher}
-        />
-      )}
+      <InstallFollowUp
+        followUp={installFlow.followUp}
+        onClose={installFlow.closeFollowUp}
+      />
     </>
   );
 };

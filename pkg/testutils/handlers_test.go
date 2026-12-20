@@ -278,3 +278,25 @@ func TestCreateMediaFolderWritesBooks(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"First Book.epub", "A Comic.cbz"}, names)
 }
+
+// Setup's journey with files Shisho can't open needs CBRs, which only their
+// extension marks: nothing opens them without the CBR Converter.
+func TestCreateMediaFolderWritesCBRs(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	e := echo.New()
+	RegisterRoutes(e.Group("/api"), db, nil, nil, t.TempDir())
+
+	req := httptest.NewRequest(http.MethodPost, "/api/test/media-folder",
+		strings.NewReader(`{"books":[{"title":"Saga 01","fileType":"cbr"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var resp createMediaFolderResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	data, err := os.ReadFile(filepath.Join(resp.Path, "Saga 01.cbr"))
+	require.NoError(t, err)
+	assert.True(t, bytes.HasPrefix(data, []byte("Rar!\x1a\x07")), "starts as a RAR does")
+}

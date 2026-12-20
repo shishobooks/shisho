@@ -138,6 +138,9 @@ export const useCreateJob = () => {
     mutationFn: ({ payload }) => {
       return API.request("POST", "/jobs", payload, null);
     },
+    // Sent even offline, to fail now: a job paused until the connection
+    // returns would leave its button spinning and start later unseen.
+    networkMode: "always",
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListJobs] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.LatestScanJob] });

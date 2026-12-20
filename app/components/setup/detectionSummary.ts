@@ -1,11 +1,5 @@
 import type { DetectFileTypesResponse } from "@/types";
-import { formatCount } from "@/utils/format";
-
-const englishList = (items: string[]) => {
-  if (items.length <= 1) return items.join("");
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
-};
+import { formatCount, formatList } from "@/utils/format";
 
 /**
  * What Setup says about the folders it looked through, or, with
@@ -34,9 +28,9 @@ export const detectionSummary = (
   if (detected.stopped_early) {
     const large =
       where === "folders" ? "Your folders are" : "Your libraries are";
-    return `${large} large, so we looked through part of them and found about ${englishList(found)}.`;
+    return `${large} large, so we looked through part of them and found about ${formatList(found)}.`;
   }
   return where === "folders"
-    ? `We found about ${englishList(found)}.`
-    : `We found about ${englishList(found)} in your libraries.`;
+    ? `We found about ${formatList(found)}.`
+    : `We found about ${formatList(found)} in your libraries.`;
 };

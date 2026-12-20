@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
@@ -114,15 +118,44 @@ const OFFICIAL = [
   plugin(MANGA, "Manga Enricher"),
 ];
 
+// An official converter that opens CBRs, as the CBR Converter does.
+const cbrConverter = (replacesSource = true): AvailablePlugin => ({
+  ...plugin("cbr-converter", "CBR Converter"),
+  overview: "Converts CBR comics to CBZ",
+  versions: [
+    {
+      ...plugin("cbr-converter", "CBR Converter").versions[0],
+      version: "0.1.0",
+      capabilities: {
+        identifierTypes: [],
+        inputConverter: {
+          description: "",
+          sourceTypes: ["cbr", "cbz"],
+          mimeTypes: ["application/vnd.rar", "application/zip"],
+          targetType: "cbz",
+          replacesSource,
+        },
+      },
+    },
+  ],
+});
+
+const deleteOriginalsCheckbox = () =>
+  screen.getByRole("checkbox", { name: "Delete originals after converting" });
+
 interface Server {
   available: AvailablePlugin[] | Error;
   detected: DetectFileTypesResponse;
   failInstall?: string;
+  /** Saving a plugin's settings fails. */
+  failUpdate?: boolean;
   failCreate?: boolean;
   /** Installs wait on this before they answer. */
   holdInstalls?: Promise<void>;
   /** Continue's folder check waits on this before it answers. */
   holdFolderCheck?: Promise<void>;
+  /** Looking through these folders never answers. */
+  hangDetectionFor?: string;
   calls: { method: string; path: string; body: unknown }[];
 }
 
@@ -153,6 +186,12 @@ const stubAPI = (server: Server) =>
       }
       return { id, scope, name, status: "active", version: "1.2.0" };
     }
+    if (method === "PATCH" && path.startsWith("/plugins/installed/")) {
+      if (server.failUpdate) {
+        throw new ShishoAPIError("The database is locked.", "internal", 500);
+      }
+      return undefined;
+    }
     if (path === "/filesystem/detect") {
       // Continue's check only names the folders the server can't open.
       if ((body as { folders_only?: boolean }).folders_only) {
@@ -164,6 +203,10 @@ const stubAPI = (server: Server) =>
           stopped_early: false,
           missing_paths: server.detected.missing_paths,
         };
+      }
+      const { paths } = body as { paths: string[] };
+      if (paths.includes(server.hangDetectionFor ?? "")) {
+        return new Promise(() => {});
       }
       return server.detected;
     }
@@ -208,11 +251,13 @@ const renderSetup = (path = "/setup/library", { retries = false } = {}) => {
   const result = render(
     <QueryClientProvider
       client={
+        // Keeps the previous answer while the next loads, as the app's
+        // client does.
         new QueryClient({
           defaultOptions: retries
-            ? {}
+            ? { queries: { placeholderData: keepPreviousData } }
             : {
-                queries: { retry: false },
+                queries: { retry: false, placeholderData: keepPreviousData },
                 mutations: { retry: false },
               },
         })
@@ -294,6 +339,36 @@ describe("Setup", () => {
       await user.click(screen.getByRole("button", { name: "Continue" }));
       await flush();
       expect(router.state.location.pathname).toBe("/setup/plugins");
+    });
+
+    it("goes on once a missing folder comes back, without changing its path", async () => {
+      const server = newServer({
+        detected: {
+          ebooks: 0,
+          audiobooks: 0,
+          comics: 0,
+          stopped_early: false,
+          missing_paths: ["/media/books"],
+        },
+      });
+      stubAPI(server);
+      const user = createUser();
+      const { router } = renderSetup();
+      await fillLibraryStep(user);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await flush();
+      expect(router.state.location.pathname).toBe("/setup/library");
+
+      // The mount is back.
+      server.detected = { ...server.detected, ebooks: 3, missing_paths: [] };
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await flush();
+
+      expect(router.state.location.pathname).toBe("/setup/plugins");
+      expect(screen.queryByText(/can't find or open this folder/i)).toBeNull();
     });
 
     it("asks for a name and folders, with organizing on by default", async () => {
@@ -788,6 +863,274 @@ describe("Setup", () => {
 
     expect(pluginCheckbox("Goodreads Enricher")).not.toBeChecked();
     expect(pluginCheckbox("Goodreads Enricher")).toBeDisabled();
+  });
+
+  describe("Plugins for files Shisho can't open", () => {
+    const CBRS: DetectFileTypesResponse = {
+      ebooks: 0,
+      audiobooks: 0,
+      comics: 0,
+      stopped_early: false,
+      unopened: { cbr: 12, txt: 4 },
+    };
+
+    const openPluginsStep = async (
+      overrides: Partial<Server> = {},
+    ): Promise<{
+      server: Server;
+      user: ReturnType<typeof createUser>;
+      router: ReturnType<typeof renderSetup>["router"];
+      unmount: () => void;
+    }> => {
+      const server = newServer({
+        available: [...OFFICIAL, cbrConverter()],
+        detected: CBRS,
+        ...overrides,
+      });
+      stubAPI(server);
+      const user = createUser();
+      const { router, unmount } = renderSetup();
+      await fillLibraryStep(user);
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await flush();
+      return { server, user, router, unmount };
+    };
+
+    it("is titled Add plugins", async () => {
+      await openPluginsStep({
+        available: OFFICIAL,
+        detected: newServer().detected,
+      });
+
+      expect(
+        screen.getByRole("heading", { name: "Add plugins" }),
+      ).toBeInTheDocument();
+    });
+
+    it("groups the plugins that open found files above the metadata plugins, ticked", async () => {
+      await openPluginsStep();
+
+      const group = screen.getByRole("group", {
+        name: "Open the files we found",
+      });
+      expect(group).toHaveTextContent(
+        "We found 12 CBR files, which need a plugin to read.",
+      );
+      expect(
+        within(group).getByRole("checkbox", { name: "Install CBR Converter" }),
+      ).toBeChecked();
+      expect(
+        within(group).getByRole("checkbox", {
+          name: "Delete originals after converting",
+        }),
+      ).not.toBeChecked();
+      const recommended = screen.getByRole("group", {
+        name: "Recommended for your library",
+      });
+      expect(
+        group.compareDocumentPosition(recommended) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(recommended).queryByRole("checkbox", {
+          name: "Install CBR Converter",
+        }),
+      ).toBeNull();
+    });
+
+    it("waits for the folders as they are, not an earlier set's answer", async () => {
+      const server = newServer({
+        available: [...OFFICIAL, cbrConverter()],
+        detected: CBRS,
+        hangDetectionFor: "/media/books",
+      });
+      stubAPI(server);
+      const user = createUser();
+      renderSetup();
+      await fillLibraryStep(user, { path: "/media/comics" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      await user.clear(screen.getByLabelText("Folder 1"));
+      await user.type(screen.getByLabelText("Folder 1"), "/media/books");
+
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await flush();
+
+      expect(
+        screen.getByText("Looking through your folders…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "Open the files we found" }),
+      ).toBeNull();
+    });
+
+    it("counts the files a recommended converter makes into comics", async () => {
+      await openPluginsStep();
+
+      expect(screen.getByText("We found about 12 comics.")).toBeInTheDocument();
+      expect(pluginCheckbox("Manga Enricher")).toBeChecked();
+      expect(
+        screen.queryByRole("checkbox", { name: "Install Goodreads Enricher" }),
+      ).toBeNull();
+    });
+
+    it("has no group when no plugin opens what it found", async () => {
+      await openPluginsStep({
+        detected: { ...CBRS, ebooks: 3, unopened: { txt: 4 } },
+      });
+
+      expect(
+        screen.queryByRole("group", { name: "Open the files we found" }),
+      ).toBeNull();
+      expect(screen.getByText("We found about 3 ebooks.")).toBeInTheDocument();
+    });
+
+    it("leaves out a converter this version of Shisho can't install", async () => {
+      const tooNew = cbrConverter();
+      tooNew.versions = tooNew.versions.map((v) => ({
+        ...v,
+        compatible: false,
+      }));
+      await openPluginsStep({ available: [...OFFICIAL, tooNew] });
+
+      expect(
+        screen.queryByRole("group", { name: "Open the files we found" }),
+      ).toBeNull();
+      expect(
+        screen.getByText(/didn't find any books in those folders/),
+      ).toBeInTheDocument();
+    });
+
+    it("offers deleting originals only for a converter whose copy can replace the source", async () => {
+      await openPluginsStep({ available: [...OFFICIAL, cbrConverter(false)] });
+
+      expect(pluginCheckbox("CBR Converter")).toBeChecked();
+      expect(
+        screen.queryByRole("checkbox", {
+          name: "Delete originals after converting",
+        }),
+      ).toBeNull();
+    });
+
+    it("hides the deletion choice while the converter is unticked", async () => {
+      const { user } = await openPluginsStep();
+
+      await user.click(deleteOriginalsCheckbox());
+      await user.click(pluginCheckbox("CBR Converter"));
+
+      expect(
+        screen.queryByRole("checkbox", {
+          name: "Delete originals after converting",
+        }),
+      ).toBeNull();
+    });
+
+    it("keeps the deletion choice through a reload", async () => {
+      const { user, unmount } = await openPluginsStep();
+      await user.click(deleteOriginalsCheckbox());
+      unmount();
+
+      renderSetup("/setup/plugins");
+      await flush();
+
+      expect(deleteOriginalsCheckbox()).toBeChecked();
+    });
+
+    it("installs the plugins, saves the deletion setting, then creates the library", async () => {
+      const { server, user, router } = await openPluginsStep();
+      await user.click(deleteOriginalsCheckbox());
+
+      await user.click(screen.getByRole("button", { name: "Finish setup" }));
+      await flush();
+
+      expect(
+        server.calls
+          .filter((c) => c.method !== "GET" && c.path !== "/filesystem/detect")
+          .map((c) => [c.method, c.path, c.body]),
+      ).toEqual([
+        [
+          "POST",
+          "/plugins/installed",
+          {
+            scope: "shisho",
+            id: "cbr-converter",
+            name: "CBR Converter",
+            version: "0.1.0",
+          },
+        ],
+        ["POST", "/plugins/installed", expect.objectContaining({ id: MANGA })],
+        [
+          "PATCH",
+          "/plugins/installed/shisho/cbr-converter",
+          { delete_originals: true },
+        ],
+        ["POST", "/libraries", expect.objectContaining({ name: "Books" })],
+      ]);
+      expect(router.state.location.pathname).toBe("/libraries/7");
+    });
+
+    it("keeps originals when the deletion box is left unticked", async () => {
+      const { server, user } = await openPluginsStep();
+
+      await user.click(screen.getByRole("button", { name: "Finish setup" }));
+      await flush();
+
+      expect(server.calls.some((c) => c.method === "PATCH")).toBe(false);
+    });
+
+    it("doesn't install the converter or save the setting when it's unticked", async () => {
+      const { server, user, router } = await openPluginsStep();
+      await user.click(deleteOriginalsCheckbox());
+      await user.click(pluginCheckbox("CBR Converter"));
+
+      await user.click(screen.getByRole("button", { name: "Finish setup" }));
+      await flush();
+
+      expect(
+        server.calls.filter(
+          (c) => c.path.startsWith("/plugins/installed") && c.method !== "GET",
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          body: expect.objectContaining({ id: MANGA }),
+        }),
+      ]);
+      expect(router.state.location.pathname).toBe("/libraries/7");
+    });
+
+    it("doesn't save the setting when the converter failed to install", async () => {
+      const { server, user, router } = await openPluginsStep({
+        failInstall: "cbr-converter",
+      });
+      await user.click(deleteOriginalsCheckbox());
+
+      await user.click(screen.getByRole("button", { name: "Finish setup" }));
+      await flush();
+
+      expect(server.calls.some((c) => c.method === "PATCH")).toBe(false);
+      expect(router.state.location.pathname).toBe("/libraries/7");
+    });
+
+    it("reports a failed save and creates the library with originals kept", async () => {
+      const { server, user, router } = await openPluginsStep({
+        failUpdate: true,
+      });
+      await user.click(deleteOriginalsCheckbox());
+
+      await user.click(screen.getByRole("button", { name: "Finish setup" }));
+      await flush();
+
+      expect(toast.error).toHaveBeenCalledWith(
+        "Couldn't turn on Delete originals after converting for CBR Converter",
+        expect.objectContaining({
+          description:
+            "The database is locked. Turn it on from CBR Converter's page under Administration > Plugins.",
+        }),
+      );
+      expect(server.calls.some((c) => c.path === "/libraries")).toBe(true);
+      expect(router.state.location.pathname).toBe("/libraries/7");
+    });
   });
 
   describe("Finish", () => {

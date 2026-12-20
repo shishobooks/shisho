@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,11 +50,13 @@ func (c *detectCounts) snapshot(stoppedEarly bool) *DetectFileTypesResponse {
 	resp := c.resp
 	resp.StoppedEarly = resp.StoppedEarly || stoppedEarly
 	resp.MissingPaths = slices.Clone(resp.MissingPaths)
+	resp.Unopened = maps.Clone(resp.Unopened)
 	return &resp
 }
 
 // DetectFileTypes walks paths and counts the files the scanner would
-// recognize by their extension, by category. It opens no files. Each path is
+// recognize by their extension, by category, and the files it can't open by
+// extension. It opens no files. Each path is
 // resolved as the directory picker resolves it, symlinks included. A path
 // that isn't a folder the server can open and read is named in MissingPaths,
 // since a library made from it never scans. A folder inside one that can't
@@ -153,6 +156,16 @@ func detectWalk(ctx context.Context, paths []string, limits detectLimits, plugin
 			}
 			category, ok := categoryForFileType(models.FileTypeForPath(path), pluginTypes)
 			if !ok {
+				// Files Shisho can't open are counted for the plugins that
+				// open them, outside the file limit.
+				if ext, counted := fileutils.UnopenedExtension(path); counted {
+					counts.mu.Lock()
+					if counts.resp.Unopened == nil {
+						counts.resp.Unopened = map[string]int{}
+					}
+					counts.resp.Unopened[ext]++
+					counts.mu.Unlock()
+				}
 				return nil
 			}
 			if counted >= limits.Files {

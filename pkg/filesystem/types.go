@@ -35,14 +35,18 @@ type DetectFileTypesPayload struct {
 }
 
 // DetectFileTypesResponse counts the recognized files found in the paths by
-// category. StoppedEarly says the walk ran out of time or reached its file
-// limit before it looked at everything, so the counts cover part of the
-// folders. MissingPaths lists, as given, each path that isn't a folder the
-// server can open and read, which a library can't scan.
+// category. Unopened counts the files Shisho can't open, neither built in nor
+// read by an installed plugin, by extension (lowercase, without the dot), so
+// Setup can recommend plugins that open them; they don't count toward the
+// walk's file limit. StoppedEarly says the walk ran out of time or reached
+// its file limit before it looked at everything, so the counts cover part
+// of the folders. MissingPaths lists, as given, each path that isn't a
+// folder the server can open and read, which a library can't scan.
 type DetectFileTypesResponse struct {
-	Ebooks       int      `json:"ebooks"`
-	Audiobooks   int      `json:"audiobooks"`
-	Comics       int      `json:"comics"`
-	StoppedEarly bool     `json:"stopped_early"`
-	MissingPaths []string `json:"missing_paths,omitempty"`
+	Ebooks       int            `json:"ebooks"`
+	Audiobooks   int            `json:"audiobooks"`
+	Comics       int            `json:"comics"`
+	Unopened     map[string]int `json:"unopened,omitempty"`
+	StoppedEarly bool           `json:"stopped_early"`
+	MissingPaths []string       `json:"missing_paths,omitempty"`
 }

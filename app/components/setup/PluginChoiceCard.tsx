@@ -7,6 +7,7 @@ import {
   capabilityRowProps,
   filterDefsByCapabilities,
 } from "@/components/plugins/capabilityRows";
+import { DeleteOriginalsCheckbox } from "@/components/plugins/DeleteOriginalsCheckbox";
 import { PluginLogo } from "@/components/plugins/PluginLogo";
 import { summarizeCapabilities } from "@/components/setup/capabilitySummary";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,15 @@ interface PluginChoiceCardProps {
   onCheckedChange: (checked: boolean) => void;
   /** Already installed, so there's nothing to choose. */
   installed?: boolean;
+  /**
+   * The converter's "Delete originals after converting" choice, shown while
+   * the plugin is ticked. Only for a converter whose copy can replace its
+   * source.
+   */
+  deleteOriginals?: {
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+  };
 }
 
 /**
@@ -33,6 +43,7 @@ export const PluginChoiceCard = ({
   checked,
   onCheckedChange,
   installed,
+  deleteOriginals,
 }: PluginChoiceCardProps) => {
   const [expanded, setExpanded] = useState(false);
   const nameId = useId();
@@ -91,6 +102,13 @@ export const PluginChoiceCard = ({
           <p className="mt-1 break-words text-xs text-muted-foreground">
             {summarizeCapabilities(capabilities)}
           </p>
+          {deleteOriginals && checked && !installed && (
+            <DeleteOriginalsCheckbox
+              checked={deleteOriginals.checked}
+              className="mt-3"
+              onCheckedChange={deleteOriginals.onCheckedChange}
+            />
+          )}
           {rows.length > 0 && (
             <>
               <Button

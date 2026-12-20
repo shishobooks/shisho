@@ -2,6 +2,11 @@ import { ChevronDown, CloudOff } from "lucide-react";
 import { useId, useState } from "react";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
+import {
+  describeFoundFiles,
+  foundFilesOf,
+  type UnopenedFilePlugin,
+} from "@/components/plugins/unopenedFilePlugins";
 import { detectionSummary } from "@/components/setup/detectionSummary";
 import { PluginChoiceCard } from "@/components/setup/PluginChoiceCard";
 import {
@@ -10,6 +15,7 @@ import {
 } from "@/components/setup/pluginRecommendations";
 import { Button } from "@/components/ui/button";
 import type { DetectFileTypesResponse } from "@/types";
+import { formatCount } from "@/utils/format";
 
 interface PluginsStepProps {
   /** What's still loading, or null once the step is ready. */
@@ -21,11 +27,24 @@ interface PluginsStepProps {
   selected: Set<string>;
   installed: Set<string>;
   onToggle: (key: string, checked: boolean) => void;
+  /** Keys of the converters whose originals are to be deleted. */
+  deleteOriginals: Set<string>;
+  onToggleDeleteOriginals: (key: string, checked: boolean) => void;
   onBack: () => void;
   /** Finishes with no plugins. */
   onSkipStep: () => void;
   onFinish: () => void;
 }
+
+/** "We found 12 CBR files, which need a plugin to read." */
+const foundFilesLine = (matches: UnopenedFilePlugin[]) => {
+  const found = foundFilesOf(matches);
+  if (found.length === 1) {
+    const ext = found[0].extension.toUpperCase();
+    return `We found ${formatCount(found[0].count, `${ext} file, which needs`, `${ext} files, which need`)} a plugin to read.`;
+  }
+  return `We found ${describeFoundFiles(found)}, which need a plugin to read.`;
+};
 
 export const PluginsStep = ({
   loading,
@@ -35,11 +54,14 @@ export const PluginsStep = ({
   selected,
   installed,
   onToggle,
+  deleteOriginals,
+  onToggleDeleteOriginals,
   onBack,
   onSkipStep,
   onFinish,
 }: PluginsStepProps) => {
   const [showAll, setShowAll] = useState(false);
+  const fileTypesId = useId();
   const recommendedId = useId();
   const allId = useId();
 
@@ -93,11 +115,23 @@ export const PluginsStep = ({
     );
   }
 
-  const card = (plugin: PluginChoices["recommended"][number]) => {
+  const card = (
+    plugin: PluginChoices["recommended"][number],
+    { canDeleteOriginals = false } = {},
+  ) => {
     const key = pluginKey(plugin);
     return (
       <PluginChoiceCard
         checked={selected.has(key)}
+        deleteOriginals={
+          canDeleteOriginals
+            ? {
+                checked: deleteOriginals.has(key),
+                onCheckedChange: (checked) =>
+                  onToggleDeleteOriginals(key, checked),
+              }
+            : undefined
+        }
         installed={installed.has(key)}
         key={key}
         onCheckedChange={(checked) => onToggle(key, checked)}
@@ -112,6 +146,34 @@ export const PluginsStep = ({
         {detectionSummary(detected)}
       </p>
 
+      {choices.fileTypes.length > 0 && (
+        <section
+          aria-describedby={`${fileTypesId}-found`}
+          aria-labelledby={fileTypesId}
+          className="space-y-3"
+          role="group"
+        >
+          <div>
+            <h2 className="text-sm font-medium" id={fileTypesId}>
+              Open the files we found
+            </h2>
+            <p
+              className="text-sm text-muted-foreground"
+              id={`${fileTypesId}-found`}
+            >
+              {foundFilesLine(choices.fileTypes)}
+            </p>
+          </div>
+          {choices.fileTypes.map(({ plugin, version }) =>
+            card(plugin, {
+              canDeleteOriginals: Boolean(
+                version.capabilities?.inputConverter?.replacesSource,
+              ),
+            }),
+          )}
+        </section>
+      )}
+
       <section
         aria-labelledby={recommendedId}
         className="space-y-3"
@@ -120,7 +182,7 @@ export const PluginsStep = ({
         <h2 className="text-sm font-medium" id={recommendedId}>
           Recommended for your library
         </h2>
-        {choices.recommended.map(card)}
+        {choices.recommended.map((plugin) => card(plugin))}
       </section>
 
       {choices.others.length > 0 && (
@@ -152,7 +214,7 @@ export const PluginsStep = ({
               <h2 className="sr-only" id={`${allId}-heading`}>
                 All plugins
               </h2>
-              {choices.others.map(card)}
+              {choices.others.map((plugin) => card(plugin))}
             </section>
           )}
         </div>

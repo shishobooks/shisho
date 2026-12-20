@@ -57,3 +57,16 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, authMiddleware *auth.Middleware, 
 		authMiddleware.RequirePermission(models.ResourceLibraries, models.OperationWrite),
 		authMiddleware.RequireLibraryAccess("id"))
 }
+
+// RegisterUnopenedFileRoutes registers the counts of a Library's files that
+// Shisho can't open, on a libraries group that only authenticates. They're
+// for users who can install plugins, so each route requires config:write as
+// well as access to the Library. The server leaves them out in Demo Mode,
+// where no plugin can be installed.
+func RegisterUnopenedFileRoutes(g *echo.Group, db *bun.DB, authMiddleware *auth.Middleware) {
+	h := &handler{libraryService: NewService(db)}
+	requireInstall := authMiddleware.RequirePermission(models.ResourceConfig, models.OperationWrite)
+
+	g.GET("/:id/unopened-files", h.listUnopenedFiles, requireInstall, authMiddleware.RequireLibraryAccess("id"))
+	g.POST("/:id/unopened-files/:extension/dismiss", h.dismissUnopenedFiles, requireInstall, authMiddleware.RequireLibraryAccess("id"))
+}

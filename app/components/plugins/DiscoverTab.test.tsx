@@ -26,7 +26,11 @@ const mockInstallMutate = vi.fn();
 const mockUpdateMutate = vi.fn();
 
 vi.mock("@/hooks/queries/plugins", () => ({
-  useInstallPlugin: () => ({ isPending: false, mutate: mockInstallMutate }),
+  useInstallPlugin: () => ({
+    isPending: false,
+    mutateAsync: mockInstallMutate,
+  }),
+  useUpdatePlugin: () => ({ isPending: false, mutateAsync: vi.fn() }),
   usePluginRepositories: () => ({ data: mockRepos }),
   usePluginsAvailable: () => ({
     data: mockAvailable,

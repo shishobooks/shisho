@@ -6,7 +6,7 @@
 //	go run ./tools/appharness android [-apks folder] [-flows dir] [-keep] [-shard i/n]
 //	go run ./tools/appharness emulator [-image | -worktree | -avd NAME]
 //	go run ./tools/appharness signoff [-keep] [-parallel n]
-//	go run ./tools/appharness serve [-empty] [-plugin-index URL]
+//	go run ./tools/appharness serve [-empty] [-plugin-index URL] [-version V]
 //	go run ./tools/appharness base
 //	go run ./tools/appharness fixtures DIR | -key
 //	go run ./tools/appharness screenshots [-corpus DIR] [-device iphone|ipad] [-appearance dark|light] [-keep]
@@ -25,8 +25,9 @@
 // a copy of the base kept running for QA (worktreeemulator.go), for `mise
 // android:run`. `serve` runs the same seeded server until interrupted,
 // for QA without touching real data (`mise start:qa`); `-empty` starts it
-// before Setup instead, and `-plugin-index` uses another URL as the official
-// plugin index, such as a test index on a branch of the plugins repository.
+// before Setup instead, `-plugin-index` uses another URL as the official
+// plugin index, such as a test index on a branch of the plugins repository,
+// and `-version` has the server report an older release's version.
 // `simulator` runs a command against the worktree's simulator for tests,
 // its UDID in SIMULATOR_UDID. Each worktree's simulators are its own,
 // cloned from a base once and kept booted between runs (worktreesim.go),
@@ -142,7 +143,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image | -worktree | -avd NAME] | signoff [flags] | screenshots [flags] | serve [-empty] [-plugin-index URL] | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
+	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image | -worktree | -avd NAME] | signoff [flags] | screenshots [flags] | serve [-empty] [-plugin-index URL] [-version V] | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
 	flag.PrintDefaults()
 	os.Exit(2)
 }

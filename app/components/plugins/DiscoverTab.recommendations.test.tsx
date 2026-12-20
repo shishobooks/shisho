@@ -18,7 +18,8 @@ import { DiscoverTab } from "./DiscoverTab";
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
 vi.mock("@/hooks/queries/plugins", () => ({
-  useInstallPlugin: () => ({ isPending: false, mutate: vi.fn() }),
+  useInstallPlugin: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useUpdatePlugin: () => ({ isPending: false, mutateAsync: vi.fn() }),
   usePluginRepositories: () => ({ data: [] }),
   usePluginsAvailable: () =>
     mockAvailableLoading

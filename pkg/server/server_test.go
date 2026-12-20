@@ -200,6 +200,8 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"POST /api/plugins/search",
 				"POST /api/plugins/apply",
 				"GET /api/libraries/:id/plugins/order/:hookType",
+				"GET /api/libraries/:id/unopened-files",
+				"POST /api/libraries/:id/unopened-files/:extension/dismiss",
 				"GET /api/test/plugins/fixture-info",
 				"GET /api/share/:token",
 				"GET /api/share/:token/cover",

@@ -1,3 +1,4 @@
+import type { UnopenedFilePlugin } from "@/components/plugins/unopenedFilePlugins";
 import type { AvailablePlugin } from "@/hooks/queries/plugins";
 import type { DetectFileTypesResponse } from "@/types";
 
@@ -56,6 +57,8 @@ export const pluginKey = (plugin: { scope: string; id: string }) =>
   `${plugin.scope}/${plugin.id}`;
 
 export interface PluginChoices {
+  /** Plugins that open files Shisho found but can't open, all preselected. */
+  fileTypes: UnopenedFilePlugin[];
   /** Recommended plugins, preselected first, then those offered. */
   recommended: AvailablePlugin[];
   /** Every other plugin in the official repository. */
@@ -65,14 +68,21 @@ export interface PluginChoices {
 }
 
 /**
- * Splits the official repository's plugins into Setup's recommendations and
- * the rest. A recommended plugin the repository doesn't list is left out.
+ * Splits the official repository's plugins into Setup's groups: the plugins
+ * that open the files found that Shisho can't (fileTypes, from
+ * pluginsForUnopenedFiles), the metadata recommendations, and the rest. A
+ * recommended plugin the repository doesn't list is left out, and a plugin
+ * in the first group shows only there.
  */
 export const pluginChoices = (
   available: AvailablePlugin[],
   recommendation: Recommendation,
+  fileTypes: UnopenedFilePlugin[] = [],
 ): PluginChoices => {
-  const official = available.filter((p) => p.is_official);
+  const fileTypeKeys = fileTypes.map((m) => pluginKey(m.plugin));
+  const official = available.filter(
+    (p) => p.is_official && !fileTypeKeys.includes(pluginKey(p)),
+  );
   const byId = new Map(official.map((p) => [p.id, p]));
   const recommendedIds = [
     ...recommendation.preselected,
@@ -84,13 +94,17 @@ export const pluginChoices = (
   const others = official
     .filter((p) => !recommendedIds.includes(p.id))
     .sort((a, b) => a.name.localeCompare(b.name));
-  // One this version of Shisho can't install stays unticked.
-  const preselectedKeys = recommendation.preselected
-    .map((id) => byId.get(id))
-    .filter(
-      (p): p is AvailablePlugin =>
-        p !== undefined && p.versions.some((v) => v.compatible),
-    )
-    .map(pluginKey);
-  return { recommended, others, preselectedKeys };
+  // One this version of Shisho can't install stays unticked. Plugins for
+  // found files are matched on a version it can.
+  const preselectedKeys = [
+    ...fileTypeKeys,
+    ...recommendation.preselected
+      .map((id) => byId.get(id))
+      .filter(
+        (p): p is AvailablePlugin =>
+          p !== undefined && p.versions.some((v) => v.compatible),
+      )
+      .map(pluginKey),
+  ];
+  return { fileTypes, recommended, others, preselectedKeys };
 };

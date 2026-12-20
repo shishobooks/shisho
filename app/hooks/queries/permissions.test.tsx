@@ -60,6 +60,7 @@ const AUTHENTICATED_ONLY: RegExp[] = [
 const DEMO_UNREGISTERED: RegExp[] = [
   /^\/plugins\//,
   /^\/libraries\/[^/]+\/plugins\//,
+  /^\/libraries\/[^/]+\/unopened-files$/,
   /^\/users\/directory$/,
 ];
 
@@ -205,6 +206,8 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useSeriesBooks: requires("series:read", [1, {}, on]),
   // skippedFiles
   useLibrarySkippedFiles: requires("books:read", [1, {}, on]),
+  // unopenedFiles
+  useLibraryUnopenedFiles: requires("config:write", [1]),
   usePluginSkippedFiles: requires("config:read", ["local", "sample"]),
   // serverStats
   useServerStats: requires("config:read", []),

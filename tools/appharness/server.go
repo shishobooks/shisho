@@ -48,6 +48,18 @@ type server struct {
 	swap sync.Mutex
 }
 
+// buildServer builds the server from root's checkout into binary. flags go
+// to go build, such as -ldflags.
+func buildServer(ctx context.Context, root, binary string, flags ...string) error {
+	args := append([]string{"build"}, flags...)
+	args = append(args, "-o", binary, "./cmd/api")
+	//nolint:gosec // the flags are the harness's own, and binary is the run's own folder.
+	build := exec.CommandContext(ctx, "go", args...)
+	build.Dir = root
+	build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
+	return errors.Wrap(build.Run(), "build the server")
+}
+
 // startServer starts binary, or a server built from this checkout when
 // binary is "", on dir's files, listening on host and port, or a free port
 // when port is 0. env adds to the server's environment. The server's output
@@ -55,11 +67,8 @@ type server struct {
 func startServer(ctx context.Context, root, dir, binary, host string, port int, env ...string) (*server, error) {
 	if binary == "" {
 		binary = filepath.Join(dir, "shisho")
-		build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/api")
-		build.Dir = root
-		build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
-		if err := build.Run(); err != nil {
-			return nil, errors.Wrap(err, "build the server")
+		if err := buildServer(ctx, root, binary); err != nil {
+			return nil, err
 		}
 	}
 	if port == 0 {
