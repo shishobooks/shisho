@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -492,23 +494,51 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     }
     Card(Modifier.fillMaxWidth()) {
         // One line: the File, then its actions. How far through it the user
-        // is sits under its facts, as on the web's row. At large text sizes
-        // the actions go under it instead, so its words keep the card's
-        // width rather than breaking mid-word beside the buttons.
-        if (Theme.largeText) {
-            Column(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
-                details(Modifier.fillMaxWidth())
-                Row(Modifier.align(Alignment.End), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { actions() }
-            }
-        } else {
-            Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                details(Modifier.weight(1f))
-                actions()
-            }
+        // is sits under its facts, as on the web's row. At large text sizes,
+        // or on a narrow screen, the actions go under it instead, so its
+        // words keep the card's width rather than breaking mid-word beside
+        // the buttons.
+        FileRowLayout(Theme.largeText, Modifier.padding(12.dp)) {
+            Box { details(Modifier.fillMaxWidth()) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     }
     if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }
 }
+
+/**
+ * A File's row on its Book's page: the File, then its actions beside it,
+ * centered on each other, or under it at the end when stacked says so or
+ * the File would get less than [FILE_ROW_MIN_DETAILS] beside them, as with
+ * three buttons on a narrow screen. iOS's row does the same.
+ */
+@Composable
+private fun FileRowLayout(stacked: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val (details, actions) = measurables
+        val gap = 10.dp.roundToPx()
+        val row = actions.measure(Constraints())
+        val width = constraints.maxWidth
+        val beside = !stacked && width - row.width - gap >= FILE_ROW_MIN_DETAILS.roundToPx()
+        if (beside) {
+            val file = details.measure(Constraints.fixedWidth(width - row.width - gap))
+            val height = maxOf(file.height, row.height)
+            layout(width, height) {
+                file.placeRelative(0, (height - file.height) / 2)
+                row.placeRelative(width - row.width, (height - row.height) / 2)
+            }
+        } else {
+            val file = details.measure(Constraints.fixedWidth(width))
+            layout(width, file.height + gap + row.height) {
+                file.placeRelative(0, 0)
+                row.placeRelative(width - row.width, file.height + gap)
+            }
+        }
+    }
+}
+
+/** The cover's slot and some words of the File's name. */
+private val FILE_ROW_MIN_DETAILS = 150.dp
 
 /** Who narrates the File, each linked to their page. */
 @Composable

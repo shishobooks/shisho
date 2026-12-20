@@ -403,13 +403,10 @@ private struct FileCard: View {
 
     var body: some View {
         // One line: the File, then its actions, which go under it at
-        // accessibility text sizes, as on Android, so its text keeps the
-        // row's width. How far through it the user is sits under its
-        // facts, as on the web's row.
-        let rowLayout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-        rowLayout {
+        // accessibility text sizes or on a narrow screen, as on Android, so
+        // its text keeps the row's width. How far through it the user is
+        // sits under its facts, as on the web's row.
+        FileRowLayout(stacked: dynamicTypeSize.isAccessibilitySize) {
             Button { model.push(.file(bookID: book.id, fileID: file.id)) } label: {
             // The cover in a square slot, as on the web, so a tall ebook cover
             // doesn't make its row taller than an audiobook's. A cover taller
@@ -484,8 +481,6 @@ private struct FileCard: View {
             HStack(spacing: 10) {
                 actions
             }
-            // Under the File, they keep to its trailing edge, as on Android.
-            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .trailing)
         }
         .padding(12)
         .cardStyle()
@@ -562,6 +557,49 @@ private struct FileCard: View {
         if file.fileRole == "supplement" { parts.append(String(localized: "Supplement")) }
         // Wrapped only between facts, so "2 MB" doesn't break in two.
         return parts.map(NoBreak.spaces).joined(separator: "\u{00A0}· ")
+    }
+}
+
+/// A File's row on its Book's page: the File, then its actions beside it,
+/// centered on each other, or under it at the trailing edge when stacked
+/// says so or the File would get less than minDetailsWidth beside them,
+/// as with three buttons on a narrow screen. Android's row does the same.
+private struct FileRowLayout: Layout {
+    let stacked: Bool
+    var spacing: CGFloat = 10
+    /// The cover's slot and some words of the File's name.
+    var minDetailsWidth: CGFloat = 150
+
+    private func beside(width: CGFloat, actions: CGSize) -> Bool {
+        !stacked && width - actions.width - spacing >= minDetailsWidth
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let actions = subviews[1].sizeThatFits(.unspecified)
+        let width = proposal.width ?? (subviews[0].sizeThatFits(.unspecified).width + spacing + actions.width)
+        if beside(width: width, actions: actions) {
+            let details = subviews[0].sizeThatFits(ProposedViewSize(width: width - actions.width - spacing, height: nil))
+            return CGSize(width: width, height: max(details.height, actions.height))
+        }
+        let details = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: details.height + spacing + actions.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let actions = subviews[1].sizeThatFits(.unspecified)
+        if beside(width: bounds.width, actions: actions) {
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                              proposal: ProposedViewSize(width: bounds.width - actions.width - spacing, height: nil))
+            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+        } else {
+            let proposal = ProposedViewSize(width: bounds.width, height: nil)
+            let details = subviews[0].sizeThatFits(proposal)
+            subviews[0].place(at: bounds.origin, proposal: proposal)
+            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + details.height + spacing), anchor: .topTrailing,
+                              proposal: .unspecified)
+        }
     }
 }
 
