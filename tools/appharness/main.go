@@ -36,8 +36,9 @@
 // every flow, and the release check on a committed checkout and posts the
 // commit status for pull requests opting into local checks (signoff.go).
 // `fixtures -key` prints the cache's key, and `cleanup`
-// deletes the worktree's simulators, emulator, and iOS build (`mise
-// cleanup`). `ios`, `android`, `serve`, and `cleanup` remove the temp
+// deletes the worktree's simulators, emulator, and iOS build, and the
+// folders CoreSimulator leaves for simulators that are deleted or stopped
+// (`mise cleanup`, simleftovers.go). `ios`, `android`, `serve`, and `cleanup` remove the temp
 // folders of runs that were killed outright (rundir.go), and `android`,
 // `emulator`, and `cleanup` end their emulators.
 // `screenshots` takes the App Store screenshots against a server on a copy of

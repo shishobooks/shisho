@@ -424,8 +424,9 @@ func discardWorktreeSimulator(root, purpose string) error {
 // worktree at root (worktreebuild.go), the simulators and emulators of
 // worktrees that are gone, the simulators, emulators, and temp folders of
 // runs that were killed (screenshots.go, worktreeemulator.go, emulator.go,
-// rundir.go), and the folders CoreSimulator leaves for deleted simulators
-// (simleftovers.go), for when a worktree is put away (`mise cleanup`).
+// rundir.go), and the folders CoreSimulator leaves for deleted and stopped
+// simulators (simleftovers.go), for when a worktree is put away (`mise
+// cleanup`).
 // It leaves the fixture cache, which worktrees share.
 func runCleanup(ctx context.Context, root string) error {
 	for _, purpose := range worktreePurposes {
@@ -453,6 +454,7 @@ func runCleanup(ctx context.Context, root string) error {
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
 	removeDeletedSimulatorLeftovers(ctx)
+	removeDeadSimulatorLaunchdDirs(ctx)
 	sweepLeftoverRunDirs()
 	// Last, so a checkout git can't read still gets everything above.
 	err = removeWorktreeBuild(ctx, dir, root)
@@ -548,8 +550,8 @@ func listDevices(ctx context.Context) (map[string]simctlDevice, error) {
 	return listDevicesIn(ctx, "")
 }
 
-// listDevicesIn returns every simulator in the device set at the path set
-// by UDID, or in the default set when set is "".
+// listDevicesIn returns every simulator by UDID, in the device set at the
+// path set, or in the default set when set is "".
 func listDevicesIn(ctx context.Context, set string) (map[string]simctlDevice, error) {
 	args := []string{"list", "devices", "-j"}
 	if set != "" {
@@ -580,5 +582,5 @@ func removeSimulator(udid string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, _ = simctl(ctx, "shutdown", udid)
-	_ = deleteSimulator(ctx, udid)
+	deleteSimulator(ctx, udid)
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -152,7 +153,8 @@ func TestRemoveLeftoversOfRemovesThatSimulatorsFolders(t *testing.T) {
 func TestRemoveLeftoversOfIgnoresWhatIsNotAUDID(t *testing.T) {
 	t.Parallel()
 	dirs := leftoverDirsIn(t)
-	sibling := filepath.Join(dirs[1].dir, "keep")
+	// Where "../keep" lands from the logs folder, whose prefix is empty.
+	sibling := filepath.Join(filepath.Dir(dirs[1].dir), "keep")
 	require.NoError(t, os.MkdirAll(sibling, 0o755))
 
 	removeLeftoversOf(dirs, "")
@@ -198,6 +200,147 @@ func TestListEveryDeviceFailsWhenAnySetFails(t *testing.T) {
 	}
 
 	_, err := listEveryDevice([]string{set}, list)
+
+	assert.Error(t, err)
+}
+
+func TestRemoveLeftoversOfKeepsWhatIsNotAFolder(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	file := filepath.Join(dirs[0].dir, dirs[0].prefix+goneUDID)
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	target := t.TempDir()
+	link := filepath.Join(dirs[1].dir, goneUDID)
+	require.NoError(t, os.Symlink(target, link))
+
+	removeLeftoversOf(dirs, goneUDID)
+
+	assert.FileExists(t, file)
+	_, err := os.Lstat(link)
+	assert.NoError(t, err)
+}
+
+func TestListEveryDeviceFailsWithNoSimulatorsListed(t *testing.T) {
+	t.Parallel()
+
+	_, err := listEveryDevice(nil, func(string) (map[string]simctlDevice, error) {
+		return devicesOf()()
+	})
+
+	assert.Error(t, err)
+}
+
+func TestListEveryDeviceFailsOnAUDIDThatIsNotOne(t *testing.T) {
+	t.Parallel()
+	for _, udid := range []string{"", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "not-a-udid"} {
+		_, err := listEveryDevice(nil, func(string) (map[string]simctlDevice, error) {
+			return devicesOf(aliveUDID, udid)()
+		})
+
+		assert.Error(t, err, udid)
+	}
+}
+
+// launchdDirIn makes a socket folder of a booted simulator's launchd_sim in
+// tmp, holding the files named, and returns their paths. Regular files
+// stand in for the sockets: the sweep goes by name.
+func launchdDirIn(t *testing.T, tmp, suffix string, age time.Duration, names ...string) (string, []string) {
+	t.Helper()
+	dir := filepath.Join(tmp, simulatorLaunchdDirPrefix+suffix)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	var paths []string
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		paths = append(paths, path)
+	}
+	when := time.Now().Add(-age)
+	require.NoError(t, os.Chtimes(dir, when, when))
+	return dir, paths
+}
+
+func heldOf(paths ...string) func() (map[string]bool, error) {
+	return func() (map[string]bool, error) {
+		held := map[string]bool{}
+		for _, p := range paths {
+			held[p] = true
+		}
+		return held, nil
+	}
+}
+
+func TestSweepSimulatorLaunchdDirsRemovesOnlyThoseNoSimulatorHolds(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	dead, _ := launchdDirIn(t, tmp, "dead", time.Hour, "com.apple.testmanagerd.unix-domain.socket")
+	live, sockets := launchdDirIn(t, tmp, "live", time.Hour, "com.apple.webinspectord_sim.socket")
+
+	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), heldOf(sockets...))
+
+	assert.Equal(t, 1, removed)
+	assert.NoDirExists(t, dead)
+	assert.DirExists(t, live)
+}
+
+func TestSweepSimulatorLaunchdDirsKeepsNewFolders(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	booting, _ := launchdDirIn(t, tmp, "booting", time.Minute, "com.apple.testmanagerd.remote-automation.uds")
+
+	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), heldOf())
+
+	assert.Zero(t, removed)
+	assert.DirExists(t, booting)
+}
+
+func TestSweepSimulatorLaunchdDirsKeepsFoldersThatAreNotASimulators(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	host, _ := launchdDirIn(t, tmp, "host", time.Hour, "Listeners")
+	mixed, _ := launchdDirIn(t, tmp, "mixed", time.Hour, "com.apple.webinspectord_sim.socket", "other")
+	empty, _ := launchdDirIn(t, tmp, "empty", time.Hour)
+	other := filepath.Join(tmp, "com.apple.CoreSimulator.SimDevice."+goneUDID)
+	require.NoError(t, os.MkdirAll(other, 0o700))
+
+	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), heldOf())
+
+	assert.Zero(t, removed)
+	for _, dir := range []string{host, mixed, empty, other} {
+		assert.DirExists(t, dir)
+	}
+}
+
+func TestSweepSimulatorLaunchdDirsRemovesNothingWhenHeldSocketsFail(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	dead, _ := launchdDirIn(t, tmp, "dead", time.Hour, "com.apple.testmanagerd.unix-domain.socket")
+
+	removed := sweepSimulatorLaunchdDirs(tmp, time.Now(), func() (map[string]bool, error) {
+		return nil, errors.New("lsof failed")
+	})
+
+	assert.Zero(t, removed)
+	assert.DirExists(t, dead)
+}
+
+func TestParseHeldSocketsReadsThePaths(t *testing.T) {
+	t.Parallel()
+	out := "p92286\nf5\nn/private/var/tmp/com.apple.launchd.A/com.apple.webinspectord_sim.socket\nf6\nn->0x1234\np99423\nf7\nn/private/var/tmp/com.apple.launchd.B/com.apple.testmanagerd.unix-domain.socket\n"
+
+	held, err := parseHeldSockets(out)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{
+		"/private/var/tmp/com.apple.launchd.A/com.apple.webinspectord_sim.socket":        true,
+		"/private/var/tmp/com.apple.launchd.B/com.apple.testmanagerd.unix-domain.socket": true,
+	}, held)
+}
+
+// Every running simulator holds its sockets, so none means lsof failed.
+func TestParseHeldSocketsFailsOnNoPaths(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseHeldSockets("p92286\nf6\nn->0x1234\n")
 
 	assert.Error(t, err)
 }

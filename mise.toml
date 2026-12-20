@@ -665,7 +665,7 @@ run = [
 # and its iOS build, whose package clones keep tools from removing it.
 # Shared caches stay, since other worktrees use them.
 [tasks.cleanup]
-description = "Delete this worktree's simulators, emulator, and iOS build (unless it's the main checkout), the simulators and emulators of worktrees already gone, the temp folders and emulators of harness runs that were killed, and the temp and log folders macOS leaves for deleted simulators; run it before removing a worktree"
+description = "Delete this worktree's simulators, emulator, and iOS build (unless it's the main checkout), the simulators and emulators of worktrees already gone, the temp folders and emulators of harness runs that were killed, and the temp, log, and socket folders macOS leaves for deleted and stopped simulators; run it before removing a worktree"
 run = "go run ./tools/appharness cleanup"
 
 [tasks.docker]

@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pkg/errors"
 )
 
 // simulatorLeftoverDir is a folder where CoreSimulator makes a folder for
@@ -34,13 +39,12 @@ func simulatorLeftoverDirs() []simulatorLeftoverDir {
 }
 
 // deleteSimulator deletes a simulator and, once it's gone, the folders
-// CoreSimulator leaves for it.
-func deleteSimulator(ctx context.Context, udid string) error {
-	if _, err := simctl(ctx, "delete", udid); err != nil {
-		return err
+// CoreSimulator leaves for it. It's for a simulator that isn't booted;
+// removeSimulator shuts one down first.
+func deleteSimulator(ctx context.Context, udid string) {
+	if _, err := simctl(ctx, "delete", udid); err == nil {
+		removeLeftoversOf(simulatorLeftoverDirs(), udid)
 	}
-	removeLeftoversOf(simulatorLeftoverDirs(), udid)
-	return nil
 }
 
 // removeLeftoversOf removes the folders in dirs of the simulator udid,
@@ -50,13 +54,17 @@ func removeLeftoversOf(dirs []simulatorLeftoverDir, udid string) {
 		return
 	}
 	for _, d := range dirs {
-		_ = os.RemoveAll(filepath.Join(d.dir, d.prefix+udid))
+		path := filepath.Join(d.dir, d.prefix+udid)
+		if info, err := os.Lstat(path); err == nil && info.IsDir() {
+			_ = os.RemoveAll(path)
+		}
 	}
 }
 
 // otherDeviceSets returns the device sets besides the default one whose
-// simulators get the same folders: Xcode Previews', and the clones Xcode
-// makes for parallel testing. `simctl list devices` alone doesn't show them.
+// simulators get the same folders: Xcode Previews', the clones Xcode makes
+// for parallel testing, and Playgrounds'. `simctl list devices` alone
+// doesn't show them.
 func otherDeviceSets() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -66,11 +74,15 @@ func otherDeviceSets() []string {
 	return []string{
 		filepath.Join(developer, "Xcode", "UserData", "Previews", "Simulator Devices"),
 		filepath.Join(developer, "XCTestDevices"),
+		filepath.Join(developer, "XCPGDevices"),
 	}
 }
 
 // listEveryDevice returns the simulators of the default device set and of
-// each of sets that exists, by UDID, failing when any listing fails.
+// each of sets that exists, by UDID, failing when any listing fails. A
+// listing that decodes but isn't whole also fails: one with no simulators
+// at all (the harness always keeps a base, so simctl is broken) or with a
+// UDID that isn't one, which would make every folder look orphaned.
 func listEveryDevice(sets []string, list func(set string) (map[string]simctlDevice, error)) (map[string]simctlDevice, error) {
 	all, err := list("")
 	if err != nil {
@@ -86,6 +98,14 @@ func listEveryDevice(sets []string, list func(set string) (map[string]simctlDevi
 			return nil, err
 		}
 		maps.Copy(all, devices)
+	}
+	if len(all) == 0 {
+		return nil, errors.New("simctl listed no simulators")
+	}
+	for udid := range all {
+		if !simulatorUDIDRE.MatchString(udid) {
+			return nil, errors.Errorf("simctl listed a simulator with UDID %q", udid)
+		}
 	}
 	return all, nil
 }
@@ -145,4 +165,125 @@ func sweepSimulatorLeftovers(dirs []simulatorLeftoverDir, list func() (map[strin
 		}
 	}
 	return removed
+}
+
+// simulatorLaunchdDirPrefix starts the name of the folders a booted
+// simulator's launchd_sim makes in /private/var/tmp, one per socket in
+// simulatorLaunchdSockets, under a random suffix. Nothing removes them when
+// the simulator shuts down, and every boot makes new ones.
+const simulatorLaunchdDirPrefix = "com.apple.launchd."
+
+var simulatorLaunchdSockets = map[string]bool{
+	"com.apple.testmanagerd.unix-domain.socket":    true,
+	"com.apple.testmanagerd.remote-automation.uds": true,
+	"com.apple.webinspectord_sim.socket":           true,
+}
+
+// launchdDirGrace is how long a new folder is left alone, so a simulator
+// that's still booting has its sockets open before it's judged.
+const launchdDirGrace = 10 * time.Minute
+
+// removeDeadSimulatorLaunchdDirs removes the socket folders of simulators
+// that are no longer running, saying how many it removed (`mise cleanup`).
+func removeDeadSimulatorLaunchdDirs(ctx context.Context) {
+	held := func() (map[string]bool, error) {
+		listing, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		return heldSimulatorSockets(listing)
+	}
+	if removed := sweepSimulatorLaunchdDirs("/private/var/tmp", time.Now(), held); removed > 0 {
+		fmt.Fprintf(os.Stderr, "appharness: removed %d socket folders left by simulators that stopped\n", removed)
+	}
+}
+
+// sweepSimulatorLaunchdDirs removes the folders in tmp that hold only a
+// simulator's launchd sockets, none of which a running simulator holds, and
+// returns how many it removed. Their names carry no UDID, so whether one is
+// in use is told by its sockets. When held fails it removes nothing.
+//
+// The folders are read before the held sockets are listed: a simulator
+// that boots in between makes folders that weren't read, and one that
+// booted before holds its sockets when they're listed.
+func sweepSimulatorLaunchdDirs(tmp string, now time.Time, held func() (map[string]bool, error)) int {
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		return 0
+	}
+	sockets := map[string][]string{}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), simulatorLaunchdDirPrefix) || !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) < launchdDirGrace {
+			continue
+		}
+		dir := filepath.Join(tmp, entry.Name())
+		contents, err := os.ReadDir(dir)
+		if err != nil || len(contents) == 0 {
+			continue
+		}
+		var paths []string
+		for _, c := range contents {
+			if !simulatorLaunchdSockets[c.Name()] {
+				paths = nil
+				break
+			}
+			paths = append(paths, filepath.Join(dir, c.Name()))
+		}
+		if paths != nil {
+			sockets[dir] = paths
+		}
+	}
+	if len(sockets) == 0 {
+		return 0
+	}
+	inUse, err := held()
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for dir, paths := range sockets {
+		if slices.ContainsFunc(paths, func(p string) bool { return inUse[p] }) {
+			continue
+		}
+		if os.RemoveAll(dir) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// heldSimulatorSockets returns the paths of the Unix sockets this user's
+// running simulators (their launchd_sim processes) hold open.
+func heldSimulatorSockets(ctx context.Context) (map[string]bool, error) {
+	out, err := exec.CommandContext(ctx, "pgrep", "-x", "-U", strconv.Itoa(os.Getuid()), "launchd_sim").Output() //nolint:gosec // This user's id.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return map[string]bool{}, nil // No simulator is running.
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	pids := strings.Join(strings.Fields(string(out)), ",")
+	// lsof exits 1 when one of the processes holds no socket, so its output
+	// is what's judged.
+	out, _ = exec.CommandContext(ctx, "lsof", "-a", "-U", "-p", pids, "-F", "n").Output() //nolint:gosec // pgrep's pids.
+	return parseHeldSockets(string(out))
+}
+
+// parseHeldSockets reads the socket paths from `lsof -F n` output. Every
+// running simulator holds its sockets, so output with none means lsof
+// failed.
+func parseHeldSockets(out string) (map[string]bool, error) {
+	held := map[string]bool{}
+	for line := range strings.Lines(out) {
+		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "n"); ok && strings.HasPrefix(path, "/") {
+			held[path] = true
+		}
+	}
+	if len(held) == 0 {
+		return nil, errors.New("lsof listed no sockets for the running simulators")
+	}
+	return held, nil
 }
