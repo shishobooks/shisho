@@ -130,7 +130,11 @@ class AudioPlayer(
     /** Asks for a sync now, which rechecks the app protocol when recheckProtocol says so. */
     var onNeedsSync: ((recheckProtocol: Boolean) -> Unit)? = null
 
-    /** The File left the catalog, as when a sync removes it, and was closed. */
+    /**
+     * The player has no File to show: the one it had left the catalog, as
+     * when a sync removes it, or the one it was opening in its place was
+     * gone too.
+     */
     var onFileGone: (() -> Unit)? = null
 
     /**
@@ -582,7 +586,10 @@ class AudioPlayer(
         }
         if (attempt != opening) return
         if (found == null) {
-            if (file == null) settings.remove(lastFileKey)
+            if (file == null) {
+                settings.remove(lastFileKey)
+                onFileGone?.invoke()
+            }
             return
         }
         val (opened, local, server) = found
@@ -1369,8 +1376,11 @@ class AudioPlayer(
     private fun catalogChanged(updated: ListeningFile?, fileId: Long) {
         if (file?.fileId != fileId) return
         if (updated == null) {
-            close()
-            onFileGone?.invoke()
+            // A File opening in its place, as the user chose, isn't stopped,
+            // and Now Playing stays open for it.
+            val replacing = loading?.isActive == true
+            close(stopOpening = !replacing)
+            if (!replacing) onFileGone?.invoke()
             return
         }
         if (updated != file) {
@@ -1444,14 +1454,18 @@ class AudioPlayer(
     }
 
     /** Closes the File, keeping what was listened, as when it's no longer in the user's Libraries. */
-    private fun close() {
-        unload()
+    private fun close(stopOpening: Boolean = true) {
+        unload(stopOpening)
         settings.remove(lastFileKey)
     }
 
-    /** Lets go of the File: records what was listened, stops the stream and following the catalog. */
-    private fun unload() {
-        opening++
+    /**
+     * Lets go of the File: records what was listened, stops the stream and
+     * following the catalog, and, unless stopOpening is false, any File
+     * opening.
+     */
+    private fun unload(stopOpening: Boolean = true) {
+        if (stopOpening) opening++
         if (isPlaying) pause()
         stopSitting(nowSeconds())
         teardownItem()

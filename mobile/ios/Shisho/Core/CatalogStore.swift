@@ -500,13 +500,19 @@ final class CatalogStore: Sendable {
                         CatalogStore.galleryAuthors(book), book.coverVersion,
                         CatalogStore.timestamp(book.createdAt) ?? 0, book.description, book.filepath, generation]
         )
-        // The lengths the Files had, 0 where none was known, which a Scan
-        // that adds or takes away a Track changes. A File arriving from
-        // another Book whose entry came first, without it, has none to
-        // compare.
+        // The lengths the Files had, which a Scan that adds or takes away a
+        // Track changes: 0 where none was known, and for a File not in the
+        // catalog with places kept here, as one coming back after the
+        // protocol left it out, or arriving from another Book whose entry
+        // came first without it.
         var lengths: [Int: Double] = [:]
         if book.files.contains(where: { ($0.audiobookDurationSeconds ?? 0) > 0 }) {
             let ids = book.files.map { String($0.id) }.joined(separator: ",")
+            for id in try Int.fetchAll(db, sql: """
+                SELECT file_id FROM local_positions WHERE file_id IN (\(ids)) AND file_id NOT IN (SELECT id FROM book_files)
+                """) {
+                lengths[id] = 0
+            }
             for row in try Row.fetchAll(db, sql: "SELECT id, COALESCE(duration_seconds, 0) AS length FROM book_files WHERE id IN (\(ids))") {
                 lengths[row["id"]] = row["length"]
             }

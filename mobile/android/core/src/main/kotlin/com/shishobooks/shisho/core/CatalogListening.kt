@@ -367,8 +367,9 @@ private fun positionKey(fileId: Long, sitting: ListeningSitting?) = "position:$f
  * in one write. Moves of one sitting replace each other until sent.
  */
 suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percentage: Double, at: Double, sitting: ListeningSitting) = write { db ->
+    val share = audioShare(db, fileId, seconds, percentage)
     writePosition(
-        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, false, sitting),
+        db, fileId, seconds, cfi = null, page = null, share, at, positionPayload(fileId, seconds, share, at, false, sitting),
         positionKey(fileId, sitting),
     )
     keepSitting(db, sitting)
@@ -382,11 +383,23 @@ suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percenta
 suspend fun CatalogStore.recordPosition(
     fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?,
 ) = write { db ->
+    // A place at the end is at the end, however near it its seconds are.
+    val share = if (atEnd) percentage else audioShare(db, fileId, seconds, percentage)
     writePosition(
-        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, atEnd, sitting),
+        db, fileId, seconds, cfi = null, page = null, share, at, positionPayload(fileId, seconds, share, at, atEnd, sitting),
         if (atEnd) null else positionKey(fileId, sitting),
     )
 }
+
+/**
+ * How far through its File a place seconds in is, by the File's length in
+ * the catalog, or given where none is known. A player still holding the
+ * length it opened with, which a Scan has just changed, would give the
+ * share of the old one.
+ */
+private fun audioShare(db: Db, fileId: Long, seconds: Double, given: Double): Double =
+    db.first("SELECT duration_seconds FROM book_files WHERE id = ? AND duration_seconds > 0", fileId) { it.double(0) }
+        ?.let { (seconds / it).coerceIn(0.0, 1.0) } ?: given
 
 /**
  * Saves a place locally and queues its event, in the caller's transaction:

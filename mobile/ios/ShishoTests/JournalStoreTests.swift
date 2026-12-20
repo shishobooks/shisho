@@ -76,6 +76,31 @@ final class JournalStoreTests: XCTestCase {
         XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
     }
 
+    /// A File that comes back with a new length, as after a server's app
+    /// protocol left it out for a while, shows the places kept here by it.
+    func testAFileThatComesBackShowsItsPlacesByItsLength() throws {
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+        try store.apply(page("""
+        {"entries":[{"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights",
+         "sort_title":"Harbor Lights","created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[]}}],"cursor":3}
+        """))
+        try store.apply(harbor(duration: 1200, cursor: 4))
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+    }
+
+    /// A place saved by a player still holding the length it opened with,
+    /// which a Scan has just changed, is a share of the length the catalog
+    /// has, here and in its event. One at the end stays at the end.
+    func testAPlaceIsAShareOfTheCatalogsLength() throws {
+        try store.apply(harbor(duration: 1200, cursor: 3))
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0.5, at: now, atEnd: false, sitting: nil)
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
+        XCTAssertEqual(try payload(XCTUnwrap(journal().last))["percentage"] as? Double, 0.25, "its event")
+
+        try store.recordPosition(fileID: 5, seconds: 1199, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
+        XCTAssertEqual(try percentage(in: "local_positions"), 1)
+    }
+
     private func page(_ json: String) throws -> Shishoapp.FeedResponse {
         try makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data(json.utf8))
     }

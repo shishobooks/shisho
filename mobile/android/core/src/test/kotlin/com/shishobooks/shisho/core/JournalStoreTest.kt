@@ -119,6 +119,42 @@ class JournalStoreTest {
         assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
     }
 
+    /**
+     * A File that comes back with a new length, as after a server's app
+     * protocol left it out for a while, shows the places kept here by it.
+     */
+    @Test
+    fun aFileThatComesBackShowsItsPlacesByItsLength() = runTest {
+        val store = harbor()
+        store.recordPosition(5, 300.0, 0.5, now, atEnd = false, sitting = null)
+        store.apply(
+            CatalogFixture.page(
+                """{"entries":[{"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights",
+                 "sort_title":"Harbor Lights","created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[],"series":[],
+                 "genres":[],"tags":[],"files":[]}}],"cursor":3}""",
+            ),
+        )
+        store.apply(harborPage(duration = 1200, cursor = 4))
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+    }
+
+    /**
+     * A place saved by a player still holding the length it opened with,
+     * which a Scan has just changed, is a share of the length the catalog
+     * has, here and in its event. One at the end stays at the end.
+     */
+    @Test
+    fun aPlaceIsAShareOfTheCatalogsLength() = runTest {
+        val store = harbor()
+        store.apply(harborPage(duration = 1200, cursor = 3))
+        store.recordPosition(5, 300.0, 0.5, now, atEnd = false, sitting = null)
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+        assertEquals(0.25, payload(store.journal().last().second)["percentage"]?.jsonPrimitive?.double, "its event")
+
+        store.recordPosition(5, 1199.0, 1.0, now + 1, atEnd = true, sitting = null)
+        assertEquals(1.0, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+    }
+
     @Test
     fun theFeedCarriesChaptersAndPositions() = runTest {
         val store = harbor()

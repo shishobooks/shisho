@@ -407,9 +407,6 @@ extension CatalogStore {
 
     // MARK: - Recording
 
-    /// Saves the user's place in fileID locally and queues it for the server,
-    /// in one transaction. Moves of one sitting replace each other until
-    /// sent, but reaching the end is always sent.
     /// The periodic save while playing: the place, and the sitting being
     /// timed, in one write that doesn't wait, so the main thread never
     /// waits behind a sync's write. It lands before any write made after it.
@@ -420,17 +417,21 @@ extension CatalogStore {
             payload.listenedSeconds = sitting.played(at: at)
             payload.listeningSince = JournalTime.string(sitting.startedAt)
         }
-        let data = try JSONEncoder().encode(payload)
         let kept = try JSONEncoder().encode(sitting)
         let key = "position:\(fileID):\(String(sitting.startedAt.timeIntervalSince1970))"
-        writeQueued("file \(fileID): couldn't save the place", category: .player) { db in
-            try CatalogStore.writePosition(db, fileID: fileID, seconds: seconds, cfi: nil, percentage: percentage, at: at,
-                                           payload: data, coalesceKey: key)
+        writeQueued("file \(fileID): couldn't save the place", category: .player) { [payload] db in
+            var payload = payload
+            payload.percentage = try CatalogStore.audioShare(db, fileID: fileID, seconds: seconds, given: payload.percentage)
+            try CatalogStore.writePosition(db, fileID: fileID, seconds: seconds, cfi: nil, percentage: payload.percentage, at: at,
+                                           payload: JSONEncoder().encode(payload), coalesceKey: key)
             try db.execute(sql: "INSERT INTO open_sitting (id, sitting) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET sitting = excluded.sitting",
                            arguments: [kept])
         }
     }
 
+    /// Saves the user's place in fileID locally and queues it for the server,
+    /// in one transaction. Moves of one sitting replace each other until
+    /// sent, but reaching the end is always sent.
     func recordPosition(fileID: Int, seconds: Double, percentage: Double, at: Date, atEnd: Bool,
                         sitting: ListeningSitting?) throws {
         var payload = Shishoapp.JournalPositionPayload(fileId: fileID, seconds: seconds, percentage: min(1, max(0, percentage)),
@@ -439,12 +440,27 @@ extension CatalogStore {
             payload.listenedSeconds = sitting.played(at: at)
             payload.listeningSince = JournalTime.string(sitting.startedAt)
         }
-        let data = try JSONEncoder().encode(payload)
         let key = atEnd ? nil : "position:\(fileID):\(sitting.map { String($0.startedAt.timeIntervalSince1970) } ?? "idle")"
-        try pool.write { db in
-            try CatalogStore.writePosition(db, fileID: fileID, seconds: seconds, cfi: nil, percentage: percentage, at: at,
-                                           payload: data, coalesceKey: key)
+        try pool.write { [payload] db in
+            var payload = payload
+            // A place at the end is at the end, however near it its seconds
+            // are.
+            if !atEnd {
+                payload.percentage = try CatalogStore.audioShare(db, fileID: fileID, seconds: seconds, given: payload.percentage)
+            }
+            try CatalogStore.writePosition(db, fileID: fileID, seconds: seconds, cfi: nil, percentage: payload.percentage, at: at,
+                                           payload: JSONEncoder().encode(payload), coalesceKey: key)
         }
+    }
+
+    /// How far through its File a place seconds in is, by the File's length
+    /// in the catalog, or given where none is known. A player still holding
+    /// the length it opened with, which a Scan has just changed, would give
+    /// the share of the old one.
+    static func audioShare(_ db: Database, fileID: Int, seconds: Double, given: Double) throws -> Double {
+        guard let length = try Double.fetchOne(db, sql: "SELECT duration_seconds FROM book_files WHERE id = ? AND duration_seconds > 0",
+                                               arguments: [fileID]) else { return given }
+        return min(1, max(0, seconds / length))
     }
 
     /// Saves a place locally and queues its event, in the caller's

@@ -918,7 +918,7 @@ class ReadingRecordTest {
     fun localProgressKeepsThisDevicesPlaceToTheWholePercent() = runTest {
         val store = store()
         val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
-        store.recordPosition(10, 12.0, 0.1234, now + 12, false, sitting)
+        store.recordPosition(10, 74.04, 0.1234, now + 12, false, sitting)
         assertEquals(listOf(10L to 0.12), store.localProgress())
         // The Book's cover shows it once a Read-through is underway.
         assertEquals(0.12, store.read { bookSummaries(it, listOf(1L)) }[1]?.progress)
