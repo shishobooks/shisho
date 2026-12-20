@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
-import { toast } from "sonner";
 
-import type { InstallOptions } from "@/components/plugins/CapabilitiesWarning";
+import {
+  toastDeleteOriginalsFailed,
+  type InstallOptions,
+} from "@/components/plugins/deleteOriginals";
 import {
   addsFileTypes,
   isMetadataEnricher,
@@ -11,7 +13,7 @@ import {
   useUpdatePlugin,
   type AvailablePlugin,
 } from "@/hooks/queries/plugins";
-import { requestErrorMessage, toastRequestError } from "@/libraries/api";
+import { toastRequestError } from "@/libraries/api";
 import { PluginStatusActive } from "@/types";
 
 /** What to offer once a plugin is installed. */
@@ -70,14 +72,7 @@ export const usePluginInstallFlow = () => {
           scope: plugin.scope,
         });
       } catch (error) {
-        // The title says what failed, which the server's message alone
-        // doesn't, so the message goes in the description.
-        toast.error(
-          `Couldn't turn on Delete originals after converting for ${name}`,
-          {
-            description: `${requestErrorMessage(error, "Shisho couldn't save the setting.")} Turn it on from ${name}'s page under Administration > Plugins.`,
-          },
-        );
+        toastDeleteOriginalsFailed(name, error);
       }
     }
     onInstalled();

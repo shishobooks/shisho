@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { toastDeleteOriginalsFailed } from "@/components/plugins/deleteOriginals";
 import {
   countOpenedByPlugins,
   pluginsForUnopenedFiles,
@@ -358,14 +359,7 @@ const SetupFlow = () => {
         setTaskStatus(key, "done");
       } catch (error) {
         setTaskStatus(key, "failed");
-        // The title says what failed, which the server's message alone
-        // doesn't, so the message goes in the description.
-        toast.error(
-          `Couldn't turn on Delete originals after converting for ${plugin.name}`,
-          {
-            description: `${requestErrorMessage(error, "Shisho couldn't save the setting.")} Turn it on from ${plugin.name}'s page under Administration > Plugins.`,
-          },
-        );
+        toastDeleteOriginalsFailed(plugin.name, error);
       }
     }
     await createTheLibrary();

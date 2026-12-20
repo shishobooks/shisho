@@ -12,7 +12,11 @@ import type {
 } from "@/hooks/queries/plugins";
 import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
-import { PluginStatusActive, type PluginStatus } from "@/types";
+import {
+  PluginStatusActive,
+  PluginStatusMalfunctioned,
+  type PluginStatus,
+} from "@/types";
 import type { Permission } from "@/utils/permissions";
 
 import { DiscoverTab } from "./DiscoverTab";
@@ -110,6 +114,9 @@ interface Server {
   libraries?: number;
   installedStatus?: PluginStatus;
   failUpdate?: boolean;
+  failInstall?: boolean;
+  /** Holds the save of the setting until it's called. */
+  holdUpdate?: Promise<void>;
   /** Every write, in order. */
   writes: { method: string; path: string; body: unknown }[];
 }
@@ -120,6 +127,9 @@ const stubServer = (server: Server) =>
     if (path === "/plugins/available") return [server.available];
     if (path === "/plugins/installed" && method === "GET") return [];
     if (path === "/plugins/installed" && method === "POST") {
+      if (server.failInstall) {
+        throw new ShishoAPIError("The download failed.", "bad_gateway", 502);
+      }
       return {
         capabilities: server.available.versions[0]?.capabilities,
         scope: server.available.scope,
@@ -129,18 +139,17 @@ const stubServer = (server: Server) =>
       };
     }
     if (method === "PATCH" && path.startsWith("/plugins/installed/")) {
+      await server.holdUpdate;
       if (server.failUpdate) {
         throw new ShishoAPIError("The database is locked.", "conflict", 409);
       }
       return undefined;
     }
     if (path === "/plugins/repositories") return [];
-    if (path === "/libraries") {
-      const total = server.libraries ?? 1;
-      return {
-        items: Array.from({ length: total }, (_, i) => ({ id: i + 1 })),
-        total,
-      };
+    if (path === "/user/libraries") {
+      return Array.from({ length: server.libraries ?? 1 }, (_, i) => ({
+        id: i + 1,
+      }));
     }
     if (path === "/books") return { items: [], total: 40 };
     if (path === "/jobs" && method === "POST") {
@@ -213,7 +222,7 @@ describe("Scan after installing a plugin that opens new file types", () => {
       name: "Scan your libraries now?",
     });
     expect(prompt).toHaveTextContent(
-      "CBR Converter opens files Shisho couldn't.",
+      "CBR Converter opens files Shisho can't open on its own.",
     );
     await user.click(within(prompt).getByRole("button", { name: "Scan now" }));
     await flush();
@@ -244,11 +253,16 @@ describe("Scan after installing a plugin that opens new file types", () => {
     expect(scanPrompt()).toBeNull();
   });
 
-  it("doesn't offer a scan without a library, or for a metadata enricher", async () => {
+  it("doesn't offer a scan without a library, for a metadata enricher, or when the plugin couldn't start", async () => {
     for (const server of [
       { available: plugin(mobiConverter), libraries: 0, writes: [] },
       { available: plugin(enricher), writes: [] },
-    ]) {
+      {
+        available: plugin(mobiConverter),
+        installedStatus: PluginStatusMalfunctioned,
+        writes: [],
+      },
+    ] satisfies Server[]) {
       vi.restoreAllMocks();
       stubServer(server);
       const user = newUser();
@@ -270,6 +284,27 @@ describe("Scan after installing a plugin that opens new file types", () => {
     await confirmInstall(user);
 
     expect(scanPrompt()).toBeNull();
+  });
+
+  it("counts the libraries for a role that can't list them in admin", async () => {
+    const jobsOnly: Permission[] = [
+      "config:read",
+      "config:write",
+      "jobs:read",
+      "jobs:write",
+    ];
+    for (const libraries of [0, 1]) {
+      vi.restoreAllMocks();
+      setAuth({ permissions: jobsOnly });
+      stubServer({ available: plugin(mobiConverter), libraries, writes: [] });
+      const user = newUser();
+      const { unmount } = renderDiscover();
+      await openInstallDialog(user);
+      await confirmInstall(user);
+
+      expect(scanPrompt() !== null).toBe(libraries > 0);
+      unmount();
+    }
   });
 
   it("also offers it after installing from the plugin's page", async () => {
@@ -313,13 +348,25 @@ describe("Delete originals after converting, when installing", () => {
   });
 
   it("is saved after the install and before the scan is offered", async () => {
-    const server: Server = { available: plugin(cbrConverter), writes: [] };
+    let saved = () => {};
+    const server: Server = {
+      available: plugin(cbrConverter),
+      holdUpdate: new Promise<void>((resolve) => (saved = resolve)),
+      writes: [],
+    };
     stubServer(server);
     const user = newUser();
     renderPluginPage();
     const dialog = await openInstallDialog(user);
     await user.click(deleteOriginals(dialog)!);
     await confirmInstall(user);
+
+    // While the setting saves, the choice is locked and no scan is offered.
+    expect(deleteOriginals(dialog)).toBeDisabled();
+    expect(scanPrompt()).toBeNull();
+    await act(async () => saved());
+    await flush();
+
     const prompt = await screen.findByRole("dialog", {
       name: "Scan your libraries now?",
     });
@@ -339,6 +386,25 @@ describe("Delete originals after converting, when installing", () => {
       ],
       ["POST", "/jobs", { type: "scan", data: {} }],
     ]);
+  });
+
+  it("isn't saved when the install fails, and the dialog stays open", async () => {
+    const server: Server = {
+      available: plugin(cbrConverter),
+      failInstall: true,
+      writes: [],
+    };
+    stubServer(server);
+    const user = newUser();
+    renderDiscover();
+    const dialog = await openInstallDialog(user);
+    await user.click(deleteOriginals(dialog)!);
+    await confirmInstall(user);
+
+    expect(server.writes.map((w) => w.method)).toEqual(["POST"]);
+    expect(dialog).toBeInTheDocument();
+    expect(deleteOriginals(dialog)).toBeChecked();
+    expect(scanPrompt()).toBeNull();
   });
 
   it("isn't saved when left unticked", async () => {

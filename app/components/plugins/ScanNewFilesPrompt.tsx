@@ -3,7 +3,7 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useCreateJob } from "@/hooks/queries/jobs";
-import { useLibraries } from "@/hooks/queries/libraries";
+import { useUserLibraries } from "@/hooks/queries/libraries";
 import { toastRequestError } from "@/libraries/api";
 import { JobTypeScan } from "@/types";
 
@@ -27,18 +27,23 @@ export const ScanNewFilesPrompt = ({
   pluginName,
   onClose,
 }: ScanNewFilesPromptProps) => {
-  const librariesQuery = useLibraries({
+  // Any role may list its own libraries, and with access to every library
+  // that's all of them.
+  const librariesQuery = useUserLibraries({
     enabled: pluginName !== null,
+    // Refetching on focus would close and reopen the open offer.
+    refetchOnWindowFocus: false,
     staleTime: 0,
   });
   const createJob = useCreateJob();
 
-  // A role that can't list libraries is offered the scan without the check.
+  // Counted afresh for each install. When the count fails, the scan is
+  // offered anyway: with no library it does nothing.
   const counted =
-    !librariesQuery.isEnabled ||
+    librariesQuery.isError ||
     (librariesQuery.isSuccess && !librariesQuery.isFetching);
   const noLibraries =
-    librariesQuery.isEnabled && (librariesQuery.data?.total ?? 0) === 0;
+    librariesQuery.isSuccess && librariesQuery.data.length === 0;
   const open = pluginName !== null && counted && !noLibraries;
 
   // With no library to scan, the offer lapses.
@@ -63,11 +68,13 @@ export const ScanNewFilesPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Scan now"
-      description={`${pluginName ?? "The plugin"} opens files Shisho couldn't. Scanning your libraries now brings them in as books. Otherwise they come in with the next scan.`}
+      description={`${pluginName ?? "The plugin"} opens files Shisho can't open on its own. Scanning your libraries now brings them in as books. Otherwise they come in with the next scan.`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        // Stays open while the scan starts, so its result closes this offer
+        // and not one made after it.
+        if (!next && !createJob.isPending) onClose();
       }}
       open={open}
       title="Scan your libraries now?"

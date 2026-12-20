@@ -18,15 +18,8 @@ import {
   capabilityRowProps,
   filterDefsByCapabilities,
 } from "./capabilityRows";
+import type { InstallOptions } from "./deleteOriginals";
 import { DeleteOriginalsCheckbox } from "./DeleteOriginalsCheckbox";
-
-export interface InstallOptions {
-  /**
-   * Turn on "Delete originals after converting" once it's installed. Only
-   * ever true for a converter whose copies can replace their sources.
-   */
-  deleteOriginals: boolean;
-}
 
 interface CapabilitiesWarningProps {
   isPending: boolean;
@@ -65,7 +58,14 @@ export const CapabilitiesWarning = ({
   );
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
+    <Dialog
+      // Escape, the overlay and the close button wait out the install too,
+      // so closing never looks like it stopped one.
+      onOpenChange={(next) => {
+        if (next || !isPending) onOpenChange(next);
+      }}
+      open={open}
+    >
       <DialogContent className="overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>Install {plugin.name}?</DialogTitle>
@@ -93,6 +93,9 @@ export const CapabilitiesWarning = ({
           {replacesSource && (
             <DeleteOriginalsCheckbox
               checked={deleteOriginals}
+              // Locked once installing starts, since the choice is already
+              // sent.
+              disabled={isPending}
               onCheckedChange={setDeleteOriginals}
             />
           )}

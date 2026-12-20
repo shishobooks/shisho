@@ -4,10 +4,8 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
-import {
-  CapabilitiesWarning,
-  type InstallOptions,
-} from "@/components/plugins/CapabilitiesWarning";
+import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
+import type { InstallOptions } from "@/components/plugins/deleteOriginals";
 import { InstallFollowUp } from "@/components/plugins/InstallFollowUp";
 import { PluginCapabilitiesSection } from "@/components/plugins/PluginCapabilitiesSection";
 import { PluginConfigForm } from "@/components/plugins/PluginConfigForm";

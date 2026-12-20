@@ -8,6 +8,7 @@ interface DeleteOriginalsCheckboxProps {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   className?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -19,6 +20,7 @@ export const DeleteOriginalsCheckbox = ({
   checked,
   onCheckedChange,
   className,
+  disabled,
 }: DeleteOriginalsCheckboxProps) => {
   const id = useId();
   return (
@@ -27,6 +29,7 @@ export const DeleteOriginalsCheckbox = ({
         aria-describedby={`${id}-description`}
         checked={checked}
         className="mt-0.5"
+        disabled={disabled}
         id={id}
         onCheckedChange={(value) => onCheckedChange(value === true)}
       />

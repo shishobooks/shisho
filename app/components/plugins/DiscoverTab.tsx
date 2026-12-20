@@ -6,10 +6,8 @@ import { toast } from "sonner";
 import EmptyState, { NoMatchesState } from "@/components/library/EmptyState";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
-import {
-  CapabilitiesWarning,
-  type InstallOptions,
-} from "@/components/plugins/CapabilitiesWarning";
+import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
+import type { InstallOptions } from "@/components/plugins/deleteOriginals";
 import {
   discoverRowCapabilities,
   filterPlugins,
