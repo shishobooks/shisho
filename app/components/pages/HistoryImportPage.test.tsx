@@ -1196,6 +1196,7 @@ describe("HistoryImportPage", () => {
       existing_row_id: null,
       pass: 0,
       conflict: false,
+      undated: false,
       shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
       imported_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
     };
