@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -27,11 +28,19 @@ type skippingConverter struct {
 }
 
 // libraryConverters returns the input converters enabled for library by
-// plugin key, only the one plugin when scope is set. There are none without
-// a manager, as in Demo Mode.
+// plugin key. With scope set, it returns that one plugin whether or not it's
+// enabled anywhere (pluginConverter), as its own page lists and retries what
+// it skips. There are none without a manager, as in Demo Mode.
 func (m *Manager) libraryConverters(ctx context.Context, library *models.Library, scope, pluginID string) (map[string]skippingConverter, error) {
 	if m == nil {
 		return nil, nil
+	}
+	if scope != "" {
+		c, ok, err := m.pluginConverter(ctx, scope, pluginID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return map[string]skippingConverter{pluginKey(scope, pluginID): c}, nil
 	}
 	runtimes, err := m.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, library.ID)
 	if err != nil {
@@ -40,9 +49,6 @@ func (m *Manager) libraryConverters(ctx context.Context, library *models.Library
 	converters := map[string]skippingConverter{}
 	for _, rt := range runtimes {
 		if rt.Manifest().Capabilities.InputConverter == nil {
-			continue
-		}
-		if scope != "" && (rt.Scope() != scope || rt.PluginID() != pluginID) {
 			continue
 		}
 		attempt, err := m.service.CurrentConversionAttempt(ctx, rt)
@@ -54,11 +60,52 @@ func (m *Manager) libraryConverters(ctx context.Context, library *models.Library
 	return converters, nil
 }
 
+// pluginConverter returns the attempt an installed input converter makes on
+// a file now, from its loaded runtime, or for one that isn't loaded, such as
+// a disabled plugin, from its files on disk, which it would load as. It
+// reports false for a plugin that isn't an input converter or whose files
+// can't be read.
+func (m *Manager) pluginConverter(ctx context.Context, scope, pluginID string) (skippingConverter, bool, error) {
+	if rt := m.GetRuntime(scope, pluginID); rt != nil {
+		if rt.Manifest().Capabilities.InputConverter == nil {
+			return skippingConverter{}, false, nil
+		}
+		attempt, err := m.service.CurrentConversionAttempt(ctx, rt)
+		if err != nil {
+			return skippingConverter{}, false, err
+		}
+		return skippingConverter{name: rt.Manifest().Name, attempt: attempt}, true, nil
+	}
+	dir := filepath.Join(m.pluginDir, scope, pluginID)
+	manifestData, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return skippingConverter{}, false, nil //nolint:nilerr // a plugin whose files are gone skips nothing
+	}
+	manifest, err := ParseManifest(manifestData)
+	if err != nil || manifest.Capabilities.InputConverter == nil {
+		return skippingConverter{}, false, nil //nolint:nilerr // nor does one whose manifest doesn't parse
+	}
+	mainJS, err := os.ReadFile(filepath.Join(dir, "main.js"))
+	if err != nil {
+		return skippingConverter{}, false, nil //nolint:nilerr // nor one with no code
+	}
+	settingsHash, err := m.service.SettingsHash(ctx, scope, pluginID)
+	if err != nil {
+		return skippingConverter{}, false, err
+	}
+	return skippingConverter{name: manifest.Name, attempt: ConversionAttempt{
+		Version:      manifest.Version,
+		CodeHash:     codeHash(manifestData, mainJS),
+		SettingsHash: settingsHash,
+	}}, true, nil
+}
+
 // skippedFiles returns the files under library's paths that its enabled
-// input converters skip as they are now (ConversionAttempt.Skips), of one
-// plugin when scope is set. A record of a plugin that is disabled, or whose
-// code or settings have changed since, isn't listed, as the next scan offers
-// the file again. Nor is one whose source is gone (sourceExists).
+// input converters skip as they are now (ConversionAttempt.Skips), or that
+// one plugin skips, enabled or not, when scope is set (libraryConverters). A
+// record of a plugin whose code or settings have changed since isn't listed,
+// as the next scan offers the file again. Nor is one whose source is gone
+// (sourceExists).
 func (m *Manager) skippedFiles(ctx context.Context, library *models.Library, scope, pluginID string) ([]SkippedFile, error) {
 	if len(library.LibraryPaths) == 0 {
 		return nil, nil

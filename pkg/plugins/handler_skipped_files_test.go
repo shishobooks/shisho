@@ -179,6 +179,55 @@ func TestSkippedFiles_HiddenWhileTheConverterIsDisabled(t *testing.T) {
 	})
 }
 
+// The plugin's own page still lists what it skips while it's disabled,
+// since enabling it again skips the same files, and they can be retried from
+// there. A library's list shows only the converters its scans run.
+func TestListPluginSkippedFiles_ListedWhileThePluginIsDisabled(t *testing.T) {
+	t.Parallel()
+	for name, disable := range map[string]func(env *skippedFilesEnv){
+		"turned off": func(env *skippedFilesEnv) {
+			env.mgr.UnloadPlugin("test", "hooks-converter")
+		},
+		"everywhere": func(env *skippedFilesEnv) {
+			require.NoError(env.t, env.svc.SetOrder(env.t.Context(), models.PluginHookInputConverter, []models.PluginHookConfig{
+				{Scope: "test", PluginID: "hooks-converter", Mode: models.PluginModeDisabled},
+			}))
+		},
+		"for the library": func(env *skippedFilesEnv) {
+			require.NoError(env.t, env.svc.SetLibraryOrder(env.t.Context(), env.library.ID, models.PluginHookInputConverter, []models.LibraryPluginHookConfig{
+				{Scope: "test", PluginID: "hooks-converter", Mode: models.PluginModeDisabled},
+			}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newSkippedFilesEnv(t)
+			h := &handler{service: env.svc, manager: env.mgr}
+			record := env.save(env.root+"/skip.pdf", models.PluginConversionDeclined, nil)
+			env.save(env.root+"/old-code.pdf", models.PluginConversionDeclined, func(r *models.PluginConversion) { r.CodeHash = "other" })
+			disable(env)
+
+			assert.Empty(t, env.listed(env.library), "the library's scans don't run it")
+			everywhere := &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{LibraryID: nil}}}
+			rec, err := env.request(h.listPluginSkippedFiles, everywhere, http.MethodGet, "/", map[string]string{"scope": "test", "id": "hooks-converter"})
+			require.NoError(t, err)
+			resp := decodeSkipped(t, rec)
+			assert.Equal(t, []string{"skip.pdf"}, skippedPaths(resp.Items))
+			require.Len(t, resp.Items, 1)
+			assert.Equal(t, "Test Converter", resp.Items[0].PluginName)
+
+			rec, err = env.request(h.retrySkippedFile, nil, http.MethodPost, "/", map[string]string{
+				"id": strconv.Itoa(env.library.ID), "skippedFileId": strconv.Itoa(record.ID),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusNoContent, rec.Code)
+			rec, err = env.request(h.listPluginSkippedFiles, everywhere, http.MethodGet, "/", map[string]string{"scope": "test", "id": "hooks-converter"})
+			require.NoError(t, err)
+			assert.Empty(t, decodeSkipped(t, rec).Items, "the retried file leaves the list")
+		})
+	}
+}
+
 func TestSkippedFiles_HiddenOnceTheSourceIsGone(t *testing.T) {
 	t.Parallel()
 	env := newSkippedFilesEnv(t)
@@ -399,16 +448,6 @@ func TestRetrySkippedFile_NotFound(t *testing.T) {
 			assertErrcode(t, err, http.StatusNotFound, "not_found", "Skipped file not found.")
 		})
 	}
-
-	t.Run("while the converter is disabled for the library", func(t *testing.T) {
-		require.NoError(t, env.svc.SetLibraryOrder(t.Context(), other.ID, models.PluginHookInputConverter, []models.LibraryPluginHookConfig{
-			{Scope: "test", PluginID: "hooks-converter", Mode: models.PluginModeDisabled},
-		}))
-		_, err := env.request(h.retrySkippedFile, nil, http.MethodPost, "/", map[string]string{
-			"id": strconv.Itoa(other.ID), "skippedFileId": strconv.Itoa(inOther.ID),
-		})
-		assertErrcode(t, err, http.StatusNotFound, "not_found", "Skipped file not found.")
-	})
 
 	// A record that can't be read is the server's fault, not a 404.
 	_, err := env.db.ExecContext(t.Context(), `UPDATE plugin_conversions SET created_at = 'not a time' WHERE id = ?`, inOther.ID)
