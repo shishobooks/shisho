@@ -257,6 +257,24 @@ final class TrackCatalogTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.replacedDownloads), [], "queued at its new Tracks")
     }
 
+    /// A server that drops to protocol 1, as after a rollback, leaves out
+    /// Files of several Tracks and MP3s, so their Downloads go with the rest
+    /// that left the catalog, but the log can say it's for the protocol: a
+    /// Download of several Tracks or of an MP3 the account can't be sent
+    /// now. Anything else gone left the library.
+    func testADownloadTheProtocolLeavesOutIsToldApart() throws {
+        try store.queueDownloads([10, 11])
+        XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 600))
+        XCTAssertNotNil(try store.markDownloaded(fileID: 11, sizeBytes: 3))
+        try store.apply(page(entries: ["""
+        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[]}}
+        """], cursor: 4))
+        XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads).sorted(), [10, 11])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.protocolHiddenDownloads($0, speaks: 1) }, [10])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.protocolHiddenDownloads($0, speaks: AppProtocol.tracks) }, [], "left the library")
+    }
+
     /// A File that comes to require something this version doesn't know
     /// can't be queued, and its Download is removed.
     func testAFileRequiringSomethingUnknownLosesItsDownload() throws {

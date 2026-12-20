@@ -769,13 +769,20 @@ final class DownloadManager {
     func dropOrphans() {
         // A Library gained and not fetched yet may hold a File that moved.
         guard let pending = try? store.pendingAccess(), pending.libraries.isEmpty, pending.lists.isEmpty,
-              let (gone, unsupported) = try? store.pool.read({ db in
-                  try (CatalogStore.orphanedDownloads(db), CatalogStore.unsupportedDownloads(db))
+              let (gone, unsupported, hidden) = try? store.pool.read({ [speaks = client.speaks] db in
+                  try (CatalogStore.orphanedDownloads(db), CatalogStore.unsupportedDownloads(db),
+                       CatalogStore.protocolHiddenDownloads(db, speaks: speaks))
               }), !gone.isEmpty
         else { return }
-        let left = gone.filter { !unsupported.contains($0) }
+        let left = gone.filter { !unsupported.contains($0) && !hidden.contains($0) }
         if !left.isEmpty {
             log("\(left.map { "file \($0)" }.joined(separator: ", ")) left the library")
+        }
+        if !hidden.isEmpty {
+            let verb = hidden.count == 1
+                ? "needs app protocol \(AppProtocol.tracks), which the server doesn't accept now, so it's"
+                : "need app protocol \(AppProtocol.tracks), which the server doesn't accept now, so they're"
+            log("\(hidden.map { "file \($0)" }.joined(separator: ", ")) \(verb) removed")
         }
         if !unsupported.isEmpty {
             let verb = unsupported.count == 1 ? "needs a newer version of the app, so it's" : "need a newer version of the app, so they're"

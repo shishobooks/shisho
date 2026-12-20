@@ -337,6 +337,22 @@ fun orphanedDownloads(db: Db): List<Long> =
 fun unsupportedDownloads(db: Db): List<Long> =
     db.longs("SELECT file_id FROM downloads WHERE file_id IN (SELECT id FROM book_files WHERE NOT ${FileRequirements.sql("")}) ORDER BY file_id")
 
+/**
+ * Of the [orphanedDownloads], those a server speaking an older protocol than
+ * [AppProtocol.TRACKS] leaves out of the catalog, as after it was rolled
+ * back: a Download of several Tracks or of an MP3, so the log can say they
+ * go for the protocol rather than for leaving the library.
+ */
+fun protocolHiddenDownloads(db: Db, speaks: Int): List<Long> {
+    if (speaks >= AppProtocol.TRACKS) return emptyList()
+    return db.longs(
+        """
+        SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE ${FileRequirements.sql("")})
+            AND (catalog_tracks != '' OR file_type = 'mp3') ORDER BY file_id
+        """,
+    )
+}
+
 /** Every Download with its Book, the newest first, for the Downloads tab. */
 fun storedDownloads(db: Db): List<StoredDownload> {
     data class Found(val row: DownloadRow, val bookId: Long, val name: String, val cover: String, val progress: Double?, val fileSize: Long)

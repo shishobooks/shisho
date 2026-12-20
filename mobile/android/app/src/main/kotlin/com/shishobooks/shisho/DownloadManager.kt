@@ -16,6 +16,7 @@ import androidx.work.workDataOf
 import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
+import com.shishobooks.shisho.core.AppProtocol
 import com.shishobooks.shisho.core.AudioTrack
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.CurrentlyReadingDownloads
@@ -43,6 +44,7 @@ import com.shishobooks.shisho.core.markDownloadFailed
 import com.shishobooks.shisho.core.markRemovePending
 import com.shishobooks.shisho.core.orphanedDownloads
 import com.shishobooks.shisho.core.pendingAccess
+import com.shishobooks.shisho.core.protocolHiddenDownloads
 import com.shishobooks.shisho.core.queueDownloads
 import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
@@ -699,10 +701,15 @@ class DownloadManager(
         // A Library or List gained and not fetched yet may hold a File that moved.
         val pending = store.pendingAccess()
         if (pending.libraries.isNotEmpty() || pending.lists.isNotEmpty()) return
-        val (gone, unsupported) = store.read { orphanedDownloads(it) to unsupportedDownloads(it) }
+        val speaks = client.speaks
+        val (gone, unsupported, hidden) = store.read { Triple(orphanedDownloads(it), unsupportedDownloads(it), protocolHiddenDownloads(it, speaks)) }
         if (gone.isEmpty()) return
-        val left = gone - unsupported.toSet()
+        val left = gone - unsupported.toSet() - hidden.toSet()
         if (left.isNotEmpty()) log("${files(left)} left the library")
+        if (hidden.isNotEmpty()) {
+            val verb = if (hidden.size == 1) "needs app protocol ${AppProtocol.TRACKS}, which the server doesn't accept now, so it's" else "need app protocol ${AppProtocol.TRACKS}, which the server doesn't accept now, so they're"
+            log("${files(hidden)} $verb removed")
+        }
         if (unsupported.isNotEmpty()) {
             val verb = if (unsupported.size == 1) "needs a newer version of the app, so it's" else "need a newer version of the app, so they're"
             log("${files(unsupported)} $verb removed")

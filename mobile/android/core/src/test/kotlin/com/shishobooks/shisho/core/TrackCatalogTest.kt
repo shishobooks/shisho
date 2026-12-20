@@ -82,6 +82,29 @@ class TrackCatalogTest {
         assertEquals(emptyList(), store.read(::replacedDownloads), "queued at its new Tracks")
     }
 
+    /**
+     * A server that drops to protocol 1, as after a rollback, leaves out
+     * Files of several Tracks and MP3s, so their Downloads go with the rest
+     * that left the catalog, but the log can say it's for the protocol: a
+     * Download of several Tracks or of an MP3 the account can't be sent now.
+     * Anything else gone left the library.
+     */
+    @Test
+    fun aDownloadTheProtocolLeavesOutIsToldApart() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        assertTrue(store.markDownloaded(10, 600))
+        assertTrue(store.markDownloaded(11, 3))
+        val withoutEither = """
+            {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[],"series":[],"genres":[],"tags":[],"files":[]}}
+        """
+        store.apply(CatalogFixture.page(listOf(withoutEither), cursor = 4))
+        assertEquals(listOf(10L, 11L), store.read(::orphanedDownloads).sorted())
+        assertEquals(listOf(10L), store.read { protocolHiddenDownloads(it, speaks = 1) })
+        assertEquals(emptyList(), store.read { protocolHiddenDownloads(it, speaks = AppProtocol.TRACKS) }, "left the library")
+    }
+
     /** A File that comes to require something this version doesn't know can't be queued, and its Download is removed. */
     @Test
     fun aFileRequiringSomethingUnknownLosesItsDownload() = runTest {
