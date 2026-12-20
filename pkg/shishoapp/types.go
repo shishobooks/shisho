@@ -536,8 +536,9 @@ type FeedReadThrough struct {
 	Paused   bool    `json:"paused"`
 	// LastReadAt is its latest reading, as the web's Last read sort reads
 	// it (reading.LastReadExpr): no place a link opened, and no supplement.
-	// Listening that knows only its day counts as its placeholder time on
-	// that day (ADR 0039). Null before any.
+	// Listening that knows only its day counts as its stored placeholder, the
+	// time of day it stands for in UTC, which is what that sort compares
+	// (ADR 0039). The apps only sort by it. Null before any.
 	LastReadAt *time.Time `json:"last_read_at"`
 	// BookTitle and BookAuthors are an Unlinked Read-through's title and
 	// author names, for Reading History, and null while it has a Book. They

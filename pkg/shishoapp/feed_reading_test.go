@@ -314,9 +314,10 @@ func TestFeed_ReadThroughCarriesWhenItWasLastRead(t *testing.T) {
 
 // Listening imported from Audible knows only its day (ADR 0039), and the
 // Read-through it's on was last read on that day, so adding, moving, or
-// deleting one moves the Read-through, and its time is the placeholder in
-// the user's zone. A Session with a real time leaves the feed alone: its
-// position updates carry it.
+// deleting one moves the Read-through, and its time is the stored
+// placeholder, which the web's Last read sort compares, whatever the user's
+// zone. A Session with a real time leaves the feed alone: its position
+// updates carry it.
 func TestFeed_ReadThroughCarriesTheLastDayListenedOnAudible(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -339,11 +340,9 @@ func TestFeed_ReadThroughCarriesTheLastDayListenedOnAudible(t *testing.T) {
 	f.exec(session, 2, userID, "audible", "2026-05-04 12:00:00", "2026-05-04 12:30:00", "2026-05-04")
 	resp := f.changes(credential, cursor, 0)
 	require.Equal(t, []string{"read_through:3"}, summary(resp))
-	auckland, err := time.LoadLocation("Pacific/Auckland")
-	require.NoError(t, err)
 	require.NotNil(t, resp.Entries[0].ReadThrough.LastReadAt)
-	assert.Equal(t, time.Date(2026, 5, 4, 12, 30, 0, 0, auckland), resp.Entries[0].ReadThrough.LastReadAt.In(auckland),
-		"the placeholder, on its day in the user's zone")
+	assert.Equal(t, time.Date(2026, 5, 4, 12, 30, 0, 0, time.UTC), resp.Entries[0].ReadThrough.LastReadAt.UTC(),
+		"the stored placeholder, as the web's sort compares it")
 	cursor = resp.Cursor
 
 	f.exec(`UPDATE reading_sessions SET started_at = '2026-05-04 11:00:00', ended_at = '2026-05-04 11:30:00' WHERE id = 2`)

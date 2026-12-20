@@ -34,4 +34,4 @@ export const formatLastRead = (
 // listening imported from Audible: by the calendar day in the browser's zone,
 // so "today" rather than a number of hours, since no time of day is known.
 export const formatLastReadDay = (day: string, now = new Date()): string =>
-  `Last read ${formatDaysAgo(parseISO(day).toISOString(), now)}`;
+  `Last read ${formatDaysAgo(parseISO(day), now)}`;

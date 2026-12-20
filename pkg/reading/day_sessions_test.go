@@ -303,3 +303,27 @@ func TestDayOnly_EndingAnUnlinkedReadThroughDatesItByTheLastDayListened(t *testi
 	require.NotNil(t, ended.EndDay)
 	assert.Equal(t, "2026-12-10", *ended.EndDay)
 }
+
+// A placeholder can stand for a time of day that the user's zone skipped,
+// as Dhaka's clocks jumped from 23:00 to midnight on 2009-06-19. The
+// Session's day is still the day, for Last read and for ending by hand.
+func TestDayOnly_LastReadKeepsTheDayAClockChangeSkippedPartOf(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Asia/Dhaka")
+	book := createBook(t, f.db, "Dune")
+	audio := f.addFile(book, models.FileTypeM4B)
+	rt := seedReadThrough(t, f.db, f.user, book, "2009-06-01", "", models.ReadThroughOutcomeUnderway)
+	// Eleven and a half hours from noon end at 23:30, which Dhaka skipped.
+	f.daySession(audio, rt, "2009-06-19", 690, 0.1, 0.9)
+
+	reading := f.bookReading(book)
+	require.NotNil(t, reading.LastReadDay)
+	assert.Equal(t, "2009-06-19", *reading.LastReadDay)
+
+	require.NoError(t, NewService(f.db).End(f.ctx, f.user.ID, book.ID, models.ReadThroughOutcomeFinished, "2009-06-30"))
+	var ended models.ReadThrough
+	require.NoError(t, f.db.NewSelect().Model(&ended).Where("id = ?", rt.ID).Scan(f.ctx))
+	require.NotNil(t, ended.EndDay)
+	assert.Equal(t, "2009-06-19", *ended.EndDay)
+}

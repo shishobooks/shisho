@@ -37,7 +37,7 @@ Reviews and notes aren't imported.
 
 ### From Audible
 
-Audible's export holds every stretch you listened, with its day, how long you listened, and where you were in the book. It has no ratings or shelves. Your place in each book doesn't come in, so Shisho's player doesn't pick up where Audible left off, and neither do your playback speed or wishlist.
+Audible's export holds every stretch you listened, with its day, how long you listened, and where you were in the book. It has no ratings or shelves. Your place in each book, playback speed, and wishlist don't come in, so Shisho's player doesn't pick up where Audible left off.
 
 | From the export | In Shisho |
 |-----------------|-----------|

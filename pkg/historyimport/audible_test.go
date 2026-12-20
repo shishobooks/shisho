@@ -1025,11 +1025,10 @@ func TestAudible_RefusesAListeningHistoryThatUnpacksLargerThanItsHeaderSays(t *t
 	t.Parallel()
 	db := testdb.New(t)
 	api := newImportAPI(t, db, newUser(t, db, "reader"))
-	// The entry claims a little over a megabyte, the history and blank lines,
-	// and really unpacks to more than Shisho reads, which compresses to
-	// little enough to upload.
+	// The entry claims only the history's size and really unpacks to more,
+	// so its size can't be trusted, and reading past it refuses the file.
 	history := audibleCSV(t, orchard.listen("2026-03-01", 0, 600))
-	content := []byte(history + strings.Repeat("\n", maxEntryBytes+1))
+	content := []byte(history + strings.Repeat("\n", 1024))
 	var deflated bytes.Buffer
 	fw, err := flate.NewWriter(&deflated, flate.BestSpeed)
 	require.NoError(t, err)
@@ -1040,7 +1039,7 @@ func TestAudible_RefusesAListeningHistoryThatUnpacksLargerThanItsHeaderSays(t *t
 	w := zip.NewWriter(&buf)
 	f, err := w.CreateRaw(&zip.FileHeader{
 		Name: audibleDir + "Listening History.csv", Method: zip.Deflate,
-		CRC32: crc32.ChecksumIEEE(content), CompressedSize64: uint64(deflated.Len()), UncompressedSize64: uint64(len(history)) + 1<<20,
+		CRC32: crc32.ChecksumIEEE(content), CompressedSize64: uint64(deflated.Len()), UncompressedSize64: uint64(len(history)),
 	})
 	require.NoError(t, err)
 	_, err = f.Write(deflated.Bytes())

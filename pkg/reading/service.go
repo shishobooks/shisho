@@ -203,10 +203,12 @@ func progressExpr(userID int, bookIDColumn string) string {
 // reading the Book. A File since deleted leaves its update's File empty, and
 // that reading still happened. bookIDColumn is interpolated as in StatusExpr.
 //
-// SQL compares a day-only Session's placeholder as the time of day it stands
-// for in UTC, so it can only misorder one against an update on the day before
-// or after it, by the user's offset from UTC. Responses go by lastReadOf,
-// which compares them in the user's zone.
+// It compares a day-only Session's stored placeholder, the time of day it
+// stands for in UTC, so the order needs no time zone and the Shisho app,
+// which sorts on ReadThroughsLastRead, agrees with it. That can misorder one
+// against an update on the day before or after it, by the user's offset from
+// UTC. Responses that show Last read go by lastReadOf, which compares them in
+// the user's zone.
 func LastReadExpr(userID int, bookIDColumn string) string {
 	underway := underwayOf(userID, bookIDColumn)
 	return fmt.Sprintf(`NULLIF(MAX(COALESCE(%s, ''), COALESCE(%s, '')), '')`,
@@ -265,14 +267,16 @@ func lastReadOf(update, dayOnly *time.Time, loc *time.Location) lastRead {
 	if update != nil && !placed.After(*update) {
 		return lastRead{At: update}
 	}
-	day := placed.Format(time.DateOnly)
+	// The placeholder stands for a time of day on the Session's day in UTC.
+	// Placed in loc it can land on the next day, where loc skipped that time.
+	day := dayOnly.UTC().Format(time.DateOnly)
 	return lastRead{At: &placed, Day: &day}
 }
 
-// lastReadLocation is userID's zone when some of rows read a day-only
-// Session, and UTC, without reading it, otherwise.
-func lastReadLocation(ctx context.Context, db bun.IDB, userID int, dayOnly ...*time.Time) (*time.Location, error) {
-	for _, at := range dayOnly {
+// lastReadLocation is userID's zone when any of times is set, and UTC,
+// without looking it up, when none is, since then nothing is placed in it.
+func lastReadLocation(ctx context.Context, db bun.IDB, userID int, times ...*time.Time) (*time.Location, error) {
+	for _, at := range times {
 		if at != nil {
 			return userLocation(ctx, db, userID)
 		}
@@ -281,57 +285,43 @@ func lastReadLocation(ctx context.Context, db bun.IDB, userID int, dayOnly ...*t
 }
 
 // ReadThroughsLastRead is when each of userID's Read-throughs among ids was
-// last read, as LastReadExpr counts it for the one underway: its latest
-// update, or the latest of its Sessions that know only their day, as its
-// placeholder in the user's zone. One never read is left out.
+// last read, as LastReadExpr sorts the one underway: its latest update, or
+// the latest of its Sessions that know only their day, compared and given as
+// the stored placeholder, the time of day it stands for in UTC. Those Sessions
+// only ever count on their day, so the value is for ordering, and it doesn't
+// change with the user's zone. One never read is left out.
 func ReadThroughsLastRead(ctx context.Context, db bun.IDB, userID int, ids []int) (map[int]time.Time, error) {
 	out := map[int]time.Time{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	type row struct {
+	var rows []struct {
 		ReadThroughID int       `bun:"read_through_id"`
 		At            time.Time `bun:"at"`
 	}
-	var updates, dayOnly []row
 	err := db.NewRaw(`SELECT rpu.read_through_id, MAX(rpu.occurred_at) AS at FROM reading_position_updates AS rpu
 		WHERE rpu.user_id = ? AND rpu.read_through_id IN (?) AND NOT rpu.opened
 		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rpu.file_id AND f.file_role = ?)
-		GROUP BY rpu.read_through_id`, userID, bun.List(ids), models.FileRoleSupplement).
-		Scan(ctx, &updates)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	err = db.NewRaw(`SELECT rs.read_through_id, MAX(rs.ended_at) AS at FROM reading_sessions AS rs
+		GROUP BY rpu.read_through_id
+		UNION ALL
+		SELECT rs.read_through_id, MAX(rs.ended_at) AS at FROM reading_sessions AS rs
 		WHERE rs.user_id = ? AND rs.read_through_id IN (?) AND rs.session_day IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rs.file_id AND f.file_role = ?)
-		GROUP BY rs.read_through_id`, userID, bun.List(ids), models.FileRoleSupplement).
-		Scan(ctx, &dayOnly)
+		GROUP BY rs.read_through_id`,
+		userID, bun.List(ids), models.FileRoleSupplement, userID, bun.List(ids), models.FileRoleSupplement).
+		Scan(ctx, &rows)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	for _, r := range updates {
-		out[r.ReadThroughID] = r.At
-	}
-	if len(dayOnly) == 0 {
-		return out, nil
-	}
-	loc, err := userLocation(ctx, db, userID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range dayOnly {
-		var update *time.Time
-		if at, ok := out[r.ReadThroughID]; ok {
-			update = &at
+	for _, r := range rows {
+		if at, ok := out[r.ReadThroughID]; !ok || r.At.After(at) {
+			out[r.ReadThroughID] = r.At
 		}
-		at := r.At
-		out[r.ReadThroughID] = *lastReadOf(update, &at, loc).At
 	}
 	return out, nil
 }
 
-// AttachReading sets ReadingStatus, Rating, ReadingProgress, and LastReadAt on
+// AttachReading sets ReadingStatus, Rating, ReadingProgress, LastReadAt, and LastReadDay on
 // each Book to userID's. Only a listing served to userID may call it, since all
 // are private.
 func AttachReading(ctx context.Context, db bun.IDB, userID int, books []*models.Book) error {
