@@ -478,10 +478,13 @@ func (h *handler) applyPosition(ctx context.Context, user *models.User, device *
 		DeviceID:   &deviceID,
 		Locator:    models.ReadingLocator{CFI: p.CFI, Page: p.Page, Seconds: p.Seconds},
 		Percentage: p.Percentage,
-		AtEnd:      p.AtEnd,
-		OccurredAt: &occurred,
-		Claim:      claim,
-		Made:       keep,
+		// A place saved offline gives its share of the length the app
+		// knew then.
+		PercentageFromSeconds: true,
+		AtEnd:                 p.AtEnd,
+		OccurredAt:            &occurred,
+		Claim:                 claim,
+		Made:                  keep,
 	}
 	if p.ListenedSeconds != nil {
 		update.ListenedSeconds = *p.ListenedSeconds

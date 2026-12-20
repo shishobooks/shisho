@@ -54,6 +54,8 @@ class AccountSession(
      * first.
      */
     onNeedsSync: (recheckProtocol: Boolean) -> Unit,
+    /** Called when the player's File left the catalog, as when a sync removes it, and the player closed it. */
+    onPlayerFileGone: () -> Unit,
 ) {
     private val installation = shared.installation
 
@@ -109,6 +111,7 @@ class AccountSession(
         downloads.onQueuedOrArrived = { scope.launch { pageLists.fetchMissing() } }
         downloads.onNeedsSync = onNeedsSync
         player.onNeedsSync = onNeedsSync
+        player.onFileGone = onPlayerFileGone
     }
 
     /** Starts the player and the transfers, once the account shows. */

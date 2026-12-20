@@ -580,6 +580,30 @@ func TestJournal_PositionClear(t *testing.T) {
 	assert.Equal(t, []string{"finished"}, f.readThroughs(1))
 }
 
+// An app's place in an audiobook is as far through as its seconds are of the
+// File's length now. A place saved offline before a Scan added a Track still
+// gives its share of the old length, which would undo the server's rescale.
+func TestJournal_AnAudioPositionIsItsSecondsOfTheFilesLength(t *testing.T) {
+	t.Parallel()
+	f := newReadingFixture(t)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, audiobook_duration_seconds)
+		VALUES (5, 1, 1, '/dune.m4b', 'm4b', 1, 1200)`)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes)
+		VALUES (6, 1, 2, '/emma.m4b', 'm4b', 1)`)
+	assert.Equal(t, []string{"offline:accepted", "unknown:accepted"}, f.send(
+		event("offline", JournalEventReadingPosition, f.ago(time.Hour), position(5, 300, 0.5)),
+		event("unknown", JournalEventReadingPosition, f.ago(time.Hour), position(6, 300, 0.5)),
+	))
+	percentage := func(fileID int) float64 {
+		t.Helper()
+		var p float64
+		require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT percentage FROM reading_positions WHERE file_id = ?`, fileID).Scan(&p))
+		return p
+	}
+	assert.InDelta(t, 0.25, percentage(5), 1e-9)
+	assert.InDelta(t, 0.5, percentage(6), 1e-9, "a length the scan didn't record leaves the app's")
+}
+
 // The stats route sends the user's Reading Stats, with the zone their days
 // are in and which place is this Device.
 func TestStats_SendsTheUsersReadingStats(t *testing.T) {

@@ -15,12 +15,12 @@ final class JournalStoreTests: XCTestCase {
         try store.apply(harbor())
     }
 
-    private func harbor(duration: Int = 600, cursor: Int = 2) throws -> Shishoapp.FeedResponse {
+    private func harbor(duration: Int? = 600, cursor: Int = 2) throws -> Shishoapp.FeedResponse {
         try page("""
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
          {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights","sort_title":"Harbor Lights",
           "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[{"id":5,"file_type":"m4b","file_role":"main","size_bytes":10,
-          "audiobook_duration_seconds":\(duration),"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
+          "audiobook_duration_seconds":\(duration.map(String.init) ?? "null"),"chapters":[{"id":10,"title":"One","start_timestamp_ms":0},
           {"id":12,"parent_id":11,"title":"Two, part one","start_timestamp_ms":300000},{"id":11,"title":"Two","start_timestamp_ms":300000}]}]}}],
          "cursor":\(cursor)}
         """)
@@ -63,6 +63,17 @@ final class JournalStoreTests: XCTestCase {
         try store.recordPosition(fileID: 5, seconds: 2399.5, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
         try store.apply(harbor(duration: 2400, cursor: 7))
         XCTAssertEqual(try percentage(in: "local_positions"), 1)
+    }
+
+    /// A File whose length a Scan didn't record shows its places by its
+    /// length once one does, as the server works out its own then.
+    func testAFileWhoseLengthBecomesKnownShowsItsPlacesByIt() throws {
+        store = try temporaryStore()
+        try store.startOverIfNeeded()
+        try store.apply(harbor(duration: nil))
+        try store.recordPosition(fileID: 5, seconds: 300, percentage: 0, at: now, atEnd: false, sitting: nil)
+        try store.apply(harbor(duration: 1200, cursor: 3))
+        XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
     }
 
     private func page(_ json: String) throws -> Shishoapp.FeedResponse {

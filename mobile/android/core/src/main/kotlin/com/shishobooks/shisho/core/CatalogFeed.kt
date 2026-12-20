@@ -269,11 +269,16 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         book.id, book.libraryId, book.title, book.subtitle, book.sortTitle, galleryAuthors(book), book.coverVersion,
         timestamp(book.createdAt) ?: 0.0, book.description, book.filepath, generation,
     )
-    // The lengths the Files had, which a Scan that adds or takes away a
-    // Track changes; a File may arrive from another Book.
-    val lengths = db.query(
-        "SELECT id, duration_seconds FROM book_files WHERE id IN (${idList(book.files.map { it.id })}) AND duration_seconds > 0",
-    ) { it.long(0) to it.double(1) }.toMap()
+    // The lengths the Files had, 0 where none was known, which a Scan that
+    // adds or takes away a Track changes. A File arriving from another Book
+    // whose entry came first, without it, has none to compare.
+    val lengths = if (book.files.none { (it.audiobookDurationSeconds ?: 0.0) > 0 }) {
+        emptyMap()
+    } else {
+        db.query(
+            "SELECT id, COALESCE(duration_seconds, 0) FROM book_files WHERE id IN (${idList(book.files.map { it.id })})",
+        ) { it.long(0) to it.double(1) }.toMap()
+    }
     for (table in listOf("book_authors", "book_series", "book_genres", "book_tags", "book_files")) {
         db.execute("DELETE FROM $table WHERE book_id = ?", book.id)
     }

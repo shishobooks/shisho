@@ -29,7 +29,7 @@ class JournalStoreTest {
         apply(harborPage())
     }
 
-    private fun harborPage(duration: Int = 600, cursor: Int = 2) =
+    private fun harborPage(duration: Int? = 600, cursor: Int = 2) =
             CatalogFixture.page(
                 """
                 {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
@@ -102,6 +102,21 @@ class JournalStoreTest {
         store.recordPosition(5, 2399.5, 1.0, now + 1, atEnd = true, sitting = null)
         store.apply(harborPage(duration = 2400, cursor = 7))
         assertEquals(1.0, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
+    }
+
+    /**
+     * A File whose length a Scan didn't record shows its places by its
+     * length once one does, as the server works out its own then.
+     */
+    @Test
+    fun aFileWhoseLengthBecomesKnownShowsItsPlacesByIt() = runTest {
+        val store = CatalogFixture.store().apply {
+            startOverIfNeeded()
+            apply(harborPage(duration = null))
+        }
+        store.recordPosition(5, 300.0, 0.0, now, atEnd = false, sitting = null)
+        store.apply(harborPage(duration = 1200, cursor = 3))
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
     }
 
     @Test

@@ -1526,6 +1526,8 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
                 if (session?.account?.id == account.id) syncNow()
             }
         },
+        // Now Playing closes rather than showing nothing.
+        onPlayerFileGone = { if (session?.account?.id == account.id) showPlayer(false) },
     )
 
     /**

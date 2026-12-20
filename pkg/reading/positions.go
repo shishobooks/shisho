@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"database/sql"
+	"math"
 	"time"
 
 	"github.com/pkg/errors"
@@ -80,6 +81,12 @@ type PositionUpdate struct {
 	LocatorFileType *string
 	// Percentage is how far through the File the position is, from 0 to 1.
 	Percentage float64
+	// PercentageFromSeconds takes Percentage from Seconds and the File's
+	// length now, when it has one, for a source that may have worked it out
+	// against a length a Scan has since changed, as an app sending a place
+	// it saved offline does. Otherwise it would undo the rescale the Scan
+	// made (MergeAudioFiles).
+	PercentageFromSeconds bool
 	// ChapterPercentage is how far through its chapter the position is, from
 	// 0 to 1, when the source says.
 	ChapterPercentage *float64
@@ -202,6 +209,9 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		}
 		bookID := file.BookID
 		result.BookID = bookID
+		if length := file.AudiobookDurationSeconds; u.PercentageFromSeconds && u.Locator.Seconds != nil && length != nil && *length > 0 {
+			u.Percentage = math.Max(0, math.Min(1, *u.Locator.Seconds / *length))
+		}
 
 		stored, err := retrievePosition(ctx, tx, u.UserID, u.FileID)
 		if err != nil {

@@ -23,10 +23,10 @@ class TrackCatalogTest {
                 """"relative_path":"CD1/0${index + 1}.mp3","title":$title}"""
         }
 
-    private fun book(tracks: String, requires: String = "[]", size: Int = 600): String = """
+    private fun book(tracks: String, requires: String = "[]", size: Int = 600, fileType: String = "mp3"): String = """
         {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
          "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[],"series":[],"genres":[],"tags":[],"files":[
-           {"id":10,"file_type":"mp3","file_role":"main","size_bytes":$size,"display_name":"MP3","audiobook_duration_seconds":60,
+           {"id":10,"file_type":"$fileType","file_role":"main","size_bytes":$size,"display_name":"MP3","audiobook_duration_seconds":60,
             "tracks":[$tracks],"requires":$requires},
            {"id":11,"file_type":"epub","file_role":"main","size_bytes":3,"display_name":"EPUB","tracks":[],"requires":[]}]}}
     """
@@ -84,25 +84,47 @@ class TrackCatalogTest {
 
     /**
      * A server that drops to protocol 1, as after a rollback, leaves out
-     * Files of several Tracks and MP3s, so their Downloads go with the rest
-     * that left the catalog, but the log can say it's for the protocol: a
-     * Download of several Tracks or of an MP3 the account can't be sent now.
-     * Anything else gone left the library.
+     * Files of several Tracks, so their Downloads go with the rest that left
+     * the catalog, but the log can say it's for the protocol. A single-Track
+     * MP3 is still sent, so one gone left the library, as did anything else,
+     * and one still listed that needs a newer app says so itself.
      */
     @Test
     fun aDownloadTheProtocolLeavesOutIsToldApart() = runTest {
-        val store = store()
-        store.queueDownloads(listOf(10, 11))
-        assertTrue(store.markDownloaded(10, 600))
-        assertTrue(store.markDownloaded(11, 3))
         val withoutEither = """
             {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
              "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[],"series":[],"genres":[],"tags":[],"files":[]}}
         """
-        store.apply(CatalogFixture.page(listOf(withoutEither), cursor = 4))
-        assertEquals(listOf(10L, 11L), store.read(::orphanedDownloads).sorted())
-        assertEquals(listOf(10L), store.read { protocolHiddenDownloads(it, speaks = 1) })
-        assertEquals(emptyList(), store.read { protocolHiddenDownloads(it, speaks = AppProtocol.TRACKS) }, "left the library")
+        val severalTracks = tracks(listOf(101, 102, 103))
+        // The Downloads that go when then arrives, and those of them the
+        // protocol leaves out, speaking 1 and 2.
+        suspend fun removed(file: String, then: String = withoutEither): Triple<List<Long>, List<Long>, List<Long>> {
+            val store = CatalogFixture.store().apply {
+                startOverIfNeeded()
+                apply(CatalogFixture.page(listOf(library, file), cursor = 3))
+            }
+            store.queueDownloads(listOf(10, 11))
+            assertTrue(store.markDownloaded(10, 600))
+            assertTrue(store.markDownloaded(11, 3))
+            store.apply(CatalogFixture.page(listOf(then), cursor = 4))
+            return Triple(
+                store.read(::orphanedDownloads).sorted(),
+                store.read { protocolHiddenDownloads(it, speaks = 1) },
+                store.read { protocolHiddenDownloads(it, speaks = AppProtocol.TRACKS) },
+            )
+        }
+        assertEquals(Triple(listOf(10L, 11L), listOf(10L), emptyList()), removed(book(severalTracks, fileType = "m4b")), "an M4B of several Tracks")
+        assertEquals(Triple(listOf(10L, 11L), listOf(10L), emptyList()), removed(book(severalTracks)), "an MP3 of several Tracks")
+        assertEquals(
+            Triple(listOf(10L, 11L), emptyList(), emptyList()),
+            removed(book(tracks(listOf(101)))),
+            "a single-Track MP3 left the library",
+        )
+        assertEquals(
+            Triple(listOf(10L), emptyList(), emptyList()),
+            removed(book(severalTracks), then = book(severalTracks, requires = """["something-new"]""")),
+            "still listed, needing a newer app",
+        )
     }
 
     /** A File that comes to require something this version doesn't know can't be queued, and its Download is removed. */

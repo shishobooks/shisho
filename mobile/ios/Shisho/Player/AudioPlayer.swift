@@ -73,6 +73,9 @@ final class AudioPlayer {
     /// Asks for a sync now, which rechecks the app protocol when its
     /// argument says so.
     @ObservationIgnored var onNeedsSync: ((_ recheckProtocol: Bool) -> Void)?
+    /// The File left the catalog, as when a sync removes it, and was
+    /// closed.
+    @ObservationIgnored var onFileGone: (@MainActor () -> Void)?
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var ready = false
@@ -1095,6 +1098,7 @@ final class AudioPlayer {
         guard file?.fileID == fileID else { return }
         guard let updated else {
             close()
+            onFileGone?()
             return
         }
         if updated != file {

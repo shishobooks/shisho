@@ -36,28 +36,4 @@ extension CatalogStore {
             END;
             """)
     }
-
-    /// A File's length changed to now, as when a Scan adds or takes away a
-    /// Track: its places here and the server's place copied here show their
-    /// seconds as a share of the new length, as the server rescales its own
-    /// (MergeAudioFiles in pkg/reading), so covers and lists agree with the
-    /// Listen card, which works from seconds. The server sends its rescaled
-    /// place too, which may come first: a share of seconds comes out the
-    /// same either way, so a place given only as a percentage waits for the
-    /// server's. The triggers keep local_progress.
-    static func rescalePlaces(fileID: Int, to now: Double, in db: Database) throws {
-        try db.execute(
-            sql: """
-            UPDATE local_positions SET
-                percentage = MIN(1, seconds / ?),
-                offer_percentage = CASE WHEN offer_seconds IS NOT NULL THEN MIN(1, offer_seconds / ?) ELSE offer_percentage END
-            WHERE file_id = ?
-            """,
-            arguments: [now, now, fileID]
-        )
-        try db.execute(
-            sql: "UPDATE reading_positions SET percentage = MIN(1, seconds / ?) WHERE file_id = ? AND seconds IS NOT NULL",
-            arguments: [now, fileID]
-        )
-    }
 }

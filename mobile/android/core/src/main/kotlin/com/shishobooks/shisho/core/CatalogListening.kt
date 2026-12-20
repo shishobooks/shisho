@@ -618,3 +618,28 @@ const val JOURNAL_OUTCOMES = "journal_outcomes"
 
 /** Now, in seconds since 1970. */
 fun nowSeconds(): Double = System.currentTimeMillis() / 1000.0
+
+/**
+ * A File's length changed to now, as when a Scan adds or takes away a
+ * Track: its places here and the server's place copied here show their
+ * seconds as a share of the new length, so covers and lists agree with the
+ * Listen card, which works from seconds. The server rescales its own when a
+ * Scan changes a File's Tracks (MergeAudioFiles in pkg/reading) and sends
+ * it too, which may come first: a share of seconds comes out the same
+ * either way, so a place given only as a percentage waits for the server's.
+ * When a length changes any other way, the server keeps its place's share
+ * until a place sent from here, which it works out from the seconds.
+ */
+internal fun rescalePlaces(db: Db, fileId: Long, now: Double) {
+    db.execute(
+        """
+        UPDATE local_positions SET
+            percentage = MIN(1, seconds / ?),
+            offer_percentage = CASE WHEN offer_seconds IS NOT NULL THEN MIN(1, offer_seconds / ?) ELSE offer_percentage END
+        WHERE file_id = ?
+        """,
+        now, now, fileId,
+    )
+    db.execute("UPDATE reading_positions SET percentage = MIN(1, seconds / ?) WHERE file_id = ? AND seconds IS NOT NULL", now, fileId)
+    keepLocalProgress(db, fileId)
+}

@@ -283,6 +283,8 @@ final class AppModel {
             }
             session.downloads.onNeedsSync = needsSync
             player.onNeedsSync = needsSync
+            // Now Playing closes rather than showing nothing.
+            player.onFileGone = { [weak self] in self?.showingPlayer = false }
             session.downloads.networkChanged(to: downloadNetwork)
             // The account's server: reachable until a request or a check
             // says not, on whatever network the device has.

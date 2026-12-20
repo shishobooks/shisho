@@ -209,11 +209,11 @@ final class TrackCatalogTests: XCTestCase {
         }.joined(separator: ",")
     }
 
-    private func book(tracks: String, requires: String = "[]", size: Int = 600) -> String {
+    private func book(tracks: String, requires: String = "[]", size: Int = 600, fileType: String = "mp3") -> String {
         """
         {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
          "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[
-           {"id":10,"file_type":"mp3","file_role":"main","size_bytes":\(size),"display_name":"MP3","duration_seconds":60,
+           {"id":10,"file_type":"\(fileType)","file_role":"main","size_bytes":\(size),"display_name":"MP3","duration_seconds":60,
             "tracks":[\(tracks)],"requires":\(requires)},
            {"id":11,"file_type":"epub","file_role":"main","size_bytes":3,"display_name":"EPUB","tracks":[],"requires":[]}]}}
         """
@@ -258,21 +258,46 @@ final class TrackCatalogTests: XCTestCase {
     }
 
     /// A server that drops to protocol 1, as after a rollback, leaves out
-    /// Files of several Tracks and MP3s, so their Downloads go with the rest
-    /// that left the catalog, but the log can say it's for the protocol: a
-    /// Download of several Tracks or of an MP3 the account can't be sent
-    /// now. Anything else gone left the library.
+    /// Files of several Tracks, so their Downloads go with the rest that
+    /// left the catalog, but the log can say it's for the protocol. A
+    /// single-Track MP3 is still sent, so one gone left the library, as did
+    /// anything else, and one still listed that needs a newer app says so
+    /// itself.
     func testADownloadTheProtocolLeavesOutIsToldApart() throws {
-        try store.queueDownloads([10, 11])
-        XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 600))
-        XCTAssertNotNil(try store.markDownloaded(fileID: 11, sizeBytes: 3))
-        try store.apply(page(entries: ["""
+        let withoutEither = """
         {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Lantern Road","sort_title":"Lantern Road",
          "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","files":[]}}
-        """], cursor: 4))
-        XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads).sorted(), [10, 11])
-        XCTAssertEqual(try store.pool.read { try CatalogStore.protocolHiddenDownloads($0, speaks: 1) }, [10])
-        XCTAssertEqual(try store.pool.read { try CatalogStore.protocolHiddenDownloads($0, speaks: AppProtocol.tracks) }, [], "left the library")
+        """
+        let severalTracks = tracks(ids: [101, 102, 103])
+        struct Removed: Equatable {
+            var gone: [Int]
+            var hidden: [Int]
+            var hiddenFromTracksApps: [Int]
+        }
+        // The Downloads that go when then arrives, and those of them the
+        // protocol leaves out, speaking 1 and 2.
+        func removed(_ file: String, then: String? = nil) throws -> Removed {
+            let store = try temporaryStore()
+            try store.startOverIfNeeded()
+            try store.apply(page(entries: [library, file], cursor: 3))
+            try store.queueDownloads([10, 11])
+            XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 600))
+            XCTAssertNotNil(try store.markDownloaded(fileID: 11, sizeBytes: 3))
+            try store.apply(page(entries: [then ?? withoutEither], cursor: 4))
+            return try store.pool.read { db in
+                try Removed(gone: CatalogStore.orphanedDownloads(db).sorted(),
+                            hidden: CatalogStore.protocolHiddenDownloads(db, speaks: 1),
+                            hiddenFromTracksApps: CatalogStore.protocolHiddenDownloads(db, speaks: AppProtocol.tracks))
+            }
+        }
+        XCTAssertEqual(try removed(book(tracks: severalTracks, fileType: "m4b")), Removed(gone: [10, 11], hidden: [10], hiddenFromTracksApps: []),
+                       "an M4B of several Tracks")
+        XCTAssertEqual(try removed(book(tracks: severalTracks)), Removed(gone: [10, 11], hidden: [10], hiddenFromTracksApps: []),
+                       "an MP3 of several Tracks")
+        XCTAssertEqual(try removed(book(tracks: tracks(ids: [101]))), Removed(gone: [10, 11], hidden: [], hiddenFromTracksApps: []),
+                       "a single-Track MP3 left the library")
+        XCTAssertEqual(try removed(book(tracks: severalTracks), then: book(tracks: severalTracks, requires: #"["something-new"]"#)),
+                       Removed(gone: [10], hidden: [], hiddenFromTracksApps: []), "still listed, needing a newer app")
     }
 
     /// A File that comes to require something this version doesn't know

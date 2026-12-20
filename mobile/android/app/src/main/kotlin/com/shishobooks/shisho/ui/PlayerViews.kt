@@ -292,14 +292,6 @@ fun NowPlayingSheet() {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { model.showPlayer(false) } }
-    // Its File gone, as when a sync removes it, Now Playing closes rather
-    // than showing nothing. Only once it had one: a File opening arrives a
-    // moment after the sheet does.
-    val playing = player?.file != null
-    var hadFile by remember { mutableStateOf(playing) }
-    LaunchedEffect(playing) {
-        if (playing) hadFile = true else if (hadFile) close()
-    }
     val (tint, onImage) = rememberTint()
     // The sheet draws its own handle and top inset on its container, above
     // the content, so the wash starts at the top only when the content

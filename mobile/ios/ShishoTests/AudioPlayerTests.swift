@@ -31,6 +31,7 @@ final class AudioPlayerTests: XCTestCase {
     private var session: AccountSession!
     private var player: AudioPlayer!
     private var syncs = 0
+    private var filesGone = 0
 
     override func setUp() async throws {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
@@ -164,6 +165,22 @@ final class AudioPlayerTests: XCTestCase {
         try placeCleared()
         try await wait("the start") { player.position == 0 }
         XCTAssertNil(player.offer)
+    }
+
+    /// A File that leaves the catalog, as when a sync removes it, says so,
+    /// so Now Playing closes rather than showing nothing. Putting it away
+    /// or opening another doesn't.
+    func testAFileLeavingTheCatalogSaysSo() async throws {
+        player.onFileGone = { [weak self] in self?.filesGone += 1 }
+        player.open(fileID: 5, autoplay: false)
+        player.open(fileID: 999, autoplay: false)
+        player.dismiss()
+        XCTAssertEqual(filesGone, 0)
+
+        player.open(fileID: 5, autoplay: false)
+        try session.store.apply(page(#"{"entries":[{"kind":"book","id":1,"deleted":true}],"cursor":3}"#))
+        try await wait("the player to close") { player.file == nil }
+        XCTAssertEqual(filesGone, 1)
     }
 
     /// Swiping the paused mini player away closes the File, and the next

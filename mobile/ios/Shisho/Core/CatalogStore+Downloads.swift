@@ -180,13 +180,14 @@ extension CatalogStore {
 
     /// Of the orphaned Downloads, those a server speaking an older protocol
     /// than `AppProtocol.tracks` leaves out of the catalog, as after it was
-    /// rolled back: a Download of several Tracks or of an MP3, so the log can
-    /// say they go for the protocol rather than for leaving the library.
+    /// rolled back: a Download of several Tracks, so the log can say they go
+    /// for the protocol rather than for leaving the library. It still sends
+    /// a File of one Track, an MP3 included.
     static func protocolHiddenDownloads(_ db: Database, speaks: Int) throws -> [Int] {
         guard speaks < AppProtocol.tracks else { return [] }
         return try Int.fetchAll(db, sql: """
-            SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files WHERE \(FileRequirements.sql("")))
-                AND (catalog_tracks != '' OR file_type = 'mp3') ORDER BY file_id
+            SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files) AND catalog_tracks != ''
+                ORDER BY file_id
             """)
     }
 

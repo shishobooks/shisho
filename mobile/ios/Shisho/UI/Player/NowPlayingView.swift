@@ -34,11 +34,6 @@ struct NowPlayingView: View {
                 EmptyNotice(title: String(localized: "Nothing is playing"), icon: .headphones)
             }
         }
-        // Its File gone, as when a sync removes it, Now Playing closes
-        // rather than showing nothing.
-        .onChange(of: model.player?.file == nil) { _, gone in
-            if gone { model.showingPlayer = false }
-        }
         .background(alignment: .top) { backdrop }
         .background(Theme.background)
         .sheet(item: $list) { tab in

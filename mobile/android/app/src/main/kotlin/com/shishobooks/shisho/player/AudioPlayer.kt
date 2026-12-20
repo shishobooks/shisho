@@ -130,6 +130,9 @@ class AudioPlayer(
     /** Asks for a sync now, which rechecks the app protocol when recheckProtocol says so. */
     var onNeedsSync: ((recheckProtocol: Boolean) -> Unit)? = null
 
+    /** The File left the catalog, as when a sync removes it, and was closed. */
+    var onFileGone: (() -> Unit)? = null
+
     /**
      * ExoPlayer, while this account's player has it: one that another
      * account's took over leaves it alone as it stops.
@@ -1367,6 +1370,7 @@ class AudioPlayer(
         if (file?.fileId != fileId) return
         if (updated == null) {
             close()
+            onFileGone?.invoke()
             return
         }
         if (updated != file) {
