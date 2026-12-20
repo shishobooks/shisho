@@ -134,7 +134,7 @@ extension CatalogStore {
     /// now (ADR 0037), which the sync's cleanup removes.
     static func transferable(_ db: Database) throws -> [DownloadRow] {
         try Row.fetchAll(db, sql: """
-            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused FROM downloads d
+            SELECT file_id, file_type, state, size_bytes, error, replacing, copy_id, paused, paused_fraction FROM downloads d
             WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT \(openableFile("f")))
             ORDER BY requested_at, file_id
             """).map(downloadRow)

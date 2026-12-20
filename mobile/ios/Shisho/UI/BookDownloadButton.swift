@@ -61,9 +61,11 @@ struct BookDownloadButton: View {
                         state: String(localized: "Downloading"),
                         value: waitWords ?? fraction.map { Self.howFar($0, bytes: bytes) } ?? String(localized: "Downloading"))
         case .paused(let fraction, let bytes):
-            stopControl(fraction: fraction, moving: false, stoppable: stoppable,
-                        text: DownloadWords.status(.paused(fraction), sizeBytes: bytes) ?? "",
-                        state: String(localized: "Paused"), value: fraction.map { Self.howFar($0, bytes: bytes) } ?? String(localized: "Paused"))
+            // The value says it's paused when the label, Stop, doesn't, as
+            // on Android.
+            let words = DownloadWords.status(.paused(fraction), sizeBytes: bytes) ?? String(localized: "Paused")
+            stopControl(fraction: fraction, moving: false, stoppable: stoppable, text: words, state: String(localized: "Paused"),
+                        value: stoppable ? words : fraction.map { Self.howFar($0, bytes: bytes) } ?? words)
         case .downloaded(_, let bytes):
             Button { confirmingRemove = true } label: {
                 row(icon: .check, text: String(localized: "Downloaded · \(FileFacts.size(bytes))"))

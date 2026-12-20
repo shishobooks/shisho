@@ -197,11 +197,11 @@ object DownloadRules {
 
     /**
      * How far a File's partial copy goes, from 0 to 1, or null when there's
-     * none, the next transfer starts over (carriesOn says it won't), or the
-     * catalog doesn't know the File's size.
+     * none or it's empty, the next transfer starts over (carriesOn says it
+     * won't), or the catalog doesn't know the File's size.
      */
     fun keptFraction(partialBytes: Long?, carriesOn: Boolean, sizeBytes: Long): Double? {
-        if (partialBytes == null || !carriesOn || sizeBytes <= 0) return null
+        if (partialBytes == null || partialBytes <= 0 || !carriesOn || sizeBytes <= 0) return null
         return minOf(1.0, partialBytes.toDouble() / sizeBytes)
     }
 
@@ -361,7 +361,7 @@ fun downloads(db: Db): List<DownloadRow> =
  */
 fun transferable(db: Db): List<DownloadRow> = db.query(
     """
-    SELECT file_id, file_type, state, size_bytes, error, replacing, paused FROM downloads d
+    SELECT file_id, file_type, state, size_bytes, error, replacing, paused, paused_fraction FROM downloads d
     WHERE state = 'queued' AND paused = 0 AND NOT EXISTS (SELECT 1 FROM book_files f WHERE f.id = d.file_id AND NOT ${openableFile("f")})
     ORDER BY requested_at, file_id
     """,

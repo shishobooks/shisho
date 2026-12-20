@@ -130,9 +130,11 @@ class DownloadStoreTest {
         assertEquals(true, store.row(10)?.paused)
         assertEquals(true, store.read { storedDownloads(it) }.first { it.fileId == 10L }.paused)
         assertEquals(true, store.read { bookDownloads(it, 1) }.files.first().paused)
+        assertEquals(listOf(11L), store.read(::transferable).map { it.fileId }, "the worker leaves it be")
 
         assertEquals(listOf(10L), store.resumeDownloads(listOf(10, 11)), "only one paused")
         assertEquals(false, store.row(10)?.paused)
+        assertEquals(listOf(10L, 11L), store.read(::transferable).map { it.fileId }, "and starts it again once resumed")
     }
 
     /** How far a Download not running has got is what its partial copy holds, while the copy it came from is known to carry on from. */
@@ -141,6 +143,7 @@ class DownloadStoreTest {
         assertEquals(0.25, DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 1000))
         assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = false, sizeBytes = 1000), "it would start over")
         assertNull(DownloadRules.keptFraction(partialBytes = null, carriesOn = true, sizeBytes = 1000), "nothing kept")
+        assertNull(DownloadRules.keptFraction(partialBytes = 0, carriesOn = true, sizeBytes = 1000), "nothing arrived yet, as a File of several Tracks paused early")
         assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 0), "a size the catalog doesn't know")
         assertEquals(1.0, DownloadRules.keptFraction(partialBytes = 1200, carriesOn = true, sizeBytes = 1000))
     }
