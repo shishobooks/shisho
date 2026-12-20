@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { API } from "@/libraries/api";
+import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import type { ListSkippedFilesResponse, SkippedFile } from "@/types";
 
@@ -178,7 +178,7 @@ describe("SkippedFilesNotice", () => {
     );
     expect(
       await screen.findByText(
-        "skip-me.acsm will be offered to Picky on the next scan.",
+        "skip-me.acsm will be offered to Picky the next time a scan runs it.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -188,6 +188,35 @@ describe("SkippedFilesNotice", () => {
     expect(
       screen.queryByRole("region", { name: /skipped by/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("drops a file the server no longer skips when trying it again finds that", async () => {
+    setAuth({ permissions: ["books:read", "libraries:write"] });
+    const request = serve([skipped()]);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    renderNotice();
+
+    await user.click(await screen.findByRole("button", { name: "See why" }));
+    const dialog = await screen.findByRole("dialog");
+    const retry = await within(dialog).findByRole("button", {
+      name: "Try Locked/skip-me.acsm again",
+    });
+    // The file was replaced since the list loaded: the server stops listing
+    // it, and has nothing to try again.
+    const listed = request.getMockImplementation()!;
+    await listed("POST", "/libraries/1/skipped-files/7/retry");
+    request.mockImplementation(async (method, path, body, query) => {
+      if (method === "POST") {
+        throw new ShishoAPIError("Skipped file not found.", "not_found", 404);
+      }
+      return listed(method, path, body, query);
+    });
+    await user.click(retry);
+
+    expect(
+      await within(dialog).findByText("No files are skipped now."),
+    ).toBeVisible();
   });
 
   it("keeps each file pending until its own retry ends", async () => {
@@ -231,7 +260,7 @@ describe("SkippedFilesNotice", () => {
     });
     expect(
       await screen.findByText(
-        "a.acsm will be offered to Picky on the next scan.",
+        "a.acsm will be offered to Picky the next time a scan runs it.",
       ),
     ).toBeInTheDocument();
     expect(

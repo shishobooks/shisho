@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -837,8 +838,10 @@ dispatchLoop:
 
 	// Now that the converters' outputs are imported, delete the originals
 	// the admin has Shisho delete, before orphan cleanup, which would
-	// otherwise take their supplement entries for missing files.
-	w.deleteConvertedOriginals(ctx, library, nil, jobConversionLog(jobLog), w.ignoreMonitorPath)
+	// otherwise take their supplement entries for missing files. Their
+	// copies are organized below, into the names the originals free.
+	copyBooks := w.deleteConvertedOriginals(ctx, library, nil, jobConversionLog(jobLog), w.ignoreMonitorPath)
+	maps.Copy(booksToOrganize, copyBooks)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

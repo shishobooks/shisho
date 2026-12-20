@@ -43,7 +43,7 @@ How many pages a **Printed page** sits from the File's page that carries it: pri
 _Avoid_: shift, page delta
 
 **Original File**:
-A **File** exactly as it sits in the library on disk. The web app calls it the "unmodified file" (**Download unmodified file**), because its download menu uses "original" for the File's own File Type, as opposed to a **Conversion**.
+A **File** exactly as it sits in the library on disk. The web app calls it the "unmodified file" (**Download unmodified file**), because "original" names the file an **Input Conversion** came from, as in "Delete originals after converting".
 _Avoid_: source file, raw file
 
 **Generated File**:

@@ -790,7 +790,13 @@ func (m *Monitor) processPendingEvents() {
 			m.log.Err(err).Warn("failed to load library to delete converted originals", logger.Data{"library_id": libraryID})
 			continue
 		}
-		m.worker.deleteConvertedOriginals(ctx, library, slices.Concat(paths, produced), log, m.IgnorePath)
+		// A copy made in an earlier batch, of an original an event that
+		// changes nothing compared (a chmod) brought back, takes the name
+		// the original frees in Step 3, and is reindexed after that.
+		for bookID := range m.worker.deleteConvertedOriginals(ctx, library, slices.Concat(paths, produced), log, m.IgnorePath) {
+			booksToOrganize[bookID] = struct{}{}
+			movedBookIDs[bookID] = struct{}{}
+		}
 	}
 
 	// ── Step 2: process REMOVE events second ────────────────────────────────
@@ -852,8 +858,10 @@ func (m *Monitor) processPendingEvents() {
 	//      book, its series, and its newly attached relations. Skip.
 	//   4. Book had a file move detected (tryDetectMove): files.filepath
 	//      changed, books.filepath too when the directory changed, and
-	//      organizeBooks above may have moved the files again. books_fts
-	//      copies both paths, so reindex the book after the organize.
+	//      organizeBooks above may have moved the files again. Or its
+	//      copy's original was deleted, and organizeBooks renamed the copy.
+	//      books_fts copies both paths, so reindex the book after the
+	//      organize.
 	if m.worker.searchService != nil {
 		logWarn := func(msg string, data logger.Data) {
 			m.log.Warn(msg, data)

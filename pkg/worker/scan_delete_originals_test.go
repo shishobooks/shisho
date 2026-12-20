@@ -10,6 +10,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
@@ -673,6 +674,58 @@ func TestDeleteOriginals_DeletesAnOriginalOrganizeMoved(t *testing.T) {
 	assertNotExists(t, record.SourcePath)
 	assertExists(t, *record.OutputPath)
 	assert.True(t, e.hasFileAt(*record.OutputPath))
+}
+
+// With Organize file structure on, a copy whose organized name an original
+// still holds takes a numbered name. Once the original is deleted, the copy
+// takes the name it frees.
+func TestDeleteOriginals_ACopyTakesTheNameItsOriginalFrees(t *testing.T) {
+	t.Parallel()
+	e := newOrganizedConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	// A RAR named .cbz, already at the name organizing gives its copy.
+	source := e.writeRAR(testgen.RAR5Comic, filepath.Join("Fixture Comic", "Fixture Comic.cbz"))
+	numbered := filepath.Join(e.library, "Fixture Comic", "Fixture Comic (1).cbz")
+
+	require.NoError(t, e.runScan())
+	require.True(t, e.hasFileAt(numbered), "the original holds the copy's organized name")
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, numbered)
+	assert.True(t, e.hasFileAt(source), "the copy takes the name the original freed")
+	assert.Equal(t, source, *e.conversionFor("qa-comic", source).OutputPath)
+}
+
+// The watcher can delete an original converted in an earlier batch, when an
+// event that changes nothing it compares, such as a chmod, brings it back.
+// Its copy takes the freed name too, and search follows the rename.
+func TestMonitor_ACopyTakesTheNameItsOriginalFrees(t *testing.T) {
+	t.Parallel()
+	e := newOrganizedConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source := e.writeRAR(testgen.RAR5Comic, filepath.Join("Fixture Comic", "Fixture Comic.cbz"))
+	numbered := filepath.Join(e.library, "Fixture Comic", "Fixture Comic (1).cbz")
+	require.NoError(t, e.runScan())
+	require.True(t, e.hasFileAt(numbered), "the original holds the copy's organized name")
+
+	e.turnOnDeleteOriginals("qa-comic")
+	libraryID := e.listLibraryIDs()[0]
+	m := newMonitor(e.worker)
+	m.pathToLibrary[e.library] = libraryID
+	m.pending[source] = pendingEvent{Op: fsnotify.Chmod, LibraryID: libraryID}
+	m.processPendingEvents()
+
+	assertNotExists(t, numbered)
+	require.True(t, e.hasFileAt(source), "the copy takes the name the original freed")
+	file, err := e.worker.bookService.RetrieveFile(e.ctx, books.RetrieveFileOptions{Filepath: &source, LibraryID: &libraryID})
+	require.NoError(t, err)
+	var indexed struct {
+		Filenames string `bun:"filenames"`
+	}
+	require.NoError(t, e.db.NewRaw("SELECT filenames FROM books_fts WHERE rowid = ?", file.BookID).Scan(e.ctx, &indexed))
+	assert.Equal(t, source, indexed.Filenames, "search follows the rename")
 }
 
 // In a folder named like the original, the Book's sidecar has the path the

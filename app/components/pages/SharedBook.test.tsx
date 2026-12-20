@@ -191,7 +191,7 @@ describe("SharedBook", () => {
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("aria-label")),
     ).toEqual([
-      "Download The Shared Book as CBZ (original)",
+      "Download The Shared Book as CBZ",
       "Download The Shared Book as KePub (converted)",
       "Download The Shared Book as EPUB (converted)",
     ]);
