@@ -120,20 +120,22 @@ const FileDownloadControl = ({
         </DropdownMenuLabel>
         {file.reachable_file_types.map((fileType) => {
           const label = fileTypeLabel(fileType);
-          // Marks which entry is the file's own File Type and which is a
-          // Conversion. "Original" names the type, not the Original File:
-          // both entries download a Generated File.
-          const kind = fileType === file.file_type ? "original" : "converted";
+          // Marks only the Conversions. The file's own File Type goes
+          // unmarked: "original" names the file an Input Conversion came
+          // from, so it would misdescribe a CBZ made from a CBR.
+          const converted = fileType !== file.file_type;
           return (
             <DropdownMenuItem
-              aria-label={`Download ${title} as ${label} (${kind})`}
+              aria-label={`Download ${title} as ${label}${converted ? " (converted)" : ""}`}
               key={fileType}
               onSelect={() => onDownloadAs(fileType)}
             >
               {label}
-              <span className="ml-auto pl-4 text-xs text-muted-foreground">
-                {kind}
-              </span>
+              {converted && (
+                <span className="ml-auto pl-4 text-xs text-muted-foreground">
+                  converted
+                </span>
+              )}
             </DropdownMenuItem>
           );
         })}

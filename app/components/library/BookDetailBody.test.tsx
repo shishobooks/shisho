@@ -1628,7 +1628,7 @@ describe("BookDetailBody file rows", () => {
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("aria-label")),
     ).toEqual([
-      "Download Deluxe as CBZ (original)",
+      "Download Deluxe as CBZ",
       "Download Deluxe as KePub (converted)",
       "Download Deluxe as EPUB (converted)",
     ]);
