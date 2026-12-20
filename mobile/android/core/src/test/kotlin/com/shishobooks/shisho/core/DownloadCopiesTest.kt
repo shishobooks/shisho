@@ -65,6 +65,20 @@ class DownloadCopiesTest {
         assertEquals(DownloadCopies.Gathered(4, 6), copies.kept(10))
     }
 
+    /** A Track's part, once kept, takes what it was fetched against with it, the last Track's too, which is put in place at once. */
+    @Test
+    fun aKeptTrackLeavesNoValidator() = runTest {
+        setUp()
+        store.queueDownloads(listOf(10))
+        publish(1, "a")
+        publish(2, "bb")
+        val last = copies.part(10, "mp3", AudioTrack(103, 3, 3.0, 3)).apply { writeText("ccc") }
+        ApiClient.validatorFile(last).writeText("etag")
+        assertEquals(DownloadCopies.Next.Placed, copies.publishTrack(10, TrackList.name(track(3, 3)), last))
+        val placed = copies.location(10, "mp3")
+        assertEquals(3, placed.listFiles().orEmpty().size, "only the Tracks: ${placed.list().orEmpty().toList()}")
+    }
+
     @Test
     fun aDownloadIsCompleteOnlyWithEveryTrack() = runTest {
         setUp()

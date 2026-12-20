@@ -98,6 +98,9 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
             val destination = File(staging, TrackList.fileName(track, row.fileType))
             destination.delete()
             if (!file.renameTo(destination)) throw IOException("couldn't keep a Track of file $fileId")
+            // Whole now, nothing carries on from it: gone before the last
+            // Track puts the folder in place.
+            ApiClient.validatorFile(file).delete()
         }
         advance(db, fileId, replaced)
     }
