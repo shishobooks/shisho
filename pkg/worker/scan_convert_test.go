@@ -684,7 +684,7 @@ func TestScanConvert_ATakenOutputNameGetsConvertedInstead(t *testing.T) {
 	assertNotExists(t, filepath.Join(bookDir, "book (converted) (converted).epub"))
 }
 
-func TestScanConvert_BothOutputNamesTakenIsSkipped(t *testing.T) {
+func TestScanConvert_ATakenConvertedNameIsNumbered(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
 	e.installQAPlugin("qa-wrap")
@@ -695,15 +695,35 @@ func TestScanConvert_BothOutputNamesTakenIsSkipped(t *testing.T) {
 	require.NoError(t, err)
 	source := e.writeFile("Book/book.qaw", "some text")
 
-	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter output already exists, skipping", existing), 1)
+	require.NoError(t, e.runScan())
+	assertExists(t, existing)
 	after, err := os.ReadFile(taken)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
-	assertNotExists(t, filepath.Join(bookDir, "book (converted) (converted).epub"))
+	assertExists(t, filepath.Join(bookDir, "book (converted 2).epub"))
 
 	require.NoError(t, e.runScan())
 	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+}
+
+func TestConvertedOutputName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		path string
+		n    int
+		want string
+	}{
+		{"/l/Saga.cbz", 1, "/l/Saga (converted).cbz"},
+		{"/l/Saga.cbz", 2, "/l/Saga (converted 2).cbz"},
+		{"/l/Saga (converted).cbz", 1, "/l/Saga (converted).cbz"},
+		{"/l/Saga (converted).cbz", 2, "/l/Saga (converted 2).cbz"},
+		{"/l/Saga (converted 2).cbz", 3, "/l/Saga (converted 3).cbz"},
+		{"/l/Book.kepub.epub", 1, "/l/Book (converted).kepub.epub"},
+		{"/l/notes", 1, "/l/notes (converted)"},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, convertedOutputName(tt.path, tt.n), "%s, %d", tt.path, tt.n)
+	}
 }
 
 func TestMonitor_ConvertsNewFileWithoutAScan(t *testing.T) {

@@ -271,7 +271,7 @@ plugin = {
 
 Return the actual output path, a file inside `targetDir`; Shisho ignores an output anywhere else. Hook-provided source and target paths are available to filesystem and archive operations without broad `fileAccess`.
 
-Shisho moves the output into the source's folder under the output's file name. If a file the converter didn't make already has that name, the output goes beside it with ` (converted)` before its extension, such as `Saga 01 (converted).cbz`. If that name is taken too, the output is discarded and the existing files are kept. The conversion is remembered as converted, but the existing file isn't counted as the converter's own output: the converter is still offered it as a source, and the source is never deleted for it. A converter that keeps the File Type, such as one that writes a repaired EPUB from an EPUB, must name its output differently from its source, for example `Book (repaired).epub`.
+Shisho moves the output into the source's folder under the output's file name. If a file the converter didn't make already has that name, the output goes beside it with ` (converted)` before its extension, such as `Saga 01 (converted).cbz`, or ` (converted 2)` and so on when that is taken too. Shisho never replaces a file already there, or counts it as the converter's output: the converter is still offered that file as a source. A converter that keeps the File Type, such as one that writes a repaired EPUB from an EPUB, must name its output differently from its source, for example `Book (repaired).epub`.
 
 Converters run during library scans and, for a library the file watcher monitors, as soon as the watcher sees a new or changed file.
 

@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -557,20 +559,11 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 
 	previous := p.records.get(c.key, path)
-	destPath := filepath.Join(filepath.Dir(path), filepath.Base(output))
-	// A file the converter didn't make that already has the copy's name, such
-	// as a supplement Organize named after its Book's main file, is never
-	// taken for the copy. The copy goes beside it as "Name (converted)"
-	// instead, when that name is free or holds this source's earlier copy.
-	if fileExists(destPath) && !previous.PlacedOutputAt(destPath) {
-		if alt := convertedOutputName(destPath); alt != destPath && (!fileExists(alt) || previous.PlacedOutputAt(alt)) {
-			destPath = alt
-		}
-	}
+	destPath := outputDestination(filepath.Join(filepath.Dir(path), filepath.Base(output)), previous)
 	record.Outcome = models.PluginConversionConverted
 	record.OutputPath = &destPath
 
-	if existing, err := os.Stat(destPath); err == nil {
+	if existing, err := os.Lstat(destPath); err == nil {
 		p.log.info("converter output already exists, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 		// A file there is found rather than made, unless it's the copy this
 		// converter made from an earlier version of the source, as Shisho
@@ -590,7 +583,8 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	if p.ignore != nil {
 		p.ignore(destPath)
 	}
-	if err := fileutils.MoveFile(output, destPath); err != nil {
+	// Never replaces a file that appeared at destPath since it was checked.
+	if err := fileutils.MoveNoReplace(output, destPath); err != nil {
 		p.log.warn("converter: failed to move output", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"source": output,
 			"dest":   destPath,
@@ -610,20 +604,54 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	return destPath, true
 }
 
-// convertedOutputName returns path with " (converted)" before its
-// extension, or path itself when its name already ends that way.
-func convertedOutputName(path string) string {
-	ext := filepath.Ext(path)
-	base := strings.TrimSuffix(path, ext)
-	if strings.HasSuffix(base, " (converted)") {
+// maxConvertedOutputNames bounds the numbered names tried for one output.
+const maxConvertedOutputNames = 100
+
+// convertedSuffixRE matches the " (converted)" or " (converted 2)" a copy's
+// name ends with, before its extension.
+var convertedSuffixRE = regexp.MustCompile(` \(converted(?: [0-9]+)?\)$`)
+
+// outputDestination returns where an output named path goes. A file the
+// converter didn't make that already has that name, such as a supplement
+// Organize named after its Book's main file, is never taken for the copy:
+// the copy goes beside it as "Name (converted)", then "Name (converted 2)"
+// and so on. A name holding this source's earlier copy, unchanged, is still
+// its own. With every name taken, path is returned, and the output is
+// discarded.
+func outputDestination(path string, previous *models.PluginConversion) string {
+	usable := func(candidate string) bool {
+		info, err := os.Lstat(candidate)
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		if err != nil || !previous.PlacedOutputAt(candidate) {
+			return false
+		}
+		// From before Shisho kept track: unknown, so still counted as its own.
+		return previous.OutputPlaced == nil || previous.OutputUnchanged(info)
+	}
+	if usable(path) {
 		return path
 	}
-	return base + " (converted)" + ext
+	for n := 1; n <= maxConvertedOutputNames; n++ {
+		if candidate := convertedOutputName(path, n); candidate != path && usable(candidate) {
+			return candidate
+		}
+	}
+	return path
 }
 
-func fileExists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
+// convertedOutputName returns path named as the nth fallback for a copy:
+// " (converted)" before its extension for the first, " (converted n)" after.
+// A " (converted)" the name already has is replaced, not repeated, and a
+// KePub keeps its whole .kepub.epub.
+func convertedOutputName(path string, n int) string {
+	ext := models.FileExtensionForPath(path)
+	stem := convertedSuffixRE.ReplaceAllString(strings.TrimSuffix(path, ext), "")
+	if n == 1 {
+		return stem + " (converted)" + ext
+	}
+	return fmt.Sprintf("%s (converted %d)%s", stem, n, ext)
 }
 
 // saveUnconverted records an attempt that made nothing: declined, timed out,

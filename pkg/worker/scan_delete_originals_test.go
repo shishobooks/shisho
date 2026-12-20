@@ -130,13 +130,11 @@ func TestDeleteOriginals_TurningItOnCoversEarlierConversions(t *testing.T) {
 	e.installQAPlugin("qa-comic")
 	first, firstOutput := e.convertedComic("One")
 	second, secondOutput := e.convertedComic("Two")
-	// Different comics already have both names the third one's copy could
-	// get, so the third one's copy isn't the converter's.
-	taken := e.writeRAR(testgen.RAR5Comic, "Three/Comic.cbr")
-	other := e.writeZIPComic("Three/Comic.cbz", "Someone Else")
-	e.writeZIPComic("Three/Comic (converted).cbz", "Someone Else")
+	// The third one changed after it was converted.
+	taken, other := e.convertedComic("Three")
 	require.NoError(t, e.runScan())
-	assert.Equal(t, "Someone Else", e.bookOf(other).Title)
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(taken, later, later))
 
 	toDelete := e.deletableOriginals("qa-comic")
 	assert.ElementsMatch(t, []string{first, second}, toDelete)
@@ -187,24 +185,47 @@ func TestDeleteOriginals_ACopyWhoseNameIsTakenGoesBesideIt(t *testing.T) {
 	assert.Equal(t, copied, *record.OutputPath)
 }
 
-// With "(converted)" taken too, the copy is discarded and the original kept,
-// so no file is ever taken for a copy.
-func TestDeleteOriginals_KeepsAnOriginalWhenBothCopyNamesAreTaken(t *testing.T) {
+// With "(converted)" taken too, the copy is numbered, so no file already
+// there is taken for it.
+func TestDeleteOriginals_NumbersACopyWhenItsConvertedNameIsTaken(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
 	e.installQAPlugin("qa-comic")
 	e.turnOnDeleteOriginals("qa-comic")
 	source := e.writeRAR(testgen.RAR5Comic, "Saga/Comic.cbr")
 	e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
-	e.writeZIPComic("Saga/Comic (converted).cbz", "Someone Else Again")
+	e.writeZIPComic("Saga/Comic (converted).cbz", "Someone Else")
 
 	require.NoError(t, e.runScan())
 
-	assertExists(t, source)
+	copied := filepath.Join(e.library, "Saga", "Comic (converted 2).cbz")
+	assert.Equal(t, models.FileRoleMain, e.fileAt(copied).FileRole)
+	assertNotExists(t, source)
+	assert.Equal(t, copied, *e.conversionFor("qa-comic", source).OutputPath)
+}
+
+// A copy this converter made that was since replaced by another file isn't
+// its copy any more, so converting the changed source again puts the new
+// copy beside that file.
+func TestScanConvert_AReplacedCopyIsntTakenForTheNewOne(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	source, output := e.convertedComic("Saga")
+	require.NoError(t, e.runScan())
+	require.Equal(t, output, *e.conversionFor("qa-comic", source).OutputPath)
+
+	require.NoError(t, os.Remove(output))
+	e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+	require.NoError(t, e.runScan())
+
+	copied := filepath.Join(e.library, "Saga", "Comic (converted).cbz")
+	assertExists(t, copied)
 	record := e.conversionFor("qa-comic", source)
-	require.NotNil(t, record.OutputPlaced)
-	assert.False(t, *record.OutputPlaced, "Shisho found the output rather than putting it there")
-	assert.Empty(t, e.deletableOriginals("qa-comic"))
+	assert.Equal(t, copied, *record.OutputPath)
+	assert.True(t, record.MadeOutput())
 }
 
 func TestDeleteOriginals_KeepsAChangedOriginal(t *testing.T) {
@@ -341,14 +362,25 @@ func TestScanConvert_AFileFoundUnderTheOutputNameIsStillASource(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
 	e.installQAPlugin("qa-comic")
-	cbr := e.writeRAR(testgen.RAR5Comic, "Saga/Saga.cbr")
+	cbr := e.writeRAR(testgen.RAR4Comic, "Saga/Saga.cbr")
 	rarCBZ := e.writeRAR(testgen.RAR5Comic, "Saga/Saga.cbz")
 
 	require.NoError(t, e.runScan())
 
 	assert.Equal(t, 1, e.callCount("qa-comic", cbr))
 	assert.Equal(t, 1, e.callCount("qa-comic", rarCBZ))
-	e.assertConvertedComic(filepath.Join(e.library, "Saga", "Saga (converted).cbz"))
+	// Each gets a copy of its own, whichever is converted first.
+	var outputs []string
+	for _, source := range []string{cbr, rarCBZ} {
+		record := e.conversionFor("qa-comic", source)
+		require.True(t, record.MadeOutput(), source)
+		assertExists(t, *record.OutputPath)
+		outputs = append(outputs, *record.OutputPath)
+	}
+	assert.ElementsMatch(t, []string{
+		filepath.Join(e.library, "Saga", "Saga (converted).cbz"),
+		filepath.Join(e.library, "Saga", "Saga (converted 2).cbz"),
+	}, outputs)
 }
 
 func TestMonitor_DeletesANewOriginalOnceItsCopyIsImported(t *testing.T) {

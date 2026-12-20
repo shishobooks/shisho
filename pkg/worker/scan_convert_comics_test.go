@@ -130,6 +130,7 @@ func TestDeriveInitialTitle_LeavesOutConverted(t *testing.T) {
 	// A name that is all parenthesized parts falls back to the file name,
 	// still without the suffix the CBR Converter adds.
 	assert.Equal(t, "(Special)", deriveInitialTitle("/library/(Special) (converted).cbz", true, nil))
+	assert.Equal(t, "(Special)", deriveInitialTitle("/library/(Special) (converted 2).cbz", true, nil))
 }
 
 func TestScanConvert_NothingToDoIsRememberedAndNotSkipped(t *testing.T) {
