@@ -130,10 +130,11 @@ func TestDeleteOriginals_TurningItOnCoversEarlierConversions(t *testing.T) {
 	e.installQAPlugin("qa-comic")
 	first, firstOutput := e.convertedComic("One")
 	second, secondOutput := e.convertedComic("Two")
-	// A different comic already has the name the third one's copy would
+	// Different comics already have both names the third one's copy could
 	// get, so the third one's copy isn't the converter's.
 	taken := e.writeRAR(testgen.RAR5Comic, "Three/Comic.cbr")
 	other := e.writeZIPComic("Three/Comic.cbz", "Someone Else")
+	e.writeZIPComic("Three/Comic (converted).cbz", "Someone Else")
 	require.NoError(t, e.runScan())
 	assert.Equal(t, "Someone Else", e.bookOf(other).Title)
 
@@ -156,21 +157,54 @@ func TestDeleteOriginals_TurningItOnCoversEarlierConversions(t *testing.T) {
 	assert.Empty(t, e.deletableOriginals("qa-comic"))
 }
 
-func TestDeleteOriginals_KeepsAnOriginalWhoseOutputNameWasTaken(t *testing.T) {
+// A file already under the copy's name, such as a supplement Organize named
+// after its Book's main file, isn't taken for the copy: the copy goes beside
+// it as "(converted)", and the original is deleted for that copy.
+func TestDeleteOriginals_ACopyWhoseNameIsTakenGoesBesideIt(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)
 	e.installQAPlugin("qa-comic")
 	e.turnOnDeleteOriginals("qa-comic")
 	source := e.writeRAR(testgen.RAR5Comic, "Saga/Comic.cbr")
 	other := e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
+	before, err := os.ReadFile(other)
+	require.NoError(t, err)
+
+	require.NoError(t, e.runScan())
+
+	// Both CBZs are main Files of the one Book in the folder.
+	copied := filepath.Join(e.library, "Saga", "Comic (converted).cbz")
+	file := e.fileAt(copied)
+	assert.Equal(t, models.FileRoleMain, file.FileRole)
+	require.NotNil(t, file.PageCount)
+	assert.Equal(t, 2, *file.PageCount)
+	after, err := os.ReadFile(other)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the file that had the name is left alone")
+	assertNotExists(t, source)
+	record := e.conversionFor("qa-comic", source)
+	require.NotNil(t, record.OutputPath)
+	assert.Equal(t, copied, *record.OutputPath)
+}
+
+// With "(converted)" taken too, the copy is discarded and the original kept,
+// so no file is ever taken for a copy.
+func TestDeleteOriginals_KeepsAnOriginalWhenBothCopyNamesAreTaken(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	e.turnOnDeleteOriginals("qa-comic")
+	source := e.writeRAR(testgen.RAR5Comic, "Saga/Comic.cbr")
+	e.writeZIPComic("Saga/Comic.cbz", "Someone Else")
+	e.writeZIPComic("Saga/Comic (converted).cbz", "Someone Else Again")
 
 	require.NoError(t, e.runScan())
 
 	assertExists(t, source)
-	assertExists(t, other)
 	record := e.conversionFor("qa-comic", source)
 	require.NotNil(t, record.OutputPlaced)
 	assert.False(t, *record.OutputPlaced, "Shisho found the output rather than putting it there")
+	assert.Empty(t, e.deletableOriginals("qa-comic"))
 }
 
 func TestDeleteOriginals_KeepsAChangedOriginal(t *testing.T) {

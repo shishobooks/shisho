@@ -219,6 +219,13 @@ func (c *PluginConversion) MadeOutput() bool {
 	return c.OutputPath != nil && c.OutputPlaced != nil && *c.OutputPlaced
 }
 
+// PlacedOutputAt reports whether path is where this record's output went,
+// as Shisho placed it or from before Shisho kept track, rather than a file
+// of that name Shisho found there. A nil record placed nothing.
+func (c *PluginConversion) PlacedOutputAt(path string) bool {
+	return c != nil && c.OutputPath != nil && *c.OutputPath == path && (c.OutputPlaced == nil || *c.OutputPlaced)
+}
+
 // SetOutput records info, the output's as Shisho placed it.
 func (c *PluginConversion) SetOutput(info os.FileInfo) {
 	size, modifiedAt := info.Size(), info.ModTime()

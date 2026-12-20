@@ -556,7 +556,17 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		return "", false
 	}
 
+	previous := p.records.get(c.key, path)
 	destPath := filepath.Join(filepath.Dir(path), filepath.Base(output))
+	// A file the converter didn't make that already has the copy's name, such
+	// as a supplement Organize named after its Book's main file, is never
+	// taken for the copy. The copy goes beside it as "Name (converted)"
+	// instead, when that name is free or holds this source's earlier copy.
+	if fileExists(destPath) && !previous.PlacedOutputAt(destPath) {
+		if alt := convertedOutputName(destPath); alt != destPath && (!fileExists(alt) || previous.PlacedOutputAt(alt)) {
+			destPath = alt
+		}
+	}
 	record.Outcome = models.PluginConversionConverted
 	record.OutputPath = &destPath
 
@@ -568,7 +578,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		// its output, so it isn't offered back to it, but it isn't a copy of
 		// this version either: unknown, so the source isn't deleted for it.
 		record.OutputPlaced = new(false)
-		if previous := p.records.get(c.key, path); previous != nil && previous.OutputPath != nil && *previous.OutputPath == destPath &&
+		if previous != nil && previous.OutputPath != nil && *previous.OutputPath == destPath &&
 			(previous.OutputPlaced == nil || (previous.MadeOutput() && previous.OutputUnchanged(existing))) {
 			record.OutputPlaced = nil
 		}
@@ -598,6 +608,22 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	p.claim(path, destPath)
 	p.log.info("converter produced file", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 	return destPath, true
+}
+
+// convertedOutputName returns path with " (converted)" before its
+// extension, or path itself when its name already ends that way.
+func convertedOutputName(path string) string {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	if strings.HasSuffix(base, " (converted)") {
+		return path
+	}
+	return base + " (converted)" + ext
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // saveUnconverted records an attempt that made nothing: declined, timed out,
