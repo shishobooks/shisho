@@ -415,6 +415,25 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	}
 	mains = withTracks
 
+	// A File the user split or combined keeps its Tracks in other folders,
+	// as after combining parts that were Books of their own folders. They
+	// are read here with this directory's, so its plan holds them all.
+	listed := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		listed[path] = true
+	}
+	for _, f := range mains {
+		if !isPinnedFile(f) {
+			continue
+		}
+		for _, row := range f.Tracks {
+			if !listed[row.Filepath] && fileutils.AudioBookDir(row.Filepath, roots) != bookDir {
+				listed[row.Filepath] = true
+				paths = append(paths, row.Filepath)
+			}
+		}
+	}
+
 	// Files whose folder moved: their Tracks are gone from where they were
 	// and here under the same names and sizes.
 	var unowned []string
@@ -1323,7 +1342,7 @@ func (w *Worker) scanAudioPathOutsidePlan(ctx context.Context, opts ScanOptions,
 	roots := libraryRoots(library)
 	dir := fileutils.AudioBookDir(path, roots)
 	if isLibraryRoot(dir, roots) {
-		return ctx, nil, false, nil
+		return w.scanRootTrackOfAFile(ctx, opts, cache)
 	}
 	ctx = withAudioPlans(ctx)
 	plans := audioPlansFrom(ctx)
@@ -1353,6 +1372,38 @@ func (w *Worker) scanAudioPathOutsidePlan(ctx context.Context, opts ScanOptions,
 	}
 	opts.FilePath = primary
 	result, err := w.scanFileByPath(ctx, opts, cache)
+	return ctx, result, true, err
+}
+
+// scanRootTrackOfAFile handles an audio path directly in a library root
+// that is a Track of a File other than its first, as when the user combined
+// Files there: it scans that File rather than making the Track a File. A
+// Scan of the whole library scans the File through its first Track's path
+// or its Book directory's regroup, so it skips the path. It reports handled
+// false for any other path, which the caller scans as its own File.
+func (w *Worker) scanRootTrackOfAFile(ctx context.Context, opts ScanOptions, cache *ScanCache) (context.Context, *ScanResult, bool, error) {
+	path := opts.FilePath
+	if cache != nil {
+		if cache.GetKnownFile(path) != nil || !cache.IsKnownPath(path) {
+			return ctx, nil, false, nil
+		}
+		return ctx, nil, true, nil
+	}
+	file, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: &path, LibraryID: &opts.LibraryID})
+	if err == nil && file != nil {
+		return ctx, nil, false, nil
+	}
+	if err != nil && !errors.Is(err, errcodes.NotFound("File")) {
+		return ctx, nil, true, errors.Wrap(err, "failed to check if file exists")
+	}
+	fileID, err := w.bookService.RetrieveFileIDByTrackPath(ctx, path)
+	if errors.Is(err, errcodes.NotFound("File")) {
+		return ctx, nil, false, nil
+	}
+	if err != nil {
+		return ctx, nil, true, err
+	}
+	result, err := w.scanFileByID(ctx, ScanOptions{FileID: fileID, ForceRefresh: opts.ForceRefresh, JobLog: opts.JobLog}, nil)
 	return ctx, result, true, err
 }
 

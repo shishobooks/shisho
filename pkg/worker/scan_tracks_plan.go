@@ -114,7 +114,7 @@ func planAudioGroups(bookDir string, tracks []*diskTrack, files []*models.File, 
 	pinnedPaths := map[string]bool{}
 	var automatic []*models.File
 	for _, f := range files {
-		if (f.Grouping == models.FileGroupingAutomatic || f.Grouping == "") && (keep == nil || !keep(f)) {
+		if !isPinnedFile(f) && (keep == nil || !keep(f)) {
 			automatic = append(automatic, f)
 			continue
 		}
@@ -223,6 +223,12 @@ func planAudioGroups(bookDir string, tracks []*diskTrack, files []*models.File, 
 	return plans
 }
 
+// isPinnedFile reports whether the user split or combined a File, so Scans
+// keep its Tracks rather than group them (ADR 0035).
+func isPinnedFile(f *models.File) bool {
+	return f.Grouping != models.FileGroupingAutomatic && f.Grouping != ""
+}
+
 // fileTrackRows returns a File's Tracks in play order, or its own path as
 // its one Track when it has none stored yet (a File made main by its user).
 func fileTrackRows(f *models.File) []*models.FileTrack {
@@ -246,13 +252,14 @@ func trackPathsOf(tracks []*diskTrack) []string {
 }
 
 // orderTracks puts a group's files in play order: by disc and track number
-// when every file has both and no two share a pair; otherwise by a natural
-// sort of the path within the Book directory.
+// when every file has a track number, every file or none has a disc number,
+// and no two share a pair; otherwise by a natural sort of the path within
+// the Book directory.
 func orderTracks(tracks []*diskTrack, bookDir string) []*diskTrack {
 	ordered := slices.Clone(tracks)
 	if byTags(ordered) {
 		slices.SortStableFunc(ordered, func(a, b *diskTrack) int {
-			if d := *a.track.DiscNumber - *b.track.DiscNumber; d != 0 {
+			if d := ptrValue(a.track.DiscNumber) - ptrValue(b.track.DiscNumber); d != 0 {
 				return d
 			}
 			return *a.track.TrackNumber - *b.track.TrackNumber
@@ -269,12 +276,15 @@ func byTags(tracks []*diskTrack) bool {
 	if len(tracks) < 2 {
 		return false
 	}
+	// Disc numbers count only when every Track has one, so a Track without
+	// one can't be placed against those with one.
+	withDiscs := tracks[0].track.DiscNumber != nil
 	seen := map[[2]int]bool{}
 	for _, t := range tracks {
-		if t.track.TrackNumber == nil || t.track.DiscNumber == nil {
+		if t.track.TrackNumber == nil || (t.track.DiscNumber != nil) != withDiscs {
 			return false
 		}
-		pair := [2]int{*t.track.DiscNumber, *t.track.TrackNumber}
+		pair := [2]int{ptrValue(t.track.DiscNumber), *t.track.TrackNumber}
 		if seen[pair] {
 			return false
 		}

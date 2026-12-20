@@ -127,6 +127,30 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	f.insert(mp3File)
 	supplementFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeEPUB, FileRole: models.FileRoleSupplement, Filepath: testgen.WriteFile(t, fileBook.Filepath, "extras.epub", emptyEPUB.Bytes()), FilesizeBytes: 1}
 	f.insert(supplementFile)
+	// Audiobook Files of two Tracks, in a Book of their own: one whole, one
+	// whose second Track is gone from disk, and another whose Tracks aren't
+	// the first's.
+	trackBook := &models.Book{
+		LibraryID: f.lib.ID, Title: "Track Files", TitleSource: models.DataSourceManual,
+		SortTitle: "Track Files", SortTitleSource: models.DataSourceFilepath,
+		AuthorSource: models.DataSourceFilepath, Filepath: t.TempDir(),
+	}
+	f.insert(trackBook)
+	insertTrackFile := func(names ...string) (*models.File, []*models.FileTrack) {
+		file := &models.File{LibraryID: f.lib.ID, BookID: trackBook.ID, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: filepath.Join(trackBook.Filepath, names[0]), FilesizeBytes: int64(3 * len(names))}
+		f.insert(file)
+		tracks := make([]*models.FileTrack, len(names))
+		for i, name := range names {
+			path := testgen.WriteFile(t, trackBook.Filepath, name, []byte("mp3"))
+			tracks[i] = &models.FileTrack{LibraryID: f.lib.ID, FileID: file.ID, SortOrder: i + 1, Filepath: path, FilesizeBytes: 3, DurationSeconds: 1}
+			f.insert(tracks[i])
+		}
+		return file, tracks
+	}
+	multiTrackFile, multiTracks := insertTrackFile("01.mp3", "02.mp3")
+	gappedFile, gappedTracks := insertTrackFile("gap 01.mp3", "gap 02.mp3")
+	require.NoError(t, os.Remove(gappedTracks[1].Filepath))
+	_, otherTracks := insertTrackFile("other 01.mp3", "other 02.mp3")
 	var kindle struct {
 		ID string `json:"id"`
 	}
@@ -137,6 +161,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	appHeaders := map[string]string{
 		echo.HeaderAuthorization:    "Bearer " + appDevice.Credential,
 		shishoapp.HeaderAppProtocol: strconv.Itoa(shishoapp.Protocol),
+	}
+	// The headers of an app of the first protocol, which can't open a File of
+	// several Tracks.
+	firstProtocolHeaders := map[string]string{
+		echo.HeaderAuthorization:    "Bearer " + appDevice.Credential,
+		shishoapp.HeaderAppProtocol: "1",
 	}
 	var koreader struct {
 		ID string `json:"id"`
@@ -877,6 +907,86 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", seeded.bookID),
 			body:   fmt.Sprintf(`{"file_ids":[%d]}`, seeded.fileID),
 			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "split of a File that does not exist",
+			method: http.MethodPost, path: "/api/books/files/999999/split",
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
+			name:   "combine of Files of a Book that does not exist",
+			method: http.MethodPost, path: "/api/books/999999/combine-files",
+			body:   fmt.Sprintf(`{"file_ids":[%d,%d]}`, multiTrackFile.ID, gappedFile.ID),
+			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
+		},
+		{
+			name:   "combine of a File of another Book",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", trackBook.ID),
+			body:   fmt.Sprintf(`{"file_ids":[%d,%d]}`, multiTrackFile.ID, mp3File.ID),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "File does not belong to this book.",
+		},
+		{
+			name:   "combine of a File that is not an audiobook",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", fileBook.ID),
+			body:   fmt.Sprintf(`{"file_ids":[%d,%d]}`, mp3File.ID, emptyEPUBFile.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Only audiobook Files can be combined.",
+		},
+		{
+			name:   "streaming a Track of a File that does not exist",
+			method: http.MethodGet, path: "/api/books/files/999999/tracks/1/stream",
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
+			name:   "streaming a Track of another File",
+			method: http.MethodGet, path: fmt.Sprintf("/api/books/files/%d/tracks/%d/stream", multiTrackFile.ID, otherTracks[0].ID),
+			status: http.StatusNotFound, code: "not_found", message: "Track not found.",
+		},
+		{
+			name:   "streaming a Track gone from disk",
+			method: http.MethodGet, path: fmt.Sprintf("/api/books/files/%d/tracks/%d/stream", gappedFile.ID, gappedTracks[1].ID),
+			status: http.StatusNotFound, code: "not_found", message: "One of this audiobook's files is missing from its library folder.",
+		},
+		{
+			name:   "Shisho app download of a Track of a File that does not exist",
+			method: http.MethodGet, path: "/mobile/files/999999/tracks/1/download",
+			header: appHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
+			name:   "Shisho app download of a Track of another File",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/tracks/%d/download", multiTrackFile.ID, otherTracks[0].ID),
+			header: appHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "Track not found.",
+		},
+		{
+			name:   "Shisho app stream of a Track of another File",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/tracks/%d/stream", multiTrackFile.ID, otherTracks[0].ID),
+			header: appHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "Track not found.",
+		},
+		{
+			name:   "Shisho app download of a Track of a File with a Track gone from disk",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/tracks/%d/download", gappedFile.ID, gappedTracks[0].ID),
+			header: appHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "One of this audiobook's files is missing from its library folder.",
+		},
+		{
+			name:   "Shisho app stream of a whole File of several Tracks",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/stream", multiTrackFile.ID),
+			header: appHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
+			name:   "Shisho app of the first protocol downloading a File of several Tracks",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/download", multiTrackFile.ID),
+			header: firstProtocolHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
+			name:   "Shisho app of the first protocol downloading a Track",
+			method: http.MethodGet, path: fmt.Sprintf("/mobile/files/%d/tracks/%d/download", multiTrackFile.ID, multiTracks[0].ID),
+			header: firstProtocolHeaders,
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
 		},
 		{
 			name:   "generated download of a type with no generator",

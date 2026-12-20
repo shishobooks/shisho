@@ -34,8 +34,8 @@ func TestOrganizedTrackNumbers(t *testing.T) {
 	assert.Nil(t, organizedTrackNumbers([]string{"/b/Book - 01.mp3"}), "one Track")
 }
 
-// Tags order Tracks only when every Track has both a disc and a track
-// number and no pair repeats.
+// Tags order Tracks only when every Track has a track number, every Track
+// or none has a disc number, and no pair repeats.
 func TestByTags(t *testing.T) {
 	t.Parallel()
 	n := func(v int) *int { return &v }
@@ -43,7 +43,9 @@ func TestByTags(t *testing.T) {
 		return &diskTrack{track: &models.FileTrack{DiscNumber: disc, TrackNumber: num}}
 	}
 	assert.True(t, byTags([]*diskTrack{track(n(1), n(2)), track(n(1), n(1))}))
-	assert.False(t, byTags([]*diskTrack{track(nil, n(2)), track(nil, n(1))}), "track numbers alone")
+	assert.True(t, byTags([]*diskTrack{track(nil, n(2)), track(nil, n(1))}), "track numbers alone")
+	assert.False(t, byTags([]*diskTrack{track(nil, n(1)), track(nil, n(1))}), "a repeated track number")
+	assert.False(t, byTags([]*diskTrack{track(n(1), n(1)), track(n(1), nil)}), "a track number missing")
 	assert.False(t, byTags([]*diskTrack{track(n(1), n(1)), track(nil, n(2))}), "a disc missing")
 	assert.False(t, byTags([]*diskTrack{track(n(1), n(1)), track(n(1), n(1))}), "a repeated pair")
 	assert.False(t, byTags([]*diskTrack{track(n(1), n(1))}), "one Track")
