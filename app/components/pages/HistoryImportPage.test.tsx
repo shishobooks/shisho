@@ -3129,6 +3129,70 @@ describe("HistoryImportPage", () => {
       ).toHaveLength(1);
     });
 
+    it("names a combined Read-through asked about by its days, before and after the answer", async () => {
+      const [first] = parts().passes;
+      const asked = {
+        ...first,
+        begin_day: "2026-09-01",
+        end_day: "2026-09-04",
+      };
+      const name =
+        "Not every part of the combined Read-through (Sep 1, 2026 to Sep 4, 2026) was finished. Did you give up, or are you still listening?";
+      for (const outcome of ["", "abandoned"] as const) {
+        renderPage({
+          draft: {
+            ...draftOf(rows, [
+              {
+                rows: [1, 2],
+                parts: parts({ passes: [first, { ...asked, outcome }] }),
+              },
+            ]),
+            service: "audible",
+          },
+        });
+
+        await screen.findByRole("heading", { name: "Import from Audible" });
+        const card = within(rowOf("The Glass Orchard"));
+        expect(card.getByRole("radiogroup", { name })).toBeVisible();
+        cleanup();
+      }
+    });
+
+    it("says what the switch does as it stands", async () => {
+      const cases = [
+        {
+          parts: parts({ numbered: false, combined: true }),
+          text: "Their titles don't say they're parts of one book, but you've combined them. Turn this off to keep them separate, as for two editions.",
+        },
+        {
+          parts: parts({ numbered: false, combined: false }),
+          text: "Their titles don't say they're parts of one book, so Shisho keeps them separate, as for two editions. Turn this on if they're parts.",
+        },
+        {
+          parts: parts({ numbered: true, combined: false }),
+          text: "Their titles say they're parts of one book, but you've kept them separate. Turn this on to combine them.",
+        },
+        {
+          parts: parts({ numbered: true, combined: true }),
+          text: "Their titles say they're parts of one book, so Shisho combines them. Turn this off if they're separate.",
+        },
+      ];
+      for (const c of cases) {
+        renderPage({
+          draft: {
+            ...draftOf(rows, [{ rows: [1, 2], parts: c.parts }]),
+            service: "audible",
+          },
+        });
+
+        await screen.findByRole("heading", { name: "Import from Audible" });
+        expect(
+          within(rowOf("The Glass Orchard")).getByText(c.text),
+        ).toBeVisible();
+        cleanup();
+      }
+    });
+
     it("asks whether combined parts are a Read-through Shisho has beside the switch", async () => {
       const undated: HistoryImportCombine = {
         ...conflict,

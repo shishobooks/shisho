@@ -662,6 +662,19 @@ const finishChoices = (stillGo: boolean): Choice<ReadThroughOutcome>[] => [
 
 // How a pass with a finish Shisho worked out ended, folded behind a button
 // until the user wants to change it, or has.
+// What the switch combining a Book's titles does as it stands, from what
+// their titles say and whether the user turned it the other way.
+const switchHint = ({ numbered, combined }: HistoryImportCardParts) => {
+  if (numbered) {
+    return combined
+      ? "Their titles say they're parts of one book, so Shisho combines them. Turn this off if they're separate."
+      : "Their titles say they're parts of one book, but you've kept them separate. Turn this on to combine them.";
+  }
+  return combined
+    ? "Their titles don't say they're parts of one book, but you've combined them. Turn this off to keep them separate, as for two editions."
+    : "Their titles don't say they're parts of one book, so Shisho keeps them separate, as for two editions. Turn this on if they're parts.";
+};
+
 const FinishChoice = ({
   id,
   pass,
@@ -681,15 +694,18 @@ const FinishChoice = ({
 }) => {
   const [open, setOpen] = useState(false);
   if (!open && pass.outcome === "finished") {
+    // In a block of its own, so the buttons of several passes stack.
     return (
-      <Button
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-        size="sm"
-        variant="outline"
-      >
-        {label}
-      </Button>
+      <div>
+        <Button
+          disabled={disabled}
+          onClick={() => setOpen(true)}
+          size="sm"
+          variant="outline"
+        >
+          {label}
+        </Button>
+      </div>
     );
   }
   return (
@@ -1311,11 +1327,7 @@ const PartsChoices = ({
             Combine the {titles.toLocaleString()} titles into one Read-through
           </Label>
         </div>
-        <p className="text-muted-foreground">
-          {parts.numbered
-            ? "Their titles say they're parts of one book, so Shisho combines them. Turn this off if they're separate."
-            : "Their titles don't say they're parts of one book, so Shisho keeps them separate, as for two editions. Turn this on if they're parts."}
-        </p>
+        <p className="text-muted-foreground">{switchHint(parts)}</p>
       </div>
       {parts.combined &&
         parts.passes.map((pass, k) =>
@@ -1328,7 +1340,7 @@ const PartsChoices = ({
               key={`outcome-${k}`}
               label={
                 parts.passes.length > 1
-                  ? `Not every part of the Read-through (${passLabel({ ...pass, paused: false })}) was finished. ${stoppedQuestion(canStillGo(parts.passes, k))}`
+                  ? `Not every part of the combined Read-through (${daysLabel("finished", pass)}) was finished. ${stoppedQuestion(canStillGo(parts.passes, k))}`
                   : `Not every part was finished. ${stoppedQuestion(canStillGo(parts.passes, k))}`
               }
               onChange={(value) => onAnswer(value, k)}

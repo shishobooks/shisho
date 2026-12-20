@@ -22,14 +22,14 @@ var tidewater = []audiobook{
 }
 
 // toBook points every row of the draft at book and confirms the ones that
-// need no other answer.
+// need no other answer. Each title joining the Book has the ones there
+// confirmed again, so they're confirmed once all are there.
 func (a *importAPI) toBook(book *models.Book) HistoryImportResponse {
 	a.t.Helper()
-	var draft HistoryImportResponse
 	for _, row := range a.draft().Rows {
-		draft = a.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+		a.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
 	}
-	return draft
+	return a.confirmAll()
 }
 
 // cardWith is the draft's card holding row id.
@@ -558,6 +558,29 @@ func TestAudible_TitlesCombinedByHandSeparateWhenOneLeaves(t *testing.T) {
 	require.NotNil(t, parts)
 	assert.False(t, parts.Combined, "the titles combined were another pair")
 	assert.True(t, rowsByTitle(draft)["The Glass Orchard"].Listening.Passes[0].Asks, "the answer went with the pair")
+}
+
+func TestAudible_TheTitlesATitleLeavesAreConfirmedAgain(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B)
+	fullCast := audiobook{asin: "B0TESTORC2", product: "The Glass Orchard: Full Cast (Unabridged)", minutes: 500}
+	api.mustUpload(audibleCSV(t, orchard.listen("2026-03-01", 0, 600), fullCast.listen("2026-05-01", 0, 500)))
+	byTitle := rowsByTitle(api.draft())
+	for _, title := range []string{"The Glass Orchard", "The Glass Orchard: Full Cast"} {
+		api.mustUpdateRow(byTitle[title].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	}
+	api.confirmAll()
+
+	draft := api.mustUpdateRow(byTitle["The Glass Orchard: Full Cast"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	assert.False(t, rowsByTitle(draft)["The Glass Orchard"].Confirmed, "the Book's card changed after it was confirmed")
+	assert.True(t, rowsByTitle(draft)["The Glass Orchard: Full Cast"].Confirmed, "the title moved is confirmed where it went")
+
+	api.confirmAll()
+	draft = api.mustUpdateRow(byTitle["The Glass Orchard: Full Cast"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	assert.False(t, rowsByTitle(draft)["The Glass Orchard"].Confirmed, "a title joining changes the card too")
 }
 
 func TestAudible_NewListeningOnAReadThroughThatEndedMovesItsEnd(t *testing.T) {

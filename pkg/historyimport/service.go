@@ -1118,7 +1118,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 				return errors.WithStack(err)
 			}
 		}
-		return regroup(ctx, tx, v.imp.ID, regrouped)
+		return regroup(ctx, tx, v.imp.ID, regrouped, row.ID)
 	})
 }
 
@@ -1183,13 +1183,25 @@ func withoutPartsOutcomes(choices []models.HistoryImportRowPassChoice) []models.
 // regroup puts the titles of import importID going to books back to
 // whether they combine by default, with no answer about how combined ones
 // ended: a title joined or left them, and both were about the titles as
-// they were.
-func regroup(ctx context.Context, tx bun.Tx, importID int, books []int) error {
+// they were. Their cards are no longer what the user confirmed, so their
+// rows are to be confirmed again, all but moved, the row the request
+// changed, which decides its own.
+func regroup(ctx context.Context, tx bun.Tx, importID int, books []int, moved int) error {
 	if len(books) == 0 {
 		return nil
 	}
+	_, err := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+		Set("confirmed = FALSE").
+		Where("history_import_id = ?", importID).
+		Where("target = ?", models.HistoryImportTargetBook).
+		Where("target_book_id IN (?)", bun.List(books)).
+		Where("id != ?", moved).
+		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
 	var rows []*models.HistoryImportRow
-	err := tx.NewSelect().Model(&rows).
+	err = tx.NewSelect().Model(&rows).
 		Where("history_import_id = ?", importID).
 		Where("target = ?", models.HistoryImportTargetBook).
 		Where("target_book_id IN (?)", bun.List(books)).
@@ -1556,7 +1568,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 			}
 		}
-		return regroup(ctx, tx, v.imp.ID, regrouped)
+		return regroup(ctx, tx, v.imp.ID, regrouped, 0)
 	})
 }
 
