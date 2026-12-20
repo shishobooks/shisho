@@ -1,0 +1,163 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/pkg/errors"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	goneUDID  = "11111111-2222-4333-8444-555555555555"
+	aliveUDID = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+)
+
+// leftoverDirsIn makes the folders CoreSimulator leaves per simulator under
+// a temp folder, as /private/var/tmp and ~/Library/Logs/CoreSimulator hold
+// them.
+func leftoverDirsIn(t *testing.T) []simulatorLeftoverDir {
+	t.Helper()
+	root := t.TempDir()
+	dirs := []simulatorLeftoverDir{
+		{dir: filepath.Join(root, "var-tmp"), prefix: "com.apple.CoreSimulator.SimDevice."},
+		{dir: filepath.Join(root, "Logs-CoreSimulator")},
+	}
+	for _, d := range dirs {
+		require.NoError(t, os.MkdirAll(d.dir, 0o755))
+	}
+	return dirs
+}
+
+func makeLeftover(t *testing.T, d simulatorLeftoverDir, udid string) string {
+	t.Helper()
+	path := filepath.Join(d.dir, d.prefix+udid)
+	require.NoError(t, os.MkdirAll(path, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(path, "launchd.log"), []byte("log"), 0o600))
+	return path
+}
+
+func devicesOf(udids ...string) func() (map[string]simctlDevice, error) {
+	return func() (map[string]simctlDevice, error) {
+		devices := map[string]simctlDevice{}
+		for _, udid := range udids {
+			devices[udid] = simctlDevice{UDID: udid, State: "Shutdown"}
+		}
+		return devices, nil
+	}
+}
+
+func TestSweepSimulatorLeftoversRemovesOnlyThoseOfDeletedSimulators(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	var gone, alive []string
+	for _, d := range dirs {
+		gone = append(gone, makeLeftover(t, d, goneUDID))
+		alive = append(alive, makeLeftover(t, d, aliveUDID))
+	}
+
+	removed := sweepSimulatorLeftovers(dirs, devicesOf(aliveUDID))
+
+	assert.Equal(t, 2, removed)
+	for _, path := range gone {
+		assert.NoDirExists(t, path)
+	}
+	for _, path := range alive {
+		assert.DirExists(t, path)
+	}
+}
+
+func TestSweepSimulatorLeftoversRemovesNothingWhenListingFails(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	path := makeLeftover(t, dirs[0], goneUDID)
+
+	removed := sweepSimulatorLeftovers(dirs, func() (map[string]simctlDevice, error) {
+		return nil, errors.New("simctl failed")
+	})
+
+	assert.Zero(t, removed)
+	assert.DirExists(t, path)
+}
+
+func TestSweepSimulatorLeftoversKeepsWhatIsNotASimulatorFolder(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	var kept []string
+	for _, name := range []string{
+		"com.apple.CoreSimulator.SimDevice.not-a-udid",
+		"com.apple.launchd.zzWYOavbSG",
+		goneUDID, // A UDID without the prefix this folder's simulators have.
+	} {
+		path := filepath.Join(dirs[0].dir, name)
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		kept = append(kept, path)
+	}
+	log := filepath.Join(dirs[1].dir, "CoreSimulator.log")
+	require.NoError(t, os.WriteFile(log, []byte("log"), 0o600))
+	// A file named like a UDID, which CoreSimulator never leaves.
+	file := filepath.Join(dirs[1].dir, goneUDID)
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+
+	removed := sweepSimulatorLeftovers(dirs, devicesOf())
+
+	assert.Zero(t, removed)
+	for _, path := range kept {
+		assert.DirExists(t, path)
+	}
+	assert.FileExists(t, log)
+	assert.FileExists(t, file)
+}
+
+// A simulator made after the folders were read can't be swept, since its
+// folders weren't among them; one made before is in the listing.
+func TestSweepSimulatorLeftoversReadsFoldersBeforeListing(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	before := makeLeftover(t, dirs[0], aliveUDID)
+	var made string
+	list := func() (map[string]simctlDevice, error) {
+		made = makeLeftover(t, dirs[0], goneUDID)
+		return devicesOf(aliveUDID)()
+	}
+
+	removed := sweepSimulatorLeftovers(dirs, list)
+
+	assert.Zero(t, removed)
+	assert.DirExists(t, before)
+	assert.DirExists(t, made)
+}
+
+func TestRemoveLeftoversOfRemovesThatSimulatorsFolders(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	var gone, alive []string
+	for _, d := range dirs {
+		gone = append(gone, makeLeftover(t, d, goneUDID))
+		alive = append(alive, makeLeftover(t, d, aliveUDID))
+	}
+
+	removeLeftoversOf(dirs, goneUDID)
+
+	for _, path := range gone {
+		assert.NoDirExists(t, path)
+	}
+	for _, path := range alive {
+		assert.DirExists(t, path)
+	}
+}
+
+func TestRemoveLeftoversOfIgnoresWhatIsNotAUDID(t *testing.T) {
+	t.Parallel()
+	dirs := leftoverDirsIn(t)
+	sibling := filepath.Join(dirs[1].dir, "keep")
+	require.NoError(t, os.MkdirAll(sibling, 0o755))
+
+	removeLeftoversOf(dirs, "")
+	removeLeftoversOf(dirs, "../keep")
+
+	assert.DirExists(t, dirs[1].dir)
+	assert.DirExists(t, sibling)
+}
