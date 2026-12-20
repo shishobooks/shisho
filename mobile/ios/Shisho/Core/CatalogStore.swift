@@ -547,7 +547,7 @@ final class CatalogStore: Sendable {
                             CatalogStore.namesJSON(file.requires)]
             )
             if let was = lengths[file.id], let now = file.audiobookDurationSeconds, now > 0, abs(was - now) > 1e-6 {
-                try rescalePlaces(fileID: file.id, from: was, to: now, in: db)
+                try rescalePlaces(fileID: file.id, to: now, in: db)
             }
             try db.execute(sql: "DELETE FROM book_file_chapters WHERE file_id = ?", arguments: [file.id])
             for (index, chapter) in file.chapters.enumerated() {

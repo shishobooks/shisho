@@ -65,8 +65,7 @@ class JournalStoreTest {
      * A File whose length changes, as when a Scan adds a Track, keeps its
      * places' seconds and shows them as a share of the new length, as the
      * server rescales its own (MergeAudioFiles): the cover's percent agrees
-     * with the Listen card's. A place given only as a percentage is scaled
-     * by the old length over the new.
+     * with the Listen card's.
      */
     @Test
     fun aFileThatGrowsShowsItsPlacesByTheNewLength() = runTest {
@@ -74,7 +73,7 @@ class JournalStoreTest {
         store.apply(
             CatalogFixture.page(
                 """{"entries":[{"kind":"read_through","id":3,"read_through":{"id":3,"book_id":1,"begin_day":"2026-05-01","outcome":"underway","paused":false}},
-                 {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.5,
+                 {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"seconds":300,"percentage":0.5,
                   "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":3}""",
             ),
         )
@@ -84,12 +83,24 @@ class JournalStoreTest {
         store.apply(harborPage(duration = 1200, cursor = 4))
         assertEquals(0.25, store.read { books(it, null) }.single().progress, "this device's place")
         assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
-        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM reading_positions WHERE file_id = 5") { it.double(0) } }, "the server's, by its percentage")
+        assertEquals(0.25, store.read { db -> db.first("SELECT percentage FROM reading_positions WHERE file_id = 5") { it.double(0) } }, "the server's, which may come before its own rescaled one")
+
+        // The server's place rescaled for a longer File, arriving before
+        // the File, stays as the server put it, even given only as a
+        // percentage.
+        store.apply(
+            CatalogFixture.page(
+                """{"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.125,
+                  "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":5}""",
+            ),
+        )
+        store.apply(harborPage(duration = 2400, cursor = 6))
+        assertEquals(0.125, store.read { db -> db.first("SELECT percentage FROM reading_positions WHERE file_id = 5") { it.double(0) } })
 
         // The same length again changes nothing, as a place at the very end
         // stays finished.
-        store.recordPosition(5, 1199.5, 1.0, now + 1, atEnd = true, sitting = null)
-        store.apply(harborPage(duration = 1200, cursor = 5))
+        store.recordPosition(5, 2399.5, 1.0, now + 1, atEnd = true, sitting = null)
+        store.apply(harborPage(duration = 2400, cursor = 7))
         assertEquals(1.0, store.read { db -> db.first("SELECT percentage FROM local_positions WHERE file_id = 5") { it.double(0) } })
     }
 

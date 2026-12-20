@@ -73,15 +73,15 @@ internal fun dropOutdatedProgress(db: Db, ownDeviceId: String) {
 }
 
 /**
- * A File's length changed, from was to now, as when a Scan adds or takes
- * away a Track: its places here and the server's place copied here show
- * their seconds as a share of the new length, as the server rescales its own
+ * A File's length changed to now, as when a Scan adds or takes away a
+ * Track: its places here and the server's place copied here show their
+ * seconds as a share of the new length, as the server rescales its own
  * (MergeAudioFiles in pkg/reading), so covers and lists agree with the
- * Listen card, which works from seconds. A place given only as a
- * percentage is scaled by the old length over the new.
+ * Listen card, which works from seconds. The server sends its rescaled
+ * place too, which may come first: a share of seconds comes out the same
+ * either way, so a place given only as a percentage waits for the server's.
  */
-internal fun rescalePlaces(db: Db, fileId: Long, was: Double, now: Double) {
-    val scale = was / now
+internal fun rescalePlaces(db: Db, fileId: Long, now: Double) {
     db.execute(
         """
         UPDATE local_positions SET
@@ -91,9 +91,6 @@ internal fun rescalePlaces(db: Db, fileId: Long, was: Double, now: Double) {
         """,
         now, now, fileId,
     )
-    db.execute(
-        "UPDATE reading_positions SET percentage = CASE WHEN seconds IS NOT NULL THEN MIN(1, seconds / ?) ELSE MIN(1, percentage * ?) END WHERE file_id = ?",
-        now, scale, fileId,
-    )
+    db.execute("UPDATE reading_positions SET percentage = MIN(1, seconds / ?) WHERE file_id = ? AND seconds IS NOT NULL", now, fileId)
     keepLocalProgress(db, fileId)
 }

@@ -33,12 +33,11 @@ final class JournalStoreTests: XCTestCase {
     /// A File whose length changes, as when a Scan adds a Track, keeps its
     /// places' seconds and shows them as a share of the new length, as the
     /// server rescales its own (MergeAudioFiles): the cover's percent agrees
-    /// with the Listen card's. A place given only as a percentage is scaled
-    /// by the old length over the new.
+    /// with the Listen card's.
     func testAFileThatGrowsShowsItsPlacesByTheNewLength() throws {
         try store.apply(page("""
         {"entries":[{"kind":"read_through","id":3,"read_through":{"id":3,"book_id":1,"begin_day":"2026-05-01","outcome":"underway","paused":false}},
-         {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.5,
+         {"kind":"reading_position","id":5,"reading_position":{"file_id":5,"seconds":300,"percentage":0.5,
           "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":3}
         """))
         XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.5)
@@ -47,12 +46,22 @@ final class JournalStoreTests: XCTestCase {
         try store.apply(harbor(duration: 1200, cursor: 4))
         XCTAssertEqual(try store.books(libraryID: nil).first?.progress, 0.25, "this device's place")
         XCTAssertEqual(try percentage(in: "local_positions"), 0.25)
-        XCTAssertEqual(try percentage(in: "reading_positions"), 0.25, "the server's, by its percentage")
+        XCTAssertEqual(try percentage(in: "reading_positions"), 0.25, "the server's, which may come before its own rescaled one")
+
+        // The server's place rescaled for a longer File, arriving before
+        // the File, stays as the server put it, even given only as a
+        // percentage.
+        try store.apply(page("""
+        {"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"percentage":0.125,
+          "occurred_at":"2026-05-01T10:00:00Z","source":"web_reader","device_id":null}}],"cursor":5}
+        """))
+        try store.apply(harbor(duration: 2400, cursor: 6))
+        XCTAssertEqual(try percentage(in: "reading_positions"), 0.125)
 
         // The same length again changes nothing, as a place at the very end
         // stays finished.
-        try store.recordPosition(fileID: 5, seconds: 1199.5, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
-        try store.apply(harbor(duration: 1200, cursor: 5))
+        try store.recordPosition(fileID: 5, seconds: 2399.5, percentage: 1, at: now.addingTimeInterval(1), atEnd: true, sitting: nil)
+        try store.apply(harbor(duration: 2400, cursor: 7))
         XCTAssertEqual(try percentage(in: "local_positions"), 1)
     }
 

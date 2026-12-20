@@ -316,7 +316,7 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         )
         val was = lengths[file.id]
         val now = file.audiobookDurationSeconds
-        if (was != null && now != null && now > 0 && abs(was - now) > 1e-6) rescalePlaces(db, file.id, was, now)
+        if (was != null && now != null && now > 0 && abs(was - now) > 1e-6) rescalePlaces(db, file.id, now)
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(
                 "INSERT INTO book_file_chapters (file_id, position, chapter_id, parent_id, title, start_ms, start_page, href) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
