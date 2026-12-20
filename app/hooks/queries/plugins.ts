@@ -268,6 +268,10 @@ export const useInstallPlugin = () => {
     mutationFn: (payload) => {
       return API.request("POST", "/plugins/installed", payload);
     },
+    // Sent even offline, to fail now: an install paused until the connection
+    // returns would hold its dialog open, and the plugin, with any settings
+    // saved after it, shouldn't arrive later unseen.
+    networkMode: "always",
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.PluginsInstalled],

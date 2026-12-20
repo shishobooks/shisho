@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -31,25 +31,31 @@ export const ScanNewFilesPrompt = ({
   // that's all of them.
   const librariesQuery = useUserLibraries({
     enabled: pluginName !== null,
-    // Refetching on focus would close and reopen the open offer.
-    refetchOnWindowFocus: false,
     staleTime: 0,
   });
   const createJob = useCreateJob();
 
-  // Counted afresh for each install. When the count fails, the scan is
+  // Decided once per install, from a count that has finished: a cached
+  // result or error from before doesn't count, and a later refetch doesn't
+  // take back an offer already open. When the count fails, the scan is
   // offered anyway: with no library it does nothing.
-  const counted =
-    librariesQuery.isError ||
-    (librariesQuery.isSuccess && !librariesQuery.isFetching);
+  const [offeredFor, setOfferedFor] = useState<string | null>(null);
+  const settled =
+    librariesQuery.fetchStatus === "idle" &&
+    (librariesQuery.isSuccess || librariesQuery.isError);
   const noLibraries =
     librariesQuery.isSuccess && librariesQuery.data.length === 0;
-  const open = pluginName !== null && counted && !noLibraries;
-
-  // With no library to scan, the offer lapses.
   useEffect(() => {
-    if (pluginName !== null && counted && noLibraries) onClose();
-  }, [pluginName, counted, noLibraries, onClose]);
+    if (pluginName === null) {
+      setOfferedFor(null);
+      return;
+    }
+    if (offeredFor === pluginName || !settled) return;
+    // With no library to scan, the offer lapses.
+    if (noLibraries) onClose();
+    else setOfferedFor(pluginName);
+  }, [pluginName, offeredFor, settled, noLibraries, onClose]);
+  const open = pluginName !== null && offeredFor === pluginName;
 
   const startScan = () => {
     createJob.mutate(

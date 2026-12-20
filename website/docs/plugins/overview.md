@@ -18,7 +18,7 @@ Viewing this page, including installed plugins, their settings, and the Discover
 1. Open **Discover**.
 2. Select a plugin to review its description, version history, compatibility, homepage, and declared capabilities.
 3. Select **Install**.
-4. Review the capabilities in the confirmation dialog, then select **Install Plugin**. For a converter whose copies can replace the originals, the dialog also offers [Delete originals after converting](#delete-originals-after-converting). Deleted originals can't be recovered, so back them up before ticking it.
+4. Review the capabilities in the confirmation dialog. For a converter whose copies can replace the originals, the dialog also offers [Delete originals after converting](#delete-originals-after-converting). Leave it unticked to keep the originals: deleted originals can't be recovered, so back them up before ticking it. Then select **Install Plugin**.
 
 An incompatible plugin version cannot be installed.
 

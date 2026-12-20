@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PluginDetail } from "@/components/pages/PluginDetail";
+import { QueryKey as LibrariesQueryKey } from "@/hooks/queries/libraries";
 import type {
   AvailablePlugin,
   PluginCapabilities,
@@ -115,8 +116,12 @@ interface Server {
   installedStatus?: PluginStatus;
   failUpdate?: boolean;
   failInstall?: boolean;
-  /** Holds the save of the setting until it's called. */
+  /** Holds the save of the setting until it resolves. */
   holdUpdate?: Promise<void>;
+  /** Hold the install, the library count and the job until they resolve. */
+  holdInstall?: Promise<void>;
+  holdLibraries?: Promise<void>;
+  holdJob?: Promise<void>;
   /** Every write, in order. */
   writes: { method: string; path: string; body: unknown }[];
 }
@@ -127,6 +132,7 @@ const stubServer = (server: Server) =>
     if (path === "/plugins/available") return [server.available];
     if (path === "/plugins/installed" && method === "GET") return [];
     if (path === "/plugins/installed" && method === "POST") {
+      await server.holdInstall;
       if (server.failInstall) {
         throw new ShishoAPIError("The download failed.", "bad_gateway", 502);
       }
@@ -147,12 +153,14 @@ const stubServer = (server: Server) =>
     }
     if (path === "/plugins/repositories") return [];
     if (path === "/user/libraries") {
+      await server.holdLibraries;
       return Array.from({ length: server.libraries ?? 1 }, (_, i) => ({
         id: i + 1,
       }));
     }
     if (path === "/books") return { items: [], total: 40 };
     if (path === "/jobs" && method === "POST") {
+      await server.holdJob;
       return { id: 1, type: "scan", status: "pending", data: {} };
     }
     return undefined;
@@ -166,9 +174,9 @@ const flush = () =>
 const client = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-const renderDiscover = () =>
+const renderDiscover = (queryClient = client()) =>
   render(
-    <QueryClientProvider client={client()}>
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <DiscoverTab canWrite />
       </MemoryRouter>
@@ -194,6 +202,13 @@ const openInstallDialog = async (user: ReturnType<typeof userEvent.setup>) => {
 const confirmInstall = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole("button", { name: "Install Plugin" }));
   await flush();
+};
+
+/** A promise and the function that resolves it. */
+const held = () => {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
 };
 
 const newUser = () =>
@@ -307,6 +322,55 @@ describe("Scan after installing a plugin that opens new file types", () => {
     }
   });
 
+  it("decides from a fresh count, not a cached failure", async () => {
+    const libraries = held();
+    stubServer({
+      available: plugin(mobiConverter),
+      holdLibraries: libraries.promise,
+      libraries: 0,
+      writes: [],
+    });
+    const queryClient = client();
+    // The libraries were listed empty, then a refresh failed.
+    queryClient.setQueryData([LibrariesQueryKey.UserLibraries], []);
+    await queryClient.prefetchQuery({
+      queryKey: [LibrariesQueryKey.UserLibraries],
+      queryFn: () => Promise.reject(new Error("offline")),
+    });
+    const user = newUser();
+    renderDiscover(queryClient);
+    await openInstallDialog(user);
+    await confirmInstall(user);
+    expect(scanPrompt()).toBeNull();
+
+    await act(async () => libraries.release());
+    await flush();
+    expect(scanPrompt()).toBeNull();
+  });
+
+  it("stays open while the scan starts", async () => {
+    const job = held();
+    stubServer({
+      available: plugin(mobiConverter),
+      holdJob: job.promise,
+      writes: [],
+    });
+    const user = newUser();
+    renderDiscover();
+    await openInstallDialog(user);
+    await confirmInstall(user);
+    const prompt = await screen.findByRole("dialog", {
+      name: "Scan your libraries now?",
+    });
+    await user.click(within(prompt).getByRole("button", { name: "Scan now" }));
+    await user.keyboard("{Escape}");
+    expect(scanPrompt()).not.toBeNull();
+
+    await act(async () => job.release());
+    await flush();
+    expect(scanPrompt()).toBeNull();
+  });
+
   it("also offers it after installing from the plugin's page", async () => {
     stubServer({ available: plugin(mobiConverter), writes: [] });
     const user = newUser();
@@ -348,10 +412,10 @@ describe("Delete originals after converting, when installing", () => {
   });
 
   it("is saved after the install and before the scan is offered", async () => {
-    let saved = () => {};
+    const save = held();
     const server: Server = {
       available: plugin(cbrConverter),
-      holdUpdate: new Promise<void>((resolve) => (saved = resolve)),
+      holdUpdate: save.promise,
       writes: [],
     };
     stubServer(server);
@@ -364,7 +428,7 @@ describe("Delete originals after converting, when installing", () => {
     // While the setting saves, the choice is locked and no scan is offered.
     expect(deleteOriginals(dialog)).toBeDisabled();
     expect(scanPrompt()).toBeNull();
-    await act(async () => saved());
+    await act(async () => save.release());
     await flush();
 
     const prompt = await screen.findByRole("dialog", {
@@ -386,6 +450,27 @@ describe("Delete originals after converting, when installing", () => {
       ],
       ["POST", "/jobs", { type: "scan", data: {} }],
     ]);
+  });
+
+  it("keeps the dialog open while installing", async () => {
+    const install = held();
+    stubServer({
+      available: plugin(cbrConverter),
+      holdInstall: install.promise,
+      writes: [],
+    });
+    const user = newUser();
+    renderDiscover();
+    const dialog = await openInstallDialog(user);
+    await confirmInstall(user);
+    await user.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+
+    await act(async () => install.release());
+    await flush();
+    expect(
+      screen.queryByRole("dialog", { name: "Install CBR Converter?" }),
+    ).toBeNull();
   });
 
   it("isn't saved when the install fails, and the dialog stays open", async () => {
