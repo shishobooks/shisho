@@ -15,6 +15,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/binder"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -505,4 +506,41 @@ func TestForgetSkip_OnlyTheSkipItWasGiven(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	assert.Equal(t, attempt.CodeHash, records[0].CodeHash)
+}
+
+// A disabled converter that needs a newer Shisho wouldn't load, so its page
+// lists nothing it would skip, even for a record its files on disk match.
+// It sets the global version, so it doesn't call t.Parallel().
+func TestListPluginSkippedFiles_NoneForAPluginThatNeedsANewerShisho(t *testing.T) {
+	origVersion := version.Version
+	version.Version = "1.0.0"
+	defer func() { version.Version = origVersion }()
+
+	env := newSkippedFilesEnv(t)
+	h := &handler{service: env.svc, manager: env.mgr}
+	env.mgr.UnloadPlugin("test", "hooks-converter")
+	dir := env.mgr.liveDir("test", "hooks-converter")
+	manifestPath := filepath.Join(dir, "manifest.json")
+	manifestData, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	var manifest map[string]any
+	require.NoError(t, json.Unmarshal(manifestData, &manifest))
+	manifest["minShishoVersion"] = "99.0.0"
+	manifestData, err = json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifestPath, manifestData, 0o644))
+	mainJS, err := os.ReadFile(filepath.Join(dir, "main.js"))
+	require.NoError(t, err)
+	record := env.save(env.root+"/skip.pdf", models.PluginConversionDeclined, func(r *models.PluginConversion) {
+		r.CodeHash = codeHash(manifestData, mainJS)
+	})
+
+	everywhere := &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{LibraryID: nil}}}
+	rec, err := env.request(h.listPluginSkippedFiles, everywhere, http.MethodGet, "/", map[string]string{"scope": "test", "id": "hooks-converter"})
+	require.NoError(t, err)
+	assert.Empty(t, decodeSkipped(t, rec).Items)
+	_, err = env.request(h.retrySkippedFile, nil, http.MethodPost, "/", map[string]string{
+		"id": strconv.Itoa(env.library.ID), "skippedFileId": strconv.Itoa(record.ID),
+	})
+	assertErrcode(t, err, http.StatusNotFound, "not_found", "Skipped file not found.")
 }

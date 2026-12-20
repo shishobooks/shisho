@@ -28,10 +28,8 @@ import (
 // monitor doesn't take the deletion for a change.
 //
 // In a Library that organizes, it returns the Books whose copies lost their
-// original, for the Scan to organize: a copy organized while its original
-// held its name took a numbered one, and the deletion frees the name. The
-// monitor ignores them: the originals it deletes are new files whose copies
-// it imported in the same batch, and organizes after.
+// original, for the caller to organize: a copy organized while its original
+// held its name took a numbered one, and the deletion frees the name.
 func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, batch []string, log conversionLog, ignore func(path string)) map[int]struct{} {
 	if w.pluginManager == nil || w.pluginService == nil {
 		return nil

@@ -96,5 +96,12 @@ export const useRetrySkippedFile = () => {
         `/libraries/${file.library_id}/skipped-files/${file.id}/retry`,
       ),
     onSuccess: () => invalidateSkippedFiles(queryClient),
+    // Not found means the file is no longer skipped, such as one replaced
+    // since the list loaded, so the lists drop it.
+    onError: (error) => {
+      if (error.code === "not_found") {
+        invalidateSkippedFiles(queryClient);
+      }
+    },
   });
 };
