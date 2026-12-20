@@ -139,7 +139,7 @@ func TestScanConvert_NothingToDoIsRememberedAndNotSkipped(t *testing.T) {
 	plain := e.writeZIPComic("Plain/Comic.cbz", "Plain")
 
 	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-comic", "converter has nothing to do", plain), 1)
+	assert.Empty(t, logsWith(logs, "", "qa-comic", "", plain), "a file with nothing to do adds no job log lines")
 	assert.Empty(t, logsWith(logs, "", "", "converter declined file", plain))
 	logs = e.runScanWithJob()
 	assert.Equal(t, 1, e.callCount("qa-comic", plain), "the second scan doesn't ask again")

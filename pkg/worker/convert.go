@@ -491,8 +491,9 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		return "", false
 	}
 
+	// A file with nothing to do is the common case, such as each ordinary CBZ
+	// a comic converter is offered, so it adds no log line.
 	if result.NothingToDo {
-		p.log.info("converter has nothing to do", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path}))
 		record.Outcome = models.PluginConversionNothingToDo
 		p.saveUnconverted(ctx, record)
 		return "", false
