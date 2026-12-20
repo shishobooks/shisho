@@ -1165,7 +1165,8 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 		log.Info("file removed, cleaning up")
 		fileID := 0
 		file, err := m.worker.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{
-			Filepath: &path,
+			Filepath:  &path,
+			LibraryID: &event.LibraryID,
 		})
 		if err == nil {
 			fileID = file.ID
@@ -1191,7 +1192,8 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 	}
 
 	file, err := m.worker.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{
-		Filepath: &path,
+		Filepath:  &path,
+		LibraryID: &event.LibraryID,
 	})
 	if err == nil {
 		// For Write events on files already in the DB, use FileID + ForceRefresh

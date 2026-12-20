@@ -1058,3 +1058,31 @@ func TestMonitor_WatchCreatedDir_FollowsLibraryPathSymlinks(t *testing.T) {
 	assert.True(t, w.registered[link])
 	assert.True(t, w.registered[filepath.Join(link, "extras")])
 }
+
+// A file two libraries read, as when both hold the same folder, is removed
+// from the library whose watch saw it go, not the other.
+func TestMonitor_ProcessEvent_DeleteRemovesFileOfItsLibrary(t *testing.T) {
+	t.Parallel()
+
+	tc := newTestContext(t)
+	libDir := t.TempDir()
+	tc.createLibrary([]string{libDir})
+	other := &models.Library{Name: "Other", CoverAspectRatio: "book", LibraryPaths: []*models.LibraryPath{{Filepath: libDir}}}
+	require.NoError(t, tc.libraryService.CreateLibrary(tc.ctx, other))
+
+	bookDir := testgen.CreateSubDir(t, libDir, "Test Book")
+	epubPath := testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Shared", Authors: []string{"Test Author"}})
+	tc.worker.config.LibraryMonitorDelaySeconds = config.MinLibraryMonitorDelaySeconds
+	m := newMonitor(tc.worker)
+	for _, id := range []int{1, other.ID} {
+		require.NotNil(t, m.processEvent(tc.ctx, epubPath, pendingEvent{Op: fsnotify.Create, LibraryID: id}))
+	}
+	require.Len(t, tc.listFiles(), 2)
+
+	require.NoError(t, os.Remove(epubPath))
+	result := m.processEvent(tc.ctx, epubPath, pendingEvent{Op: fsnotify.Remove, LibraryID: other.ID})
+	require.NotNil(t, result)
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, 1, files[0].LibraryID, "the other library's File is kept")
+}

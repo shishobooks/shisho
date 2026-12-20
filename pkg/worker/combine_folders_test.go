@@ -105,10 +105,14 @@ func TestCombineAudioFiles_AcrossBookFolders(t *testing.T) {
 	require.NoError(t, err)
 	assertCombinedHolds(t, tc, id, first, names)
 
-	// And a rescan of the second Track's path, as the library monitor makes.
+	// And a rescan of the second Track's path, as the library monitor makes
+	// when it changes, reads it again.
+	testgen.GenerateM4B(t, filepath.Dir(two), "Saga Part 2.m4b", testgen.M4BOptions{Title: "Saga Part 2", Duration: 4})
 	_, err = tc.worker.scanFileByPath(tc.ctx, ScanOptions{FilePath: two, LibraryID: 1}, nil)
 	require.NoError(t, err)
 	assertCombinedHolds(t, tc, id, first, names)
+	files = tc.mainAudioFiles()
+	assert.InDelta(t, first+4, *files[0].AudiobookDurationSeconds, 0.6)
 }
 
 // Files directly in a library folder are each a Book of their own; once
@@ -348,4 +352,93 @@ func TestCombineAudioFiles_AcrossBookFoldersDropsATrackOutsideTheLibrary(t *test
 	require.Len(t, files, 1)
 	assert.Equal(t, id, files[0].ID)
 	assert.Equal(t, []string{"Saga Part 1.m4b"}, trackNames(files[0]))
+}
+
+// A File edited while its regroup reads its Tracks keeps them all: the
+// regroup is refused as stale, and the File's scan stops there rather than
+// deleting the File for its first Track being gone.
+func TestCombineAudioFiles_InALibraryFolderEditedWhileRegrouped(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	one := testgen.GenerateM4B(t, libraryPath, "Saga Part 1.m4b", testgen.M4BOptions{Title: "Saga Part 1", Duration: 2})
+	two := testgen.GenerateM4B(t, libraryPath, "Saga Part 2.m4b", testgen.M4BOptions{Title: "Saga Part 2", Duration: 2})
+	id, _ := combineAcrossBooks(t, tc, []string{one, two})
+
+	require.NoError(t, os.Remove(one))
+	// A changed Track is read, and the File is edited meanwhile.
+	testgen.GenerateM4B(t, libraryPath, "Saga Part 2.m4b", testgen.M4BOptions{Title: "Saga Part 2", Duration: 3})
+	var once sync.Once
+	tc.worker.beforeParseAudioTrack = func(string) {
+		once.Do(func() { tc.exec(`UPDATE files SET updated_at = ? WHERE id = ?`, time.Now().Add(time.Minute).UTC(), id) })
+	}
+	_, err := tc.worker.scanFileByID(tc.ctx, ScanOptions{FileID: id}, nil)
+	require.Error(t, err)
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1, "the File is kept")
+	assert.Equal(t, id, files[0].ID)
+
+	// The next scan finishes the regroup.
+	tc.worker.beforeParseAudioTrack = nil
+	_, err = tc.worker.scanFileByID(tc.ctx, ScanOptions{FileID: id}, nil)
+	require.NoError(t, err)
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{"Saga Part 2.m4b"}, trackNames(files[0]))
+}
+
+// A File combined from a file in a library folder and one in a Book folder
+// moves to the second when the first is deleted, and its Book's sidecar,
+// kept beside the first, moves with it.
+func TestCombineAudioFiles_FromALibraryFolderAndABookFolderLosesItsFirstTrack(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	one := testgen.GenerateM4B(t, libraryPath, "Saga Part 1.m4b", testgen.M4BOptions{Title: "Saga Part 1", Duration: 2})
+	two := testgen.GenerateM4B(t, testgen.CreateSubDir(t, libraryPath, "Saga Part 2"), "Saga Part 2.m4b", testgen.M4BOptions{Title: "Saga Part 2", Duration: 2})
+	id, _ := combineAcrossBooks(t, tc, []string{one, two})
+	require.FileExists(t, sidecar.BookSidecarPath(one))
+
+	require.NoError(t, os.Remove(one))
+	require.NoError(t, tc.runScan())
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, id, files[0].ID)
+	assert.Equal(t, []string{"Saga Part 2.m4b"}, trackNames(files[0]))
+	assert.NoFileExists(t, sidecar.BookSidecarPath(one))
+}
+
+// A File combined from files directly in two library folders keeps only
+// the Track of the folder left when the other is taken out of the library,
+// whichever held its first Track.
+func TestCombineAudioFiles_InTwoLibraryFoldersLosesOne(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+
+	for _, removed := range []int{0, 1} {
+		t.Run("taking out folder "+strconv.Itoa(removed+1), func(t *testing.T) {
+			t.Parallel()
+			tc := newTestContext(t)
+			roots := []string{testgen.TempLibraryDir(t), testgen.TempLibraryDir(t)}
+			tc.createLibrary(roots)
+			one := testgen.GenerateM4B(t, roots[0], "Saga Part 1.m4b", testgen.M4BOptions{Title: "Saga Part 1", Duration: 2})
+			two := testgen.GenerateM4B(t, roots[1], "Saga Part 2.m4b", testgen.M4BOptions{Title: "Saga Part 2", Duration: 2})
+			id, _ := combineAcrossBooks(t, tc, []string{one, two})
+
+			tc.exec(`DELETE FROM library_paths WHERE filepath = ?`, roots[removed])
+			require.NoError(t, tc.runScan())
+
+			kept := []string{"Saga Part 2.m4b", "Saga Part 1.m4b"}[removed]
+			files := tc.mainAudioFiles()
+			require.Len(t, files, 1)
+			assert.Equal(t, id, files[0].ID)
+			assert.Equal(t, []string{kept}, trackNames(files[0]))
+		})
+	}
 }
