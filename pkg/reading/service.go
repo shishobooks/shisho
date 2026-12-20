@@ -195,21 +195,139 @@ func progressExpr(userID int, bookIDColumn string) string {
 }
 
 // LastReadExpr is the SQL expression for when userID last read the Book in
-// bookIDColumn: the latest update logged on the Read-through underway, or NULL
-// with none, so activity from an earlier read or a look back at a finished Book
-// doesn't count. Neither does a place a link opened, or reading a supplement,
-// which isn't reading the Book. A File since deleted leaves its update's File
-// empty, and that reading still happened. bookIDColumn is interpolated as in
-// StatusExpr.
+// bookIDColumn: the latest reading on the Read-through underway, or NULL with
+// none, so activity from an earlier read or a look back at a finished Book
+// doesn't count. That's its latest logged update, or the latest of its
+// Sessions that know only their day (ADR 0039), whichever is later. Neither
+// a place a link opened nor reading a supplement counts, since neither is
+// reading the Book. A File since deleted leaves its update's File empty, and
+// that reading still happened. bookIDColumn is interpolated as in StatusExpr.
+//
+// It compares a day-only Session's stored placeholder, the time of day it
+// stands for in UTC, so the order needs no time zone and the Shisho app,
+// which sorts on ReadThroughsLastRead, agrees with it. That can misorder one
+// against an update on the day before or after it, by the user's offset from
+// UTC. Responses that show Last read go by lastReadOf, which compares them in
+// the user's zone.
 func LastReadExpr(userID int, bookIDColumn string) string {
-	return fmt.Sprintf(`(SELECT MAX(rpu.occurred_at) FROM reading_position_updates AS rpu
-		JOIN read_throughs AS rt ON rt.id = rpu.read_through_id
-		WHERE rt.user_id = %[1]d AND rt.book_id = %[2]s AND rt.outcome = '%[3]s' AND NOT rpu.opened
-		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rpu.file_id AND f.file_role = '%[4]s'))`,
-		userID, bookIDColumn, models.ReadThroughOutcomeUnderway, models.FileRoleSupplement)
+	underway := underwayOf(userID, bookIDColumn)
+	return fmt.Sprintf(`NULLIF(MAX(COALESCE(%s, ''), COALESCE(%s, '')), '')`,
+		lastUpdateExpr(underway), lastDayOnlyExpr(underway))
 }
 
-// AttachReading sets ReadingStatus, Rating, ReadingProgress, and LastReadAt on
+// underwayOf is the SQL condition that the Read-through rt is userID's
+// underway one of the Book in bookIDColumn, interpolated as in StatusExpr.
+func underwayOf(userID int, bookIDColumn string) string {
+	return fmt.Sprintf("rt.user_id = %d AND rt.book_id = %s AND rt.outcome = '%s'",
+		userID, bookIDColumn, models.ReadThroughOutcomeUnderway)
+}
+
+// lastUpdateExpr is the SQL expression for the latest update logged on the
+// Read-throughs rt that readThroughs, a condition, selects. See LastReadExpr.
+func lastUpdateExpr(readThroughs string) string {
+	return fmt.Sprintf(`(SELECT MAX(rpu.occurred_at) FROM reading_position_updates AS rpu
+		JOIN read_throughs AS rt ON rt.id = rpu.read_through_id
+		WHERE %s AND NOT rpu.opened
+		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rpu.file_id AND f.file_role = '%s'))`,
+		readThroughs, models.FileRoleSupplement)
+}
+
+// lastDayOnlyExpr is the SQL expression for the latest placeholder end of
+// the Sessions that know only their day on the Read-throughs rt that
+// readThroughs, a condition, selects. A placeholder falls on its Session's
+// day in UTC, so the latest is on the latest day.
+func lastDayOnlyExpr(readThroughs string) string {
+	return fmt.Sprintf(`(SELECT MAX(rs.ended_at) FROM reading_sessions AS rs
+		JOIN read_throughs AS rt ON rt.id = rs.read_through_id
+		WHERE %s AND rs.session_day IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rs.file_id AND f.file_role = '%s'))`,
+		readThroughs, models.FileRoleSupplement)
+}
+
+// lastRead is when a Book or Read-through was last read, as responses send
+// it.
+type lastRead struct {
+	// At is the time, or for a Session that knows only its day, its
+	// placeholder in the user's zone.
+	At *time.Time
+	// Day is the Session's day when the latest reading knows only its day,
+	// and nil otherwise.
+	Day *string
+}
+
+// lastReadOf picks the later of update, the latest update logged, and
+// dayOnly, the latest placeholder of a Session that knows only its day. The
+// one on the later day in loc wins. On the same day the placeholder, placed in
+// loc, breaks the tie, and an update at the same moment wins, since its time
+// is known.
+func lastReadOf(update, dayOnly *time.Time, loc *time.Location) lastRead {
+	if dayOnly == nil {
+		return lastRead{At: update}
+	}
+	// The placeholder stands for a time of day on the Session's day in UTC.
+	// Placed in loc it can land on the next day, where loc skipped that time,
+	// so the day comes from the placeholder as stored.
+	day := dayOnly.UTC().Format(time.DateOnly)
+	placed := InZone(*dayOnly, loc)
+	if update != nil {
+		// Days are YYYY-MM-DD, so they compare as strings.
+		updateDay := update.In(loc).Format(time.DateOnly)
+		if updateDay > day || (updateDay == day && !placed.After(*update)) {
+			return lastRead{At: update}
+		}
+	}
+	return lastRead{At: &placed, Day: &day}
+}
+
+// lastReadLocation is userID's zone when any of times is set, and UTC,
+// without looking it up, when none is, since then nothing is placed in it.
+func lastReadLocation(ctx context.Context, db bun.IDB, userID int, times ...*time.Time) (*time.Location, error) {
+	for _, at := range times {
+		if at != nil {
+			return userLocation(ctx, db, userID)
+		}
+	}
+	return time.UTC, nil
+}
+
+// ReadThroughsLastRead is when each of userID's Read-throughs among ids was
+// last read, as LastReadExpr sorts the one underway: its latest update, or
+// the latest of its Sessions that know only their day, compared and given as
+// the stored placeholder, the time of day it stands for in UTC. Those Sessions
+// only ever count on their day, so the value is for ordering, and it doesn't
+// change with the user's zone. One never read is left out.
+func ReadThroughsLastRead(ctx context.Context, db bun.IDB, userID int, ids []int) (map[int]time.Time, error) {
+	out := map[int]time.Time{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ReadThroughID int       `bun:"read_through_id"`
+		At            time.Time `bun:"at"`
+	}
+	err := db.NewRaw(`SELECT rpu.read_through_id, MAX(rpu.occurred_at) AS at FROM reading_position_updates AS rpu
+		WHERE rpu.user_id = ? AND rpu.read_through_id IN (?) AND NOT rpu.opened
+		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rpu.file_id AND f.file_role = ?)
+		GROUP BY rpu.read_through_id
+		UNION ALL
+		SELECT rs.read_through_id, MAX(rs.ended_at) AS at FROM reading_sessions AS rs
+		WHERE rs.user_id = ? AND rs.read_through_id IN (?) AND rs.session_day IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rs.file_id AND f.file_role = ?)
+		GROUP BY rs.read_through_id`,
+		userID, bun.List(ids), models.FileRoleSupplement, userID, bun.List(ids), models.FileRoleSupplement).
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	for _, r := range rows {
+		if at, ok := out[r.ReadThroughID]; !ok || r.At.After(at) {
+			out[r.ReadThroughID] = r.At
+		}
+	}
+	return out, nil
+}
+
+// AttachReading sets ReadingStatus, Rating, ReadingProgress, LastReadAt, and LastReadDay on
 // each Book to userID's. Only a listing served to userID may call it, since all
 // are private.
 func AttachReading(ctx context.Context, db bun.IDB, userID int, books []*models.Book) error {
@@ -225,7 +343,8 @@ func AttachReading(ctx context.Context, db bun.IDB, userID int, books []*models.
 		Status      *string    `bun:"status"`
 		RatingUnits *int       `bun:"rating"`
 		Progress    *float64   `bun:"progress"`
-		LastReadAt  *time.Time `bun:"last_read_at"`
+		LastUpdate  *time.Time `bun:"last_update_at"`
+		LastDayOnly *time.Time `bun:"last_day_only_at"`
 	}
 	var rows []row
 	err := db.NewSelect().
@@ -234,7 +353,8 @@ func AttachReading(ctx context.Context, db bun.IDB, userID int, books []*models.
 		ColumnExpr(StatusExpr(userID, "b.id")+" AS status").
 		ColumnExpr("ub.rating").
 		ColumnExpr(progressExpr(userID, "b.id")+" AS progress").
-		ColumnExpr(LastReadExpr(userID, "b.id")+" AS last_read_at").
+		ColumnExpr(lastUpdateExpr(underwayOf(userID, "b.id"))+" AS last_update_at").
+		ColumnExpr(lastDayOnlyExpr(underwayOf(userID, "b.id"))+" AS last_day_only_at").
 		Join("LEFT JOIN user_books AS ub ON ub.book_id = b.id AND ub.user_id = ?", userID).
 		Where("b.id IN (?)", bun.List(ids)).
 		Scan(ctx, &rows)
@@ -242,15 +362,23 @@ func AttachReading(ctx context.Context, db bun.IDB, userID int, books []*models.
 		return errors.WithStack(err)
 	}
 	byID := make(map[int]row, len(rows))
+	dayOnly := make([]*time.Time, 0, len(rows))
 	for _, r := range rows {
 		byID[r.ID] = r
+		dayOnly = append(dayOnly, r.LastDayOnly)
+	}
+	loc, err := lastReadLocation(ctx, db, userID, dayOnly...)
+	if err != nil {
+		return err
 	}
 	for _, b := range books {
 		r := byID[b.ID]
 		b.ReadingStatus = r.Status
 		b.Rating = RatingStars(r.RatingUnits)
 		b.ReadingProgress = r.Progress
-		b.LastReadAt = r.LastReadAt
+		last := lastReadOf(r.LastUpdate, r.LastDayOnly, loc)
+		b.LastReadAt = last.At
+		b.LastReadDay = last.Day
 	}
 	return nil
 }
@@ -268,6 +396,9 @@ type BookReading struct {
 	Progress *float64
 	// LastReadAt is the Book's: see LastReadExpr.
 	LastReadAt *time.Time
+	// LastReadDay is the day of the latest reading when it knows only its
+	// day, and nil otherwise.
+	LastReadDay *string
 }
 
 // BookLibraryID returns the library of bookID, or sql.ErrNoRows when there
@@ -289,14 +420,23 @@ func (svc *Service) BookLibraryID(ctx context.Context, bookID int) (int, error) 
 func (svc *Service) RetrieveBookReading(ctx context.Context, userID, bookID int) (*BookReading, error) {
 	result := &BookReading{ReadThroughs: []*models.ReadThrough{}, Positions: []*models.ReadingPosition{}}
 
+	underway := underwayOf(userID, strconv.Itoa(bookID))
+	var lastUpdate, lastDayOnly *time.Time
 	err := svc.db.NewSelect().
 		ColumnExpr(StatusExpr(userID, strconv.Itoa(bookID))+" AS status").
 		ColumnExpr(progressExpr(userID, strconv.Itoa(bookID))+" AS progress").
-		ColumnExpr(LastReadExpr(userID, strconv.Itoa(bookID))+" AS last_read_at").
-		Scan(ctx, &result.Status, &result.Progress, &result.LastReadAt)
+		ColumnExpr(lastUpdateExpr(underway)+" AS last_update_at").
+		ColumnExpr(lastDayOnlyExpr(underway)+" AS last_day_only_at").
+		Scan(ctx, &result.Status, &result.Progress, &lastUpdate, &lastDayOnly)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	loc, err := lastReadLocation(ctx, svc.db, userID, lastDayOnly)
+	if err != nil {
+		return nil, err
+	}
+	last := lastReadOf(lastUpdate, lastDayOnly, loc)
+	result.LastReadAt, result.LastReadDay = last.At, last.Day
 
 	err = svc.db.NewSelect().
 		Model(&result.ReadThroughs).
@@ -524,26 +664,34 @@ func insertFinishedReadThrough(ctx context.Context, tx bun.Tx, userID, bookID in
 // manualEndDay is the day ending rt by hand dates it: the day it was last
 // read, or today with no activity. An edited begin day, or a change of time
 // zone since, can put that before the begin day, which an end day can't be. With
-// no time zone set yet, it can also be after the user's today.
+// no time zone set yet, it can also be after the user's today. Listening that
+// knows only its day dates it by that day (ADR 0039).
 func manualEndDay(ctx context.Context, db bun.IDB, rt *models.ReadThrough, today string) (string, error) {
 	// An Unlinked Read-through's Files are gone, so its own log says when it
 	// was last read.
-	lastRead := fmt.Sprintf(`(SELECT MAX(rpu.occurred_at) FROM reading_position_updates AS rpu
-		WHERE rpu.read_through_id = %d AND NOT rpu.opened)`, rt.ID)
+	readThroughs := fmt.Sprintf("rt.id = %d", rt.ID)
 	if rt.BookID != nil {
-		lastRead = LastReadExpr(rt.UserID, strconv.Itoa(*rt.BookID))
+		readThroughs = underwayOf(rt.UserID, strconv.Itoa(*rt.BookID))
 	}
-	var lastReadAt *time.Time
-	err := db.NewSelect().ColumnExpr(lastRead).Scan(ctx, &lastReadAt)
+	var lastUpdate, lastDayOnly *time.Time
+	err := db.NewSelect().
+		ColumnExpr(lastUpdateExpr(readThroughs)).
+		ColumnExpr(lastDayOnlyExpr(readThroughs)).
+		Scan(ctx, &lastUpdate, &lastDayOnly)
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
-	if lastReadAt == nil {
-		return today, nil
-	}
-	day, err := userDay(ctx, db, rt.UserID, *lastReadAt)
+	loc, err := lastReadLocation(ctx, db, rt.UserID, lastUpdate, lastDayOnly)
 	if err != nil {
 		return "", err
+	}
+	last := lastReadOf(lastUpdate, lastDayOnly, loc)
+	if last.At == nil {
+		return today, nil
+	}
+	day := last.At.In(loc).Format(time.DateOnly)
+	if last.Day != nil {
+		day = *last.Day
 	}
 	// Days are YYYY-MM-DD, so they compare as strings.
 	if day > today {

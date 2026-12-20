@@ -154,6 +154,7 @@ func (h *handler) buildBookReadingResponse(c echo.Context, user *models.User, bo
 		Positions:         reading.Positions,
 		Progress:          reading.Progress,
 		LastReadAt:        reading.LastReadAt,
+		LastReadDay:       reading.LastReadDay,
 	}
 	resp.Rating = RatingStars(reading.RatingUnits)
 	return resp, nil

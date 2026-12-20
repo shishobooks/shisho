@@ -971,3 +971,31 @@ func TestAudible_NewListeningBeforeAnEndDayTheUserMovedLeavesIt(t *testing.T) {
 	api.mustApply()
 	assert.Equal(t, []string{"finished 2026-03-01..2026-03-05"}, passes(api.book(book.ID).ReadThroughs))
 }
+
+func TestAudible_PartsWithAFileEachKeepTheirOwnProgress(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("Tidewater", []string{"Mara Quill"}, models.FileTypeEPUB)
+	parts := map[int]int{}
+	for i, part := range tidewater {
+		parts[lib.addFile(book, models.FileTypeM4B, 61*60, models.IdentifierTypeASIN, part.asin).ID] = i + 1
+	}
+	api.mustUpload(audibleCSV(t,
+		tidewater[0].listen("2026-07-01", 0, 60),
+		tidewater[1].listen("2026-07-06", 0, 30), tidewater[1].listen("2026-07-08", 30, 60),
+		tidewater[2].listen("2026-07-12", 0, 60),
+	))
+	api.toBook(book)
+	api.mustApply()
+
+	assert.Equal(t, []string{"finished 2026-07-01..2026-07-12"}, passes(api.book(book.ID).ReadThroughs), "still combined")
+	got := []string{}
+	for _, s := range api.sessions() {
+		require.NotNil(t, s.FileID)
+		got = append(got, fmt.Sprintf("part %d %.2f..%.2f", parts[*s.FileID], s.StartPercentage, s.EndPercentage))
+	}
+	assert.Equal(t, []string{"part 1 0.00..1.00", "part 2 0.00..0.50", "part 2 0.50..1.00", "part 3 0.00..1.00"}, got,
+		"each part's own File, as far through the part as it went")
+}

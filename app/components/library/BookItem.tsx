@@ -412,7 +412,10 @@ const BookItem = ({
         })()}
       {showLastRead && book.last_read_at && (
         <div className="mt-1 text-xs text-muted-foreground">
-          <LastRead lastReadAt={book.last_read_at} />
+          <LastRead
+            lastReadAt={book.last_read_at}
+            lastReadDay={book.last_read_day}
+          />
         </div>
       )}
       {book.files && (

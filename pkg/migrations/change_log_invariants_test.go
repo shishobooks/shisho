@@ -66,8 +66,10 @@ var feedTables = map[string][]string{
 	// The user's own records.
 	"reading_positions": {"INSERT", "UPDATE", "DELETE"},
 	"read_throughs":     {"INSERT", "UPDATE", "DELETE"},
-	// A Read-through's document carries when it was last read.
+	// A Read-through's document carries when it was last read, from its
+	// position updates and its Sessions that know only their day.
 	"reading_position_updates": {"INSERT", "UPDATE", "DELETE"},
+	"reading_sessions":         {"INSERT", "UPDATE", "DELETE"},
 	"user_books":               {"INSERT", "UPDATE", "DELETE"},
 	"bookmarks":                {"INSERT", "UPDATE", "DELETE"},
 	// A Reading Position names the Device that sent it. A deleted Device
@@ -238,6 +240,20 @@ var columnsNotCompared = map[string]string{
 	"reading_position_updates.auto_finished":    reasonLastReadOnly,
 	"reading_position_updates.source_device_id": reasonLastReadOnly,
 
+	"reading_sessions.id":                reasonPrimaryKey,
+	"reading_sessions.created_at":        reasonBookkeep,
+	"reading_sessions.user_id":           "a Session never moves between users",
+	"reading_sessions.source":            reasonDayOnlyLastRead,
+	"reading_sessions.started_at":        reasonDayOnlyLastRead,
+	"reading_sessions.start_percentage":  reasonDayOnlyLastRead,
+	"reading_sessions.end_percentage":    reasonDayOnlyLastRead,
+	"reading_sessions.measured":          reasonDayOnlyLastRead,
+	"reading_sessions.kind":              reasonDayOnlyLastRead,
+	"reading_sessions.duration":          reasonDayOnlyLastRead,
+	"reading_sessions.koreader_document": reasonDayOnlyLastRead,
+	"reading_sessions.import_key":        reasonDayOnlyLastRead,
+	"reading_sessions.source_device_id":  reasonDayOnlyLastRead,
+
 	"user_books.created_at":           reasonBookkeep,
 	"user_books.updated_at":           reasonBookkeep,
 	"user_books.rating_updated_at":    "orders late Ratings on the server, which the app doesn't read",
@@ -289,10 +305,12 @@ const (
 	reasonPlugins  = "plugin configuration, managed only on the web"
 	reasonDevices  = "Device and sync state for other Device types"
 	reasonAccounts = "accounts and access, answered outside the cursor"
-	reasonUserNext = "a user's own records, which the feed doesn't carry yet"
 	// reasonLastReadOnly: a Read-through takes only when its updates were.
 	reasonLastReadOnly = "a Read-through's document takes only when its updates were"
-	reasonFTS          = "a search index the server rebuilds from the catalog"
+	// reasonDayOnlyLastRead: a Read-through takes only when its Sessions
+	// that know only their day end (ADR 0039).
+	reasonDayOnlyLastRead = "a Read-through's document takes only when its Sessions that know only their day end"
+	reasonFTS             = "a search index the server rebuilds from the catalog"
 )
 
 // tablesNotInFeed are the tables without change log triggers, each with why.
@@ -345,7 +363,6 @@ var tablesNotInFeed = map[string]string{
 	"share_links":                   "Share Links, managed only on the web",
 	"user_delivery_rules":           "Delivery Rules, which the Shisho app doesn't follow",
 	"user_settings":                 "web display settings",
-	"reading_sessions":              reasonUserNext,
 	"rejected_suggestions":          "suggestions for Unlinked Read-throughs, which only the web shows",
 	"books_fts":                     reasonFTS,
 	"genres_fts":                    reasonFTS,

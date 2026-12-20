@@ -291,7 +291,10 @@ export const localDay = (date: Date): string => {
  * @example formatDaysAgo("2026-11-01T12:00:00Z") // "yesterday"
  * @example formatDaysAgo("2026-10-28T12:00:00Z") // "5 days ago"
  */
-export const formatDaysAgo = (instant: string, now = new Date()): string => {
+export const formatDaysAgo = (
+  instant: string | Date,
+  now = new Date(),
+): string => {
   const days = differenceInCalendarDays(now, new Date(instant));
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";

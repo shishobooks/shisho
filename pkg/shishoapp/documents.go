@@ -10,6 +10,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/changefeed"
 	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
 )
@@ -503,21 +504,13 @@ func loadReadThroughs(ctx context.Context, tx bun.IDB, userID int, ids []int) (m
 		}
 	}
 	// When each was last read, counted as reading.LastReadExpr counts it.
-	var lastRead []struct {
-		ReadThroughID int       `bun:"read_through_id"`
-		At            time.Time `bun:"at"`
-	}
-	err = tx.NewRaw(`SELECT rpu.read_through_id, MAX(rpu.occurred_at) AS at FROM reading_position_updates AS rpu
-		WHERE rpu.user_id = ? AND rpu.read_through_id IN (?) AND NOT rpu.opened
-		AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.id = rpu.file_id AND f.file_role = ?)
-		GROUP BY rpu.read_through_id`, userID, bun.List(ids), models.FileRoleSupplement).
-		Scan(ctx, &lastRead)
+	lastRead, err := reading.ReadThroughsLastRead(ctx, tx, userID, ids)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, err
 	}
-	for _, row := range lastRead {
-		if rt := out[row.ReadThroughID]; rt != nil {
-			at := row.At
+	for id, at := range lastRead {
+		if rt := out[id]; rt != nil {
+			at := at.UTC()
 			rt.LastReadAt = &at
 		}
 	}

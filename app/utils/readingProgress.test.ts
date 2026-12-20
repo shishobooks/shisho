@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { formatDaysAgo } from "./format";
-import { formatLastRead } from "./readingProgress";
+import { formatLastRead, formatLastReadDay } from "./readingProgress";
 
 const NOW = new Date(2026, 10, 20, 12, 0, 0);
 
@@ -88,5 +88,26 @@ describe("formatLastRead", () => {
   it("is null with no activity", () => {
     expect(formatLastRead(null, NOW)).toBeNull();
     expect(formatLastRead(undefined, NOW)).toBeNull();
+  });
+});
+
+describe("formatLastReadDay", () => {
+  it("counts calendar days and never an hour, since no time is known", () => {
+    expect(formatLastReadDay("2026-11-20", NOW)).toBe("Last read today");
+    expect(formatLastReadDay("2026-11-19", NOW)).toBe("Last read yesterday");
+    expect(formatLastReadDay("2026-11-15", NOW)).toBe("Last read 5 days ago");
+  });
+
+  it("reads the day in the browser's zone, not UTC", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Pacific/Honolulu";
+    try {
+      // Late on the 19th in Honolulu is already the 20th in UTC.
+      const now = new Date(2026, 10, 19, 22);
+      expect(formatLastReadDay("2026-11-19", now)).toBe("Last read today");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 });

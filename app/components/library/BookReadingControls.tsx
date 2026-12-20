@@ -286,7 +286,10 @@ const BookReadingControls = ({ bookId }: BookReadingControlsProps) => {
       </div>
       {reading.last_read_at && (
         <p className="text-xs text-muted-foreground">
-          <LastRead lastReadAt={reading.last_read_at} />
+          <LastRead
+            lastReadAt={reading.last_read_at}
+            lastReadDay={reading.last_read_day}
+          />
         </p>
       )}
       {demoMode && (

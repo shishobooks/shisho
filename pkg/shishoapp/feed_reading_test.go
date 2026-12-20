@@ -311,3 +311,48 @@ func TestFeed_ReadThroughCarriesWhenItWasLastRead(t *testing.T) {
 	require.NotNil(t, resp.Entries[0].ReadThrough.LastReadAt)
 	assert.Equal(t, time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC), resp.Entries[0].ReadThrough.LastReadAt.UTC())
 }
+
+// Listening imported from Audible knows only its day (ADR 0039), and the
+// Read-through it's on was last read on that day, so adding, moving, or
+// deleting one moves the Read-through, and its time is the stored
+// placeholder, which the web's Last read sort compares, whatever the user's
+// zone. A Session with a real time leaves the feed alone: its position
+// updates carry it.
+func TestFeed_ReadThroughCarriesTheLastDayListenedOnAudible(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Audio")
+	f.addBook(1, 1, "Dune")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (5, 1, 1, '/dune.m4b', 'm4b', 1)`)
+	userID := f.addUser()
+	f.exec(`INSERT INTO user_settings (user_id, time_zone) VALUES (?, 'Pacific/Auckland')`, userID)
+	credential := f.signIn()
+	f.exec(`INSERT INTO read_throughs (id, user_id, book_id, outcome, begin_day, paused) VALUES (3, ?, 1, 'underway', '2026-05-01', FALSE)`, userID)
+	f.exec(`INSERT INTO reading_position_updates (user_id, file_id, read_through_id, seconds, percentage, source, occurred_at, opened)
+		VALUES (?, 5, 3, 60, 0.1, 'web_reader', '2026-05-02 10:00:00', FALSE)`, userID)
+	cursor := f.changes(credential, 0, 0).Cursor
+
+	session := `INSERT INTO reading_sessions (id, user_id, file_id, read_through_id, source, started_at, ended_at, start_percentage, end_percentage, measured, kind, duration, session_day)
+		VALUES (?, ?, 5, 3, ?, ?, ?, 0.1, 0.2, TRUE, 'listening', 1800, ?)`
+	f.exec(session, 1, userID, "web_reader", "2026-05-03 09:00:00", "2026-05-03 09:30:00", nil)
+	assert.Empty(t, summary(f.changes(credential, cursor, 0)), "a Session with a real time")
+
+	f.exec(session, 2, userID, "audible", "2026-05-04 12:00:00", "2026-05-04 12:30:00", "2026-05-04")
+	resp := f.changes(credential, cursor, 0)
+	require.Equal(t, []string{"read_through:3"}, summary(resp))
+	require.NotNil(t, resp.Entries[0].ReadThrough.LastReadAt)
+	assert.Equal(t, time.Date(2026, 5, 4, 12, 30, 0, 0, time.UTC), resp.Entries[0].ReadThrough.LastReadAt.UTC(),
+		"the stored placeholder, as the web's sort compares it")
+	cursor = resp.Cursor
+
+	f.exec(`UPDATE reading_sessions SET started_at = '2026-05-04 11:00:00', ended_at = '2026-05-04 11:30:00' WHERE id = 2`)
+	resp = f.changes(credential, cursor, 0)
+	require.Equal(t, []string{"read_through:3"}, summary(resp), "laid out again")
+	cursor = resp.Cursor
+
+	f.exec(`DELETE FROM reading_sessions WHERE id = 2`)
+	resp = f.changes(credential, cursor, 0)
+	require.Equal(t, []string{"read_through:3"}, summary(resp))
+	require.NotNil(t, resp.Entries[0].ReadThrough.LastReadAt)
+	assert.Equal(t, time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC), resp.Entries[0].ReadThrough.LastReadAt.UTC(), "back to the update")
+}

@@ -103,6 +103,20 @@ describe("BookReadingControls", () => {
     expect(await screen.findByText("Last read 5 days ago")).toBeInTheDocument();
   });
 
+  it("shows only the day for listening imported from Audible", async () => {
+    vi.setSystemTime(new Date(2026, 10, 20, 12, 30));
+    renderControls(
+      reading({
+        status: "currently_reading",
+        // A placeholder from noon, not a time anyone listened at.
+        last_read_at: new Date(2026, 10, 20, 12).toISOString(),
+        last_read_day: "2026-11-20",
+      }),
+    );
+
+    expect(await screen.findByText("Last read today")).toBeInTheDocument();
+  });
+
   it("shows no last read without any", async () => {
     renderControls(reading({ status: "read" }));
 
