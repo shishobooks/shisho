@@ -675,6 +675,29 @@ func TestDeleteOriginals_DeletesAnOriginalOrganizeMoved(t *testing.T) {
 	assert.True(t, e.hasFileAt(*record.OutputPath))
 }
 
+// With Organize file structure on, a copy whose organized name an original
+// still holds takes a numbered name. Once the original is deleted, the copy
+// takes the name it frees.
+func TestDeleteOriginals_ACopyTakesTheNameItsOriginalFrees(t *testing.T) {
+	t.Parallel()
+	e := newOrganizedConvertEnv(t)
+	e.installQAPlugin("qa-comic")
+	// A RAR named .cbz, already at the name organizing gives its copy.
+	source := e.writeRAR(testgen.RAR5Comic, filepath.Join("Fixture Comic", "Fixture Comic.cbz"))
+	numbered := filepath.Join(e.library, "Fixture Comic", "Fixture Comic (1).cbz")
+
+	require.NoError(t, e.runScan())
+	require.True(t, e.hasFileAt(numbered), "the original holds the copy's organized name")
+
+	e.turnOnDeleteOriginals("qa-comic")
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, numbered)
+	assert.True(t, e.hasFileAt(source), "the copy takes the name the original freed")
+	assert.False(t, e.hasFileAt(numbered))
+	assert.Equal(t, source, *e.conversionFor("qa-comic", source).OutputPath)
+}
+
 // In a folder named like the original, the Book's sidecar has the path the
 // original's own would, and it stays.
 func TestDeleteOriginals_KeepsTheBooksSidecarAtTheOriginalsSidecarPath(t *testing.T) {

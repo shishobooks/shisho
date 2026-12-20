@@ -26,9 +26,13 @@ import (
 //
 // ignore, when set, is called with each source before it's deleted, so the
 // monitor doesn't take the deletion for a change.
-func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, batch []string, log conversionLog, ignore func(path string)) {
+//
+// It returns the Books whose copies lost their original. The caller
+// organizes them, since a copy organized while its original held its name
+// took a numbered one, and the deletion frees the name.
+func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.Library, batch []string, log conversionLog, ignore func(path string)) map[int]struct{} {
 	if w.pluginManager == nil || w.pluginService == nil {
-		return
+		return nil
 	}
 	roots := make([]string, 0, len(library.LibraryPaths))
 	for _, lp := range library.LibraryPaths {
@@ -47,11 +51,12 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 	})
 	if err != nil {
 		log.warn("failed to find converted originals to delete", logger.Data{"error": err.Error()})
-		return
+		return nil
 	}
+	copyBooks := map[int]struct{}{}
 	for _, record := range records {
 		if ctx.Err() != nil {
-			return
+			return copyBooks
 		}
 		// The files, the setting, or the plugin may have changed while
 		// earlier ones were deleted.
@@ -89,7 +94,15 @@ func (w *Worker) deleteConvertedOriginals(ctx context.Context, library *models.L
 		for _, path := range aliases {
 			w.removeSupplementEntries(ctx, path, log)
 		}
+		copyFile, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: record.OutputPath, LibraryID: &library.ID})
+		if err != nil {
+			data["error"] = err.Error()
+			log.warn("failed to find the deleted original's copy to organize it", data)
+			continue
+		}
+		copyBooks[copyFile.BookID] = struct{}{}
 	}
+	return copyBooks
 }
 
 // removeOriginalsSidecar deletes the deleted original's file sidecar,
