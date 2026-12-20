@@ -662,19 +662,6 @@ const finishChoices = (stillGo: boolean): Choice<ReadThroughOutcome>[] => [
 
 // How a pass with a finish Shisho worked out ended, folded behind a button
 // until the user wants to change it, or has.
-// What the switch combining a Book's titles does as it stands, from what
-// their titles say and whether the user turned it the other way.
-const switchHint = ({ numbered, combined }: HistoryImportCardParts) => {
-  if (numbered) {
-    return combined
-      ? "Their titles say they're parts of one book, so Shisho combines them. Turn this off if they're separate."
-      : "Their titles say they're parts of one book, but you've kept them separate. Turn this on to combine them.";
-  }
-  return combined
-    ? "Their titles don't say they're parts of one book, but you've combined them. Turn this off to keep them separate, as for two editions."
-    : "Their titles don't say they're parts of one book, so Shisho keeps them separate, as for two editions. Turn this on if they're parts.";
-};
-
 const FinishChoice = ({
   id,
   pass,
@@ -1289,6 +1276,19 @@ const Entry = ({
       />
     </li>
   );
+};
+
+// What the switch combining a Book's titles does as it stands, from what
+// their titles say and whether the user turned it the other way.
+const switchHint = ({ numbered, combined }: HistoryImportCardParts) => {
+  if (numbered) {
+    return combined
+      ? "Their titles say they're parts of one book, so Shisho combines them. Turn this off if they're separate."
+      : "Their titles say they're parts of one book, but you've kept them separate. Turn this on to combine them.";
+  }
+  return combined
+    ? "Their titles don't say they're parts of one book, but you've combined them. Turn this off to keep them separate, as for two editions."
+    : "Their titles don't say they're parts of one book, so Shisho keeps them separate, as for two editions. Turn this on if they're parts.";
 };
 
 // Whether a card's Audible titles combine into one Read-through as parts

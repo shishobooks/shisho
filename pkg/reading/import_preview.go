@@ -67,11 +67,13 @@ type ImportOutcomePass struct {
 type ImportOutcomeCombined struct {
 	Before Pass
 	After  Pass
-	// Paused is whether After, one underway, is paused.
-	Paused   bool
-	Items    []int
-	Kind     string
-	Conflict bool
+	// BeforePaused and Paused are whether Before and After, ones underway,
+	// are paused.
+	BeforePaused bool
+	Paused       bool
+	Items        []int
+	Kind         string
+	Conflict     bool
 }
 
 // PlanImport works out what applying items for user would do, without
@@ -210,8 +212,9 @@ type simGroup struct {
 // simTouch is what items did to one Read-through.
 type simTouch struct {
 	// before is the Read-through's pass before the import, nil for one it
-	// makes.
+	// makes, and paused whether it was paused then.
 	before *Pass
+	paused bool
 	items  []int
 	// imported is a combine keeping the import's days that changed them,
 	// and conflict one keeping the Read-through's where they differ.
@@ -327,7 +330,7 @@ func (sim *importSim) touch(rt *models.ReadThrough, i, place int) *simTouch {
 		t = &simTouch{}
 		if _, made := sim.origin[rt.ID]; !made {
 			before := PassOf(rt)
-			t.before = &before
+			t.before, t.paused = &before, rt.Paused
 		}
 		sim.touched[rt.ID] = t
 	}
@@ -681,7 +684,7 @@ func (sim *importSim) describe(o *ImportOutcome, rts []*models.ReadThrough) {
 		case t.conflict:
 			kind = models.HistoryImportCombineKept
 		}
-		o.Combined = append(o.Combined, ImportOutcomeCombined{Before: *t.before, After: after, Paused: rt.Paused, Items: items, Kind: kind, Conflict: t.conflict})
+		o.Combined = append(o.Combined, ImportOutcomeCombined{Before: *t.before, After: after, BeforePaused: t.paused, Paused: rt.Paused, Items: items, Kind: kind, Conflict: t.conflict})
 	}
 	if len(o.Created) == 0 {
 		return

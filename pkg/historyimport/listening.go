@@ -66,6 +66,7 @@ type partsGroup struct {
 	passes     []models.HistoryImportPass
 	finishes   []string
 	identified []int
+	fresh      []bool
 	outcomes   []string
 	asks       []bool
 	fromShisho []bool
@@ -327,32 +328,45 @@ func extraPass(row *models.HistoryImportRow, knownAt func(i int) (reading.KnownS
 // stillGoing reports whether row's last pass is still going, though
 // Shisho worked out it finished, so its listening after the finish goes on
 // with it: as the user said (choices), here or in an earlier import whose
-// Read-through of it is still going. Listening the user made a pass of its
-// own stays one.
+// Read-through of it is still going. That Read-through is one the user said
+// was going despite the finish only when the pass has no new listening: a
+// pass whose new listening finishes it is finished now. Listening the user
+// made a pass of its own stays one.
 func stillGoing(row *models.HistoryImportRow, choices []models.HistoryImportRowPassChoice, knownAt func(i int) (reading.KnownStretch, bool)) bool {
 	last := len(row.Data.Passes) - 1
-	if last < 0 || row.ExtraPass != nil && *row.ExtraPass ||
-		!slices.ContainsFunc(row.Stretches, func(st models.HistoryImportStretch) bool { return st.Pass < 0 }) {
+	if last < 0 || row.ExtraPass != nil && *row.ExtraPass || !hasAfter(row.Stretches, last) {
 		return false
 	}
 	if last < len(choices) && choices[last].Outcome == models.ReadThroughOutcomeUnderway {
 		return true
 	}
+	going := false
 	for i, st := range row.Stretches {
-		if k, ok := knownAt(i); ok && st.Pass == last && k.ReadThroughID != nil && k.Outcome == models.ReadThroughOutcomeUnderway {
-			return true
+		if st.Pass != last {
+			continue
 		}
+		k, ok := knownAt(i)
+		if !ok {
+			return false
+		}
+		going = going || k.ReadThroughID != nil && k.Outcome == models.ReadThroughOutcomeUnderway
 	}
-	return false
+	return going
+}
+
+// hasAfter reports whether stretches have listening after pass's finish
+// that isn't a pass of its own.
+func hasAfter(stretches []models.HistoryImportStretch, pass int) bool {
+	return slices.ContainsFunc(stretches, func(st models.HistoryImportStretch) bool { return st.Pass < 0 && st.Holder == pass })
 }
 
 // goOn puts the listening after the last pass's finish on that pass, which
-// is still going.
+// is still going. Listening after an earlier pass's finish stays after it.
 func (l *rowListening) goOn() {
 	last := len(l.passes) - 1
 	l.going = true
 	for i, st := range l.stretches {
-		if st.Pass >= 0 {
+		if st.Pass >= 0 || st.Holder != last {
 			continue
 		}
 		l.stretches[i].Pass, l.stretches[i].Holder = last, last
@@ -432,6 +446,21 @@ func (s *Service) combineParts(ctx context.Context, userID int, rows []*models.H
 			continue
 		}
 		g.combine(members, out)
+		// Listening after the combined finish the user says is still going
+		// is part of it, as for one title.
+		if last := len(g.passes) - 1; last >= 0 && g.outcomes[last] == models.ReadThroughOutcomeUnderway {
+			folded := false
+			for _, row := range members {
+				l := out[row.ID]
+				if len(l.passes) == last+1 && !l.going && l.extra < 0 && hasAfter(l.stretches, last) {
+					l.goOn()
+					folded = true
+				}
+			}
+			if folded {
+				g.combine(members, out)
+			}
+		}
 		// The Book's ended Read-through over the same days says how
 		// combined listening that isn't finished went, as for one title,
 		// and not how listening after a finish went.
@@ -509,6 +538,7 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 	g.passes = make([]models.HistoryImportPass, n)
 	g.finishes = make([]string, n)
 	g.identified = make([]int, n)
+	g.fresh = make([]bool, n)
 	g.outcomes = make([]string, n)
 	g.asks = make([]bool, n)
 	g.fromShisho = make([]bool, n)
@@ -545,6 +575,7 @@ func (g *partsGroup) combine(rows []*models.HistoryImportRow, out map[int]*rowLi
 				finished = finished && have[part]
 			}
 		}
+		g.fresh[k] = newIn
 		choice := ""
 		if k < len(choices) {
 			choice = lastUnderway(choices[k].PartsOutcome, k, n, g.outcomes[:k])
@@ -619,6 +650,15 @@ func importIdentified(l *rowListening, n int) []int {
 		return l.parts.identified[:n]
 	}
 	return l.identified[:n]
+}
+
+// importFresh are, by pass, whether the first n passes importPasses brings
+// have listening the user has no Session of.
+func importFresh(l *rowListening, n int) []bool {
+	if l.combined() {
+		return l.parts.fresh[:n]
+	}
+	return l.newIn[:n]
 }
 
 // importBorrowed are, by pass, whether the first n passes importPasses

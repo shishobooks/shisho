@@ -493,8 +493,12 @@ func TestAudible_AnyTitleOfCombinedOnesConfirmsWithTheLeadsAnswer(t *testing.T) 
 	lead := cardWith(t, draft, draft.Rows[0].ID).Parts.RowID
 	api.mustUpdateRow(lead, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeAbandoned)})
 	for _, row := range api.draft().Rows {
-		api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: new(true)})
+		draft = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: new(true)})
 	}
+	for _, row := range draft.Rows {
+		assert.True(t, row.Confirmed, "%s is confirmed", row.Data.Title)
+	}
+	assert.Zero(t, draft.Undecided)
 }
 
 func TestAudible_StillListeningIsRefusedOnAPassListeningAfterItsFinishFollows(t *testing.T) {
@@ -643,8 +647,11 @@ func TestAudible_PartsKeptSeparateAreNotAskedAboutTheReadThroughAnEarlierOneTook
 	api.toBook(book)
 	draft := api.combineParts(api.draft().Rows[0].ID, false)
 	for _, row := range draft.Rows {
+		if row.Data.Title == "Tidewater (1 of 3)" {
+			continue
+		}
 		for _, d := range row.Plan.Duplicates {
-			assert.True(t, d.Undated || d.ExistingRowID != nil, "%s: the Read-through Shisho has is the first part's", row.Data.Title)
+			assert.NotNil(t, d.ExistingRowID, "%s: the Read-through Shisho has is the first part's", row.Data.Title)
 		}
 	}
 	assert.Len(t, cardOf(t, draft, draft.Rows[0].ID).Outcome.Created, 2)
@@ -725,4 +732,133 @@ func TestAudible_TheCardSaysAReadThroughWithNoDatesStaysApart(t *testing.T) {
 	require.Len(t, outcome.Apart, 1, "StoryGraph's finish stays apart from the one it adds")
 	assert.Equal(t, models.ReadThroughOutcomeFinished, outcome.Apart[0].Outcome)
 	assert.Nil(t, outcome.Apart[0].EndDay)
+}
+
+func TestAudible_PickingTheSameBookAgainKeepsHowItsTitlesCombine(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B)
+	fullCast := audiobook{asin: "B0TESTORC2", product: "The Glass Orchard: Full Cast (Unabridged)", minutes: 500}
+	api.mustUpload(audibleCSV(t, orchard.listen("2026-03-01", 0, 300), fullCast.listen("2026-05-01", 0, 200)))
+	api.toBook(book)
+	draft := api.combineParts(api.draft().Rows[0].ID, true)
+	lead := cardWith(t, draft, draft.Rows[0].ID).Parts.RowID
+	api.mustUpdateRow(lead, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeAbandoned)})
+
+	for _, row := range api.draft().Rows {
+		draft = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	}
+	parts := cardWith(t, draft, lead).Parts
+	assert.True(t, parts.Combined, "no title joined or left")
+	assert.Equal(t, models.ReadThroughOutcomeAbandoned, parts.Passes[0].Outcome, "the answer stays")
+	for _, row := range draft.Rows {
+		assert.True(t, row.Confirmed, "%s stays confirmed", row.Data.Title)
+	}
+}
+
+func TestAudible_ImportingAgainKeepsAnEndDayTheUserMoved(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+	content := audibleCSV(t, orchard.listen("2026-03-01", 0, 300), orchard.listen("2026-03-10", 300, 600))
+	api.importAll(content)
+	rts := api.book(book.ID).ReadThroughs
+	require.Equal(t, []string{"finished 2026-03-01..2026-03-10"}, passes(rts))
+	api.patchReadThrough(rts[0].ID, strp("2026-03-01"), strp("2026-03-05"))
+
+	row := api.mustUpload(content).Rows[0]
+	for _, c := range cardOf(t, api.draft(), row.ID).Outcome.Combined {
+		assert.Equal(t, models.HistoryImportCombineMatched, c.Kind, "nothing is new")
+	}
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2026-03-01..2026-03-05"}, passes(api.book(book.ID).ReadThroughs))
+}
+
+func TestAudible_ANewerExportsFinishEndsAReadThroughStillGoing(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+	half := orchard.listen("2026-03-01", 0, 300)
+	row := api.mustUpload(audibleCSV(t, half)).Rows[0]
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeUnderway)})
+	api.mustApply()
+
+	row = api.mustUpload(audibleCSV(t, half, orchard.listen("2026-04-01", 300, 600), orchard.listen("2026-05-01", 400, 460))).Rows[0]
+	assert.Equal(t, models.ReadThroughOutcomeFinished, row.Listening.Passes[0].Outcome, "the new listening finishes it")
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2026-03-01..2026-04-01"}, passes(api.book(book.ID).ReadThroughs))
+}
+
+func TestAudible_StillListeningTakesOnlyTheListeningAfterItsOwnFinish(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+	row := api.mustUpload(audibleCSV(t,
+		orchard.listen("2026-01-01", 0, 600),
+		orchard.listen("2026-02-01", 400, 460),
+		orchard.listen("2026-03-01", 0, 600),
+	)).Rows[0]
+	require.Len(t, row.Listening.Passes, 2)
+
+	row = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(1), Outcome: strp(models.ReadThroughOutcomeUnderway)}).Rows[0]
+	assert.Equal(t, 1, row.Listening.Passes[1].Sessions, "February's listening was after January's finish")
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2026-01-01..2026-01-01", "underway 2026-03-01..?"}, passes(api.book(book.ID).ReadThroughs))
+}
+
+func TestAudible_CombinedTitlesStillListeningTakeTheListeningAfterTheirFinish(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("Tidewater", []string{"Mara Quill"}, models.FileTypeEPUB)
+	lib.addFile(book, models.FileTypeM4B, 180*60)
+	api.mustUpload(audibleCSV(t,
+		tidewater[0].listen("2026-07-01", 0, 60), tidewater[1].listen("2026-07-06", 0, 60),
+		tidewater[2].listen("2026-07-12", 0, 60), tidewater[2].listen("2026-07-20", 10, 20),
+	))
+	draft := api.toBook(book)
+	parts := cardOf(t, draft, draft.Rows[0].ID).Parts
+	require.True(t, parts.Combined)
+
+	draft = api.mustUpdateRow(parts.RowID, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeUnderway)})
+	third := rowsByTitle(draft)["Tidewater (3 of 3)"]
+	assert.Zero(t, third.Listening.Extra.Sessions, "there's no finish for it to be after")
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"underway 2026-07-01..?"}, passes(api.book(book.ID).ReadThroughs))
+	for _, s := range api.sessions() {
+		assert.NotNil(t, s.ReadThroughID)
+	}
+}
+
+func TestAudible_AnUpdatedReadThroughSaysItWasPaused(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+	half := orchard.listen("2026-03-01", 0, 300)
+	row := api.mustUpload(audibleCSV(t, half)).Rows[0]
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(0), Outcome: strp(models.ReadThroughOutcomeUnderway)})
+	api.mustApply()
+	api.transition(book.ID, "pause")
+
+	row = api.mustUpload(audibleCSV(t, half, orchard.listen("2026-04-01", 300, 600))).Rows[0]
+	combined := cardOf(t, api.draft(), row.ID).Outcome.Combined
+	require.Len(t, combined, 1)
+	assert.Equal(t, models.HistoryImportCombineUpdated, combined[0].Kind)
+	assert.True(t, combined[0].Before.Paused, "it was paused")
+	assert.False(t, combined[0].After.Paused)
 }

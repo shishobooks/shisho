@@ -72,11 +72,21 @@ type ImportItem struct {
 	// of the same listening made it, so the pass is that Read-through,
 	// whatever its outcome or days say.
 	Identified []int
+	// Fresh are, by each pass's place in Passes, whether the pass has
+	// listening the user has no Reading Session of yet, which is all that
+	// moves the days of the Read-through it shares listening with.
+	Fresh []bool
 	// Borrowed are, by each pass's place in Passes, whether the pass is
 	// another item's, which this one brings only to combine with it, as
 	// Audible titles that combine each bring every pass of the whole: the
 	// review names the item only for its own.
 	Borrowed []bool
+}
+
+// fresh reports whether the item's pass at place has listening the user
+// has no Reading Session of yet.
+func (item ImportItem) fresh(place int) bool {
+	return place >= 0 && place < len(item.Fresh) && item.Fresh[place]
 }
 
 // borrowed reports whether the item's pass at place is another item's.
@@ -583,7 +593,7 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 					reopen = false
 				}
 			}
-			plan.Combines = append(plan.Combines, listeningCombine(p.rt, p.pass, incoming[k], k, reopen))
+			plan.Combines = append(plan.Combines, listeningCombine(p.rt, p.pass, incoming[k], k, reopen, item.fresh(k)))
 			continue
 		}
 		plan.Combines = append(plan.Combines, combineOf(p.rt, p.pass, incoming[k], k, pairing.Match == PassesConflict, known[k]))
@@ -879,8 +889,9 @@ func pairImport(existing []Pass, merged [][]models.ReadThroughPass, ids [][]int,
 // partway ends or reopens it; one finished stays so, and one ended stays
 // so unless reopen, as a Book can have only one Read-through underway. Its
 // days stay, with any missing filled in, and an outcome it takes brings the
-// end day, as does listening that ended later, which it covers.
-func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, reopen bool) ImportCombine {
+// end day, as does new listening (fresh) that ended later, which it
+// covers. Listening it has already leaves an end day the user moved.
+func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, reopen, fresh bool) ImportCombine {
 	outcome := pass.Outcome
 	if incoming.Outcome != pass.Outcome && pass.Outcome != models.ReadThroughOutcomeFinished &&
 		(incoming.Outcome != models.ReadThroughOutcomeUnderway || reopen) {
@@ -895,7 +906,7 @@ func listeningCombine(rt *models.ReadThrough, pass, incoming Pass, place int, re
 		days.EndDay = nil
 	case outcome != pass.Outcome:
 		days.EndDay = incoming.EndDay
-	case days.EndDay == nil || incoming.EndDay != nil && *incoming.EndDay > *days.EndDay:
+	case days.EndDay == nil || fresh && incoming.EndDay != nil && *incoming.EndDay > *days.EndDay:
 		days.EndDay = incoming.EndDay
 	}
 	// A beginning the user moved past the end the export now gives yields
@@ -970,7 +981,7 @@ func planUnlinked(group []*models.ReadThrough, item ImportItem) ImportPlan {
 		}
 		paired[pairing.Existing] = true
 		if byListening[k] {
-			plan.Combines = append(plan.Combines, listeningCombine(group[pairing.Existing], current[pairing.Existing], incoming[k], k, true))
+			plan.Combines = append(plan.Combines, listeningCombine(group[pairing.Existing], current[pairing.Existing], incoming[k], k, true, item.fresh(k)))
 			continue
 		}
 		plan.Combines = append(plan.Combines, combineOf(group[pairing.Existing], current[pairing.Existing], incoming[k], k, pairing.Match == PassesConflict, known[k]))
@@ -1379,6 +1390,7 @@ func (run *importRun) applyUnlinked(ctx context.Context, tx bun.Tx, i int, count
 		if _, err := tx.NewInsert().Model(rt).Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		run.made[rt.ID] = true
 		run.created[groupID] = append(run.created[groupID], rt.ID)
 		counts.Created++
 		counts.UnlinkedCreated++

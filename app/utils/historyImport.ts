@@ -105,13 +105,6 @@ export interface ListeningLine {
   pass: number;
 }
 
-/**
- * What an Audible entry of the review says of its listening: a line for
- * each pass with how Shisho decided it ended, or that the user changed it,
- * and a line for listening after a finish that comes in with no
- * Read-through. The card's summary says how many sessions come in, so no
- * line totals them. Empty for an entry from another service.
- */
 // afterEnd says when listening after a finish came: after finishing, or
 // after it ended when the user said the last of passes didn't finish.
 export const afterEnd = (passes: HistoryImportListeningPass[]) => {
@@ -121,6 +114,13 @@ export const afterEnd = (passes: HistoryImportListeningPass[]) => {
     : "after finishing";
 };
 
+/**
+ * What an Audible entry of the review says of its listening: a line for
+ * each pass with how Shisho decided it ended, or that the user changed it,
+ * and a line for listening after a finish that comes in with no
+ * Read-through. The card's summary says how many sessions come in, so no
+ * line totals them. Empty for an entry from another service.
+ */
 export const listeningLines = (
   row: HistoryImportRowResponse,
 ): ListeningLine[] => {

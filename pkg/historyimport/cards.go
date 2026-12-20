@@ -266,9 +266,8 @@ func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
 		out.Created = append(out.Created, HistoryImportOutcomePass{Pass: pass, RowIDs: v.itemRowIDs(p.Items)})
 	}
 	for _, c := range o.Combined {
-		// Combining leaves whether the pass is paused as it was.
 		before, after := passOf(c.Before), passOf(c.After)
-		before.Paused, after.Paused = c.Paused, c.Paused
+		before.Paused, after.Paused = c.BeforePaused, c.Paused
 		out.Combined = append(out.Combined, HistoryImportOutcomeCombined{
 			Before:   before,
 			After:    after,

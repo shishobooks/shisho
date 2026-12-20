@@ -281,3 +281,56 @@ func TestImport_AnUndatedFinishKeptApartFromADatedOnePairsWithOneWithout(t *test
 	api.mustApply()
 	assert.Equal(t, []string{"finished 2024-01-01..2024-01-09", "finished ?..2024-02-09", "finished ?..?"}, passes(api.book(book.ID).ReadThroughs))
 }
+
+// A row whose undated finish the user keeps apart from both the dated one
+// and the undated one keeps both answers.
+func TestImport_BothAnswersAboutAnUndatedFinishHold(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	newLibrary(t, db).add("The Lighthouse Keeper", []string{"Nell Ash"}, models.FileTypeM4B)
+	api.importAll(storyGraph(t, map[string]string{
+		"Title": "The Lighthouse Keeper", "Authors": "Nell Ash", "Read Status": "read", "Dates Read": "2024/01/01-2024/01/09", "Read Count": "2",
+	}))
+
+	row := api.mustUpload(goodreads(t, map[string]string{
+		"Book Id": "1", "Title": "The Lighthouse Keeper", "Author": "Nell Ash", "Exclusive Shelf": "read", "Date Read": "2024/02/09", "Read Count": "2",
+	})).Rows[0]
+	for pass := range 2 {
+		api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(pass), Duplicate: strp(models.HistoryImportDuplicateSeparate)})
+	}
+	choices := api.draft().Rows[0].PassChoices
+	require.Len(t, choices, 2)
+	for pass, c := range choices {
+		assert.Equal(t, models.HistoryImportDuplicateSeparate, c.Duplicate, "pass %d", pass)
+	}
+}
+
+// A Read-through an earlier row of the import gave the days of a book's
+// second copy, then took into a Book, isn't offered to a later row as one
+// it may be: the preview and applying agree.
+func TestImport_AReadThroughAnEarlierRowTookIsntOfferedAgain(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Another Title", []string{"Someone Else"}, models.FileTypeEPUB)
+	row := func(dates string) map[string]string {
+		return map[string]string{"Title": "The Drowned Lamp", "Authors": "Ilse Varn", "Read Status": "read", "Dates Read": dates, "Read Count": "1"}
+	}
+	draft := api.mustUpload(storyGraph(t, row("2024/01/01-2024/01/09"), row("2024/01/01-2024/01/09"), row("2024/03/01-2024/03/09")))
+	require.Len(t, draft.Rows, 3)
+	for _, r := range draft.Rows[1:] {
+		draft = api.mustUpdateRow(r.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID})
+	}
+	last := draft.Rows[2]
+	for _, r := range draft.Rows {
+		if r.ID == last.ID {
+			last = r
+		}
+	}
+	if len(last.Plan.Duplicates) > 0 {
+		api.mustUpdateRow(last.ID, UpdateHistoryImportRowPayload{Pass: intp(0), Duplicate: strp(models.HistoryImportDuplicateSameBookDays)})
+	}
+	api.confirmAll()
+	api.mustApply()
+}

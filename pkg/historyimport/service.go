@@ -593,6 +593,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	if l != nil {
 		item.Listening = importListening(row, l)
 		item.Identified = importIdentified(l, len(item.Passes))
+		item.Fresh = importFresh(l, len(item.Passes))
 		item.Borrowed = importBorrowed(l, len(item.Passes))
 	}
 	if row.Reference != nil {
@@ -636,13 +637,15 @@ func (v *view) pairedWith(c reading.ImportCombine) string {
 	return fmt.Sprintf("read-through %d", c.ReadThrough.ID)
 }
 
-// pairing is the pairing pass of row i's plan has, if any.
+// pairing is the pairing pass of row i's plan has, if any. A pass the user
+// kept apart from a Read-through it may be can still combine with another,
+// and the choice is about the one asked about.
 func (v *view) pairing(i, pass int) (reading.ImportCombine, bool) {
 	plan := v.plans[i]
 	if plan == nil {
 		return reading.ImportCombine{}, false
 	}
-	for _, list := range [][]reading.ImportCombine{plan.Combines, plan.Duplicates} {
+	for _, list := range [][]reading.ImportCombine{plan.Duplicates, plan.Combines} {
 		for _, c := range list {
 			if c.Pass == pass {
 				return c, true
@@ -1083,7 +1086,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	// about.
 	var regrouped []int
 	before, after := partOf(&read, v.listenings[row.ID]), partOf(row, l)
-	if before != after {
+	if !sameID(before, after) {
 		if before != nil {
 			regrouped = append(regrouped, *before)
 		}
@@ -1109,10 +1112,14 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			return err
 		}
 		if len(parts) > 0 {
+			// Only titles still going to the Book: one moved meanwhile, in
+			// another tab, wasn't what the answer was about.
 			_, err := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 				Set("confirmed = TRUE").
 				Where("id IN (?)", bun.List(parts)).
 				Where("confirmed = FALSE").
+				Where("target = ?", models.HistoryImportTargetBook).
+				Where("target_book_id = ?", *rowBook(row)).
 				Exec(ctx)
 			if err != nil {
 				return errors.WithStack(err)
@@ -1185,7 +1192,7 @@ func withoutPartsOutcomes(choices []models.HistoryImportRowPassChoice) []models.
 // ended: a title joined or left them, and both were about the titles as
 // they were. Their cards are no longer what the user confirmed, so their
 // rows are to be confirmed again, all but moved, the row the request
-// changed, which decides its own.
+// changed, which decides its own (0 for none, as for a bulk change).
 func regroup(ctx context.Context, tx bun.Tx, importID int, books []int, moved int) error {
 	if len(books) == 0 {
 		return nil
@@ -1296,11 +1303,15 @@ func choicesJSON(choices []models.HistoryImportRowPassChoice) (string, error) {
 
 // sameTarget reports whether a and b go to the same place.
 func sameTarget(a, b *models.HistoryImportRow) bool {
-	eq := func(x, y *int) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	return (a.Target == nil) == (b.Target == nil) &&
 		(a.Target == nil || *a.Target == *b.Target) &&
-		eq(a.TargetBookID, b.TargetBookID) &&
-		eq(a.TargetReadThroughID, b.TargetReadThroughID)
+		sameID(a.TargetBookID, b.TargetBookID) &&
+		sameID(a.TargetReadThroughID, b.TargetReadThroughID)
+}
+
+// sameID reports whether x and y are the same id, or both none.
+func sameID(x, y *int) bool {
+	return (x == nil) == (y == nil) && (x == nil || *x == *y)
 }
 
 // planRow is what applying row would do now, nil when it has nowhere to
