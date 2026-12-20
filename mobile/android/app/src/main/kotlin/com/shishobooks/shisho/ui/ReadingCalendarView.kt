@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -88,6 +89,9 @@ fun ReadingCalendarView() {
     // was tried for, so a copy that can't come says so rather than spinning.
     var fetching by remember { mutableStateOf(mapOf<CalendarCacheKey, Any>()) }
     var tried by remember { mutableStateOf(setOf<CalendarCacheKey>()) }
+    // How many times a day was opened, the one open too, which fetches the
+    // heatmap, month, and day again (CalendarRules.fetches).
+    var daysOpened by remember { mutableIntStateOf(0) }
 
     val heatmapRead by observed("calendar.heatmap", heatmapYear) { Read(calendarHeatmap(it, heatmapYear)) }
     val heatmap = heatmapRead?.value
@@ -121,8 +125,9 @@ fun ReadingCalendarView() {
         if (!shown.deviceOnly && first != null && firstDayKnown.let { it == null || first < it }) firstDayKnown = first
     }
 
-    // Each copy shown is fetched again when the server can be reached again
-    // and after each sync, which may have sent reading it should count.
+    // Each copy shown is fetched again when the server can be reached again,
+    // after each sync, which may have sent reading it should count, and each
+    // time a day is opened (CalendarRules.fetches).
     val online = model.connection == Connection.Online
     val syncing = model.isSyncing
     suspend fun fetch(key: CalendarCacheKey) {
@@ -138,9 +143,10 @@ fun ReadingCalendarView() {
             if (asked != CalendarFetch.AfterSync) tried = tried + key
         }
     }
-    LaunchedEffect(heatmapKey, online, syncing) { fetch(heatmapKey) }
-    LaunchedEffect(monthKey, online, syncing) { fetch(monthKey) }
-    LaunchedEffect(selectedDay, online, syncing) { selectedDay?.let { fetch(CalendarCacheKey.Day(it)) } }
+    val fetches = CalendarRules.fetches(heatmapKey, monthKey, selectedDay?.let(CalendarCacheKey::Day), online, syncing, daysOpened)
+    LaunchedEffect(fetches.heatmap) { fetch(fetches.heatmap.key) }
+    LaunchedEffect(fetches.month) { fetch(fetches.month.key) }
+    LaunchedEffect(fetches.day) { fetches.day?.let { fetch(it.key) } }
 
     fun waiting(key: CalendarCacheKey): Boolean = key in fetching || (online && key !in tried)
 
@@ -154,6 +160,7 @@ fun ReadingCalendarView() {
         val pick = CalendarRules.pick(day, shown.today, shown.from, shown.to)
         monthIndex = pick.month?.index
         selectedDay = day
+        daysOpened++
         if (pick.heatmapYear != null) heatmapYear = pick.heatmapYear
     }
 

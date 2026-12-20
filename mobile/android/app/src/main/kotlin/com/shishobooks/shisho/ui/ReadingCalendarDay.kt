@@ -74,6 +74,7 @@ internal fun DayDetail(
             response != null -> {
                 val zone = remember(response.timeZone) { runCatching { ZoneId.of(response.timeZone) }.getOrDefault(ZoneOffset.UTC) }
                 val lanes = remember(response, zone) { CalendarLayout.dayLanes(response.sessions, day, zone) }
+                val timed = remember(lanes) { CalendarLayout.timedLanes(lanes) }
                 if (deviceOnly) DeviceOnlyNote()
                 if (response.sessions.isEmpty() && response.finished.isEmpty()) {
                     Text(text(R.string.calendar_nothing_on_day), color = Theme.mutedForeground, style = Type.subheadline)
@@ -95,7 +96,7 @@ internal fun DayDetail(
                         }
                     }
                     if (lanes.isNotEmpty()) {
-                        DayTimeline(lanes, colors, words)
+                        if (timed.isNotEmpty()) DayTimeline(timed, colors, words)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (lane in lanes) LaneCard(lane, day, zone, detail.pendingSessions, colors, books, words)
                         }
@@ -130,14 +131,16 @@ private fun LaneCard(
 
 /**
  * A Session's times, time on the day, progress, and where it was read,
- * marked when it's this device's and not synced yet.
+ * marked when it's this device's and not synced yet. One that knows only its
+ * day shows no times.
  */
 @Composable
 private fun SessionRow(session: StatsDaySession, day: String, zone: ZoneId, pending: Boolean, words: CalendarText) {
-    val shown = listOf(
-        text(R.string.from_to, words.time(session.startedAt, day, zone), words.time(session.endedAt, day, zone)),
-        Format.duration(session.seconds.toDouble()), words.progress(session), words.source(session),
-    ).joinToString(" · ")
+    val fromTo = text(R.string.from_to, words.time(session.startedAt, day, zone), words.time(session.endedAt, day, zone))
+    val shown = CalendarLayout.sessionLine(
+        session, fromTo,
+        listOf(Format.duration(session.seconds.toDouble()), words.progress(session), words.source(session)),
+    )
     val notSynced = text(R.string.not_synced_yet)
     Row(
         Modifier

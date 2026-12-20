@@ -199,6 +199,49 @@ final class ReadingCalendarRefreshStoreTests: XCTestCase {
         XCTAssertEqual(shown.value.response.sessions.count, 1)
     }
 
+    func testADayCopyKeepsWhichSessionsKnowOnlyTheirDay() throws {
+        // A Session imported from Audible knows only its day (ADR 0039), and
+        // the day saved for offline use still says so.
+        let imported = Shishoapp.StatsDaySession(id: 1, book: Shishoapp.StatsBookRef(key: "book-1", title: "Dune"),
+                                                 startedAt: "2027-01-14T18:00:00Z", endedAt: "2027-01-14T18:21:00Z",
+                                                 dayOnly: true, seconds: 1260, kind: .listening, source: .audible, measured: true)
+        let timed = Shishoapp.StatsDaySession(id: 2, book: Shishoapp.StatsBookRef(key: "book-1", title: "Dune"),
+                                              startedAt: "2027-01-14T14:00:00Z", endedAt: "2027-01-14T14:30:00Z",
+                                              seconds: 1800, kind: .listening, source: .webReader, measured: true)
+        try store.saveCalendar(Shishoapp.StatsDayResponse(day: "2027-01-14", timeZone: "UTC", sessions: [imported, timed]),
+                               key: .day("2027-01-14"), fetchedAt: start)
+        let shown = try store.pool.read {
+            try CatalogStore.calendarDay($0, day: "2027-01-14", ownDeviceID: "me", deviceName: "iPhone")
+        }
+        XCTAssertEqual(shown.value.response.sessions.map(\.id), [1, 2])
+        XCTAssertEqual(shown.value.response.sessions.map(\.dayOnly), [true, false])
+    }
+
+    func testADayAnOlderAppSavedStillShowsAudiblesSessionsWithNoTime() throws {
+        // An app from before day_only saved the day without the field, but
+        // kept Audible as the source, and every Audible Session knows only
+        // its day (ADR 0039).
+        let body = Data("""
+            {"day":"2027-01-14","time_zone":"UTC","finished":[],"sessions":[
+              {"id":1,"book":{"key":"book-1","title":"Dune"},"started_at":"2027-01-14T12:00:00Z",
+               "ended_at":"2027-01-14T12:21:00Z","seconds":1260,"start_percentage":0.07,"end_percentage":0.12,
+               "kind":"listening","source":"audible","measured":true},
+              {"id":2,"book":{"key":"book-1","title":"Dune"},"started_at":"2027-01-14T14:00:00Z",
+               "ended_at":"2027-01-14T14:30:00Z","seconds":1800,"start_percentage":0.12,"end_percentage":0.2,
+               "kind":"listening","source":"web_reader","measured":true}]}
+            """.utf8)
+        let saved = try makeShishoDecoder().decode(Shishoapp.StatsDayResponse.self, from: body)
+        try store.saveCalendar(saved, key: .day("2027-01-14"), fetchedAt: start)
+        let shown = try store.pool.read {
+            try CatalogStore.calendarDay($0, day: "2027-01-14", ownDeviceID: "me", deviceName: "iPhone")
+        }
+        let sessions = shown.value.response.sessions
+        XCTAssertEqual(sessions.map(CalendarLayout.knowsOnlyItsDay), [true, false])
+        let lanes = CalendarLayout.dayLanes(sessions, day: "2027-01-14", zone: .gmt)
+        XCTAssertEqual(CalendarLayout.timedLanes(lanes).flatMap(\.sessions).map(\.id), [2])
+        XCTAssertEqual(CalendarLayout.sessionLine(sessions[0], times: "12:00 PM to 12:21 PM", rest: ["21m"]), "21m")
+    }
+
     func testReadingStatsInAnotherTimeZoneDropEveryCopy() throws {
         try store.saveCalendar(Shishoapp.StatsCalendarResponse(year: 2027, month: 1), key: .month(year: 2027, month: 1), fetchedAt: start)
         try store.saveCalendar(Shishoapp.StatsDayResponse(day: "2027-01-15", timeZone: "UTC"), key: .day("2027-01-15"), fetchedAt: start)

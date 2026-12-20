@@ -29,10 +29,15 @@ struct ReadingCalendarView: View {
     @State private var calendar: CalendarShown<Shishoapp.StatsCalendarResponse>??
     @State private var detail: CalendarShown<CalendarDayDetail>??
     @State private var books: [Int: BookSummary]?
-    /// Copies being fetched, and ones a fetch was tried for, by key, so a
-    /// copy that can't come says so rather than spinning.
-    @State private var fetching: Set<CalendarCacheKey> = []
+    /// Copies being fetched, each by the fetch's own token, and ones a fetch
+    /// was tried for, by key, so a copy that can't come says so rather than
+    /// spinning. A fetch that's replaced, as opening a day does to the
+    /// month's, leaves the one replacing it to say so.
+    @State private var fetching: [CalendarCacheKey: UUID] = [:]
     @State private var tried: Set<CalendarCacheKey> = []
+    /// How many times a day was opened, the one open too, which fetches the
+    /// heatmap, month, and day again (`CalendarLayout.fetches`).
+    @State private var daysOpened = 0
 
     private var heatmapKey: CalendarCacheKey { .heatmap(year: heatmapYear) }
 
@@ -88,29 +93,29 @@ struct ReadingCalendarView: View {
         .observing(model.session?.store, id: bookIDs, into: $books) { [bookIDs] db in
             try CatalogStore.calendarBooks(db, ids: bookIDs)
         }
-        .task(id: Trigger(key: heatmapKey, online: model.connection == .online, syncing: model.isSyncing)) {
+        .task(id: fetches.heatmap) {
             await fetch(heatmapKey)
         }
-        .task(id: Trigger(key: monthKey, online: model.connection == .online, syncing: model.isSyncing)) {
+        .task(id: fetches.month) {
             await fetch(monthKey)
         }
-        .task(id: Trigger(key: selectedDay.map { .day($0) }, online: model.connection == .online, syncing: model.isSyncing)) {
-            if let selectedDay { await fetch(.day(selectedDay)) }
+        .task(id: fetches.day) {
+            if let key = fetches.day?.key { await fetch(key) }
         }
     }
 
     // MARK: - Fetching
 
-    /// What a fetch waits on: a key, fetched again when the server can be
-    /// reached again and after each sync, which may have sent reading.
-    private struct Trigger: Hashable {
-        let key: CalendarCacheKey?
-        let online: Bool
-        let syncing: Bool
+    /// Each copy shown is fetched again when the server can be reached
+    /// again, after each sync, which may have sent reading, and each time a
+    /// day is opened (`CalendarLayout.fetches`).
+    private var fetches: CalendarLayout.Fetches {
+        CalendarLayout.fetches(heatmap: heatmapKey, month: monthKey, day: selectedDay.map { .day($0) },
+                               online: model.connection == .online, syncing: model.isSyncing, daysOpened: daysOpened)
     }
 
     private func waiting(for key: CalendarCacheKey) -> Bool {
-        fetching.contains(key) || (model.connection == .online && !tried.contains(key))
+        fetching[key] != nil || (model.connection == .online && !tried.contains(key))
     }
 
     private func fetch(_ key: CalendarCacheKey) async {
@@ -121,26 +126,34 @@ struct ReadingCalendarView: View {
         // A sync may be sending reading the copy should count, so the fetch
         // waits for it to end, which runs this again.
         guard !model.isSyncing else { return }
-        fetching.insert(key)
+        let token = UUID()
+        fetching[key] = token
         defer {
-            fetching.remove(key)
+            if fetching[key] == token { fetching[key] = nil }
             tried.insert(key)
         }
         let began = Date()
         do {
+            // A fetch replaced while its answer came keeps it from
+            // overwriting the newer one's.
             switch key {
             case .heatmap(let year):
                 let response = try await session.client.statsHeatmap(year: year)
+                try Task.checkCancellation()
                 try session.store.saveCalendar(response, key: key, fetchedAt: began)
             case .month(let year, let month):
                 let response = try await session.client.statsCalendar(year: year, month: month)
+                try Task.checkCancellation()
                 try session.store.saveCalendar(response, key: key, fetchedAt: began)
             case .day(let day):
                 let response = try await session.client.statsDay(day: day)
+                try Task.checkCancellation()
                 try session.store.saveCalendar(response, key: key, fetchedAt: began,
                                                zone: response.timeZone.isEmpty ? nil : response.timeZone)
             }
         } catch is CancellationError {
+        } catch where Task.isCancelled {
+            // A replaced fetch's request ends cancelled too.
         } catch {
             await Diagnostics.shared.log(.app, "reading calendar not fetched: \(Diagnostics.describe(error))")
         }
@@ -169,6 +182,7 @@ struct ReadingCalendarView: View {
         let target = CalendarLayout.yearMonth(day)
         month = target == CalendarLayout.yearMonth(shown.today) ? nil : target
         selectedDay = day
+        daysOpened += 1
         if day < shown.from || day > shown.to {
             heatmapYear = target.year
         }
@@ -1122,6 +1136,7 @@ private struct DayDetail: View {
             let detail = shown.response
             let zone = TimeZone(identifier: detail.timeZone) ?? .gmt
             let lanes = CalendarLayout.dayLanes(detail.sessions, day: day, zone: zone)
+            let timed = CalendarLayout.timedLanes(lanes)
             if deviceOnly { DeviceOnlyNote() }
             if detail.sessions.isEmpty, detail.finished.isEmpty {
                 Text("No reading on this day.")
@@ -1147,7 +1162,9 @@ private struct DayDetail: View {
                     }
                 }
                 if !lanes.isEmpty {
-                    DayTimeline(lanes: lanes, colors: colors)
+                    if !timed.isEmpty {
+                        DayTimeline(lanes: timed, colors: colors)
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(lanes) { lane in
                             laneCard(lane, zone: zone, pending: shown.pendingSessions)
@@ -1191,11 +1208,14 @@ private struct DayDetail: View {
     }
 
     /// A Session's times, time on the day, progress, and where it was
-    /// read, marked when it's this device's and not synced yet.
+    /// read, marked when it's this device's and not synced yet. One that
+    /// knows only its day shows no times.
     private func sessionRow(_ session: Shishoapp.StatsDaySession, zone: TimeZone, pending: Bool) -> some View {
-        let when = String(localized: "\(CalendarText.time(session.startedAt, day: day, zone: zone)) to \(CalendarText.time(session.endedAt, day: day, zone: zone))")
-        let text = [when, FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), CalendarText.source(session)]
-            .joined(separator: " · ")
+        let text = CalendarLayout.sessionLine(
+            session,
+            times: String(localized: "\(CalendarText.time(session.startedAt, day: day, zone: zone)) to \(CalendarText.time(session.endedAt, day: day, zone: zone))"),
+            rest: [FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), CalendarText.source(session)]
+        )
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(text)
                 .font(.geist(.caption))
