@@ -1,6 +1,7 @@
 import type {
   HistoryImport,
   HistoryImportFinish,
+  HistoryImportListeningPass,
   HistoryImportRowResponse,
   HistoryImportService,
 } from "@/types";
@@ -104,12 +105,21 @@ export interface ListeningLine {
   pass: number;
 }
 
+// afterEnd says when listening after a finish came: after finishing, or
+// after it ended when the user said the last of passes didn't finish.
+export const afterEnd = (passes: HistoryImportListeningPass[]) => {
+  const own = passes.filter((pass) => !pass.extra);
+  return own[own.length - 1]?.outcome === "abandoned"
+    ? "after it ended"
+    : "after finishing";
+};
+
 /**
  * What an Audible entry of the review says of its listening: a line for
- * each pass with how Shisho decided it ended, and a line for listening
- * after a finish that comes in with no Read-through. The card's summary
- * says how many sessions come in, so no line totals them. Empty for an
- * entry from another service.
+ * each pass with how Shisho decided it ended, or that the user changed it,
+ * and a line for listening after a finish that comes in with no
+ * Read-through. The card's summary says how many sessions come in, so no
+ * line totals them. Empty for an entry from another service.
  */
 export const listeningLines = (
   row: HistoryImportRowResponse,
@@ -118,11 +128,10 @@ export const listeningLines = (
   if (!listening) return [];
   const lines: ListeningLine[] = [];
   listening.passes.forEach((pass, i) => {
-    const data = row.data.passes[i];
     const days = readThroughDatesLabel({
       outcome: pass.outcome === "underway" ? "underway" : "finished",
-      begin_day: data?.begin_day ?? undefined,
-      end_day: data?.end_day ?? undefined,
+      begin_day: pass.begin_day ?? undefined,
+      end_day: pass.end_day ?? undefined,
     });
     const outcome =
       pass.outcome === ""
@@ -132,15 +141,20 @@ export const listeningLines = (
           : readThroughOutcomeLabel({ outcome: pass.outcome, paused: false });
     const how = pass.from_shisho
       ? "as Shisho has it"
-      : FINISH_LABELS[pass.finish];
+      : pass.finish !== "none" && pass.outcome !== "finished"
+        ? "you changed it from finished"
+        : FINISH_LABELS[pass.finish];
+    const lead = pass.extra
+      ? `Listened again ${afterEnd(listening.passes)}, as its own Read-through: `
+      : "";
     lines.push({
-      text: `${outcome}, ${days}: ${listeningTime(pass.seconds, pass.sessions)}${how ? `, ${how}` : ""}`,
+      text: `${lead}${outcome}, ${days}: ${listeningTime(pass.seconds, pass.sessions)}${how ? `, ${how}` : ""}`,
       pass: i,
     });
   });
   if (listening.extra.sessions > 0) {
     lines.push({
-      text: `Listened again after finishing: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through of its own`,
+      text: `Listened again ${afterEnd(listening.passes)}: ${listeningTime(listening.extra.seconds, listening.extra.sessions)}, with no Read-through of its own`,
       pass: -1,
     });
   }

@@ -46,6 +46,26 @@ type HistoryImportCard struct {
 	// Outcome is what applying the card's rows does, null when none goes
 	// anywhere.
 	Outcome *HistoryImportOutcome `json:"outcome" tstype:"HistoryImportOutcome | null,required"`
+	// Parts is whether the card's Audible titles combine as parts of one
+	// book, null unless several go to its Book.
+	Parts *HistoryImportCardParts `json:"parts" tstype:"HistoryImportCardParts | null,required"`
+}
+
+// HistoryImportCardParts is several Audible titles going to one Book, which
+// combine into one Read-through by default when their titles say which
+// part of a book each is, and stay separate otherwise.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportCardParts struct {
+	Combined bool `json:"combined"`
+	// Numbered is whether every title says which part it is.
+	Numbered bool `json:"numbered"`
+	// RowID is the row that leads the titles, the earliest part, whose
+	// outcome choices are for the combined passes.
+	RowID int `json:"row_id"`
+	// Passes are the combined passes, each finished only when every part
+	// is, empty unless Combined.
+	Passes []HistoryImportListeningPass `json:"passes"`
 }
 
 // HistoryImportOutcome is what applying a card's rows does to the Book, or
@@ -62,6 +82,10 @@ type HistoryImportOutcome struct {
 	Combined []HistoryImportOutcomeCombined `json:"combined"`
 	// Linked are the user's Unlinked Read-throughs that link to the Book.
 	Linked []models.HistoryImportPass `json:"linked" tstype:"HistoryImportPass[]"`
+	// Apart are the user's ended Read-throughs with no days that nothing
+	// pairs with, beside the ones the rows add: what may look like one of
+	// them stays a Read-through of its own.
+	Apart []models.HistoryImportPass `json:"apart" tstype:"HistoryImportPass[]"`
 	// Joins is how many Unlinked Read-throughs the identity has already.
 	Joins int `json:"joins"`
 	// RatingBefore and RatingAfter are the Rating, in quarter stars, now
@@ -178,6 +202,9 @@ type HistoryImportRowResponse struct {
 	// Listening is what an Audible row's listening comes to, null for other
 	// services.
 	Listening *HistoryImportRowListening `json:"listening" tstype:"HistoryImportRowListening | null,required"`
+	// LeftOut is an Audible title with too little listening to count,
+	// which the review lists apart and applying leaves out.
+	LeftOut bool `json:"left_out"`
 }
 
 // HistoryImportRowListening is an Audible title's listening: its days and
@@ -191,7 +218,8 @@ type HistoryImportRowListening struct {
 	Seconds     int    `json:"seconds"`
 	Sessions    int    `json:"sessions"`
 	NewSessions int    `json:"new_sessions"`
-	// Passes are each pass's, by its place in data.passes.
+	// Passes are each pass's, by its place in data.passes, then the
+	// listening after a finish when the user made it a pass of its own.
 	Passes []HistoryImportListeningPass `json:"passes"`
 	// Extra is the listening after a finish that isn't a pass of its own.
 	Extra HistoryImportListeningTime `json:"extra"`
@@ -229,15 +257,21 @@ type HistoryImportRowSession struct {
 //nolint:revive // named for History Import, as generated TS types are global
 type HistoryImportListeningPass struct {
 	HistoryImportListeningTime `tstype:",extends"`
-	Finish                     string `json:"finish" tstype:"HistoryImportFinish"`
+	BeginDay                   *string `json:"begin_day" tstype:"string | null,required"`
+	EndDay                     *string `json:"end_day" tstype:"string | null,required"`
+	Finish                     string  `json:"finish" tstype:"HistoryImportFinish"`
 	// Outcome is the pass's outcome, empty while the user hasn't said how a
-	// pass that stopped partway went.
+	// pass that stopped partway went. One the user chose for a finish
+	// Shisho worked out replaces it.
 	Outcome string `json:"outcome" tstype:"ReadThroughOutcome | \"\""`
+	// Extra is listening after a finish the user made a pass of its own.
+	Extra bool `json:"extra"`
 	// Asks is whether the user says how it went, Did Not Finish or still
 	// listening, which holds back confirming the row until they answer.
 	Asks bool `json:"asks"`
-	// FromShisho is an outcome taken from a Read-through the user has over
-	// the same days, which they aren't asked about.
+	// FromShisho is an outcome taken from a Read-through the user has, an
+	// earlier import's of the same listening or one over the same days,
+	// which they aren't asked about.
 	FromShisho bool `json:"from_shisho"`
 }
 
@@ -322,6 +356,9 @@ type HistoryImportCombine struct {
 	Pass int `json:"pass"`
 	// Conflict is true when a day both know differs.
 	Conflict bool `json:"conflict"`
+	// Undated is a possible duplicate where one of the two has no days,
+	// which pairs unless the user keeps them separate (the note on ADR 0034).
+	Undated bool `json:"undated"`
 	// ShishoDays and ImportedDays are the combined pass's days keeping the
 	// Read-through's or the imported pass's.
 	ShishoDays   reading.PassDays `json:"shisho_days" tstype:"PassDays"`
@@ -348,9 +385,18 @@ type UpdateHistoryImportRowPayload struct {
 	// Reference is the choice for a pass underway on a Reference Book; an
 	// empty string clears it.
 	Reference *string `json:"reference,omitempty" validate:"omitempty,oneof=finish abandon remove_reference" tstype:"ReferenceChoice | \"\""`
-	// Outcome is how the Audible pass at Pass that stopped partway went:
-	// abandoned (Did Not Finish) or underway (still listening).
-	Outcome *string `json:"outcome,omitempty" validate:"omitempty,oneof=abandoned underway" tstype:"ReadThroughOutcome"`
+	// Outcome is how the Audible pass at Pass went, the last when it's
+	// omitted: abandoned (Did Not Finish), or underway (still listening),
+	// which only the last can be; an empty string goes back to what Shisho
+	// worked out. For the row leading titles that combine as parts, it's
+	// for the combined pass.
+	Outcome *string `json:"outcome,omitempty" validate:"omitempty,oneof='' abandoned underway" tstype:"ReadThroughOutcome | \"\""`
+	// ExtraPass makes an Audible row's listening after a finish a
+	// Read-through of its own, or not.
+	ExtraPass *bool `json:"extra_pass,omitempty"`
+	// LeftOut leaves out an Audible title too brief to count, or brings it
+	// in.
+	LeftOut *bool `json:"left_out,omitempty"`
 	// Today is the user's date, which a Reference choice that ends a pass
 	// ends it on, for the plan returned.
 	Today string `json:"today" validate:"required"`
@@ -383,8 +429,11 @@ type UpdateHistoryImportRowsPayload struct {
 	Skip bool `json:"skip,omitempty"`
 	// Unskip puts every skipped row back on the Book it was skipped from,
 	// or else where it matched, still to be confirmed.
-	Unskip bool   `json:"unskip,omitempty"`
-	Today  string `json:"today" validate:"required"`
+	Unskip bool `json:"unskip,omitempty"`
+	// CombineParts combines the Audible titles on Card as parts of one
+	// book, or keeps them separate.
+	CombineParts *bool  `json:"combine_parts,omitempty"`
+	Today        string `json:"today" validate:"required"`
 }
 
 // RetrieveHistoryImportQuery is the user's date, which a Reference choice

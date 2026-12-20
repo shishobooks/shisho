@@ -55,7 +55,11 @@ const (
 
 	// minStretchMS drops taps on play: stretches shorter than this.
 	minStretchMS = 10_000
-	// minTitleMS leaves out titles with less listening than this in all.
+	// maxParts is the most numbered parts a title can say a book is sold
+	// in.
+	maxParts = 100
+	// minTitleMS leaves out titles with less listening than this in all,
+	// which the review lists apart for the user to bring in.
 	minTitleMS = 5 * 60_000
 	// finishShare is how far through a title reaching counts as finishing
 	// it, so stopping during the end credits is a finish.
@@ -369,8 +373,8 @@ var (
 
 // audibleRow works out one title's row: its identity, its passes, and its
 // stretches, each assigned to a pass. It's false for a title with nothing
-// left once samples and short stretches are dropped, or with under
-// minTitleMS of listening in all.
+// left once samples and short stretches are dropped. One with under
+// minTitleMS of listening in all is left out unless the user brings it in.
 func audibleRow(asin string, events []audibleEvent, products []string, titles map[string]libraryTitle) (models.HistoryImportRowData, []models.HistoryImportStretch, bool) {
 	var lengthMS int64
 	for _, e := range events {
@@ -394,7 +398,7 @@ func audibleRow(asin string, events []audibleEvent, products []string, titles ma
 		kept = append(kept, e)
 		totalMS += e.durationMS
 	}
-	if len(kept) == 0 || totalMS < minTitleMS {
+	if len(kept) == 0 {
 		return models.HistoryImportRowData{}, nil, false
 	}
 	// Ordered by day, then by position, as the export gives no times. A
@@ -414,7 +418,9 @@ func audibleRow(asin string, events []audibleEvent, products []string, titles ma
 		Authors:     []string{},
 		Shelves:     []string{},
 		Passes:      []models.HistoryImportPass{},
-		Listening:   &models.HistoryImportListening{ASIN: asin, LengthSeconds: int(lengthMS / 1000), Finishes: []string{}},
+		Listening: &models.HistoryImportListening{
+			ASIN: asin, LengthSeconds: int(lengthMS / 1000), Finishes: []string{}, LeftOut: totalMS < minTitleMS,
+		},
 	}
 	if identifiers.ValidateISBN10(asin) {
 		row.Identifiers = append(row.Identifiers, models.ReadThroughIdentifier{Type: models.IdentifierTypeISBN10, Value: asin})
@@ -429,8 +435,12 @@ func audibleRow(asin string, events []audibleEvent, products []string, titles ma
 	row.Listening.TitleOnly = len(row.Authors) == 0
 	for _, name := range append([]string{row.Title}, products...) {
 		if m := numberedParts.FindStringSubmatch(name); m != nil {
-			row.Listening.Part, _ = strconv.Atoi(m[1])
-			row.Listening.Parts, _ = strconv.Atoi(m[2])
+			part, partErr := strconv.Atoi(m[1])
+			parts, partsErr := strconv.Atoi(m[2])
+			// A number no book is sold in says nothing about parts.
+			if partErr == nil && partsErr == nil && part >= 1 && part <= parts && parts <= maxParts {
+				row.Listening.Part, row.Listening.Parts = part, parts
+			}
 			break
 		}
 	}

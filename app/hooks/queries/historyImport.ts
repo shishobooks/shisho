@@ -113,6 +113,11 @@ const setDraft = async (
     queryKey: [QueryKey.HistoryImportDraft],
   });
   queryClient.setQueryData([QueryKey.HistoryImportDraft], draft);
+  // A row's sessions say which pass each is on, which a change such as
+  // making listening after a finish a Read-through of its own moves.
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKey.HistoryImportRowSessions],
+  });
 };
 
 // A refused change may be one to a draft another tab discarded, replaced,

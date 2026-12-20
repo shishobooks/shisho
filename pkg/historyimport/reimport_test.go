@@ -416,7 +416,7 @@ func TestImport_AChoiceForAPassTheRowDoesntHaveIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"code":"validation_error"`)
 	assert.Contains(t, rec.Body.String(), "The row has no such Read-through.")
-	assert.Equal(t, []models.HistoryImportRowPassChoice{{KeepDays: reading.KeepDaysBook, Duplicate: models.HistoryImportDuplicateSeparate}}, api.draft().Rows[0].PassChoices, "nothing changes")
+	assert.Equal(t, []models.HistoryImportRowPassChoice{{KeepDays: reading.KeepDaysBook}}, api.draft().Rows[0].PassChoices, "nothing changes")
 }
 
 func TestImport_AnotherEditionsRememberedRecordDoesntBeatTheRowsIdentifier(t *testing.T) {

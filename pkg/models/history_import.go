@@ -109,7 +109,10 @@ const (
 // History Import combine kinds: what a row's pass, or several rows'
 // passes, did to a Read-through the user has.
 const (
-	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineUpdated | typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	// HistoryImportCombineUpdated is a Read-through that ends differently,
+	// or is going again, as the export's listening says.
+	HistoryImportCombineUpdated = "updated"
 	// HistoryImportCombineImported is a Read-through that takes the
 	// export's days where the two differ.
 	HistoryImportCombineImported = "imported"
@@ -152,12 +155,22 @@ type HistoryImportRow struct {
 	JoinsUnlinked bool `bun:",notnull" json:"-"`
 	Confirmed     bool `bun:",notnull" json:"-"`
 	// PassChoices are the choices for each of the row's passes, by its
-	// place in Data.Passes. A pass past the end has the defaults.
+	// place in Data.Passes, then for an Audible row's listening after a
+	// finish made a pass of its own, or the combined passes of the parts it
+	// leads. A pass with none has the defaults.
 	PassChoices []HistoryImportRowPassChoice `bun:",type:json,notnull" json:"-"`
 	Reference   *string                      `json:"-"`
 	// Stretches are an Audible title's stretches of listening, which
 	// applying makes Reading Sessions of. Empty for other services.
 	Stretches []HistoryImportStretch `bun:",type:json,notnull" json:"-"`
+	// ExtraPass, LeftOut, and CombineParts correct what Shisho worked out
+	// of an Audible title's listening, nil until the user chooses: whether
+	// listening after a finish is a Read-through of its own, whether a
+	// title too brief to count stays out, and whether the titles going to
+	// the row's Book combine as parts of one book.
+	ExtraPass    *bool `json:"-"`
+	LeftOut      *bool `json:"-"`
+	CombineParts *bool `json:"-"`
 }
 
 // HistoryImportStretch is one stretch of listening in Audible's export:
@@ -179,18 +192,22 @@ type HistoryImportStretch struct {
 // HistoryImportRowPassChoice is what the user chose for one pass of a row:
 // whose days it keeps where they conflict with a Read-through Shisho has
 // (a reading.KeepDays), and whether it's the same pass as a possible
-// duplicate (a HistoryImportDuplicate). About names the pass the choice
+// duplicate (a HistoryImportDuplicate, empty for Shisho's call: separate,
+// unless one of the two has no days). About names the pass the choice
 // was made about, another row's or a Read-through's the user has, so one
 // whose pass pairs with another since is set aside. A choice made before
 // choices named theirs has none, and holds.
 type HistoryImportRowPassChoice struct {
 	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
-	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate"`
+	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate | \"\""`
 	About     string `json:"about,omitempty"`
-	// Outcome is how a pass the export can't say ended went, chosen by the
-	// user: abandoned (Did Not Finish) or underway (still listening). Empty
-	// until they choose.
-	Outcome string `json:"outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
+	// Outcome is how an Audible pass went, chosen by the user: abandoned
+	// (Did Not Finish) or underway (still listening), for one the export
+	// can't say ended or to correct a finish Shisho worked out. Empty until
+	// they choose. PartsOutcome is the same for the pass of the titles the
+	// row leads when they combine as parts of one book.
+	Outcome      string `json:"outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
+	PartsOutcome string `json:"parts_outcome,omitempty" tstype:"ReadThroughOutcome | \"\""`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,
@@ -235,6 +252,9 @@ type HistoryImportListening struct {
 	// Finishes say how Shisho decided each pass, by its place in Passes,
 	// ended (a HistoryImportFinish).
 	Finishes []string `json:"finishes" tstype:"HistoryImportFinish[]"`
+	// LeftOut is a title with too little listening to count, which stays
+	// out of the import unless the user brings it in.
+	LeftOut bool `json:"left_out"`
 }
 
 // History Import finishes: how Shisho decided an Audible pass ended.

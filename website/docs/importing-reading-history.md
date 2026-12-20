@@ -44,11 +44,12 @@ Audible's export holds every stretch you listened, with its day, how long you li
 | A book you finished | A finished [Read-through](./reading-tracking.md#reading-history) for each time you listened to it all the way through, from the day you began to the day you finished |
 | A book you stopped partway | A Read-through ended as **Did Not Finish**, or one still underway, as you choose in the review |
 | Each stretch of listening | A reading session, with **Audible** as where you listened |
-| Listening to part of a finished book again, such as going back for a chapter | Listening time, with no new Read-through |
+| Listening to part of a finished book again, such as going back for a chapter | Listening time, with no new Read-through, unless you make it one in the review |
+| A book Audible sells in numbered parts, such as "1 of 3" | One Read-through, finished once every part is |
 
 Audible doesn't record the time of day, so these sessions are listed by their day alone and stay on that day whatever your time zone. They count toward your [Reading Stats](./reading-stats.md#time) on that day.
 
-Samples, previews, and titles you listened to for under five minutes in all are left out.
+Samples and previews are left out. So are titles you listened to for under five minutes in all, which the review lists under **Left out**, where you can bring any of them in.
 
 ## Reviewing the Import
 
@@ -58,11 +59,13 @@ When several entries in the export match the same book, such as two editions of 
 
 Skipping a book leaves it out of this import and changes nothing Shisho already has for it. Untick a shelf to leave it out.
 
-When Shisho already has a Read-through that's the same as one in the export, the two become one, and Audible's listening joins it. Where their dates differ, Shisho's are kept unless you choose the export's.
+When Shisho already has a Read-through that's the same as one in the export, the two become one, and Audible's listening joins it. Where their dates differ, Shisho's are kept unless you choose the export's. A Read-through with no dates, such as one from Goodreads or StoryGraph, is taken to be the same as one with dates that ended the same way, so it gains those dates instead of counting twice, whichever you import first. The review shows each pairing, and you can keep the two separate.
 
 To check an Audible book's dates before choosing, select **Show sessions** under its listening to see each session's day and how far it went, such as a start that stayed at 0% weeks before you really began.
 
-For an Audible book you stopped partway, choose whether you gave up on it (**Did Not Finish**) or are still listening. Shisho doesn't choose for you, and you can't confirm the book until you answer. It doesn't ask when a Read-through you already have over those days has ended, and goes by that one instead. Your answer is kept, so a later import asks again only when there's new listening of that book.
+Audible titles matched to the same book without part numbers, such as two editions, stay separate, and the review lets you combine them, or separate numbered parts.
+
+For an Audible book you stopped partway, choose whether you gave up on it (**Did Not Finish**) or are still listening. A finish Shisho worked out can be changed the same way. Shisho doesn't choose for you, and you can't confirm the book until you answer. It doesn't ask when a Read-through you already have over those days has ended, and goes by that one instead. Your answer is kept, so a later import asks again only when there's new listening of that book.
 
 ## Books Shisho Doesn't Have
 
@@ -70,7 +73,7 @@ A book that matches nothing comes in as unlinked Read-throughs on [Reading Histo
 
 ## Importing Again
 
-You can import again whenever you like, such as after reading more on another service or requesting a newer Audible export. What Shisho already has is matched rather than added twice, so only what's new comes in. From Audible, that's only listening Shisho doesn't have yet, and a book you've finished since your last import finishes the Read-through that was underway instead of adding another. A Read-through that came in goes to the same book next time, including one you moved to another book with **Change book**, or an unlinked one you linked to a book. One you said was the same as one Shisho had isn't asked about again, whichever dates you kept. If you later change a Read-through's dates yourself, the next import asks about that one again.
+You can import again whenever you like, such as after reading more on another service or requesting a newer Audible export. What Shisho already has is matched rather than added twice, so only what's new comes in. From Audible, that's only listening Shisho doesn't have yet, and a book you've finished since your last import finishes the Read-through that was underway instead of adding another. A Read-through that came in goes to the same book next time, including one you moved to another book with **Change book**, or an unlinked one you linked to a book. One you said was the same as one Shisho had isn't asked about again, whichever dates you kept, and two you kept separate stay separate. How an Audible book ended, its combined parts, and a title you brought in stay as you left them. If you later change a Read-through's dates yourself, the next import asks about that one again.
 
 A Read-through or reading session you deleted after importing comes back. Skip its book in the review to keep it out. The same goes for a book you took off To Read or out of a List.
 

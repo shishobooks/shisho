@@ -28,23 +28,29 @@ import (
 // The service returns these for requests the draft's state refuses, which
 // the handlers render as 403, 404, 409, or 422.
 var (
-	ErrNoDraft       = errors.New("no draft import")
-	ErrDraftExists   = errors.New("a draft import exists")
-	ErrDraftChanged  = errors.New("the draft isn't the one reviewed")
-	ErrCardChanged   = errors.New("the card's rows aren't the ones reviewed")
-	ErrRowChanged    = errors.New("the row changed since it was read")
-	ErrRowsChanged   = errors.New("the draft's rows changed while it was applied")
-	ErrRowNotFound   = errors.New("import row not found")
-	ErrUndecidedRows = errors.New("rows are undecided")
-	ErrRowNotReady   = errors.New("the row needs a choice")
-	ErrBookRequired  = errors.New("a book target needs a book")
-	ErrPassNotFound  = errors.New("the row has no such pass")
-	ErrPassFinished  = errors.New("the pass's listening says how it ended")
-	ErrBookNotFound  = errors.New("the book doesn't exist")
-	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
-	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
-	ErrShelfNotFound = errors.New("the export has no such shelf")
-	ErrShelfChanged  = errors.New("the draft's shelves changed since they were read")
+	ErrNoDraft          = errors.New("no draft import")
+	ErrDraftExists      = errors.New("a draft import exists")
+	ErrDraftChanged     = errors.New("the draft isn't the one reviewed")
+	ErrCardChanged      = errors.New("the card's rows aren't the ones reviewed")
+	ErrRowChanged       = errors.New("the row changed since it was read")
+	ErrRowsChanged      = errors.New("the draft's rows changed while it was applied")
+	ErrRowNotFound      = errors.New("import row not found")
+	ErrUndecidedRows    = errors.New("rows are undecided")
+	ErrRowNotReady      = errors.New("the row needs a choice")
+	ErrBookRequired     = errors.New("a book target needs a book")
+	ErrPassNotFound     = errors.New("the row has no such pass")
+	ErrPassInShisho     = errors.New("the pass is a read-through the user has")
+	ErrPassNotLast      = errors.New("only the last pass can be underway")
+	ErrUnderwayInShisho = errors.New("a read-through of the book is already underway")
+	ErrRowNotAudible    = errors.New("the row has no listening history")
+	ErrNotBrief         = errors.New("only a title too brief to count can be left out")
+	ErrNoParts          = errors.New("the card has no titles that can combine")
+	ErrPartsNoCard      = errors.New("combining parts needs a card")
+	ErrBookNotFound     = errors.New("the book doesn't exist")
+	ErrBookNoAccess     = errors.New("the book isn't in a library the user can reach")
+	ErrNotUnlinked      = errors.New("the read-through isn't one of the user's unlinked read-throughs")
+	ErrShelfNotFound    = errors.New("the export has no such shelf")
+	ErrShelfChanged     = errors.New("the draft's shelves changed since they were read")
 )
 
 // maxUnlinkedResults is how many Unlinked Read-throughs the picker lists.
@@ -570,10 +576,10 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 // skipped or has nowhere to go: no target, or a Book the user can no
 // longer reach.
 func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
-	if row.Target == nil {
+	l := v.listenings[row.ID]
+	if row.Target == nil || l != nil && l.leftOut {
 		return reading.ImportItem{}, false
 	}
-	l := v.listenings[row.ID]
 	item := reading.ImportItem{
 		Title:       row.Data.Title,
 		Authors:     row.Data.Authors,
@@ -586,7 +592,9 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	}
 	if l != nil {
 		item.Listening = importListening(row, l)
-		item.Identified = l.identified[:len(item.Passes)]
+		item.Identified = importIdentified(l, len(item.Passes))
+		item.FreshEnd = importFreshEnd(l, len(item.Passes))
+		item.Borrowed = importBorrowed(l, len(item.Passes))
 	}
 	if row.Reference != nil {
 		item.Reference = *row.Reference
@@ -629,13 +637,15 @@ func (v *view) pairedWith(c reading.ImportCombine) string {
 	return fmt.Sprintf("read-through %d", c.ReadThrough.ID)
 }
 
-// pairing is the pairing pass of row i's plan has, if any.
+// pairing is the pairing pass of row i's plan has, if any. A pass the user
+// kept apart from a Read-through it may be can still combine with another,
+// and the choice is about the one asked about.
 func (v *view) pairing(i, pass int) (reading.ImportCombine, bool) {
 	plan := v.plans[i]
 	if plan == nil {
 		return reading.ImportCombine{}, false
 	}
-	for _, list := range [][]reading.ImportCombine{plan.Combines, plan.Duplicates} {
+	for _, list := range [][]reading.ImportCombine{plan.Duplicates, plan.Combines} {
 		for _, c := range list {
 			if c.Pass == pass {
 				return c, true
@@ -656,8 +666,7 @@ func (v *view) setAsideStale() bool {
 			if !ok || choice.About == "" || choice.About == v.pairedWith(c) {
 				continue
 			}
-			choices[p] = defaultChoices(row.Data)[p]
-			choices[p].Outcome = choice.Outcome
+			choices[p] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook, Outcome: choice.Outcome, PartsOutcome: choice.PartsOutcome}
 			v.stale[row.ID] = true
 			changed = true
 		}
@@ -677,7 +686,28 @@ func (v *view) ready(i int) bool {
 // a confirmed row whose Book has since gone, or that now needs a
 // Reference choice, is undecided again until the user looks at it.
 func (v *view) decided(i int) bool {
-	return skipped(v.rows[i]) || v.confirmed(i)
+	return skipped(v.rows[i]) || v.leftOut(i) || v.confirmed(i)
+}
+
+// leftOut reports whether row i is a title too brief to count that stays
+// out of the import.
+func (v *view) leftOut(i int) bool {
+	l := v.listenings[v.rows[i].ID]
+	return l != nil && l.leftOut
+}
+
+// bookRows are row and the draft's rows going to the same Book, in the
+// draft's order: titles going to one Book combine, so a row is worked out
+// among them, with the first of them leading ones without part numbers.
+func (v *view) bookRows(row *models.HistoryImportRow) []*models.HistoryImportRow {
+	book := rowBook(row)
+	var rows []*models.HistoryImportRow
+	for _, other := range v.rows {
+		if other.ID == row.ID || (book != nil && rowBook(other) != nil && *rowBook(other) == *book) {
+			rows = append(rows, other)
+		}
+	}
+	return rows
 }
 
 func (v *view) confirmed(i int) bool {
@@ -745,7 +775,8 @@ func (v *view) response() HistoryImportResponse {
 		if plan := v.plans[i]; plan != nil {
 			r.Plan = v.planResponse(plan)
 		}
-		r.Listening = listeningResponse(row, v.listenings[row.ID])
+		r.Listening = listeningResponse(v.listenings[row.ID])
+		r.LeftOut = v.leftOut(i)
 		resp.Rows[i] = r
 	}
 	resp.Cards = make([]HistoryImportCard, len(v.cards))
@@ -818,6 +849,7 @@ func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 		Imported:      passOf(c.Imported),
 		Pass:          c.Pass,
 		Conflict:      c.Conflict,
+		Undated:       c.Undated,
 		ShishoDays:    c.ShishoDays,
 		ImportedDays:  c.ImportedDays,
 	}
@@ -825,7 +857,8 @@ func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 
 // RowSessions lists the stretches of listening of a row of the user's
 // draft, in the order they ran: none for a row that isn't Audible's. It
-// reads that row alone, as an Audible draft's stretches run to many.
+// reads that row and the others going to its Book alone, as an Audible
+// draft's stretches run to many.
 func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]HistoryImportRowSession, error) {
 	imp := &models.HistoryImport{}
 	err := s.db.NewSelect().Model(imp).Column("hi.id").
@@ -844,7 +877,29 @@ func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]History
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	out := make([]HistoryImportRowSession, 0, len(row.Stretches))
+	stretches := row.Stretches
+	// Listening after a finish made a pass of its own is on that pass, and
+	// listening after one still going is on it, which for titles combined
+	// takes the others going to the Book.
+	if row.Data.Listening != nil {
+		rows := []*models.HistoryImportRow{row}
+		if book := rowBook(row); book != nil {
+			rows = nil
+			err := s.db.NewSelect().Model(&rows).
+				Where("hir.history_import_id = ? AND hir.target = ? AND hir.target_book_id = ?", imp.ID, models.HistoryImportTargetBook, *book).
+				OrderExpr("hir.position").
+				Scan(ctx)
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+		}
+		listenings, err := s.listenings(ctx, userID, rows)
+		if err != nil {
+			return nil, err
+		}
+		stretches = listenings[row.ID].stretches
+	}
+	out := make([]HistoryImportRowSession, 0, len(stretches))
 	var lengthMS float64
 	if row.Data.Listening != nil {
 		lengthMS = float64(row.Data.Listening.LengthSeconds) * 1000
@@ -855,7 +910,7 @@ func (s *Service) RowSessions(ctx context.Context, userID, rowID int) ([]History
 		}
 		return min(1, max(0, float64(ms)/lengthMS))
 	}
-	for _, st := range row.Stretches {
+	for _, st := range stretches {
 		out = append(out, HistoryImportRowSession{
 			Day: st.Day,
 			// Rounded as applying rounds each session's time.
@@ -914,15 +969,46 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			}
 		}
 		row.JoinsUnlinked = row.TargetReadThroughID != nil
+		// A Reference choice is about the Book, so the same one keeps it.
+		if sameTarget(&before, row) {
+			row.Reference = before.Reference
+		}
 		confirm = *payload.Target != models.HistoryImportTargetSkip
 		// The choices a plan asked for were about the passes it paired on
-		// the old target, so a new one starts from the defaults.
+		// the old target, so a new one starts from the defaults, as does
+		// whether its titles combine.
 		if !sameTarget(&before, row) {
 			row.PassChoices = resetChoices(row)
+			row.CombineParts = nil
 		}
 	}
+	l := v.listenings[row.ID]
+	if (payload.ExtraPass != nil || payload.LeftOut != nil || payload.Outcome != nil) && l == nil {
+		return ErrRowNotAudible
+	}
+	if payload.ExtraPass != nil {
+		row.ExtraPass = payload.ExtraPass
+	}
+	if payload.LeftOut != nil {
+		if !row.Data.Listening.LeftOut {
+			return ErrNotBrief
+		}
+		row.LeftOut = payload.LeftOut
+		// A title brought in is reviewed like any other.
+		confirm = false
+		row.CombineParts = nil
+	}
+	// Where the row goes and what the user chose about its listening change
+	// its passes, so the rest of the request is about them as they are now.
+	if l != nil && (payload.Target != nil || payload.ExtraPass != nil || payload.LeftOut != nil) {
+		listenings, err := s.listenings(ctx, user.ID, v.bookRows(row))
+		if err != nil {
+			return err
+		}
+		l = listenings[row.ID]
+	}
 	if payload.KeepDays != nil || payload.Duplicate != nil {
-		choices := passChoices(row)
+		choices := choicesFor(row, l)
 		if payload.Pass != nil && *payload.Pass >= len(choices) {
 			return ErrPassNotFound
 		}
@@ -952,22 +1038,43 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 		confirm = row.Reference != nil || confirm
 	}
+	answeredParts := false
 	if payload.Outcome != nil {
-		choices := passChoices(row)
-		pass := len(choices) - 1
+		n := l.choicePasses()
+		pass := n - 1
 		if payload.Pass != nil {
 			pass = *payload.Pass
 		}
-		if pass < 0 || pass >= len(choices) {
+		if pass < 0 || pass >= n {
 			return ErrPassNotFound
 		}
-		if row.Data.Passes[pass].Outcome != "" {
-			return ErrPassFinished
+		// A Book has one Read-through underway at most, and only a finish
+		// ends a pass, so only the last can still be going.
+		if *payload.Outcome == models.ReadThroughOutcomeUnderway && pass != n-1 {
+			return ErrPassNotLast
 		}
-		choices[pass].Outcome = *payload.Outcome
+		if *payload.Outcome == models.ReadThroughOutcomeUnderway && slices.Contains(l.choiceOutcomes()[:pass], models.ReadThroughOutcomeUnderway) {
+			return ErrUnderwayInShisho
+		}
+		// Reading History changes how a Read-through the user has ended.
+		if l.passFromShisho(pass) {
+			return ErrPassInShisho
+		}
+		choices := choicesFor(row, l)
+		if l.leads() {
+			choices[pass].PartsOutcome = *payload.Outcome
+		} else {
+			choices[pass].Outcome = *payload.Outcome
+		}
 		row.PassChoices = choices
-		// Answering confirms the row when it then needs nothing else.
-		confirm = true
+		// Answering a question confirms the row when it then needs nothing
+		// else, and the lead's answer the titles combined with it. Changing
+		// a finish Shisho worked out answers none, so it leaves that to the
+		// user.
+		if l.asksAt(pass) {
+			confirm = true
+			answeredParts = l.leads()
+		}
 	}
 	if payload.Confirmed != nil {
 		confirm = *payload.Confirmed
@@ -980,7 +1087,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		if err != nil {
 			return err
 		}
-		listenings, err := s.listenings(ctx, user.ID, []*models.HistoryImportRow{row})
+		listenings, err := s.listenings(ctx, user.ID, v.bookRows(row))
 		if err != nil {
 			return err
 		}
@@ -992,6 +1099,57 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 	}
 	row.Confirmed = confirm
+	// A title joining or leaving the titles going to a Book changes what
+	// they are, which whether they combine and how combined ones ended were
+	// about.
+	var regrouped []int
+	before, after := partOf(&read, v.listenings[row.ID]), partOf(row, l)
+	if !sameID(before, after) {
+		if before != nil {
+			regrouped = append(regrouped, *before)
+		}
+		if after != nil {
+			regrouped = append(regrouped, *after)
+		}
+		row.PassChoices = withoutPartsOutcomes(row.PassChoices)
+	}
+	var parts []int
+	if answeredParts && row.Confirmed {
+		for _, other := range v.bookRows(row) {
+			i := slices.Index(v.rows, other)
+			if other.ID != row.ID && !other.Confirmed && v.listenings[other.ID] != nil && !v.leftOut(i) && v.ready(i) {
+				parts = append(parts, other.ID)
+			}
+		}
+	}
+	if len(regrouped) == 0 && len(parts) == 0 {
+		return writeRow(ctx, s.db, row, &read)
+	}
+	return s.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		if err := writeRow(ctx, tx, row, &read); err != nil {
+			return err
+		}
+		if len(parts) > 0 {
+			// Only titles still going to the Book: one moved meanwhile, in
+			// another tab, wasn't what the answer was about.
+			_, err := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+				Set("confirmed = TRUE").
+				Where("id IN (?)", bun.List(parts)).
+				Where("confirmed = FALSE").
+				Where("target = ?", models.HistoryImportTargetBook).
+				Where("target_book_id = ?", *rowBook(row)).
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return regroup(ctx, tx, v.imp.ID, regrouped, row.ID)
+	})
+}
+
+// writeRow writes row, as long as it's still as read, which UpdateRow
+// worked it out from.
+func writeRow(ctx context.Context, db bun.IDB, row, read *models.HistoryImportRow) error {
 	// Planning the row takes several statements, between which another
 	// request can change it, such as a Skip all from another tab. The write
 	// holds only while the row is as it was read, so it can't undo that.
@@ -999,8 +1157,8 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	if err != nil {
 		return err
 	}
-	res, err := s.db.NewUpdate().Model(row).
-		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference").
+	res, err := db.NewUpdate().Model(row).
+		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference", "extra_pass", "left_out", "combine_parts").
 		WherePK().
 		Where("target IS ?", read.Target).
 		Where("target_book_id IS ?", read.TargetBookID).
@@ -1010,6 +1168,11 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		// As JSON, so the text a migration wrote compares by its value.
 		Where("json(pass_choices) = json(?)", readChoices).
 		Where("reference IS ?", read.Reference).
+		Where("extra_pass IS ?", read.ExtraPass).
+		Where("left_out IS ?", read.LeftOut).
+		// An outcome for combined parts is about the titles as they were
+		// grouped when the user answered.
+		Where("combine_parts IS ?", read.CombineParts).
 		Exec(ctx)
 	if err != nil {
 		return errors.WithStack(err)
@@ -1022,40 +1185,126 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	return nil
 }
 
+// partOf is the Book whose titles row's title is one of, as it combines
+// with them (l is its listening): nil for a row with no listening, left
+// out, or going to no Book.
+func partOf(row *models.HistoryImportRow, l *rowListening) *int {
+	if l == nil || l.leftOut {
+		return nil
+	}
+	return rowBook(row)
+}
+
+// withoutPartsOutcomes are choices with no answer about how combined
+// titles ended.
+func withoutPartsOutcomes(choices []models.HistoryImportRowPassChoice) []models.HistoryImportRowPassChoice {
+	choices = slices.Clone(choices)
+	for i := range choices {
+		choices[i].PartsOutcome = ""
+	}
+	return choices
+}
+
+// regroup puts the titles of import importID going to books back to
+// whether they combine by default, with no answer about how combined ones
+// ended: a title joined or left them, and both were about the titles as
+// they were. Their cards are no longer what the user confirmed, so their
+// rows are to be confirmed again, all but moved, the row the request
+// changed, which decides its own (0 for none, as for a bulk change).
+func regroup(ctx context.Context, tx bun.Tx, importID int, books []int, moved int) error {
+	if len(books) == 0 {
+		return nil
+	}
+	_, err := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+		Set("confirmed = FALSE").
+		Where("history_import_id = ?", importID).
+		Where("target = ?", models.HistoryImportTargetBook).
+		Where("target_book_id IN (?)", bun.List(books)).
+		Where("id != ?", moved).
+		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	var rows []*models.HistoryImportRow
+	err = tx.NewSelect().Model(&rows).
+		Where("history_import_id = ?", importID).
+		Where("target = ?", models.HistoryImportTargetBook).
+		Where("target_book_id IN (?)", bun.List(books)).
+		Scan(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, row := range rows {
+		choices := withoutPartsOutcomes(row.PassChoices)
+		if row.CombineParts == nil && slices.Equal(choices, row.PassChoices) {
+			continue
+		}
+		row.PassChoices, row.CombineParts = choices, nil
+		if _, err := tx.NewUpdate().Model(row).Column("pass_choices", "combine_parts").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
+}
+
 // resetChoices are the default choices for row's passes, keeping how the
-// user said a pass that stopped partway went, which is about the listening
-// wherever the row goes.
+// user said a pass went, which is about the listening wherever the row
+// goes. How combined parts went is about the titles going to the Book, so
+// it goes.
 func resetChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoice {
-	choices := defaultChoices(row.Data)
-	for i := range min(len(choices), len(row.PassChoices)) {
-		choices[i].Outcome = row.PassChoices[i].Outcome
+	choices := passChoices(row)
+	for i, c := range choices {
+		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook, Outcome: c.Outcome}
 	}
 	return choices
 }
 
 // defaultChoices are the choices for each pass of data before the user
-// makes any: Shisho's days, and separate.
+// makes any: Shisho's days, and Shisho's call on a possible duplicate,
+// which is separate unless one of the two has no days.
 func defaultChoices(data models.HistoryImportRowData) []models.HistoryImportRowPassChoice {
 	choices := make([]models.HistoryImportRowPassChoice, len(data.Passes))
 	for i := range choices {
-		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook, Duplicate: models.HistoryImportDuplicateSeparate}
+		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook}
 	}
 	return choices
 }
 
 // passChoices are row's choices for each of its passes, the defaults for
-// any it has none for.
+// any it has none for. An Audible row can have choices past its export's
+// passes: for listening after a finish made a pass of its own, or for the
+// combined passes of the parts it leads.
 func passChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoice {
+	return choicesOf(row, 0)
+}
+
+// choicesFor are row's choices, with one for each pass its listening l
+// has, nil for a row with none.
+func choicesFor(row *models.HistoryImportRow, l *rowListening) []models.HistoryImportRowPassChoice {
+	if l == nil {
+		return passChoices(row)
+	}
+	return choicesOf(row, l.choicePasses())
+}
+
+// choicesOf are row's choices for at least n passes.
+func choicesOf(row *models.HistoryImportRow, n int) []models.HistoryImportRowPassChoice {
 	choices := defaultChoices(row.Data)
-	for i := range min(len(choices), len(row.PassChoices)) {
+	for len(choices) < max(n, len(row.PassChoices)) {
+		choices = append(choices, models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook})
+	}
+	for i := range len(row.PassChoices) {
 		if c := row.PassChoices[i]; c.KeepDays != "" {
 			choices[i].KeepDays = c.KeepDays
 		}
-		if c := row.PassChoices[i]; c.Duplicate != "" {
+		// A draft from before Shisho made the call kept "separate" as the
+		// default, about no pass in particular.
+		if c := row.PassChoices[i]; c.Duplicate != "" && (c.Duplicate != models.HistoryImportDuplicateSeparate || c.About != "") {
 			choices[i].Duplicate = c.Duplicate
 		}
 		choices[i].About = row.PassChoices[i].About
 		choices[i].Outcome = row.PassChoices[i].Outcome
+		choices[i].PartsOutcome = row.PassChoices[i].PartsOutcome
 	}
 	return choices
 }
@@ -1072,11 +1321,15 @@ func choicesJSON(choices []models.HistoryImportRowPassChoice) (string, error) {
 
 // sameTarget reports whether a and b go to the same place.
 func sameTarget(a, b *models.HistoryImportRow) bool {
-	eq := func(x, y *int) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	return (a.Target == nil) == (b.Target == nil) &&
 		(a.Target == nil || *a.Target == *b.Target) &&
-		eq(a.TargetBookID, b.TargetBookID) &&
-		eq(a.TargetReadThroughID, b.TargetReadThroughID)
+		sameID(a.TargetBookID, b.TargetBookID) &&
+		sameID(a.TargetReadThroughID, b.TargetReadThroughID)
+}
+
+// sameID reports whether x and y are the same id, or both none.
+func sameID(x, y *int) bool {
+	return (x == nil) == (y == nil) && (x == nil || *x == *y)
 }
 
 // planRow is what applying row would do now, nil when it has nowhere to
@@ -1162,6 +1415,12 @@ func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload Upd
 	if payload.Card != nil && !v.cardIs(*payload.Card, payload.RowIDs, payload.CardBookID) {
 		return ErrCardChanged
 	}
+	if payload.CombineParts != nil && payload.Card == nil {
+		return ErrPartsNoCard
+	}
+	if payload.CombineParts != nil && v.cardParts(*payload.Card) == nil {
+		return ErrNoParts
+	}
 	return s.writeRows(ctx, v, payload)
 }
 
@@ -1209,7 +1468,14 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 			}
 		}
+		// The Books a title is skipped from or goes back to, whose titles
+		// regroup.
+		var regrouped []int
 		for i, row := range v.rows {
+			// A title left out is on no card, and no bulk change takes it in.
+			if v.cardOf[i] < 0 {
+				continue
+			}
 			c := v.cards[v.cardOf[i]]
 			if payload.Group != nil && c.section != *payload.Group {
 				continue
@@ -1230,6 +1496,13 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 				return q.Where("target_read_through_id IS ?", row.TargetReadThroughID).
 					Where("reference IS ?", row.Reference)
+			}
+			if payload.CombineParts != nil {
+				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("combine_parts = ?", *payload.CombineParts)
+				if _, err := guard(q).Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+				continue
 			}
 			if payload.Unskip {
 				if !skipped(row) {
@@ -1253,11 +1526,14 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if err != nil {
 					return err
 				}
+				if target != nil && *target == models.HistoryImportTargetBook && v.listenings[row.ID] != nil {
+					regrouped = append(regrouped, *bookID)
+				}
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", target).
 					Set("target_book_id = ?", bookID).
 					Set("pass_choices = ?", defaults).
-					Set("reference = NULL, confirmed = FALSE")
+					Set("reference = NULL, confirmed = FALSE, combine_parts = NULL")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
@@ -1271,6 +1547,9 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if err != nil {
 					return err
 				}
+				if book := partOf(row, v.listenings[row.ID]); book != nil {
+					regrouped = append(regrouped, *book)
+				}
 				// A row skipped from a Book stays on its card.
 				var keep *int
 				if row.Target != nil && *row.Target == models.HistoryImportTargetBook {
@@ -1281,7 +1560,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					Set("target_book_id = ?", keep).
 					Set("target_read_through_id = NULL, joins_unlinked = FALSE").
 					Set("pass_choices = ?", defaults).
-					Set("reference = NULL, confirmed = FALSE")
+					Set("reference = NULL, confirmed = FALSE, combine_parts = NULL")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
@@ -1318,7 +1597,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 			}
 		}
-		return nil
+		return regroup(ctx, tx, v.imp.ID, regrouped, 0)
 	})
 }
 
@@ -1352,6 +1631,9 @@ func (s *Service) Apply(ctx context.Context, user *models.User, payload ApplyHis
 	for i, row := range v.rows {
 		if skipped(row) {
 			skippedRows++
+			continue
+		}
+		if v.leftOut(i) {
 			continue
 		}
 		if !v.confirmed(i) {
@@ -1434,11 +1716,17 @@ func (s *Service) requireUnchanged(ctx context.Context, tx bun.Tx, importID int,
 		p := planned[i]
 		if row.ID != p.ID || !sameTarget(row, p) || row.JoinsUnlinked != p.JoinsUnlinked ||
 			row.Confirmed != p.Confirmed || !slices.Equal(passChoices(row), passChoices(p)) ||
-			(row.Reference == nil) != (p.Reference == nil) || (row.Reference != nil && *row.Reference != *p.Reference) {
+			(row.Reference == nil) != (p.Reference == nil) || (row.Reference != nil && *row.Reference != *p.Reference) ||
+			!sameChoice(row.ExtraPass, p.ExtraPass) || !sameChoice(row.LeftOut, p.LeftOut) || !sameChoice(row.CombineParts, p.CombineParts) {
 			return ErrRowsChanged
 		}
 	}
 	return nil
+}
+
+// sameChoice reports whether a and b are the same choice, nil for none.
+func sameChoice(a, b *bool) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 // Discard deletes user's draft.
