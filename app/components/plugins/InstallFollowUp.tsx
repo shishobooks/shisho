@@ -24,6 +24,7 @@ export const InstallFollowUp = ({
   return (
     <>
       <ScanNewFilesPrompt
+        deletesOriginals={followUp?.deletesOriginals ?? false}
         onClose={onClose}
         pluginName={followUp?.kind === "scan" ? followUp.pluginName : null}
       />

@@ -313,7 +313,7 @@ const SetupFlow = () => {
       })),
       ...toDelete.map(({ plugin }) => ({
         key: deleteTaskKey(plugin),
-        label: `Turn on Delete originals after converting for ${plugin.name}`,
+        label: `Turn on "Delete originals after converting" for ${plugin.name}`,
         status: "waiting" as const,
       })),
       { key: "library", label: "Create your library", status: "waiting" },

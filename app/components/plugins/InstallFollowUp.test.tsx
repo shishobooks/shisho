@@ -452,6 +452,20 @@ describe("Delete originals after converting, when installing", () => {
     ]);
   });
 
+  it("says the scan deletes originals once it's turned on", async () => {
+    stubServer({ available: plugin(cbrConverter), writes: [] });
+    const user = newUser();
+    renderDiscover();
+    await user.click(deleteOriginals(await openInstallDialog(user))!);
+    await confirmInstall(user);
+
+    expect(
+      await screen.findByRole("dialog", { name: "Scan your libraries now?" }),
+    ).toHaveTextContent(
+      "Otherwise they come in with the next scan. Either way, each original is deleted once its copy is imported.",
+    );
+  });
+
   it("keeps the dialog open while installing", async () => {
     const install = held();
     stubServer({
@@ -501,6 +515,9 @@ describe("Delete originals after converting, when installing", () => {
     await confirmInstall(user);
 
     expect(server.writes.some((w) => w.method === "PATCH")).toBe(false);
+    expect(
+      await screen.findByRole("dialog", { name: "Scan your libraries now?" }),
+    ).not.toHaveTextContent(/deleted/);
   });
 
   it("reports a failed save and still offers the scan", async () => {
@@ -516,7 +533,7 @@ describe("Delete originals after converting, when installing", () => {
     await confirmInstall(user);
 
     expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't turn on Delete originals after converting for CBR Converter",
+      'Couldn\'t turn on "Delete originals after converting" for CBR Converter',
       {
         description:
           "The database is locked. Turn it on from CBR Converter's page under Administration > Plugins.",
@@ -524,7 +541,7 @@ describe("Delete originals after converting, when installing", () => {
     );
     expect(
       await screen.findByRole("dialog", { name: "Scan your libraries now?" }),
-    ).toBeInTheDocument();
+    ).not.toHaveTextContent(/deleted/);
   });
 
   it("starts unticked each time the dialog opens", async () => {
