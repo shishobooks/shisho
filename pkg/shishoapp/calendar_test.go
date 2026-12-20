@@ -198,3 +198,43 @@ func TestStatsDay_SaysWhenASessionKnowsOnlyItsDay(t *testing.T) {
 	assert.Equal(t, day, s.EndedAt.Format(time.DateOnly))
 	assert.Equal(t, 1800, s.Seconds)
 }
+
+// A Session that knows only its day stays on New Year's Eve in the user's
+// zone far east and far west of UTC, where its placeholder times in UTC
+// fall on another day: in Auckland from noon, and in Honolulu on a day of
+// more listening than fits after noon, which starts its placeholders early.
+func TestStatsDay_ASessionThatKnowsOnlyItsDayStaysOnItInAnyZone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		zone    string
+		seconds int
+	}{
+		{"Pacific/Auckland", 1800},
+		{"Pacific/Honolulu", 16 * 3600},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			t.Parallel()
+			f := &calendarFixture{readingFixture: newReadingFixture(t)}
+			f.exec(`INSERT INTO user_settings (user_id, time_zone) VALUES (?, ?)`, f.userID, tc.zone)
+			loc, err := time.LoadLocation(tc.zone)
+			require.NoError(t, err)
+			f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, audiobook_duration_seconds)
+				VALUES (5, 1, 1, '/dune.m4b', 'm4b', 1, 100000)`)
+			day := "2025-12-31"
+			f.exec(`INSERT INTO reading_sessions (user_id, file_id, source, kind, measured, started_at, ended_at, duration,
+				start_percentage, end_percentage, session_day, created_at)
+				VALUES (?, 5, 'audible', 'listening', 1, ?, ?, ?, 0.1, 0.4, ?, ?)`,
+				f.userID, day+" 00:00:00", day+" 00:00:00", tc.seconds, day, f.now)
+			require.NoError(t, reading.LayOutDays(f.ctx, f.db, f.userID, []string{day}))
+
+			var resp StatsDayResponse
+			f.get("/mobile/stats/day?day="+day, &resp)
+			require.Len(t, resp.Sessions, 1)
+			s := resp.Sessions[0]
+			assert.True(t, s.DayOnly)
+			assert.Equal(t, day, s.StartedAt.In(loc).Format(time.DateOnly))
+			assert.Equal(t, day, s.EndedAt.In(loc).Format(time.DateOnly))
+			assert.Equal(t, tc.seconds, s.Seconds)
+		})
+	}
+}

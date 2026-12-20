@@ -118,7 +118,7 @@ A supplement keeps your place like any other file, but reading it never starts, 
 
 ### Last Read
 
-The page of a book you're reading or have paused shows when you last read it, such as **Last read 5 days ago**, and so does its card on the [Currently Reading page](#currently-reading-page). It's the latest time you read any of the book's main files during your current Read-through.
+The page of a book you're reading or have paused shows when you last read it, such as **Last read 5 days ago**, and so does its card on the [Currently Reading page](#currently-reading-page). It's the latest time you read any of the book's main files during your current Read-through. Listening [imported from Audible](./importing-reading-history.md#from-audible) counts too, by its day alone.
 
 **Mark as read** and **Mark as Did Not Finish** date the Read-through's end by the day you last read the book, not today, so a book you put down before the epilogue and close out a week later shows when you really stopped. With no reading sessions to go on, such as a book you marked **Start reading** and read elsewhere, they use today.
 

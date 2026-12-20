@@ -3,6 +3,7 @@ package historyimport
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
 	"fmt"
 	"hash/crc32"
@@ -988,4 +989,87 @@ func TestAudible_TheReviewListsARowsSessions(t *testing.T) {
 	other.mustUpload(audibleCSV(t, orchard.listen("2026-05-01", 0, 60)))
 	rec = other.do(http.MethodGet, fmt.Sprintf("/imports/draft/rows/%d/sessions", row.ID), nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestAudible_StoppingJustShortOfTheEndAsksHowItEnded(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	long := audiobook{asin: "B0TESTLONG", product: "Nearly There", minutes: 1000}
+
+	row := api.mustUpload(audibleCSV(t, long.listen("2026-03-01", 0, 500), long.listen("2026-03-02", 500, 949))).Rows[0]
+	assert.Equal(t, []string{"asks 2026-03-01..2026-03-02 none"}, listeningPasses(row), "94.9% through isn't a finish")
+	assert.True(t, row.Listening.Passes[0].Asks)
+}
+
+func TestAudible_TheLibraryCantUnfinishABookTheListeningFinished(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B)
+	// Opening a finished book again clears its library flag.
+	content := audibleZip(t,
+		audibleCSV(t, orchard.listen("2026-03-01", 0, 300), orchard.listen("2026-03-04", 300, 600), orchard.listen("2026-04-01", 100, 110)),
+		audibleLibraryCSV(t, orchard.shelf("The Glass Orchard", "Mara Quill", false)),
+	)
+
+	row := api.mustUpload(content).Rows[0]
+	assert.Equal(t, []string{"finished 2026-03-01..2026-03-04 end"}, listeningPasses(row))
+	api.toBook(book)
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2026-03-01..2026-03-04"}, passes(api.book(book.ID).ReadThroughs))
+}
+
+func TestAudible_RefusesAListeningHistoryThatUnpacksLargerThanItsHeaderSays(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	// The entry claims a little over a megabyte, the history and blank lines,
+	// and really unpacks to more than Shisho reads, which compresses to
+	// little enough to upload.
+	history := audibleCSV(t, orchard.listen("2026-03-01", 0, 600))
+	content := []byte(history + strings.Repeat("\n", maxEntryBytes+1))
+	var deflated bytes.Buffer
+	fw, err := flate.NewWriter(&deflated, flate.BestSpeed)
+	require.NoError(t, err)
+	_, err = fw.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, fw.Close())
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, err := w.CreateRaw(&zip.FileHeader{
+		Name: audibleDir + "Listening History.csv", Method: zip.Deflate,
+		CRC32: crc32.ChecksumIEEE(content), CompressedSize64: uint64(deflated.Len()), UncompressedSize64: uint64(len(history)) + 1<<20,
+	})
+	require.NoError(t, err)
+	_, err = f.Write(deflated.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	rec := api.upload(buf.String())
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
+	assert.Equal(t, http.StatusNoContent, rec.Code, "a refused file leaves no draft")
+}
+
+func TestAudible_SessionsJoinAShishoReadThroughWithTheSameDaysWithoutAsking(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeM4B, models.IdentifierTypeASIN, orchard.asin)
+	api.transition(book.ID, "finish")
+	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, strp("2026-03-02"), strp("2026-03-10"))
+
+	row := api.mustUpload(audibleCSV(t, orchard.listen("2026-03-02", 0, 300), orchard.listen("2026-03-10", 300, 600))).Rows[0]
+	require.Len(t, row.Plan.Combines, 1)
+	assert.False(t, row.Plan.Combines[0].Conflict, "the days agree, so there's nothing to choose")
+	api.confirmAll()
+	applied := api.mustApply()
+	assert.Zero(t, applied.ReadThroughsCreated)
+	assert.Equal(t, 2, applied.SessionsCreated)
+	rts := api.book(book.ID).ReadThroughs
+	assert.Equal(t, []string{"finished 2026-03-02..2026-03-10"}, passes(rts))
+	assert.Len(t, api.readThroughSessions(rts[0].ID).Items, 2)
 }

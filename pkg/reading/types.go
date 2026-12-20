@@ -32,8 +32,14 @@ type BookReadingResponse struct {
 	// one, whatever its status. Progress is what says the Book is in progress.
 	Positions []*models.ReadingPosition `json:"positions" tstype:"ReadingPosition[]"`
 	// LastReadAt is the latest reading in the Read-through underway, on any of
-	// the Book's main Files. Null with nothing underway or no reading yet.
+	// the Book's main Files, including listening imported from Audible. Null
+	// with nothing underway or no reading yet.
 	LastReadAt *time.Time `json:"last_read_at" tstype:"string | null"`
+	// LastReadDay is the day of that latest reading when it knows only its
+	// day, as listening imported from Audible does (ADR 0039). LastReadAt is
+	// then a placeholder on that day, so nothing shows its time. Null
+	// otherwise.
+	LastReadDay *string `json:"last_read_day" tstype:"string | null"`
 }
 
 // ReadThroughChangeResponse answers a change to one of the user's

@@ -2,6 +2,7 @@ import {
   differenceInCalendarDays,
   differenceInMinutes,
   formatDistanceStrict,
+  parseISO,
 } from "date-fns";
 
 import { formatDaysAgo } from "@/utils/format";
@@ -28,3 +29,9 @@ export const formatLastRead = (
   if (differenceInCalendarDays(now, instant) < 1) return "Last read yesterday";
   return `Last read ${formatDaysAgo(lastReadAt, now)}`;
 };
+
+// "Last read 5 days ago" for reading that knows only its day, such as
+// listening imported from Audible: by the calendar day in the browser's zone,
+// so "today" rather than a number of hours, since no time of day is known.
+export const formatLastReadDay = (day: string, now = new Date()): string =>
+  `Last read ${formatDaysAgo(parseISO(day).toISOString(), now)}`;

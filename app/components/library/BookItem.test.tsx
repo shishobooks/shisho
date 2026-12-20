@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAuth } from "@/testing/auth";
 import { mockCoverDimensions } from "@/testing/coverDimensions";
 import { FileRoleMain, FileRoleSupplement, type Book } from "@/types";
-import { formatDateTime } from "@/utils/format";
+import { formatDate, formatDateTime } from "@/utils/format";
 import type { Permission } from "@/utils/permissions";
 
 import BookItem from "./BookItem";
@@ -424,6 +424,22 @@ describe("BookItem last read", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       formatDateTime(instant),
     );
+  });
+
+  it("shows only the day for listening imported from Audible", () => {
+    render(
+      wrap(
+        <BookItem
+          book={{ ...book, last_read_day: "2026-11-15" }}
+          libraryId="3"
+          showLastRead
+        />,
+      ),
+    );
+
+    expect(screen.getByText("Last read 5 days ago")).toBeInTheDocument();
+    expect(screen.getByText(formatDate("2026-11-15"))).toHaveClass("sr-only");
+    expect(screen.queryByText(formatDateTime(instant))).not.toBeInTheDocument();
   });
 
   it("leaves it out everywhere else", () => {

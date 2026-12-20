@@ -1,6 +1,9 @@
 package reading
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -145,4 +148,158 @@ func TestDayOnly_AStatusFromADeviceBeginsOnTheSessionsDay(t *testing.T) {
 	require.NoError(t, f.db.NewSelect().Model(rt).Where("user_id = ?", f.user.ID).Scan(f.ctx))
 	require.NotNil(t, rt.BeginDay)
 	assert.Equal(t, "2026-03-10", *rt.BeginDay, "not the day its placeholder time falls on there")
+}
+
+// bookReading is userID's reading record of book, as the book page reads it.
+func (f *statsFixture) bookReading(book *models.Book) BookReadingResponse {
+	f.t.Helper()
+	rec := f.api.do(http.MethodGet, fmt.Sprintf("/books/%d", book.ID), nil)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp BookReadingResponse
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	return resp
+}
+
+// A Book listened to on Audible and still underway was last read on the
+// last day of that listening, which knows no time of day (ADR 0039).
+func TestDayOnly_LastReadIsTheLastDayListened(t *testing.T) {
+	t.Parallel()
+	for _, zone := range []string{"", "Pacific/Auckland", "Pacific/Honolulu"} {
+		t.Run(zone, func(t *testing.T) {
+			t.Parallel()
+			f := newStatsFixture(t)
+			loc := time.UTC
+			if zone != "" {
+				f.setTimeZone(zone)
+				var err error
+				loc, err = time.LoadLocation(zone)
+				require.NoError(t, err)
+			}
+			book := createBook(t, f.db, "Dune")
+			audio := f.addFile(book, models.FileTypeM4B)
+			rt := seedReadThrough(t, f.db, f.user, book, "2026-12-01", "", models.ReadThroughOutcomeUnderway)
+			f.daySession(audio, rt, "2026-12-01", 30, 0, 0.1)
+			f.daySession(audio, rt, "2026-12-10", 45, 0.1, 0.3)
+
+			reading := f.bookReading(book)
+			require.NotNil(t, reading.LastReadDay)
+			assert.Equal(t, "2026-12-10", *reading.LastReadDay)
+			require.NotNil(t, reading.LastReadAt)
+			assert.Equal(t, "2026-12-10", reading.LastReadAt.In(loc).Format(time.DateOnly), "the placeholder falls on the day")
+
+			listed := []*models.Book{{ID: book.ID}}
+			require.NoError(t, AttachReading(f.ctx, f.db, f.user.ID, listed))
+			require.NotNil(t, listed[0].LastReadDay)
+			assert.Equal(t, "2026-12-10", *listed[0].LastReadDay)
+			require.NotNil(t, listed[0].LastReadAt)
+			assert.Equal(t, "2026-12-10", listed[0].LastReadAt.In(loc).Format(time.DateOnly))
+		})
+	}
+}
+
+// Reading in Shisho after the imported listening is the last read, with its
+// real time, and imported listening after it takes over again.
+func TestDayOnly_LastReadIsWhicheverCameLater(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Pacific/Auckland")
+	book := createBook(t, f.db, "Dune")
+	audio := f.addFile(book, models.FileTypeM4B)
+	rt := seedReadThrough(t, f.db, f.user, book, "2026-12-01", "", models.ReadThroughOutcomeUnderway)
+	f.daySession(audio, rt, "2026-12-10", 45, 0.1, 0.3)
+
+	// Ten in the morning on the 11th in Auckland.
+	at := time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
+	seconds := 600.0
+	_, err := NewService(f.db).UpdatePosition(f.ctx, PositionUpdate{
+		UserID: f.user.ID, FileID: audio.ID, Source: models.ReadingSourceWebReader,
+		Locator: models.ReadingLocator{Seconds: &seconds}, Percentage: 0.35, OccurredAt: &at,
+	})
+	require.NoError(t, err)
+
+	reading := f.bookReading(book)
+	assert.Nil(t, reading.LastReadDay, "the web player's time is known")
+	require.NotNil(t, reading.LastReadAt)
+	assert.True(t, at.Equal(*reading.LastReadAt), "got %s", reading.LastReadAt)
+
+	f.daySession(audio, rt, "2026-12-12", 20, 0.35, 0.4)
+	reading = f.bookReading(book)
+	require.NotNil(t, reading.LastReadDay)
+	assert.Equal(t, "2026-12-12", *reading.LastReadDay)
+}
+
+// Listening on a finished Read-through, or on no Read-through, isn't the
+// Read-through underway's, so a reread that hasn't begun has no last read.
+func TestDayOnly_LastReadOnlyCountsTheReadThroughUnderway(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	book := createBook(t, f.db, "Dune")
+	audio := f.addFile(book, models.FileTypeM4B)
+	finished := f.finished(book, "2026-11-01", "2026-11-20")
+	f.daySession(audio, finished, "2026-11-20", 45, 0.9, 1)
+	f.daySession(audio, nil, "2026-11-25", 20, 0.5, 0.6)
+	seedReadThrough(t, f.db, f.user, book, "2026-12-01", "", models.ReadThroughOutcomeUnderway)
+
+	reading := f.bookReading(book)
+	assert.Nil(t, reading.LastReadAt)
+	assert.Nil(t, reading.LastReadDay)
+}
+
+// Ending a Read-through by hand dates it by the last day it was listened
+// to on Audible, not by today, in any time zone.
+func TestDayOnly_EndingByHandDatesItByTheLastDayListened(t *testing.T) {
+	t.Parallel()
+	for _, zone := range []string{"", "Pacific/Auckland", "Pacific/Honolulu"} {
+		t.Run(zone, func(t *testing.T) {
+			t.Parallel()
+			f := newStatsFixture(t)
+			if zone != "" {
+				f.setTimeZone(zone)
+			}
+			book := createBook(t, f.db, "Dune")
+			audio := f.addFile(book, models.FileTypeM4B)
+			rt := seedReadThrough(t, f.db, f.user, book, "2026-12-01", "", models.ReadThroughOutcomeUnderway)
+			f.daySession(audio, rt, "2026-12-10", 45, 0.1, 0.9)
+
+			require.NoError(t, NewService(f.db).End(f.ctx, f.user.ID, book.ID, models.ReadThroughOutcomeFinished, "2026-12-20"))
+
+			var ended models.ReadThrough
+			require.NoError(t, f.db.NewSelect().Model(&ended).Where("id = ?", rt.ID).Scan(f.ctx))
+			require.NotNil(t, ended.EndDay)
+			assert.Equal(t, "2026-12-10", *ended.EndDay)
+		})
+	}
+}
+
+// An Unlinked Read-through from an Audible import keeps its sessions with
+// no File, and ending it by hand dates it by their last day too.
+func TestDayOnly_EndingAnUnlinkedReadThroughDatesItByTheLastDayListened(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Pacific/Auckland")
+	title := "Dune"
+	rt := &models.ReadThrough{
+		CreatedAt: time.Now(), UpdatedAt: time.Now(), UserID: f.user.ID, BookTitle: &title,
+		BeginDay: optDay("2026-12-01"), Outcome: models.ReadThroughOutcomeUnderway,
+	}
+	_, err := f.db.NewInsert().Model(rt).Exec(f.ctx)
+	require.NoError(t, err)
+	day := "2026-12-10"
+	midnight, err := time.Parse(time.DateOnly, day)
+	require.NoError(t, err)
+	session := &models.ReadingSession{
+		CreatedAt: midnight, UserID: f.user.ID, Source: models.ReadingSourceAudible,
+		StartedAt: midnight, EndedAt: midnight, Measured: true, Kind: models.ReadingKindListening,
+		Duration: 45 * 60, StartPercentage: 0.1, EndPercentage: 0.9, Day: &day, ReadThroughID: &rt.ID,
+	}
+	_, err = f.db.NewInsert().Model(session).Exec(f.ctx)
+	require.NoError(t, err)
+	require.NoError(t, LayOutDays(f.ctx, f.db, f.user.ID, []string{day}))
+
+	require.NoError(t, NewService(f.db).EndReadThrough(f.ctx, rt, models.ReadThroughOutcomeAbandoned, "2026-12-20"))
+
+	var ended models.ReadThrough
+	require.NoError(t, f.db.NewSelect().Model(&ended).Where("id = ?", rt.ID).Scan(f.ctx))
+	require.NotNil(t, ended.EndDay)
+	assert.Equal(t, "2026-12-10", *ended.EndDay)
 }

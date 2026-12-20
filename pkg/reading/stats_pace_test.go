@@ -349,3 +349,22 @@ func TestPaceTally_TenMinutesDespiteRounding(t *testing.T) {
 	tally := paceTally{covered: 100, seconds: seconds}
 	assert.NotNil(t, tally.rate(paceNorm{upper: 1}, 60))
 }
+
+// Listening imported from Audible knows only its day (ADR 0039), so pace
+// counts it on that day: New Year's Eve stays in its year in Auckland,
+// where its placeholder time is already New Year's Day.
+func TestStats_PaceCountsListeningThatKnowsOnlyItsDayOnItsDay(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	f.setTimeZone("Pacific/Auckland")
+	book := createBook(t, f.db, "Dune")
+	m4b := f.lengthFile(book, models.FileTypeM4B, 36_000)
+	f.history(m4b, 60, 0.15, 0.15, 0.15, 0.15)
+	// An hour covering 1.5 hours of audio.
+	f.daySession(m4b, nil, "2026-12-31", 60, 0.20, 0.35)
+
+	resp := f.stats("?year=2026")
+	require.NotNil(t, resp.Pace.ListeningSpeed)
+	assert.InDelta(t, 1.5, *resp.Pace.ListeningSpeed, 0.001)
+	assert.Nil(t, f.stats("?year=2027").Pace.ListeningSpeed, "not on the placeholder's day")
+}

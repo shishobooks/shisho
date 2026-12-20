@@ -240,7 +240,8 @@ func TestListHandler_SortsByFinishDate(t *testing.T) {
 }
 
 // Last read sorts on the reader's own latest reading, with books they haven't
-// read yet last in both directions.
+// read yet last in both directions. Listening imported from Audible, which
+// knows only its day, counts on that day.
 func TestListHandler_SortsByLastRead(t *testing.T) {
 	t.Parallel()
 
@@ -268,12 +269,29 @@ func TestListHandler_SortsByLastRead(t *testing.T) {
 	older := seedRead("Older", 48*time.Hour)
 	newer := seedRead("Newer", time.Hour)
 	unread := seedBook(t, db, lib, "Unread", "Unread", now)
+	// Listened to on Audible yesterday, which is between the two.
+	audible := seedBook(t, db, lib, "Audible", "Audible", now)
+	rt := &models.ReadThrough{
+		CreatedAt: now, UpdatedAt: now, UserID: reader.ID, BookID: &audible.ID,
+		Outcome: models.ReadThroughOutcomeUnderway,
+	}
+	_, err := db.NewInsert().Model(rt).Exec(context.Background())
+	require.NoError(t, err)
+	yesterday := now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	session := &models.ReadingSession{
+		CreatedAt: now, UserID: reader.ID, Source: models.ReadingSourceAudible, StartedAt: now, EndedAt: now,
+		Measured: true, Kind: models.ReadingKindListening, Duration: 600, EndPercentage: 0.1,
+		Day: &yesterday, ReadThroughID: &rt.ID,
+	}
+	_, err = db.NewInsert().Model(session).Exec(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, reading.LayOutDays(context.Background(), db, reader.ID, []string{yesterday}))
 
 	ids, _ := listBookIDs(t, db, reader, "library_id="+itoa(lib.ID)+"&sort=last_read:desc")
-	assert.Equal(t, []int{newer.ID, older.ID, unread.ID}, ids)
+	assert.Equal(t, []int{newer.ID, audible.ID, older.ID, unread.ID}, ids)
 
 	ids, _ = listBookIDs(t, db, reader, "library_id="+itoa(lib.ID)+"&sort=last_read:asc")
-	assert.Equal(t, []int{older.ID, newer.ID, unread.ID}, ids)
+	assert.Equal(t, []int{older.ID, audible.ID, newer.ID, unread.ID}, ids)
 }
 
 // Filters apply before paging, so the total counts every match and each
