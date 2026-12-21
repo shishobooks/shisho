@@ -770,6 +770,28 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertNil(DownloadResume.keptBytes(Data("resume".utf8)), "data it can't read")
     }
 
+    /// A Track waiting for a place, as when its File resumes beside another
+    /// Download, counts the bytes kept for it without its data being used.
+    func testAWaitingTracksKeptBytesCountWithoutTakingItsData() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let partial = FileManager.default.temporaryDirectory.appendingPathComponent("CFNetworkDownload_\(UUID().uuidString).tmp")
+        try Data("partial".utf8).write(to: partial)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: partial)
+        }
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.encode(["NSURLSessionResumeInfoTempFileName": partial.lastPathComponent] as NSDictionary, forKey: "NSKeyedArchiveRootObjectKey")
+        archiver.finishEncoding()
+        let key = TransferKey(fileID: 10, track: "01.mp3")
+        DownloadResume.save(archiver.encodedData, key, madeAt: nil, in: folder)
+
+        XCTAssertEqual(DownloadResume.keptBytes(key, in: folder), 7)
+        XCTAssertTrue(DownloadResume.has(key, in: folder), "its data is still there to carry on from")
+        XCTAssertNil(DownloadResume.keptBytes(TransferKey(fileID: 10, track: "02.mp3"), in: folder), "none kept")
+    }
+
     /// A replacement still on its way when the copy fails to open keeps
     /// going: only the copy that won't open goes, and the new one is kept
     /// when it arrives.

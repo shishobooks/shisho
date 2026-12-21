@@ -310,6 +310,7 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
     val downloads = model.session?.downloads
     val status = downloads?.status(row) ?: DownloadStatus.NotDownloaded
     val value = downloadWords(status)
+    val replacing = row?.replacing == true
     var confirmingStop by rememberSaveable { mutableStateOf(false) }
     val download: @Composable (Modifier) -> Unit = { width ->
         val tagged = width.testTag("file.download")
@@ -319,11 +320,19 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
                 tagged.needsConnection(!supported || online()), enabled = supported && online(),
                 description = listOfNotNull(if (supported) text(R.string.download_named, label) else text(R.string.cannot_download, label), value).joinToString(", "),
             )
-            // Short, as it shares the row with Pause and Share.
-            is DownloadStatus.Waiting, is DownloadStatus.Running, is DownloadStatus.Paused -> OutlineButton(
-                text(R.string.stop), Lucide.X, { confirmingStop = true }, tagged,
-                description = listOfNotNull(text(R.string.stop_downloading, label), value).joinToString(", "),
-            )
+            // Short, as it shares the row with Pause and Share. Stopping a
+            // replacement on its way removes the copy here too.
+            is DownloadStatus.Waiting, is DownloadStatus.Running, is DownloadStatus.Paused -> if (replacing) {
+                OutlineButton(
+                    text(R.string.remove), Lucide.Trash, { confirmingStop = true }, tagged, destructive = true,
+                    description = listOfNotNull(text(R.string.remove_download_named, label), value).joinToString(", "),
+                )
+            } else {
+                OutlineButton(
+                    text(R.string.stop), Lucide.X, { confirmingStop = true }, tagged,
+                    description = listOfNotNull(text(R.string.stop_downloading, label), value).joinToString(", "),
+                )
+            }
             // Short, as it shares the row with Share; the line under them
             // says it's downloaded.
             DownloadStatus.Downloaded -> OutlineButton(
@@ -354,11 +363,13 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
         }
         DownloadStatusLine(fileId, sizeBytes, row)
     }
+    // One that finished or failed meanwhile has nothing to stop.
+    LaunchedEffect(onItsWay) { if (!onItsWay) confirmingStop = false }
     if (confirmingStop) {
         ConfirmDialog(
-            text(R.string.stop_downloading_file_title), text(R.string.stop_download), "file.download.stop", { confirmingStop = false },
-            // A Download still waiting has nothing to lose.
-            text(R.string.stop_downloading_file_message).takeIf { status !is DownloadStatus.Waiting },
+            text(if (replacing) R.string.remove_file_download_title else R.string.stop_downloading_file_title),
+            text(if (replacing) R.string.remove_download else R.string.stop_download), "file.download.stop", { confirmingStop = false },
+            text(if (replacing) R.string.remove_file_download_message else R.string.stop_downloading_file_message),
         ) {
             confirmingStop = false
             downloads?.remove(listOf(fileId))

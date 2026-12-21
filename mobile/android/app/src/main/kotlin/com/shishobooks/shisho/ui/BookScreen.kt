@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -402,7 +403,6 @@ private const val CHIPS = 12
  * the user is, as the Listen or Read card says when it's about the File
  * ([listen], [read]). Tapping it opens the File's own page.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?, read: ReadProgress?) {
     val model = LocalModel.current
@@ -414,10 +414,9 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     var menu by remember { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
     val large = Theme.largeText
-    // Listen or Read, and the Download control, each 44dp, kept clear
-    // beside the name.
-    val buttons = 1 + (if (FileTypes.isAudiobook(file.fileType) && supported) 1 else 0) + (if (file.fileType in ReaderTypes.readable && supported) 1 else 0)
-    val actionsWidth = 44.dp * buttons + 4.dp * (buttons - 1)
+    // The actions' width, kept clear beside the name, as they measure.
+    val density = LocalDensity.current
+    var actionsWidth by remember { mutableStateOf(94.dp) }
     val clearLabel = text(R.string.clear_saved_position)
     val opensPage = text(R.string.opens_file_page)
     val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
@@ -515,7 +514,11 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
         // card's full width. iOS's row does the same.
         Box(Modifier.padding(12.dp)) {
             details(Modifier.fillMaxWidth())
-            Row(Modifier.align(Alignment.TopEnd).padding(top = (COVER_SLOT - 44.dp) / 2), Arrangement.spacedBy(4.dp)) { actions() }
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(top = (COVER_SLOT - 44.dp) / 2)
+                    .onSizeChanged { actionsWidth = with(density) { it.width.toDp() } },
+                Arrangement.spacedBy(6.dp),
+            ) { actions() }
         }
     }
     if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }
@@ -536,35 +539,20 @@ fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align
 }
 
 /**
- * A File's format beside its facts, or over them at large text sizes, so
- * they keep the row's width. In a File's row on its Book's page they sit
- * beside it when they fit on one line and under it when they don't, so the
- * facts keep the row's width even with the File's buttons beside them.
+ * A File's format beside its facts, centered on its page, or over them at
+ * large text sizes, so they keep the page's width.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Facts(file: BookDetail.File, facts: String, centered: Boolean = false) {
+fun Facts(file: BookDetail.File, facts: String) {
     if (Theme.largeText) {
-        // Stacked at large sizes, lined up as the page around it is.
-        Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             FileTypeChip(file.fileType, outlined = true)
-            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular, textAlign = if (centered) TextAlign.Center else null)
+            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular, textAlign = TextAlign.Center)
         }
-    } else if (centered) {
+    } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FileTypeChip(file.fileType, outlined = true)
             Text(facts, Modifier.weight(1f, fill = false), Theme.mutedForeground, style = Type.footnote.tabular)
-        }
-    } else {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            FileTypeChip(file.fileType, outlined = true)
-            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular)
         }
     }
 }

@@ -234,6 +234,8 @@ struct FileView: View {
         let support = FileSupport(fileType: file.fileType, requires: file.requires)
         let downloads = model.session?.downloads
         let status = downloads?.status(download ?? nil) ?? .notDownloaded
+        // Stopping a replacement on its way removes the copy here too.
+        let replacing = (download ?? nil)?.replacing == true
         // Side by side, or one over the other at accessibility text sizes
         // or when a label wouldn't fit on one line, as on a narrow screen.
         let layout = SideBySideOrStacked(stacked: dynamicTypeSize.isAccessibilitySize, spacing: 10)
@@ -270,9 +272,14 @@ struct FileView: View {
                     case .waiting, .running, .paused:
                         // Short, as it shares the row with Pause and Share.
                         Button { confirmingStop = true } label: {
-                            Label("Stop", icon: .x)
+                            if replacing {
+                                Label("Remove", icon: .trash)
+                            } else {
+                                Label("Stop", icon: .x)
+                            }
                         }
-                        .accessibilityLabel(String(localized: "Stop downloading \(file.label)"))
+                        .accessibilityLabel(replacing ? String(localized: "Remove the Download of \(file.label)")
+                            : String(localized: "Stop downloading \(file.label)"))
                     case .downloaded:
                         Button(role: .destructive) { downloads?.remove([file.id]) } label: {
                             // Short, as it shares the row with Share; the line
@@ -282,7 +289,7 @@ struct FileView: View {
                         .accessibilityLabel(String(localized: "Remove the Download of \(file.label)"))
                     }
                 }
-                .buttonStyle(OutlineButtonStyle(role: status == .downloaded ? .destructive : nil))
+                .buttonStyle(OutlineButtonStyle(role: status == .downloaded || replacing && status.isOnItsWay ? .destructive : nil))
                 .accessibilityValue(DownloadWords.status(status) ?? "")
                 .accessibilityIdentifier("file.download")
                 if support.isSupported, model.session != nil {
@@ -295,14 +302,25 @@ struct FileView: View {
                 .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
-        .confirmationDialog(String(localized: "Stop downloading this File?"), isPresented: $confirmingStop, titleVisibility: .visible) {
-            Button("Stop Download", role: .destructive) { downloads?.remove([file.id]) }
-                .accessibilityIdentifier("file.download.stop")
+        .confirmationDialog(replacing ? String(localized: "Remove this File's Download?") : String(localized: "Stop downloading this File?"),
+                            isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button(role: .destructive) {
+                // One that finished meanwhile has nothing to stop.
+                if status.isOnItsWay { downloads?.remove([file.id]) }
+            } label: {
+                Text(replacing ? String(localized: "Remove Download") : String(localized: "Stop Download"))
+            }
+            .accessibilityIdentifier("file.download.stop")
         } message: {
-            // A Download still waiting has nothing to lose.
-            if case .waiting = status {} else {
+            if replacing {
+                Text("The copy on this device goes too, with what's downloaded of the new one.")
+            } else {
                 Text("What's downloaded so far is deleted.")
             }
+        }
+        // One that finished or failed meanwhile has nothing to stop.
+        .onChange(of: status.isOnItsWay) { _, onItsWay in
+            if !onItsWay { confirmingStop = false }
         }
         // The buttons' icons go above their titles at accessibility sizes.
         .labelStyle(ActionLabelStyle())

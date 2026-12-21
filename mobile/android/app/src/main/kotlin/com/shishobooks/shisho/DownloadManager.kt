@@ -284,6 +284,11 @@ class DownloadManager(
                 val before = done
                 done = rows.filter { it.state == DownloadState.Done || it.replacing }.associate { it.fileId to it.fileType }
                 (before.keys + done.keys).filter { before[it] != done[it] }.forEach { onChange?.invoke(it) }
+                // A pause shown before its row said so ends with the
+                // Download: one finished or failed another way, as by
+                // opening it, isn't shown paused when it's queued again.
+                pausing.keys.filter { id -> rows.none { it.fileId == id && it.state == DownloadState.Queued } }
+                    .forEach(pausing::remove)
             }
         }
     }
@@ -455,13 +460,12 @@ class DownloadManager(
      */
     fun resumeDownloads(fileIds: List<Long>) {
         if (fileIds.isEmpty()) return
+        // One whose row isn't paused anymore doesn't show as paused either.
+        fileIds.forEach(pausing::remove)
         scope.launch {
             val resumed = store.resumeDownloads(fileIds)
             if (resumed.isEmpty()) return@launch
-            resumed.forEach {
-                pausing.remove(it)
-                failures.remove(it)
-            }
+            resumed.forEach(failures::remove)
             resumedNow += resumed
             log("resumed ${files(resumed)}")
             // A worker waiting out a backoff is replaced, as when the app

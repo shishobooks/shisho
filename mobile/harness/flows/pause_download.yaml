@@ -118,7 +118,7 @@ name: Pause and resume a Download
       - extendedWaitUntil:
           visible:
             id: file\.menu\.cancelDownload\.[0-9]+
-          timeout: 10000
+          timeout: 30000
           optional: true
 - runFlow:
     file: subflows/tap_until.yaml

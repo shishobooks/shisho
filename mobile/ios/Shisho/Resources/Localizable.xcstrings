@@ -1906,6 +1906,9 @@
     "Remove this Book's Downloads from this device?" : {
 
     },
+    "Remove this File's Download?" : {
+
+    },
     "Remove when finished" : {
 
     },
@@ -2285,6 +2288,9 @@
 
     },
     "The app uses the first address in this list that answers. Put the one for your home network first." : {
+
+    },
+    "The copy on this device goes too, with what's downloaded of the new one." : {
 
     },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {

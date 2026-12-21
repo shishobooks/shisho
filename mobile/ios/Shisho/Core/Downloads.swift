@@ -32,6 +32,14 @@ enum DownloadStatus: Equatable, Sendable {
         if case .paused = self { true } else { false }
     }
 
+    /// Queued, whether waiting, transferring or paused.
+    var isOnItsWay: Bool {
+        switch self {
+        case .waiting, .running, .paused: true
+        default: false
+        }
+    }
+
     /// How far it has got from 0 to 1, transferring or paused, or nil when
     /// that isn't known.
     var fraction: Double? {
@@ -651,7 +659,6 @@ final class DownloadManager {
     /// Stops a removed Download's transfer and forgets what it had done.
     private func forget(_ fileID: Int) {
         dropTransfers(of: fileID)
-        pausing[fileID] = nil
         failures[fileID] = nil
         onChange?(fileID)
     }
@@ -667,6 +674,10 @@ final class DownloadManager {
         running.remove(fileID)
         progress[fileID] = nil
         stoppedAt[fileID] = nil
+        // A pause shown before its row said so ends with the Download: one
+        // finished or failed another way, as by opening it, isn't shown
+        // paused when it's queued again.
+        pausing[fileID] = nil
         trackFractions = trackFractions.filter { $0.key.fileID != fileID }
         gathered[fileID] = nil
         failedThisRound.remove(fileID)
@@ -901,6 +912,8 @@ final class DownloadManager {
     /// over at another, since what it carries on from works only at the URL
     /// it came from (`DownloadResume.take`).
     func resumeDownloads(_ fileIDs: [Int]) {
+        // One whose row isn't paused anymore doesn't show as paused either.
+        for fileID in fileIDs { pausing[fileID] = nil }
         let resumed: [Int]
         do {
             resumed = try store.resumeDownloads(fileIDs)
@@ -910,7 +923,6 @@ final class DownloadManager {
         }
         guard !resumed.isEmpty else { return }
         for fileID in resumed {
-            pausing[fileID] = nil
             failures[fileID] = nil
             notBefore[fileID] = nil
         }
@@ -1233,6 +1245,9 @@ final class DownloadManager {
         if let soonest = waits.min() {
             scheduleRetry(after: soonest.timeIntervalSince(now))
         }
+        // `front` follows the app leaving the screen and coming back
+        // (`handOver`, `resume`); a launch by iOS in the background, to
+        // hand over transfers' events, never came to the front at all.
         let inFront = front && UIApplication.shared.applicationState != .background
         let running = transfers.runningKeys
         // In front, Files past those that can get a place aren't looked at.
@@ -1295,7 +1310,15 @@ final class DownloadManager {
             // file, or a Track's it doesn't have anymore.
             DownloadResume.prune(fileID: fileID, keeping: file.wanted, in: folder)
             self.gathered[fileID] = gathered
-            for (key, track) in zip(file.keys, file.tracks) where starting.contains(key) {
+            for (key, track) in zip(file.keys, file.tracks) {
+                guard starting.contains(key) else {
+                    // One waiting for a place still has the bytes kept for
+                    // it, so its File's progress doesn't drop meanwhile.
+                    if track.sizeBytes > 0, trackFractions[key] == nil, let kept = DownloadResume.keptBytes(key, in: folder) {
+                        trackFractions[key] = min(1, Double(kept) / Double(track.sizeBytes))
+                    }
+                    continue
+                }
                 start(key, expecting: track.sizeBytes, in: session, at: address) {
                     $0.trackDownloadRequest(fileID: fileID, trackID: track.id, at: $1)
                 }
@@ -1477,6 +1500,8 @@ final class DownloadManager {
             log("file \(key.fileID): the server refused the download: \(Diagnostics.describe(error))")
             dropTransfers(of: key.fileID)
             try? store.markDownloadFailed(fileID: key.fileID, message: DownloadManager.refusal(error))
+            // Its place goes to the next one queued.
+            pump()
         case .stopped(let key, let id, let error, let resumeData, let made):
             let fileID = key.fileID
             let ending = transfers.ended(key: key, id: id)
@@ -1555,6 +1580,7 @@ final class DownloadManager {
             if count >= 5 {
                 dropTransfers(of: fileID)
                 try? store.markDownloadFailed(fileID: fileID, message: String(localized: "It kept stopping. Check your connection and try again."))
+                pump()
             } else {
                 if counted {
                     notBefore[fileID] = Date().addingTimeInterval(Double(count * count) * 5)
@@ -2104,6 +2130,12 @@ enum DownloadResume {
         guard let partial = partialFile(data),
               let size = (try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? NSNumber else { return nil }
         return size.int64Value
+    }
+
+    /// How many bytes the transfer's kept data carries on from, leaving it
+    /// there, or nil with none.
+    static func keptBytes(_ key: TransferKey, in folder: URL) -> Int64? {
+        (try? Data(contentsOf: url(key, in: folder))).flatMap(keptBytes)
     }
 
     /// Drops data a transfer stopped with, deleting the bytes it received:
