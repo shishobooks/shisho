@@ -30,8 +30,9 @@ expect true "the iOS workflow" ".github/workflows/ios.yml"
 # The web reader's foliate and fonts are bundled into the iOS app.
 expect true "foliate" "app/libraries/foliate/view.js"
 expect true "the reader's fonts" "app/assets/fonts/Literata.woff2"
-# The Android job retries its downloads with it.
+# The Android jobs retry their downloads and trim their Go cache with them.
 expect true "CI's download retry" "scripts/ci-retry.sh"
+expect true "CI's Go cache trim" "scripts/go-cache-trim.sh"
 
 # Nothing the app's checks test.
 expect false "the web app" "app/components/pages/AdminSettings.tsx"

@@ -34,6 +34,8 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
+          scripts/go-cache-trim.sh start
       # Only master saves Go caches, so PR runs never evict the shared ones.
       - name: Restore Go and golangci-lint caches
         uses: actions/cache/restore@v6
@@ -51,6 +53,13 @@ jobs:
           # Keeps the cache at the path the restore and save steps use.
           GOLANGCI_LINT_CACHE: ${{ github.workspace }}/tmp/golangci-lint-cache
       - run: mise test:scripts
+      # Only what this run used, so the cache doesn't grow with builds
+      # of code that has since changed.
+      - name: Trim the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
+        run: scripts/go-cache-trim.sh
       - name: Save Go and golangci-lint caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         # A re-run on the same SHA finds the key taken.
@@ -92,6 +101,8 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
+          scripts/go-cache-trim.sh start
       - name: Restore Go build cache
         # gotestsplit compiles every package with -race on every shard to list
         # the tests, so one cache serves every shard. Shard 1 saves it on
@@ -155,6 +166,13 @@ jobs:
           include-hidden-files: true
           # Catch go test crashing before any junit is written.
           if-no-files-found: error
+      # Only what this run used, so the cache doesn't grow with builds
+      # of code that has since changed.
+      - name: Trim the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 1
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
+        run: scripts/go-cache-trim.sh
       - name: Save Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 1
         # A re-run on the same SHA finds the key taken.
@@ -403,6 +421,8 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
+          scripts/go-cache-trim.sh start
       - name: Restore Go build cache
         # The first Chromium shard saves it on master only.
         uses: actions/cache/restore@v6
@@ -431,6 +451,13 @@ jobs:
           max_attempts: 2
           retry_on: timeout
           command: pnpm "e2e:$BROWSER" --shard="$SHARD"
+      # Only what this run used, so the cache doesn't grow with builds
+      # of code that has since changed.
+      - name: Trim the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.browser == 'chromium' && matrix.shard == 1
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
+        run: scripts/go-cache-trim.sh
       - name: Save Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.browser == 'chromium' && matrix.shard == 1
         # A re-run on the same SHA finds the key taken.
@@ -571,6 +598,13 @@ jobs:
       - uses: jdx/mise-action@v5
       - uses: ./.github/actions/setup-android
       - run: mise android:test
+      # Only what this run used, before the Go cache from setup-android is
+      # saved after the job's steps.
+      - name: Trim the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
+        run: scripts/go-cache-trim.sh
 
   app-android-flows:
     name: Android flows
@@ -630,6 +664,13 @@ jobs:
           retention-days: 7
           # Maestro writes its log and screenshots under .maestro.
           include-hidden-files: true
+      # Only what this run used, before the Go cache from setup-android is
+      # saved after the job's steps.
+      - name: Trim the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
+        run: scripts/go-cache-trim.sh
 
   app-ios:
     name: iOS

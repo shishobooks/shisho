@@ -169,7 +169,7 @@ run = "pnpm test:unit"
 
 [tasks."test:scripts"]
 description = "Run the script and tooling tests"
-run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/ci-retry_test.sh", "./scripts/go-check_test.sh", "./scripts/check-swift-concurrency_test.sh", "./scripts/go-check.sh test ./tools/checkdocrefs ./tools/checkversions"]
+run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/ci-retry_test.sh", "./scripts/go-cache-trim_test.sh", "./scripts/go-check_test.sh", "./scripts/check-swift-concurrency_test.sh", "./scripts/go-check.sh test ./tools/checkdocrefs ./tools/checkversions"]
 
 [tasks."test:e2e"]
 description = "Run E2E tests"
@@ -628,6 +628,17 @@ tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
 run = "./gradlew :api:test :core:test :app:lintDebug :app:checkAcknowledged --console=plain --quiet"
+
+# Configuring every project fetches Gradle and the plugins they apply, but
+# not the libraries the tasks resolve later. CI runs it on its own, with
+# retries, before android:test and android:build, so a plugin repository's
+# bad moment on a missed cache doesn't fail them.
+[tasks."android:deps"]
+description = "Download Gradle and the plugins the Android build applies (not its libraries)"
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+dir = "mobile/android"
+run = "./gradlew help --console=plain --quiet > /dev/null"
 
 [tasks."android:icons"]
 description = "Write the Lucide icons the Android app uses into its drawables, from the web app's lucide-react"
