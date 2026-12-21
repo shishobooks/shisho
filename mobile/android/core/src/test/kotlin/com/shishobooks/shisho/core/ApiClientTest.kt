@@ -359,6 +359,20 @@ class ApiClientTest {
         assertEquals(address, client.addressInUse)
     }
 
+    /** A more preferred address that answers within its wait is used, though a less preferred one answered first. */
+    @Test
+    fun aPreferredAddressThatAnswersWithinItsWaitIsUsed() = runTest {
+        MockWebServer().use { home ->
+            home.start()
+            home.enqueue(MockResponse.Builder().headersDelay(1, TimeUnit.SECONDS).body("""{"protocol_min":1,"protocol_max":1,"instance_id":"one"}""").build())
+            server.enqueue(serverInfo("one"))
+            val homeAddress = home.url("/").toString().trimEnd('/')
+            val client = ApiClient(listOf(homeAddress, address), "c", testInstallation, "one")
+            assertTrue(withContext(Dispatchers.IO) { client.checkServer() })
+            assertEquals(homeAddress, client.addressInUse)
+        }
+    }
+
     /**
      * A more preferred address that never answers, as a home address away
      * from home, holds the check up only briefly once another answers.

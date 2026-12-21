@@ -239,13 +239,13 @@ class ApiClient private constructor(
      * no credential and no instance go with it, since it may not be the
      * account's server at all.
      */
-    suspend fun probe(address: String, timeoutSeconds: Long = PROBE_TIMEOUT_SECONDS): Probe {
+    suspend fun probe(address: String): Probe {
         val url = address.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("mobile/server")?.build()
             ?: return Probe.Failed(ApiError.Unreachable("not an address"), answered = false)
         if (!url.isHttps && !ServerAddress.isLocal(url.host)) return Probe.Failed(ApiError.Unreachable("plain HTTP to ${url.host}"), answered = false)
         val request = Request.Builder().url(url).headers(identityHeaders(account = false)).header("Accept", "application/json").build()
         val call = http.newCall(request)
-        call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
+        call.timeout().timeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val response = try {
             call.answer()
         } catch (error: IOException) {
@@ -342,10 +342,13 @@ class ApiClient private constructor(
             // Null once the more preferred addresses have had their wait.
             val heard = Channel<Pair<String, Probe>?>(Channel.UNLIMITED)
             val asking = distinct.map { address -> launch { heard.send(address to probe(address)) } }
-            // On the clock, not a test's virtual time, as the probes are.
-            val waiting = launch(Dispatchers.Default) {
-                delay(PREFERRED_WAIT)
-                heard.send(null)
+            val waiting = if (distinct.size > 1) {
+                launch {
+                    delay(PREFERRED_WAIT)
+                    heard.send(null)
+                }
+            } else {
+                null
             }
             var waited = false
             // Done once nothing more preferred can still answer, rather than
@@ -361,7 +364,7 @@ class ApiClient private constructor(
                 answers[address] = ServerAddresses.answer((probe as? Probe.Answered)?.instanceId, instance)
             }
             asking.forEach { it.cancel() }
-            waiting.cancel()
+            waiting?.cancel()
         }
         // The address is the one that answers as the same server, rather than
         // one picked by the Wi-Fi network's name, as some apps do. Reading
@@ -372,8 +375,8 @@ class ApiClient private constructor(
         // review. Asking every address needs no permission, works in the
         // background, and treats a VPN's address as just another. What it
         // costs: right after a network change, an address that doesn't
-        // answer holds up a less preferred one that does for PREFERRED_WAIT,
-        // and a check where none answers lasts the timeout.
+        // answer holds up a less preferred one that does for up to
+        // PREFERRED_WAIT, and a check where none answers lasts the timeout.
         // Whatever this check decides, nothing more goes where another
         // server answered.
         val others = answers.filterValues { it == ServerAddresses.Answer.Other }.keys
@@ -999,9 +1002,10 @@ class ApiClient private constructor(
         const val PROBE_TIMEOUT_SECONDS = 5L
 
         /**
-         * How long a check waits on more preferred addresses once a less
-         * preferred one has answered as the server: a home address away from
-         * home may never answer, and the check goes on without it.
+         * How long from the start of a check more preferred addresses get
+         * before a less preferred one that answered as the server is used: a
+         * home address away from home may never answer, and the check goes on
+         * without it.
          */
         val PREFERRED_WAIT = 2.seconds
 

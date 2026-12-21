@@ -212,13 +212,13 @@ final class APIClient: Sendable {
     /// Asks address which Shisho server it is, quickly, carrying neither the
     /// credential nor the account's instance, since it may be another
     /// server.
-    func probe(_ address: URL, timeout: TimeInterval = APIClient.probeTimeout) async -> Probe {
+    func probe(_ address: URL) async -> Probe {
         var request = URLRequest(url: address.appendingPathComponent("mobile/server"))
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for field in identity where field.header != "Authorization" && field.header != "X-Shisho-Instance" {
             request.setValue(field.headerValue, forHTTPHeaderField: field.header)
         }
-        request.timeoutInterval = timeout
+        request.timeoutInterval = APIClient.probeTimeout
         let data: Data
         let response: URLResponse
         do {
@@ -259,9 +259,10 @@ final class APIClient: Sendable {
     /// How long a check waits for each address, long enough that a slow
     /// connection, or a busy phone, isn't taken for none.
     static let probeTimeout: TimeInterval = 5
-    /// How long a check waits on more preferred addresses once a less
-    /// preferred one has answered as the server: a home address away from
-    /// home may never answer, and the check goes on without it.
+    /// How long from the start of a check more preferred addresses get
+    /// before a less preferred one that answered as the server is used: a
+    /// home address away from home may never answer, and the check goes on
+    /// without it.
     static let preferredWait: Duration = .seconds(2)
 
     /// Checks every address at once and uses the most preferred that answers
@@ -276,7 +277,7 @@ final class APIClient: Sendable {
     /// home. Asking each address needs no permission, works in the
     /// background, and treats a VPN's address as just another address. The
     /// cost: after a network change, an address that no longer answers holds
-    /// up a less preferred one that does for preferredWait, and a check
+    /// up a less preferred one that does for up to preferredWait, and a check
     /// where none answers lasts probeTimeout.
     @discardableResult
     func checkServer() async -> Bool {

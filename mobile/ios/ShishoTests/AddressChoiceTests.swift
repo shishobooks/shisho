@@ -193,6 +193,16 @@ final class AddressChoiceTests: XCTestCase {
         XCTAssertEqual(client.addressInUse, away)
     }
 
+    /// A more preferred address that answers within its wait is used, though
+    /// a less preferred one answered first.
+    func testAPreferredAddressThatAnswersWithinItsWaitIsUsed() async {
+        StubAddresses.reset([StubAddresses.key(home): .slow(instance: "one", seconds: 1), StubAddresses.key(away): .shisho(instance: "one")])
+        let client = client([home, away])
+        let found = await client.checkServer()
+        XCTAssertTrue(found)
+        XCTAssertEqual(client.addressInUse, home)
+    }
+
     /// A more preferred address that never answers, as a home address away
     /// from home, holds the check up only briefly once another answers.
     func testAPreferredAddressThatDoesntAnswerHoldsTheCheckUpBriefly() async {
