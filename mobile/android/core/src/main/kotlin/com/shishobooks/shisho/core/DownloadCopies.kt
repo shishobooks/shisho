@@ -98,6 +98,9 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
             val destination = File(staging, TrackList.fileName(track, row.fileType))
             destination.delete()
             if (!file.renameTo(destination)) throw IOException("couldn't keep a Track of file $fileId")
+            // Whole now, nothing carries on from it: gone before the last
+            // Track puts the folder in place.
+            ApiClient.validatorFile(file).delete()
         }
         advance(db, fileId, replaced)
     }
@@ -143,6 +146,21 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
         if (fileType == null || tracks.size <= 1) return null
         val staging = staging(fileId, fileType)
         return gathered(tracks, tracks.filter { !File(staging, TrackList.fileName(it, fileType)).isFile })
+    }
+
+    /**
+     * How much of a File of several Tracks its next transfer carries on
+     * from, as for a paused one's progress: the Tracks gathered, and what a
+     * part fetched against a validator ([ApiClient.validatorFile]) holds. A
+     * part without one starts over. Null for any other File.
+     */
+    suspend fun kept(fileId: Long): Gathered? {
+        val (tracks, fileType) = store.read { db -> fileTracks(db, fileId) to download(db, fileId)?.fileType }
+        if (fileType == null || tracks.size <= 1) return null
+        val staging = staging(fileId, fileType)
+        val missing = tracks.filter { !File(staging, TrackList.fileName(it, fileType)).isFile }
+        val partway = missing.sumOf { carriesOn(part(fileId, fileType, it), it) }
+        return gathered(tracks, missing).let { it.copy(done = it.done + partway) }
     }
 
     /**
@@ -321,6 +339,14 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
     companion object {
         /** A Track's transfer before it's whole. */
         const val PART = ".part"
+
+        /**
+         * How many of track's bytes its next transfer into part carries on
+         * from: what part holds when fetched against a validator
+         * ([ApiClient.validatorFile]), and none without one, as it starts over.
+         */
+        fun carriesOn(part: File, track: AudioTrack): Long =
+            if (part.isFile && ApiClient.validatorFile(part).isFile) minOf(part.length(), maxOf(0L, track.sizeBytes)) else 0L
 
         /** Beside a part, what it was fetched against ([ApiClient.validatorFile]). */
         private const val VALIDATOR = ".validator"

@@ -469,9 +469,19 @@ private struct ResumeDownloadMenu: View {
         // A Book's rules give one File's answer when it's the only one there.
         ForEach(BookDownloads.menu(downloads, canDownload: FileTypes.isKnown(fileType)), id: \.self) { item in
             switch item {
+            case .pause:
+                Button { manager?.pauseDownloads([fileID]) } label: {
+                    Label("Pause Download", menuIcon: .pause)
+                }
+                .accessibilityIdentifier("file.menu.pauseDownload.\(fileID)")
+            case .resume:
+                Button { manager?.resumeDownloads([fileID]) } label: {
+                    Label("Resume Download", menuIcon: .download)
+                }
+                .accessibilityIdentifier("file.menu.resumeDownload.\(fileID)")
             case .cancel:
                 Button { manager?.remove([fileID]) } label: {
-                    Label("Cancel Download", menuIcon: .x)
+                    Label("Stop Download", menuIcon: .x)
                 }
                 .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
             case .download:
@@ -491,8 +501,9 @@ private struct ResumeDownloadMenu: View {
 }
 
 /// Where a resume card's Downloads stand, under its title: a filling ring
-/// while on the way, then Downloaded. Only a card downloading reads the
-/// transfers' progress, so the rest aren't redrawn as bytes arrive.
+/// while on the way or paused, then Downloaded. Only a card downloading
+/// reads the transfers' progress, so the rest aren't redrawn as bytes
+/// arrive.
 private struct ResumeDownloadLine: View {
     @Environment(AppModel.self) private var model
     let downloads: BookDownloads?
@@ -502,13 +513,19 @@ private struct ResumeDownloadLine: View {
             if let downloads, downloads.isDownloading {
                 let fraction = downloads.fraction(progress: model.session?.downloads.progress ?? [:])
                 HStack(spacing: 4) {
-                    CoverDownloadProgress(fraction: fraction)
+                    // Paused, it stays still.
+                    CoverDownloadProgress(fraction: downloads.isPaused ? fraction ?? 0 : fraction)
                         .scaleEffect(0.7)
                         .frame(width: 13, height: 13)
                     // The word when it fits, else only the percent.
                     ViewThatFits(in: .horizontal) {
-                        Text(fraction.map { String(localized: "Downloading \(Percent.text($0))") } ?? String(localized: "Downloading"))
-                            .fixedSize()
+                        if downloads.isPaused {
+                            Text(fraction.map { String(localized: "Paused \(Percent.text($0))") } ?? String(localized: "Paused"))
+                                .fixedSize()
+                        } else {
+                            Text(fraction.map { String(localized: "Downloading \(Percent.text($0))") } ?? String(localized: "Downloading"))
+                                .fixedSize()
+                        }
                         Text(verbatim: fraction.map(Percent.text) ?? "")
                     }
                 }

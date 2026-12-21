@@ -21,6 +21,7 @@ var flowSeconds = map[string]struct{ ios, android float64 }{
 	"listen_to_the_end.yaml":                {ios: 63.5, android: 28},
 	"listen_to_the_end_tracks.yaml":         {ios: 71.5, android: 31.5},
 	"media_controls.yaml":                   {android: 200.5},
+	"pause_download.yaml":                   {ios: 135, android: 100},
 	"read_and_reopen.yaml":                  {ios: 388.5, android: 211.5},
 	"read_fixed_layout.yaml":                {ios: 81.5, android: 45.5},
 	"reader_footnote.yaml":                  {ios: 209.5, android: 133},

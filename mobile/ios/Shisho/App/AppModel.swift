@@ -443,6 +443,7 @@ final class AppModel {
         guard accounts.save(account, makeCurrent: false) else { return }
         accountsChanged += 1
         session.client.setAddresses(list)
+        session.downloads.addressesListed()
         addressInUse = session.client.addressInUse
         addressShown.inUse(addressInUse)
         updatePreferredAddressChecks()
@@ -524,6 +525,7 @@ final class AppModel {
         playingInBackground = player?.isPlaying == true
         reader?.background()
         active = false
+        session?.downloads.handOver()
         stopOpenBookSyncs()
         nowPlayingOnScreen(false)
         if !carPlayShowing { stopChecking() }

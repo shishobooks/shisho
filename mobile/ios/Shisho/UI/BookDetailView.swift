@@ -332,6 +332,8 @@ private struct FileCard: View {
     var listen: ListenProgress?
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
+    /// How wide the actions are, kept clear beside the name.
+    @State private var actionsWidth: CGFloat = 92
 
     private var isAudiobook: Bool { FileTypes.isAudiobook(file.fileType) }
     /// An audiobook this version can play: not one that requires something
@@ -402,59 +404,62 @@ private struct FileCard: View {
     }
 
     var body: some View {
-        // One line: the File, then its one action. How far through it the
-        // user is sits under its facts, as on the web's row.
-        HStack(alignment: .center, spacing: 10) {
+        // The cover with the File's name and format beside it, and its
+        // actions at the trailing edge; its facts, narrators, how far
+        // through it the user is and its Download's status run under
+        // them, past the actions, so the words keep most of the row's
+        // width. At accessibility text sizes the name goes under too, at
+        // the row's full width, as on Android.
+        ZStack(alignment: .topTrailing) {
             Button { model.push(.file(bookID: book.id, fileID: file.id)) } label: {
-            // The cover in a square slot, as on the web, so a tall ebook cover
-            // doesn't make its row taller than an audiobook's. A cover taller
-            // than the text centers the text beside it; text taller than the
-            // cover keeps the cover at the top.
-            HStack(alignment: .top, spacing: 12) {
-                CoverView(book: book, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
-                          width: isAudiobook ? Self.coverSlot : Self.coverSlot * 2 / 3)
-                    .frame(width: Self.coverSlot)
                 VStack(alignment: .leading, spacing: 5) {
-                    // Each File by its own label, as the web app's file list does;
-                    // the Book's title would name every File the same.
-                    Text(name)
-                        .font(.geist(.subheadline, weight: .semibold))
-                        .lineLimit(2)
-                    if let notice = support.notice {
-                        Label(verbatim: notice, icon: .circleAlert, size: 14, relativeTo: .footnote)
-                            .font(.geist(.footnote))
-                            .foregroundStyle(Theme.mutedForeground)
-                    } else {
-                        // The chip stays centered on facts that wrap, and sits
-                        // above them at accessibility text sizes, so they
-                        // keep the row's width.
-                        let factsLayout = dynamicTypeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-                        factsLayout {
-                            FileTypeChip(fileType: file.fileType, outlined: true)
+                    // The cover in a square slot, as on the web, so a tall
+                    // ebook cover doesn't make its row taller than an
+                    // audiobook's.
+                    HStack(spacing: 12) {
+                        CoverView(book: book, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
+                                  width: isAudiobook ? Self.coverSlot : Self.coverSlot * 2 / 3)
+                            .frame(width: Self.coverSlot)
+                        VStack(alignment: .leading, spacing: 5) {
+                            if !large { title }
+                            if support.notice == nil {
+                                FileTypeChip(fileType: file.fileType, outlined: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // Room for the actions, which sit over the row.
+                        Color.clear.frame(width: actionsWidth, height: 1)
+                    }
+                    .frame(minHeight: Self.coverSlot)
+                    VStack(alignment: .leading, spacing: 5) {
+                        if large { title }
+                        if let notice = support.notice {
+                            Label(verbatim: notice, icon: .circleAlert, size: 14, relativeTo: .footnote)
+                                .font(.geist(.footnote))
+                                .foregroundStyle(Theme.mutedForeground)
+                        } else {
                             Text(facts)
                                 .font(.geist(.footnote))
                                 .foregroundStyle(Theme.mutedForeground)
                                 .monospacedDigit()
+                            if !narrators.isEmpty {
+                                Text(LinkedText.muted(String(localized: "Narrated by ")) + Byline.links(narrators))
+                                    .font(.geist(.footnote))
+                                    .tint(Theme.foreground)
+                                    .accessibilityIdentifier("book.detail.narrator")
+                            }
+                            if let progress {
+                                FileProgressLine(progress: progress, durationSeconds: listeningLength, pageCount: file.pageCount,
+                                                 wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
+                                    .padding(.top, 3)
+                            }
+                            DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                         }
-                        if !narrators.isEmpty {
-                            Text(LinkedText.muted(String(localized: "Narrated by ")) + Byline.links(narrators))
-                                .font(.geist(.footnote))
-                                .tint(Theme.foreground)
-                                .accessibilityIdentifier("book.detail.narrator")
-                        }
-                        if let progress {
-                            FileProgressLine(progress: progress, durationSeconds: listeningLength, pageCount: file.pageCount,
-                                             wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
-                                .padding(.top, 3)
-                        }
-                        DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, large ? 0 : Self.coverSlot + 12)
                 }
-                .frame(maxWidth: .infinity, minHeight: Self.coverSlot, alignment: .leading)
-            }
-            .contentShape(Rectangle())
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
@@ -477,7 +482,12 @@ private struct FileCard: View {
                 }
                 FileDownloadMenu(fileID: file.id, support: support, row: download ?? nil)
             }
-            actions
+            // Centered on the cover.
+            HStack(spacing: 6) {
+                actions
+            }
+            .padding(.top, (Self.coverSlot - 44) / 2)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { actionsWidth = $0 }
         }
         .padding(12)
         .cardStyle()
@@ -486,6 +496,16 @@ private struct FileCard: View {
             try CatalogStore.download(db, fileID: fileID)
         }
         .clearPositionConfirmation($clearing)
+    }
+
+    private var large: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    // Each File by its own label, as the web app's file list does; the
+    // Book's title would name every File the same.
+    private var title: some View {
+        Text(name)
+            .font(.geist(.subheadline, weight: .semibold))
+            .lineLimit(large ? nil : 2)
     }
 
     /// The File has a saved place to clear.
@@ -550,7 +570,8 @@ private struct FileCard: View {
         if let released = file.releaseDate { parts.append(FileFacts.year(released)) }
         parts.append(FileFacts.size(file.sizeBytes))
         if file.fileRole == "supplement" { parts.append(String(localized: "Supplement")) }
-        return parts.joined(separator: " · ")
+        // Wrapped only between facts, so "2 MB" doesn't break in two.
+        return parts.map(NoBreak.spaces).joined(separator: "\u{00A0}· ")
     }
 }
 

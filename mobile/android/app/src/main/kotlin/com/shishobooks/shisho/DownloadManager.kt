@@ -35,6 +35,7 @@ import com.shishobooks.shisho.core.bookDownloads
 import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.currentlyReadingFiles
 import com.shishobooks.shisho.core.deleteDownloads
+import com.shishobooks.shisho.core.deleteQueuedDownloads
 import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.discardCopy
 import com.shishobooks.shisho.core.download
@@ -43,12 +44,14 @@ import com.shishobooks.shisho.core.isSupplement
 import com.shishobooks.shisho.core.markDownloadFailed
 import com.shishobooks.shisho.core.markRemovePending
 import com.shishobooks.shisho.core.orphanedDownloads
+import com.shishobooks.shisho.core.pauseDownloads
 import com.shishobooks.shisho.core.pendingAccess
 import com.shishobooks.shisho.core.protocolHiddenDownloads
 import com.shishobooks.shisho.core.queueDownloads
 import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
+import com.shishobooks.shisho.core.resumeDownloads
 import com.shishobooks.shisho.core.syncState
 import com.shishobooks.shisho.core.toReadDownloadables
 import com.shishobooks.shisho.core.transferable
@@ -161,6 +164,12 @@ class DownloadManager(
     var running: Set<Long> by mutableStateOf(emptySet())
         private set
 
+    /**
+     * Files paused here, with how far each had got, so one reads as paused
+     * before its row, which a screen sees a moment later, says so.
+     */
+    private val pausing = mutableStateMapOf<Long, Double?>()
+
     var network: DownloadNetwork by mutableStateOf(DownloadNetwork.Wifi)
         private set
 
@@ -228,6 +237,9 @@ class DownloadManager(
     /** Counts addresses taking over, each a fresh start for Files that stopped at the one before. */
     @Volatile private var addressesTaken = 0
 
+    /** Files resumed since the worker last looked, which it no longer leaves for later. */
+    private val resumedNow = ConcurrentHashMap.newKeySet<Long>()
+
     /** Finds the Downloads on the device and carries on with any on their way, once the account shows. */
     fun start() {
         folder.mkdirs()
@@ -262,7 +274,7 @@ class DownloadManager(
             if (incomplete.isNotEmpty()) log("files ${incomplete.joinToString()}: a Track is gone, so they download again")
             store.requeueDownloads(missing.map { it.fileId })
             sweep()
-            if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
+            if (rows.any { it.waitsToTransfer } || missing.isNotEmpty()) pump()
             // After the sweep, so it doesn't take the part of a Book it
             // queues for one left over.
             watchCurrentlyReading()
@@ -273,6 +285,12 @@ class DownloadManager(
                 val before = done
                 done = rows.filter { it.state == DownloadState.Done || it.replacing }.associate { it.fileId to it.fileType }
                 (before.keys + done.keys).filter { before[it] != done[it] }.forEach { onChange?.invoke(it) }
+                // A pause shown before its row said so ends with the
+                // Download, as on arriving: one that failed, or that an
+                // observation passed over on its way to queued again,
+                // isn't shown paused while it transfers.
+                pausing.keys.filter { id -> rows.none { it.fileId == id && it.state == DownloadState.Queued } }
+                    .forEach(pausing::remove)
             }
         }
     }
@@ -316,7 +334,12 @@ class DownloadManager(
      */
     override fun localFile(fileId: Long): File? = done[fileId]?.let { location(fileId, it) }?.takeIf(File::exists)
 
-    fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
+    fun status(row: DownloadRow?): DownloadStatus =
+        if (row != null && row.fileId in pausing) {
+            DownloadRules.status(row, running = false, progress = pausing[row.fileId], wait = wait, pausing = true)
+        } else {
+            DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
+        }
 
     // Asking for Downloads
 
@@ -345,12 +368,20 @@ class DownloadManager(
     }
 
     /** Stops transfers and removes Downloads, freeing their space. */
-    fun remove(fileIds: List<Long>) {
+    fun remove(fileIds: List<Long>) = remove(fileIds, onlyOnItsWay = false)
+
+    /**
+     * Stops Downloads still on their way, a replacement's with the copy it
+     * replaces, leaving any that arrived meanwhile.
+     */
+    fun stop(fileIds: List<Long>) = remove(fileIds, onlyOnItsWay = true)
+
+    private fun remove(fileIds: List<Long>, onlyOnItsWay: Boolean) {
         if (fileIds.isEmpty()) return
         scope.launch {
             removing += fileIds
             try {
-                removeNow(fileIds)
+                removeNow(fileIds, onlyOnItsWay)
             } finally {
                 removing -= fileIds.toSet()
                 // One queued again meanwhile starts now.
@@ -359,19 +390,24 @@ class DownloadManager(
         }
     }
 
-    private suspend fun removeNow(fileIds: List<Long>) {
-        val rows = try {
-            claims.withLock { store.read(::downloads).also { store.deleteDownloads(fileIds) } }
+    private suspend fun removeNow(asked: List<Long>, onlyOnItsWay: Boolean) {
+        val (rows, fileIds) = try {
+            claims.withLock {
+                val rows = store.read(::downloads)
+                rows to if (onlyOnItsWay) store.deleteQueuedDownloads(asked) else asked.also { store.deleteDownloads(it) }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            log("couldn't remove ${files(fileIds)}: ${describe(error)}")
+            log("couldn't remove ${files(asked)}: ${describe(error)}")
             return
         }
+        if (fileIds.isEmpty()) return
         for (fileId in fileIds) {
             // Its transfer has stopped writing before its files go.
             transfers[fileId]?.cancelAndJoin()
             progress.remove(fileId)
+            pausing.remove(fileId)
             failures.remove(fileId)
             fetchedCopies.remove(fileId)
             val row = rows.firstOrNull { it.fileId == fileId }
@@ -386,6 +422,72 @@ class DownloadManager(
         log("removed ${files(fileIds)}")
     }
 
+    /**
+     * Pauses Downloads on their way, until [resumeDownloads]: a transfer
+     * running stops, keeping what it has so far, and the queue starts the
+     * next in its place. Not Wi-Fi only's stopping, which moves transfers
+     * between workers and is never the user's pause.
+     */
+    fun pauseDownloads(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        scope.launch {
+            // How far each got, which the ring shows while paused: a running
+            // one's progress, or what the partial copy of one stopped
+            // meanwhile holds, as by Wi-Fi only, or nothing when it would
+            // start over.
+            val live = fileIds.associateWith { progress[it] }
+            val fractions = withContext(Dispatchers.IO) { fileIds.associateWith { pausedFraction(it, live[it]) } }
+            // Under the lock the worker starts transfers under, so it never
+            // starts one paused meanwhile.
+            val paused = claims.withLock {
+                store.pauseDownloads(fileIds, fractions).onEach {
+                    // Before its transfer stops, which would otherwise read as waiting.
+                    pausing[it] = fractions[it]
+                    transfers[it]?.cancel()
+                }
+            }
+            if (paused.isEmpty()) return@launch
+            paused.forEach { failures.remove(it) }
+            log("paused ${files(paused)}")
+            // The worker reads the queue again for the next in its place.
+            wake.trySend(Unit)
+        }
+    }
+
+    /**
+     * How far a File being paused got ([DownloadRules.pausedFraction]). One
+     * of several Tracks goes by what's on the device ([DownloadCopies.kept]),
+     * as the Track under way may start over.
+     */
+    private suspend fun pausedFraction(fileId: Long, live: Double?): Double? {
+        val row = store.read { download(it, fileId) } ?: return null
+        copies.kept(fileId)?.let { return DownloadRules.keptFraction(it.done, true, it.total) }
+        val partial = File(folder, DownloadRules.partialName(fileId))
+        return DownloadRules.pausedFraction(
+            live, partial.takeIf(File::exists)?.length(), ApiClient.validatorFile(partial).exists(), row.sizeBytes,
+        )
+    }
+
+    /**
+     * Resumes paused Downloads at the address in use, carrying on from what
+     * each has so far.
+     */
+    fun resumeDownloads(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        // One whose row isn't paused anymore doesn't show as paused either.
+        fileIds.forEach(pausing::remove)
+        scope.launch {
+            val resumed = store.resumeDownloads(fileIds)
+            if (resumed.isEmpty()) return@launch
+            resumed.forEach(failures::remove)
+            resumedNow += resumed
+            log("resumed ${files(resumed)}")
+            // A worker waiting out a backoff is replaced, as when the app
+            // comes back to the front (resume).
+            pump(replace = !transferring.isLocked)
+        }
+    }
+
     fun removeAll() {
         scope.launch { remove(store.read(::downloads).map { it.fileId }) }
     }
@@ -397,7 +499,7 @@ class DownloadManager(
 
     /** Stops what a Book has on its way, keeping what's downloaded. */
     fun cancelBook(bookId: Long) {
-        scope.launch { remove(store.read { bookDownloads(it, bookId) }.cancellable) }
+        scope.launch { stop(store.read { bookDownloads(it, bookId) }.cancellable) }
     }
 
     /** Removes every Download of a Book's Files. */
@@ -586,7 +688,9 @@ class DownloadManager(
         while (true) {
             awaitTransfer(fileId, report)?.let { return Fetched(it, null) }
             val started = claims.withLock {
-                val active = transfers[fileId]?.takeIf { it.isActive }
+                // One cancelled, as by a pause, is waited for too, as it
+                // may write once more before it stops.
+                val active = transfers[fileId]?.takeIf { !it.isCompleted }
                 if (active == null) {
                     fetching += fileId
                     running = running + fileId
@@ -610,6 +714,7 @@ class DownloadManager(
             // Download; its whole-File route is a zip of them. Only readers
             // fetch, and every File they open is one file.
             val kept = copies.publish(fileId, partial, fetched.bytes, fetched.contentType)
+            ApiClient.validatorFile(partial).delete()
             if (!kept) {
                 partial.delete()
                 // Not a cancel: the reader waiting on it says it failed.
@@ -618,7 +723,10 @@ class DownloadManager(
             failures.remove(fileId)
             fetchedCopies[fileId] = copy
             log("file $fileId: downloaded to open it, ${fetched.bytes} bytes")
-            withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+            withContext(Dispatchers.Main) {
+                pausing.remove(fileId)
+                onChange?.invoke(fileId)
+            }
             return Fetched(location, copy)
         } catch (error: CancellationException) {
             // The reader closed before the File arrived: it carries on as a
@@ -684,6 +792,7 @@ class DownloadManager(
                     log("file $fileId: its copy won't open, so its Download is removed")
                     failures.remove(fileId)
                     progress.remove(fileId)
+                    pausing.remove(fileId)
                 }
                 DiscardedCopy.Copy -> log("file $fileId: its copy won't open, so it's removed and the Download stays as it is")
                 DiscardedCopy.Nothing -> return@launch
@@ -723,6 +832,8 @@ class DownloadManager(
         if (replaced.isEmpty()) return
         log("${files(replaced)} changed on the server, so it downloads again")
         replaced.forEach {
+            // Queued again, not paused, whatever it was before.
+            pausing.remove(it)
             failures.remove(it)
             onChange?.invoke(it)
         }
@@ -763,7 +874,7 @@ class DownloadManager(
      */
     fun resume() {
         scope.launch {
-            if (store.read(::downloads).none { it.state == DownloadState.Queued }) return@launch
+            if (store.read(::downloads).none { it.waitsToTransfer }) return@launch
             pump(replace = !transferring.isLocked)
         }
     }
@@ -820,7 +931,13 @@ class DownloadManager(
                 addressesSeen = addressesTaken
                 later.clear()
             }
+            // Before taking what's resumed, so one resumed after counts as
+            // asked, and the worker reads the queue again for it.
             val askedBefore = asked
+            resumedNow.toList().let { ids ->
+                resumedNow.removeAll(ids.toSet())
+                later -= ids.toSet()
+            }
             val queued = store.read(::transferable)
             val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing + fetching)
             // What's left once the transfers running end, when no more may start.
@@ -925,6 +1042,7 @@ class DownloadManager(
                         val kept = copies.publish(row.fileId, partial, fetched.bytes, fetched.contentType) {
                             fetchedCopies.remove(row.fileId)
                         }
+                        ApiClient.validatorFile(partial).delete()
                         if (kept) {
                             log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
                             arrived(row.fileId)
@@ -947,7 +1065,11 @@ class DownloadManager(
                         part.parentFile?.mkdirs()
                         current = part
                         track = true
-                        moved(row.fileId, gathered, 0.0, wanted)
+                        // Carrying on, it has what it carries on from, as its
+                        // first report will say, so its File's progress doesn't
+                        // drop to the Tracks gathered meanwhile.
+                        val from = DownloadCopies.carriesOn(part, wanted)
+                        moved(row.fileId, gathered, if (wanted.sizeBytes > 0) from.toDouble() / wanted.sizeBytes else 0.0, wanted)
                         client.downloadTrack(row.fileId, wanted.id, part) { fraction ->
                             if (fraction != null) moved(row.fileId, gathered, fraction, wanted)
                         }
@@ -1015,7 +1137,10 @@ class DownloadManager(
     /** A Download is on the device now: the player moves to it, and a CBZ gets its pages. */
     private suspend fun arrived(fileId: Long) {
         failures.remove(fileId)
-        withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+        withContext(Dispatchers.Main) {
+            pausing.remove(fileId)
+            onChange?.invoke(fileId)
+        }
         onQueuedOrArrived?.invoke()
     }
 

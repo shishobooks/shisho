@@ -245,6 +245,8 @@ fun LabeledInput(label: String, icon: Lucide, focused: Boolean, field: @Composab
 fun OutlineButton(
     label: String, icon: Lucide, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false,
     description: String? = null,
+    // Narrower padding, for a button whose label would otherwise break in a row of three.
+    compact: Boolean = false,
 ) {
     Surface(
         onClick, modifier.fillMaxWidth().then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier), enabled = enabled, shape = Theme.controlShape, color = Theme.card,
@@ -252,8 +254,9 @@ fun OutlineButton(
         border = BorderStroke(1.dp, Theme.border),
     ) {
         Row(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp).then(if (description != null) Modifier.clearAndSetSemantics {} else Modifier),
-            Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+            Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 8.dp)
+                .then(if (description != null) Modifier.clearAndSetSemantics {} else Modifier),
+            Arrangement.spacedBy(if (compact) 6.dp else 8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
         ) {
             Icon(icon, 19.dp)
             Text(label, style = Type.headline.medium)

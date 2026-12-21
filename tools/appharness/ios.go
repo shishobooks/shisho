@@ -112,7 +112,7 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 
 // iosDevice takes the worktree's simulator for the run's purpose, with the
 // app installed.
-func iosDevice(ctx context.Context, r flowRun, _ string) (*flowDevice, error) {
+func iosDevice(ctx context.Context, r flowRun, _ []string) (*flowDevice, error) {
 	sim, err := simulatorForRun(ctx, r.root, r.purpose, r.appID)
 	if err != nil {
 		// Boot can succeed before a cancelled reset returns an error.

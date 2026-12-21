@@ -322,8 +322,8 @@
     <string name="opens_book">open the Book</string>
     <string name="opens_player">open the player</string>
     <string name="remove_from_recent">Remove from Recent</string>
-    <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
+    <string name="paused_short">Paused %1$s</string>
     <string name="needs_connection">Needs a connection to your server</string>
     <string name="no_recent_reference">No Reference Books opened lately</string>
     <string name="no_recent_reference_hint">Reference Books you open in the reader or player appear here, so you can jump back in.</string>
@@ -617,25 +617,38 @@
         <item quantity="other">%d downloading</item>
     </plurals>
     <string name="downloading_percent">Downloading · %1$s</string>
-    <string name="downloading_percent_of">Downloading · %1$s of %2$s</string>
+    <string name="downloading_percent_of">Downloading · %1$s of\u00A0%2$s</string>
     <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
     <string name="waiting_for_connection">Waiting for a connection</string>
     <string name="waiting_to_download">Waiting to download</string>
+    <string name="download_paused">Paused</string>
+    <string name="download_paused_percent">Paused · %1$s</string>
+    <string name="download_paused_percent_of">Paused · %1$s of\u00A0%2$s</string>
+    <string name="pause_download">Pause Download</string>
+    <string name="resume_download">Resume Download</string>
+    <string name="pause_downloading">Pause downloading %1$s</string>
+    <string name="resume_downloading">Resume downloading %1$s</string>
+    <string name="pause_downloading_of">Pause downloading %1$s, %2$s</string>
+    <string name="resume_downloading_of">Resume downloading %1$s, %2$s</string>
     <string name="download_failed">Download failed: %1$s</string>
     <string name="download_failed_plain">Download failed</string>
     <string name="download_kept_stopping">It kept stopping. Check your connection and try again.</string>
     <string name="download_gone">The server doesn\'t have this File anymore.</string>
     <string name="download_redirected">The server sent it to another address, which the app doesn\'t follow with your sign-in.</string>
     <string name="stop_downloading">Stop downloading %1$s</string>
-    <string name="downloading_again">Downloading %1$s again</string>
     <string name="is_downloaded">%1$s is downloaded</string>
     <string name="remove_download">Remove Download</string>
     <string name="stop_download">Stop Download</string>
     <string name="remove">Remove</string>
+    <string name="stop">Stop</string>
     <string name="cannot_download">Download %1$s, not supported in this version of the app</string>
     <string name="stop_downloading_book">Stop downloading this Book</string>
     <string name="stop_downloading_book_title">Stop downloading this Book?</string>
     <string name="stop_downloading_book_message">What\'s already downloaded stays on this device.</string>
+    <string name="stop_downloading_file_title">Stop downloading this File?</string>
+    <string name="stop_downloading_file_message">What\'s downloaded so far is deleted.</string>
+    <string name="remove_file_download_title">Remove this File\'s Download?</string>
+    <string name="remove_file_download_message">The copy on this device goes too, with what\'s downloaded of the new one.</string>
     <string name="remove_book_downloads_title">Remove this Book\'s Downloads from this device?</string>
     <string name="remove_book_downloads_message">It stays in your library, and you can download it again later.</string>
     <string name="download_all">Download All</string>
@@ -1012,6 +1025,7 @@
 
     <!-- Download menus -->
     <string name="downloading_book_percent">Downloading, %1$s</string>
+    <string name="paused_book_percent">Paused, %1$s</string>
     <plurals name="pages_left_in_book">
         <item quantity="one">%d page left in book</item>
         <item quantity="other">%d pages left in book</item>

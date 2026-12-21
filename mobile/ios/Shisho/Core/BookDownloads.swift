@@ -17,6 +17,10 @@ struct BookDownloads: Equatable, Sendable {
         /// Queued again because the server replaced it, with the old copy
         /// still on the device.
         var replacing = false
+        /// Queued, and paused by the user.
+        var paused = false
+        /// How far it had got when paused (`DownloadRow.pausedFraction`).
+        var pausedFraction: Double?
     }
 
     /// Where the Book's Downloads stand, as its Download button shows it.
@@ -32,6 +36,9 @@ struct BookDownloads: Equatable, Sendable {
         /// and why it isn't moving, as when it waits for Wi-Fi, or nil while
         /// it may.
         case downloading(Double?, bytes: Int = 0, waiting: DownloadRules.Wait? = nil)
+        /// Everything on its way is paused, with how far all of it has got,
+        /// or nil before anything is known, and its bytes, as downloading's.
+        case paused(Double?, bytes: Int = 0)
         /// Some downloaded and the rest not: Download the rest.
         case partlyDownloaded(files: Int, bytes: Int)
         /// Everything downloaded, with how many Files and bytes.
@@ -54,9 +61,18 @@ struct BookDownloads: Equatable, Sendable {
     /// what Download starts.
     var missing: [File] { files.filter { $0.state == nil || $0.state == .failed } }
 
-    /// What Cancel Download stops: everything on its way except a replaced
+    /// What Stop Download stops: everything on its way except a replaced
     /// File's new copy, whose old one stays usable until it arrives.
     var cancellable: [Int] { files.filter { $0.state == .queued && !$0.replacing }.map(\.fileID) }
+
+    /// What Pause Download pauses: everything on its way and not paused.
+    var pausable: [Int] { files.filter { $0.state == .queued && !$0.paused }.map(\.fileID) }
+
+    /// What Resume Download resumes: everything paused.
+    var resumable: [Int] { files.filter { $0.state == .queued && $0.paused }.map(\.fileID) }
+
+    /// Something is on its way and all of it is paused.
+    var isPaused: Bool { isDownloading && !files.contains { $0.state == .queued && !$0.paused } }
 
     /// Every File with a Download of any kind, for removing them all.
     var removable: [Int] { files.filter { $0.state != nil }.map(\.fileID) }
@@ -64,19 +80,23 @@ struct BookDownloads: Equatable, Sendable {
     /// A Download item in a press-and-hold menu, for a Book or one of its
     /// Files.
     enum MenuItem: Hashable, Sendable {
-        case download, cancel, remove
+        case download, pause, resume, cancel, remove
     }
 
     /// The Download items a press-and-hold menu offers, from a Book's or a
     /// File's entry in `CatalogStore.booksDownloads`, nil when nothing of it
     /// is on the device, in which case canDownload says whether it has
-    /// anything this version can download. Cancel while it's on its way,
-    /// otherwise Download while some is missing, and Remove once something
-    /// is here. A replaced File's new copy alone on its way can't be
-    /// cancelled, since that would leave it going, so it offers Remove.
+    /// anything this version can download. Pause while something is on its
+    /// way and Resume while something is paused, as each File's menu does,
+    /// then Cancel while it's on its way, otherwise Download while some is
+    /// missing, and Remove once something is here. A replaced File's new
+    /// copy alone on its way can't be cancelled, since that would leave it
+    /// going, so it offers Remove.
     static func menu(_ downloads: BookDownloads?, canDownload: Bool) -> [MenuItem] {
         guard let downloads else { return canDownload ? [.download] : [] }
         var items: [MenuItem] = []
+        if !downloads.pausable.isEmpty { items.append(.pause) }
+        if !downloads.resumable.isEmpty { items.append(.resume) }
         if !downloads.cancellable.isEmpty {
             items.append(.cancel)
         } else if !downloads.missing.isEmpty {
@@ -99,6 +119,8 @@ struct BookDownloads: Equatable, Sendable {
     func phase(progress: [Int: Double], wait: DownloadRules.Wait? = nil) -> Phase {
         if isDownloading {
             let bytes = files.filter { $0.state == .queued || $0.state == .done }.reduce(0) { $0 + max(0, $1.sizeBytes) }
+            // Paused by the user, it says so whatever the network.
+            if isPaused { return .paused(fraction(progress: progress), bytes: bytes) }
             return .downloading(fraction(progress: progress), bytes: bytes, waiting: wait)
         }
         let missing = missing
@@ -129,7 +151,7 @@ struct BookDownloads: Equatable, Sendable {
             if file.state == .done {
                 got += weight
                 known = true
-            } else if let fraction = progress[file.fileID] {
+            } else if let fraction = progress[file.fileID] ?? (file.paused ? file.pausedFraction : nil) {
                 got += weight * min(1, max(0, fraction))
                 known = true
             }
@@ -142,8 +164,11 @@ struct BookDownloads: Equatable, Sendable {
     /// with none.
     func words(progress: [Int: Double]) -> String? {
         if isDownloading {
-            guard let fraction = fraction(progress: progress) else { return String(localized: "Downloading") }
-            return String(localized: "Downloading, \(fraction.formatted(.percent.precision(.fractionLength(0))))")
+            let fraction = fraction(progress: progress)
+            if isPaused {
+                return fraction.map { String(localized: "Paused, \(DownloadWords.percent($0))") } ?? String(localized: "Paused")
+            }
+            return fraction.map { String(localized: "Downloading, \(DownloadWords.percent($0))") } ?? String(localized: "Downloading")
         }
         return hasDownloaded ? String(localized: "Downloaded") : nil
     }
@@ -153,7 +178,8 @@ extension CatalogStore {
     /// The Files a Book's Downloads are about: its main Files a Download can
     /// be made of, and any other File of it with a Download.
     private static let bookDownloadsSQL = """
-        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing
+        SELECT f.book_id, f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused,
+            d.paused_fraction
         FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
         """
 
@@ -189,6 +215,7 @@ extension CatalogStore {
         BookDownloads.File(fileID: row["id"], sizeBytes: row["size_bytes"],
                            state: (row["state"] as String?).map { DownloadState(rawValue: $0) ?? .failed },
                            supplement: (row["file_role"] as String) == "supplement",
-                           replacing: (row["replacing"] as Bool?) ?? false)
+                           replacing: (row["replacing"] as Bool?) ?? false, paused: (row["paused"] as Bool?) ?? false,
+                           pausedFraction: row["paused_fraction"])
     }
 }

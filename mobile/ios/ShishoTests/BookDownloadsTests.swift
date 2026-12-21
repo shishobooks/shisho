@@ -64,6 +64,25 @@ final class BookDownloadsTests: XCTestCase {
                        "only a Book with something on its way waits")
     }
 
+    /// A Book whose Files on their way are all paused says so; while any
+    /// still moves, it's downloading. Cancelling takes paused ones too.
+    func testABookPausedSaysSo() {
+        let paused = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                           File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(paused.phase(progress: [:], wait: .wifi), .paused(300.0 / 400, bytes: 400), "paused, whatever the network")
+        let along = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                          File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true, pausedFraction: 0.5)])
+        XCTAssertEqual(along.phase(progress: [:]), .paused(350.0 / 400, bytes: 400), "as far as it got when paused")
+        XCTAssertEqual(paused.cancellable, [11])
+        XCTAssertTrue(paused.isPaused)
+        let some = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false),
+                         File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(some.phase(progress: [10: 0.5]), .downloading(150.0 / 400, bytes: 400))
+        XCTAssertFalse(some.isPaused)
+        XCTAssertFalse(book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false)]).isPaused,
+                       "nothing on its way is nothing paused")
+    }
+
     func testABookWithNothingItCanDownload() {
         XCTAssertEqual(BookDownloads.empty(1).phase(progress: [:]), .unavailable)
     }
@@ -95,9 +114,22 @@ final class BookDownloadsTests: XCTestCase {
         XCTAssertEqual(BookDownloads.menu(some, canDownload: true), [.download, .remove])
         let coming = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false),
                            File(fileID: 11, sizeBytes: 100, state: .done, supplement: false)])
-        XCTAssertEqual(BookDownloads.menu(coming, canDownload: true), [.cancel, .remove])
+        XCTAssertEqual(BookDownloads.menu(coming, canDownload: true), [.pause, .cancel, .remove])
         let replacing = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false, replacing: true)])
-        XCTAssertEqual(BookDownloads.menu(replacing, canDownload: true), [.remove], "Cancel would leave the new copy going")
+        XCTAssertEqual(BookDownloads.menu(replacing, canDownload: true), [.pause, .remove], "Cancel would leave the new copy going")
+    }
+
+    /// A Book's menu pauses what's on its way and resumes what's paused, as
+    /// each File's does: a resume card's, about one File, offers one.
+    func testTheMenuPausesAndResumes() {
+        let paused = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(BookDownloads.menu(paused, canDownload: true), [.resume, .cancel])
+        let mixed = book([File(fileID: 10, sizeBytes: 300, state: .queued, supplement: false, paused: true),
+                          File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false),
+                          File(fileID: 12, sizeBytes: 100, state: .done, supplement: false)])
+        XCTAssertEqual(BookDownloads.menu(mixed, canDownload: true), [.pause, .resume, .cancel, .remove])
+        XCTAssertEqual(mixed.pausable, [11])
+        XCTAssertEqual(mixed.resumable, [10])
     }
 
     // MARK: - Fraction
@@ -133,6 +165,10 @@ final class BookDownloadsTests: XCTestCase {
         let downloading = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false)])
         XCTAssertEqual(downloading.words(progress: [10: 0.4]), "Downloading, 40%")
         XCTAssertEqual(downloading.words(progress: [:]), "Downloading")
+        let paused = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false, paused: true)])
+        XCTAssertEqual(paused.words(progress: [:]), "Paused")
+        let pausedPartway = book([File(fileID: 10, sizeBytes: 100, state: .queued, supplement: false, paused: true, pausedFraction: 0.3)])
+        XCTAssertEqual(pausedPartway.words(progress: [:]), "Paused, 30%")
         XCTAssertEqual(book([File(fileID: 10, sizeBytes: 100, state: .done, supplement: false)]).words(progress: [:]), "Downloaded")
         XCTAssertNil(book([File(fileID: 10, sizeBytes: 100, state: nil, supplement: false)]).words(progress: [:]))
     }

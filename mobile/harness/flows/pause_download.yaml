@@ -1,0 +1,157 @@
+# Pause a Download on its way from its Book's page, by tapping its ring,
+# and resume it from the Downloads tab (#1130). The app signs in through
+# the harness's hold proxy, which holds Files' downloads with nothing sent,
+# so the Download stays on its way, with the server online, until the flow
+# lets it go. Paused, it's still paused after a relaunch, and resumed
+# there, it downloads. Pressed and held, the ring offers Stop, and
+# stopping one from its File's page asks first.
+appId: ${APP_ID}
+name: Pause and resume a Download
+---
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runScript:
+    file: scripts/hold_downloads.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/launch_signed_in.yaml
+    env:
+      SERVER: ${HOLD_SERVER}
+- runFlow:
+    file: subflows/open_book.yaml
+    env:
+      TITLE: The Harness Novel
+- scrollUntilVisible:
+    element:
+      id: file\.download\.[0-9]+
+    direction: DOWN
+    centerElement: true
+    timeout: 90000
+
+# A second tap pauses a Download that has started, so it's tapped again
+# only while the File's status line, which a Download starting shows,
+# hasn't.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+# Tapped again, the ring pauses it; a further tap would resume it, so it's
+# tapped again only while the status line doesn't say Paused.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+      UNTIL_TEXT: "Paused.*"
+
+# Still paused after a relaunch, with downloads let go.
+- stopApp
+- runScript:
+    file: scripts/release_downloads.js
+    env:
+      CONTROL: ${CONTROL}
+- launchApp:
+    stopApp: false
+    permissions: {}
+- extendedWaitUntil:
+    visible:
+      id: account.button
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "The Harness Novel.*Paused.*"
+- assertVisible:
+    id: downloads.resume
+
+# Resumed, it downloads, and its Pause and Resume buttons go.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: downloads.resume
+      UNTIL_ID: downloads.resume
+      UNTIL_GONE: "true"
+- extendedWaitUntil:
+    visible: Downloaded
+    timeout: 60000
+- assertNotVisible:
+    id: downloads.pause
+
+# Stop on a File's page asks before it deletes what came so far.
+- runScript:
+    file: scripts/hold_downloads.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/open_book.yaml
+    env:
+      TITLE: Harbor Lights
+- scrollUntilVisible:
+    element:
+      id: file\.open\.[0-9]+
+    direction: DOWN
+    centerElement: true
+    timeout: 90000
+
+# Pressed and held, the ring offers Stop, which stops it at once.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+# A stall on CI can drop a press, so it's pressed again while the menu
+# hasn't shown.
+- repeat:
+    while:
+      notVisible:
+        id: file\.menu\.cancelDownload\.[0-9]+
+    times: 3
+    commands:
+      - longPressOn:
+          id: file\.download\.[0-9]+
+      - extendedWaitUntil:
+          visible:
+            id: file\.menu\.cancelDownload\.[0-9]+
+          timeout: 30000
+          optional: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.menu\\.cancelDownload\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+      UNTIL_GONE: "true"
+
+# On its page, its Download starts again.
+- runFlow:
+    file: subflows/open_file.yaml
+    env:
+      UNTIL_ID: file.share
+# The Download starting shows Pause.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download
+      UNTIL_ID: file.pauseDownload
+# Stop now asks; the page behind its question is hidden from Maestro, as
+# from VoiceOver, until it's answered.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download
+      UNTIL_ID: file.download.stop
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download.stop
+      UNTIL_ID: file.download.stop
+      UNTIL_GONE: "true"
+- extendedWaitUntil:
+    notVisible:
+      id: file.pauseDownload
+    timeout: 30000

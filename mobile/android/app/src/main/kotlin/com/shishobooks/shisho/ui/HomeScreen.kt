@@ -449,7 +449,13 @@ private fun ResumeDownloadMenuItems(item: ContinueItem, downloads: BookDownloads
             DownloadMenuItem.Download -> MenuItem(
                 text(R.string.download), "file.menu.download.$fileId", { act { manager?.download(listOf(fileId)) } }, Lucide.Download, enabled = online(),
             )
-            DownloadMenuItem.Cancel -> MenuItem(text(R.string.cancel_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
+            DownloadMenuItem.Pause -> MenuItem(
+                text(R.string.pause_download), "file.menu.pauseDownload.$fileId", { act { manager?.pauseDownloads(listOf(fileId)) } }, Lucide.Pause,
+            )
+            DownloadMenuItem.Resume -> MenuItem(
+                text(R.string.resume_download), "file.menu.resumeDownload.$fileId", { act { manager?.resumeDownloads(listOf(fileId)) } }, Lucide.Download,
+            )
+            DownloadMenuItem.Cancel -> MenuItem(text(R.string.stop_download), "file.menu.cancelDownload.$fileId", { act { manager?.stop(listOf(fileId)) } }, Lucide.X)
             DownloadMenuItem.Remove -> MenuItem(
                 text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
             )
@@ -507,7 +513,7 @@ fun Modifier.progressFill(fraction: Double): Modifier {
 
 /**
  * Where a resume card's Downloads stand, under its title: a filling ring
- * while on the way, then Downloaded. Only a card downloading reads the
+ * while on the way or paused, then Downloaded. Only a card downloading reads the
  * transfers' progress, so the rest aren't redrawn as bytes arrive.
  */
 @Composable
@@ -518,11 +524,15 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
             val fraction = downloads.fraction(transfers)
             Row(modifier.clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(13.dp), Alignment.Center) {
-                    Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction) }
+                    Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction, moving = !downloads.isPaused) }
+                }
+                val words = when {
+                    downloads.isPaused -> fraction?.let { text(R.string.paused_short, Format.percent(it)) } ?: text(R.string.download_paused)
+                    else -> fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading)
                 }
                 // The word when it fits, else only the percent, else the ring alone.
                 FirstThatFits(
-                    { Text(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    { Text(words, color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
                     { Text(fraction?.let(Format::percent).orEmpty(), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
                     {},
                 )

@@ -1,0 +1,24 @@
+# Opens the File whose row on the Book page shows, by tapping the row by
+# its cover, since the row's middle can be a narrator's link, and waits
+# for ${UNTIL_ID} on the File's page. Not a flow of its own.
+appId: ${APP_ID}
+---
+# A stall on CI can drop a tap, so it's tapped again while the File's page
+# hasn't shown.
+- repeat:
+    while:
+      notVisible:
+        id: ${UNTIL_ID}
+    times: 3
+    commands:
+      - tapOn:
+          id: file\.open\.[0-9]+
+          point: "15%,10%"
+          optional: true
+      - extendedWaitUntil:
+          visible:
+            id: ${UNTIL_ID}
+          timeout: 30000
+          optional: true
+- assertVisible:
+    id: ${UNTIL_ID}

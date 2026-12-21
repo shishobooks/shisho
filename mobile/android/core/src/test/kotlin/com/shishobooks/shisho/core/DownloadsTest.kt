@@ -112,6 +112,106 @@ class DownloadStoreTest {
         assertEquals(listOf(11L, 20L), store.read(::orphanedDownloads).sorted())
     }
 
+    /** Stopping takes only Downloads still on their way, so one that arrived as Stop was confirmed stays. */
+    @Test
+    fun stoppingLeavesOneThatArrived() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11, 30))
+        store.markDownloaded(30, 5)
+        assertEquals(listOf(10L), store.deleteQueuedDownloads(listOf(10, 30, 99)))
+        assertEquals(null, store.row(10))
+        assertEquals(DownloadState.Done, store.row(30)?.state)
+        assertEquals(DownloadState.Queued, store.row(11)?.state)
+    }
+
+    /**
+     * A paused Download stays on its way, with what it has so far, and asking
+     * for it again, as the automatic rules do, doesn't start it. Only one on
+     * its way pauses.
+     */
+    @Test
+    fun aPausedDownloadStaysPausedUntilResumed() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11, 30))
+        store.markDownloaded(30, 5)
+        assertEquals(listOf(10L), store.pauseDownloads(listOf(10, 30, 99)), "only one on its way")
+        assertEquals(DownloadState.Queued, store.row(10)?.state)
+        assertEquals(true, store.row(10)?.paused)
+        assertEquals(emptyList(), store.pauseDownloads(listOf(10)), "already paused")
+        assertEquals(emptyList(), store.queueDownloads(listOf(10)), "asking again doesn't start it")
+        assertEquals(true, store.row(10)?.paused)
+        assertEquals(true, store.read { storedDownloads(it) }.first { it.fileId == 10L }.paused)
+        assertEquals(true, store.read { bookDownloads(it, 1) }.files.first().paused)
+        assertEquals(listOf(11L), store.read(::transferable).map { it.fileId }, "the worker leaves it be")
+
+        assertEquals(listOf(10L), store.resumeDownloads(listOf(10, 11)), "only one paused")
+        assertEquals(false, store.row(10)?.paused)
+        assertEquals(listOf(10L, 11L), store.read(::transferable).map { it.fileId }, "and starts it again once resumed")
+    }
+
+    /** How far a Download not running has got is what its partial copy holds, while the copy it came from is known to carry on from. */
+    @Test
+    fun howFarAKeptPartialGoes() {
+        assertEquals(0.25, DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = false, sizeBytes = 1000), "it would start over")
+        assertNull(DownloadRules.keptFraction(partialBytes = null, carriesOn = true, sizeBytes = 1000), "nothing kept")
+        assertNull(DownloadRules.keptFraction(partialBytes = 0, carriesOn = true, sizeBytes = 1000), "nothing arrived yet, as a File of several Tracks paused early")
+        assertNull(DownloadRules.keptFraction(partialBytes = 250, carriesOn = true, sizeBytes = 0), "a size the catalog doesn't know")
+        assertEquals(1.0, DownloadRules.keptFraction(partialBytes = 1200, carriesOn = true, sizeBytes = 1000))
+    }
+
+    /** A pause shows a running transfer's progress, else its partial copy's, and nothing when it would start over. */
+    @Test
+    fun howFarAPausedDownloadGot() {
+        assertEquals(0.6, DownloadRules.pausedFraction(live = 0.6, partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertEquals(0.25, DownloadRules.pausedFraction(live = null, partialBytes = 250, carriesOn = true, sizeBytes = 1000))
+        assertNull(DownloadRules.pausedFraction(live = 0.6, partialBytes = 600, carriesOn = false, sizeBytes = 1000), "no validator, so it starts over")
+    }
+
+    /** A paused Download keeps how far it got, which its ring shows, until it's paused further along or asked for afresh. */
+    @Test
+    fun aPausedDownloadKeepsHowFarItGot() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        store.pauseDownloads(listOf(10, 11), mapOf(10L to 0.4))
+        assertEquals(0.4, store.row(10)?.pausedFraction)
+        assertNull(store.row(11)?.pausedFraction, "never running, nothing known")
+        assertEquals(0.4, store.read { bookDownloads(it, 1) }.files.first { it.fileId == 10L }.pausedFraction)
+        assertEquals(0.4, store.read { storedDownloads(it) }.first { it.fileId == 10L }.pausedFraction, "the Downloads tab shows it too")
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10))
+        assertEquals(0.4, store.row(10)?.pausedFraction, "paused again before it ran, as far as before")
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10), mapOf(10L to 0.7))
+        assertEquals(0.7, store.row(10)?.pausedFraction)
+        store.resumeDownloads(listOf(10))
+        store.pauseDownloads(listOf(10), mapOf(10L to null))
+        assertNull(store.row(10)?.pausedFraction, "nothing kept to carry on from")
+        store.resumeDownloads(listOf(11))
+        store.pauseDownloads(listOf(11), mapOf(11L to 0.3))
+        assertEquals(0.3, store.row(11)?.pausedFraction)
+        store.resumeDownloads(listOf(11))
+        store.markDownloaded(11, 5)
+        assertNull(store.row(11)?.pausedFraction, "done, so a replacement queued later starts from nothing")
+        store.markDownloadFailed(10, "gone")
+        store.queueDownloads(listOf(10))
+        store.pauseDownloads(listOf(10))
+        assertNull(store.row(10)?.pausedFraction, "asked for afresh")
+    }
+
+    /** Paused is about a Download on its way: one that finishes anyway, as by opening it, or fails and is asked for again, isn't. */
+    @Test
+    fun finishingOrFailingEndsThePause() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        store.pauseDownloads(listOf(10, 11))
+        assertTrue(store.markDownloaded(10, 5))
+        assertEquals(false, store.row(10)?.paused)
+        store.markDownloadFailed(11, "gone")
+        assertEquals(listOf(11L), store.queueDownloads(listOf(11)))
+        assertEquals(false, store.row(11)?.paused)
+    }
+
     /** A File replaced on the server, which the catalog sees as a new size, downloads again. */
     @Test
     fun aReplacedFileDownloadsAgain() = runTest {
@@ -342,6 +442,24 @@ class DownloadRulesTest {
             DownloadRules.status(row(DownloadState.Queued), running = true, progress = 0.5, wait = DownloadRules.Wait.Wifi),
         )
         assertEquals(DownloadStatus.Waiting(DownloadRules.Wait.Turn), DownloadRules.status(row(DownloadState.Queued), running = false, progress = null, wait = null))
+        val paused = row(DownloadState.Queued).copy(paused = true)
+        assertEquals(DownloadStatus.Paused(null), DownloadRules.status(paused, running = false, progress = null, wait = null))
+        assertEquals(
+            DownloadStatus.Paused(0.4), DownloadRules.status(paused.copy(pausedFraction = 0.4), running = true, progress = 0.5, wait = DownloadRules.Wait.Wifi),
+            "paused by the user, whatever the network, and while its transfer stops, with how far it had got",
+        )
+        assertEquals(
+            DownloadStatus.Paused(0.4), DownloadRules.status(row(DownloadState.Queued), running = false, progress = 0.4, wait = null, pausing = true),
+            "just paused, before its row says so, it isn't taken for one waiting its turn",
+        )
+        assertEquals(
+            DownloadStatus.Paused(0.4),
+            DownloadRules.status(row(DownloadState.Queued), running = true, progress = 0.4, wait = DownloadRules.Wait.Wifi, pausing = true),
+        )
+        assertEquals(DownloadStatus.Downloaded, DownloadRules.status(row(DownloadState.Done), running = false, progress = null, wait = null, pausing = true))
+        assertTrue(row(DownloadState.Queued).waitsToTransfer)
+        assertFalse(paused.waitsToTransfer, "the queue passes a paused one over")
+        assertFalse(row(DownloadState.Done).waitsToTransfer)
     }
 
     @Test
@@ -397,8 +515,9 @@ class DownloadRulesTest {
 
 /** A whole Book's Downloads: where they stand together for its Download button. */
 class BookDownloadsTest {
-    private fun file(id: Long, size: Long, state: DownloadState?, supplement: Boolean = false, replacing: Boolean = false) =
-        BookDownloads.File(id, size, state, supplement, replacing)
+    private fun file(
+        id: Long, size: Long, state: DownloadState?, supplement: Boolean = false, replacing: Boolean = false, paused: Boolean = false, pausedFraction: Double? = null,
+    ) = BookDownloads.File(id, size, state, supplement, replacing, paused, pausedFraction)
 
     private fun book(vararg files: BookDownloads.File) = BookDownloads(1, files.toList())
 
@@ -436,6 +555,21 @@ class BookDownloadsTest {
             book(file(10, 300, DownloadState.Done)).phase(emptyMap(), DownloadRules.Wait.Connection),
             "only a Book with something on its way waits",
         )
+    }
+
+    /** A Book whose Files on their way are all paused says so; while any still moves, it's downloading. Cancelling takes paused ones too. */
+    @Test
+    fun aBookPausedSaysSo() {
+        val paused = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued, paused = true))
+        assertEquals(BookDownloads.Phase.Paused(300.0 / 400, bytes = 400), paused.phase(emptyMap(), DownloadRules.Wait.Wifi), "paused, whatever the network")
+        val along = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued, paused = true, pausedFraction = 0.5))
+        assertEquals(BookDownloads.Phase.Paused(350.0 / 400, bytes = 400), along.phase(emptyMap()), "as far as it got when paused")
+        assertEquals(listOf(11L), paused.cancellable)
+        assertTrue(paused.isPaused)
+        val some = book(file(10, 300, DownloadState.Queued), file(11, 100, DownloadState.Queued, paused = true))
+        assertEquals(BookDownloads.Phase.Downloading(150.0 / 400, bytes = 400), some.phase(mapOf(10L to 0.5)))
+        assertFalse(some.isPaused)
+        assertFalse(book(file(10, 300, DownloadState.Done)).isPaused, "nothing on its way is nothing paused")
     }
 
     @Test
@@ -507,6 +641,9 @@ class FileTransferTest {
                     return MockResponse.Builder().code(206).addHeader("Content-Range", "bytes $from-${from + 199}/${bytes.size}")
                         .addHeader("ETag", "\"v1\"")
                         .body(okio.Buffer().write(bytes.copyOfRange(from, from + 200))).build()
+                }
+                if (from != null && honorsRange && from >= bytes.size) {
+                    return MockResponse.Builder().code(416).addHeader("Content-Range", "bytes */${bytes.size}").build()
                 }
                 if (from != null && honorsRange) {
                     val start = rangeStartsAt ?: from
@@ -739,7 +876,20 @@ class FileTransferTest {
         client.download(5, into)
         assertEquals(listOf<String?>("\"v1\""), ifRanges)
         assertTrue(bytes.contentEquals(into.readBytes()))
-        assertFalse(ApiClient.validatorFile(into).exists(), "a finished transfer leaves nothing behind")
+        assertTrue(ApiClient.validatorFile(into).exists(), "the copy's name stays until the caller keeps the File")
+    }
+
+    /**
+     * A transfer stopped after its last byte, before the File was kept, as by
+     * a pause, has all of this copy: the next one finds it done rather than
+     * starting over.
+     */
+    @Test
+    fun aWholeCopyStoppedBeforeItWasKeptIsDone() = runTest {
+        val into = partial(1000)
+        assertEquals(1000L, client.download(5, into).bytes)
+        assertEquals(listOf<String?>("bytes=1000-"), ranges)
+        assertTrue(bytes.contentEquals(into.readBytes()))
     }
 
     /** A part that doesn't start where what's there ends isn't appended: it starts over. */

@@ -20,6 +20,7 @@ struct FileView: View {
     @State private var scrolled = false
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
+    @State private var confirmingStop = false
     /// The chapter list's full height, which it's shown at up to
     /// chaptersMaxHeight.
     @State private var chaptersHeight: CGFloat = 0
@@ -225,18 +226,40 @@ struct FileView: View {
 
     // MARK: - Download and share
 
-    /// Download, or where its Download stands, and Share, which sends the
-    /// File out with Shisho's current metadata.
+    /// Download, or where its Download stands, with Pause or Resume while
+    /// it's on its way, and Share, which sends the File out with Shisho's
+    /// current metadata.
     @ViewBuilder
     private func fileActions(_ file: BookDetail.File) -> some View {
         let support = FileSupport(fileType: file.fileType, requires: file.requires)
         let downloads = model.session?.downloads
         let status = downloads?.status(download ?? nil) ?? .notDownloaded
-        // Side by side, or one over the other at accessibility text sizes.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        // Stopping a replacement on its way removes the copy here too.
+        let replacing = (download ?? nil)?.replacing == true
+        // Side by side, or one over the other at accessibility text sizes
+        // or when a label wouldn't fit on one line, as on a narrow screen.
+        let layout = SideBySideOrStacked(stacked: dynamicTypeSize.isAccessibilitySize, spacing: 10)
+        let onItsWay = switch status {
+        case .waiting, .running, .paused: true
+        default: false
+        }
         VStack(spacing: 10) {
             layout {
+                if onItsWay {
+                    let paused = status.isPaused
+                    Button {
+                        if paused {
+                            downloads?.resumeDownloads([file.id])
+                        } else {
+                            downloads?.pauseDownloads([file.id])
+                        }
+                    } label: {
+                        Label(paused ? "Resume" : "Pause", icon: paused ? .download : .pause)
+                    }
+                    .buttonStyle(OutlineButtonStyle(role: nil))
+                    .accessibilityLabel(paused ? String(localized: "Resume downloading \(file.label)") : String(localized: "Pause downloading \(file.label)"))
+                    .accessibilityIdentifier(paused ? "file.resumeDownload" : "file.pauseDownload")
+                }
                 Group {
                     switch status {
                     case .notDownloaded, .failed:
@@ -246,11 +269,17 @@ struct FileView: View {
                         .disabled(!support.isSupported)
                         .modifier(NeedsConnection(available: !support.needsConnection(online: model.connection == .online)))
                         .accessibilityLabel(support.downloadLabel(file.label))
-                    case .waiting, .running:
-                        Button { downloads?.remove([file.id]) } label: {
-                            Label("Stop Download", icon: .x)
+                    case .waiting, .running, .paused:
+                        // Short, as it shares the row with Pause and Share.
+                        Button { confirmingStop = true } label: {
+                            if replacing {
+                                Label("Remove", icon: .trash)
+                            } else {
+                                Label("Stop", icon: .x)
+                            }
                         }
-                        .accessibilityLabel(String(localized: "Stop downloading \(file.label)"))
+                        .accessibilityLabel(replacing ? String(localized: "Remove the Download of \(file.label)")
+                            : String(localized: "Stop downloading \(file.label)"))
                     case .downloaded:
                         Button(role: .destructive) { downloads?.remove([file.id]) } label: {
                             // Short, as it shares the row with Share; the line
@@ -260,7 +289,7 @@ struct FileView: View {
                         .accessibilityLabel(String(localized: "Remove the Download of \(file.label)"))
                     }
                 }
-                .buttonStyle(OutlineButtonStyle(role: status == .downloaded ? .destructive : nil))
+                .buttonStyle(OutlineButtonStyle(role: status == .downloaded || replacing && status.isOnItsWay ? .destructive : nil))
                 .accessibilityValue(DownloadWords.status(status) ?? "")
                 .accessibilityIdentifier("file.download")
                 if support.isSupported, model.session != nil {
@@ -272,6 +301,26 @@ struct FileView: View {
             DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                 .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .confirmationDialog(replacing ? String(localized: "Remove this File's Download?") : String(localized: "Stop downloading this File?"),
+                            isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button(role: .destructive) {
+                // One that arrived meanwhile stays.
+                downloads?.stop([file.id])
+            } label: {
+                Text(replacing ? String(localized: "Remove Download") : String(localized: "Stop Download"))
+            }
+            .accessibilityIdentifier("file.download.stop")
+        } message: {
+            if replacing {
+                Text("The copy on this device goes too, with what's downloaded of the new one.")
+            } else {
+                Text("What's downloaded so far is deleted.")
+            }
+        }
+        // One that finished or failed meanwhile has nothing to stop.
+        .onChange(of: status.isOnItsWay) { _, onItsWay in
+            if !onItsWay { confirmingStop = false }
         }
         // The buttons' icons go above their titles at accessibility sizes.
         .labelStyle(ActionLabelStyle())
@@ -664,5 +713,59 @@ private struct TrackRow: View {
         .accessibilityValue([track.relativePath, track.title, TimeLabels.clock(track.duration)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityIdentifier("file.track")
+    }
+}
+
+/// Buttons side by side at equal widths while every label fits on one
+/// line, else one over the other at full width, as on a narrow screen, or
+/// always when stacked says so, as Android's File page does.
+private struct SideBySideOrStacked: Layout {
+    let stacked: Bool
+    let spacing: CGFloat
+    /// Room kept around a label, which the button style doesn't pad.
+    private let inset: CGFloat = 16
+
+    private func sideBySide(_ subviews: Subviews, width: CGFloat?) -> Bool {
+        guard !stacked, let width, !subviews.isEmpty else { return !stacked && width == nil }
+        let widest = (subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0) + inset
+        return CGFloat(subviews.count) * widest + CGFloat(subviews.count - 1) * spacing <= width
+    }
+
+    private func each(_ subviews: Subviews, width: CGFloat) -> CGFloat {
+        (width - CGFloat(subviews.count - 1) * spacing) / CGFloat(max(1, subviews.count))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if sideBySide(subviews, width: proposal.width), let width = proposal.width {
+            let each = each(subviews, width: width)
+            let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
+            return CGSize(width: width, height: height)
+        }
+        if sideBySide(subviews, width: proposal.width) {
+            // No width offered: as wide as the labels ask.
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            return CGSize(width: sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, sizes.count - 1)) * spacing,
+                          height: sizes.map(\.height).max() ?? 0)
+        }
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if sideBySide(subviews, width: bounds.width) {
+            let each = each(subviews, width: bounds.width)
+            for (index, subview) in subviews.enumerated() {
+                subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (each + spacing), y: bounds.midY), anchor: .leading,
+                              proposal: ProposedViewSize(width: each, height: bounds.height))
+            }
+        } else {
+            var y = bounds.minY
+            for subview in subviews {
+                let proposal = ProposedViewSize(width: bounds.width, height: nil)
+                subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: proposal)
+                y += subview.sizeThatFits(proposal).height + spacing
+            }
+        }
     }
 }

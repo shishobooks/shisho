@@ -102,9 +102,8 @@ name: Download, share, then listen and read offline
     centerElement: true
     timeout: 90000
 - runFlow:
-    file: subflows/tap_until.yaml
+    file: subflows/open_file.yaml
     env:
-      TAP_ID: "file\\.open\\.[0-9]+"
       UNTIL_ID: file.share
 # Each system's share sheet is its own.
 - runFlow:

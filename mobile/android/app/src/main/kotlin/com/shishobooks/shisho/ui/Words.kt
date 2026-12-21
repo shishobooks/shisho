@@ -51,6 +51,9 @@ fun Resources.exactWords(count: Long): String = getQuantityString(R.plurals.word
 @Composable
 fun fileSize(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
 
+/** text with its spaces no-break ones, so a fact like "2.0 MB" stays on one line. */
+fun noBreak(text: String): String = text.replace(' ', '\u00A0')
+
 // Ratings
 
 /** A Rating filter's range, as the web words it; either end null is open. */

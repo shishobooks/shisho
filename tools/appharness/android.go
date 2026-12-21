@@ -66,7 +66,7 @@ func runAndroid(ctx context.Context, args []string) error {
 
 // androidDevice starts an emulator for the run, with the app installed, that
 // reaches the server at its own localhost.
-func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevice, error) {
+func androidDevice(ctx context.Context, r flowRun, serverURLs []string) (*flowDevice, error) {
 	base, err := baseEmulator(ctx)
 	if err != nil {
 		return nil, err
@@ -83,15 +83,17 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 	}
 	// Through adb, not the emulator's own network: its Wi-Fi can lose its
 	// signal for a minute after the saved state loads.
-	server, err := url.Parse(serverURL)
-	if err != nil {
-		emulator.Stop()
-		return nil, errors.WithStack(err)
-	}
-	port := "tcp:" + server.Port()
-	if _, err := emulator.adb(ctx, "reverse", port, port); err != nil {
-		emulator.Stop()
-		return nil, err
+	for _, serverURL := range serverURLs {
+		server, err := url.Parse(serverURL)
+		if err != nil {
+			emulator.Stop()
+			return nil, errors.WithStack(err)
+		}
+		port := "tcp:" + server.Port()
+		if _, err := emulator.adb(ctx, "reverse", port, port); err != nil {
+			emulator.Stop()
+			return nil, err
+		}
 	}
 	if err := seedAndroidFiles(ctx, r.root, emulator); err != nil {
 		emulator.Stop()
