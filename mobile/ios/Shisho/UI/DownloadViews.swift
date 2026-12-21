@@ -131,7 +131,7 @@ struct DownloadControl: View {
                     if row?.replacing == true {
                         Button(String(localized: "Remove Download")) { downloads?.remove([fileID]) }
                     } else {
-                        Button(String(localized: "Stop downloading \(label)")) { downloads?.remove([fileID]) }
+                        Button(String(localized: "Stop downloading \(label)")) { downloads?.stop([fileID]) }
                     }
                 }
             case .downloaded:

@@ -305,8 +305,8 @@ struct FileView: View {
         .confirmationDialog(replacing ? String(localized: "Remove this File's Download?") : String(localized: "Stop downloading this File?"),
                             isPresented: $confirmingStop, titleVisibility: .visible) {
             Button(role: .destructive) {
-                // One that finished meanwhile has nothing to stop.
-                if status.isOnItsWay { downloads?.remove([file.id]) }
+                // One that arrived meanwhile stays.
+                downloads?.stop([file.id])
             } label: {
                 Text(replacing ? String(localized: "Remove Download") : String(localized: "Stop Download"))
             }

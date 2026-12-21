@@ -35,6 +35,7 @@ import com.shishobooks.shisho.core.bookDownloads
 import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.currentlyReadingFiles
 import com.shishobooks.shisho.core.deleteDownloads
+import com.shishobooks.shisho.core.deleteQueuedDownloads
 import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.discardCopy
 import com.shishobooks.shisho.core.download
@@ -285,8 +286,9 @@ class DownloadManager(
                 done = rows.filter { it.state == DownloadState.Done || it.replacing }.associate { it.fileId to it.fileType }
                 (before.keys + done.keys).filter { before[it] != done[it] }.forEach { onChange?.invoke(it) }
                 // A pause shown before its row said so ends with the
-                // Download: one finished or failed another way, as by
-                // opening it, isn't shown paused when it's queued again.
+                // Download, as on arriving: one that failed, or that an
+                // observation passed over on its way to queued again,
+                // isn't shown paused while it transfers.
                 pausing.keys.filter { id -> rows.none { it.fileId == id && it.state == DownloadState.Queued } }
                     .forEach(pausing::remove)
             }
@@ -366,12 +368,20 @@ class DownloadManager(
     }
 
     /** Stops transfers and removes Downloads, freeing their space. */
-    fun remove(fileIds: List<Long>) {
+    fun remove(fileIds: List<Long>) = remove(fileIds, onlyOnItsWay = false)
+
+    /**
+     * Stops Downloads still on their way, a replacement's with the copy it
+     * replaces, leaving any that arrived meanwhile.
+     */
+    fun stop(fileIds: List<Long>) = remove(fileIds, onlyOnItsWay = true)
+
+    private fun remove(fileIds: List<Long>, onlyOnItsWay: Boolean) {
         if (fileIds.isEmpty()) return
         scope.launch {
             removing += fileIds
             try {
-                removeNow(fileIds)
+                removeNow(fileIds, onlyOnItsWay)
             } finally {
                 removing -= fileIds.toSet()
                 // One queued again meanwhile starts now.
@@ -380,15 +390,19 @@ class DownloadManager(
         }
     }
 
-    private suspend fun removeNow(fileIds: List<Long>) {
-        val rows = try {
-            claims.withLock { store.read(::downloads).also { store.deleteDownloads(fileIds) } }
+    private suspend fun removeNow(asked: List<Long>, onlyOnItsWay: Boolean) {
+        val (rows, fileIds) = try {
+            claims.withLock {
+                val rows = store.read(::downloads)
+                rows to if (onlyOnItsWay) store.deleteQueuedDownloads(asked) else asked.also { store.deleteDownloads(it) }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            log("couldn't remove ${files(fileIds)}: ${describe(error)}")
+            log("couldn't remove ${files(asked)}: ${describe(error)}")
             return
         }
+        if (fileIds.isEmpty()) return
         for (fileId in fileIds) {
             // Its transfer has stopped writing before its files go.
             transfers[fileId]?.cancelAndJoin()
@@ -485,7 +499,7 @@ class DownloadManager(
 
     /** Stops what a Book has on its way, keeping what's downloaded. */
     fun cancelBook(bookId: Long) {
-        scope.launch { remove(store.read { bookDownloads(it, bookId) }.cancellable) }
+        scope.launch { stop(store.read { bookDownloads(it, bookId) }.cancellable) }
     }
 
     /** Removes every Download of a Book's Files. */
@@ -709,7 +723,10 @@ class DownloadManager(
             failures.remove(fileId)
             fetchedCopies[fileId] = copy
             log("file $fileId: downloaded to open it, ${fetched.bytes} bytes")
-            withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+            withContext(Dispatchers.Main) {
+                pausing.remove(fileId)
+                onChange?.invoke(fileId)
+            }
             return Fetched(location, copy)
         } catch (error: CancellationException) {
             // The reader closed before the File arrived: it carries on as a
@@ -815,6 +832,8 @@ class DownloadManager(
         if (replaced.isEmpty()) return
         log("${files(replaced)} changed on the server, so it downloads again")
         replaced.forEach {
+            // Queued again, not paused, whatever it was before.
+            pausing.remove(it)
             failures.remove(it)
             onChange?.invoke(it)
         }
@@ -1118,7 +1137,10 @@ class DownloadManager(
     /** A Download is on the device now: the player moves to it, and a CBZ gets its pages. */
     private suspend fun arrived(fileId: Long) {
         failures.remove(fileId)
-        withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+        withContext(Dispatchers.Main) {
+            pausing.remove(fileId)
+            onChange?.invoke(fileId)
+        }
         onQueuedOrArrived?.invoke()
     }
 

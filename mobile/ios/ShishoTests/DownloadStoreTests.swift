@@ -147,6 +147,17 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.paused, false)
     }
 
+    /// Stopping takes only Downloads still on its way, so one that arrived
+    /// as Stop was confirmed stays.
+    func testStoppingLeavesOneThatArrived() throws {
+        try store.queueDownloads([10, 11, 30])
+        XCTAssertNotNil(try store.markDownloaded(fileID: 30, sizeBytes: 5))
+        XCTAssertEqual(try store.deleteQueuedDownloads([10, 30, 99]), [10])
+        XCTAssertNil(try store.pool.read { try CatalogStore.download($0, fileID: 10) })
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 30) }?.state, .done)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 11) }?.state, .queued)
+    }
+
     /// A paused Download keeps how far it got, which its ring shows, until
     /// it's paused further along or asked for afresh.
     func testAPausedDownloadKeepsHowFarItGot() throws {
@@ -773,14 +784,11 @@ final class DownloadManagerTests: XCTestCase {
     /// A Track waiting for a place, as when its File resumes beside another
     /// Download, counts the bytes kept for it without its data being used.
     func testAWaitingTracksKeptBytesCountWithoutTakingItsData() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try temporaryFolder()
+        // Where iOS keeps a stopped transfer's bytes, named as it names them.
         let partial = FileManager.default.temporaryDirectory.appendingPathComponent("CFNetworkDownload_\(UUID().uuidString).tmp")
         try Data("partial".utf8).write(to: partial)
-        addTeardownBlock {
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.removeItem(at: partial)
-        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: partial) }
         let archiver = NSKeyedArchiver(requiringSecureCoding: false)
         archiver.encode(["NSURLSessionResumeInfoTempFileName": partial.lastPathComponent] as NSDictionary, forKey: "NSKeyedArchiveRootObjectKey")
         archiver.finishEncoding()

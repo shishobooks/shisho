@@ -440,4 +440,20 @@ extension CatalogStore {
             try db.execute(sql: "DELETE FROM downloads WHERE file_id IN (\(fileIDs.map(String.init).joined(separator: ",")))")
         }
     }
+
+    /// Deletes the Downloads of fileIDs still on their way, and returns
+    /// them: one that arrived as it was stopped stays.
+    @discardableResult
+    func deleteQueuedDownloads(_ fileIDs: [Int]) throws -> [Int] {
+        guard !fileIDs.isEmpty else { return [] }
+        return try pool.write { db in
+            let queued = try Int.fetchAll(db, sql: """
+                SELECT file_id FROM downloads WHERE file_id IN (\(fileIDs.map(String.init).joined(separator: ","))) AND state = 'queued'
+                """)
+            if !queued.isEmpty {
+                try db.execute(sql: "DELETE FROM downloads WHERE file_id IN (\(queued.map(String.init).joined(separator: ",")))")
+            }
+            return queued
+        }
+    }
 }

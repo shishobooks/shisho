@@ -722,6 +722,19 @@ suspend fun CatalogStore.deleteDownloads(fileIds: List<Long>) {
     write { db -> db.execute("DELETE FROM downloads WHERE file_id IN (${idList(fileIds)})") }
 }
 
+/**
+ * Deletes the Downloads of fileIds still on their way, and returns them:
+ * one that arrived as it was stopped stays.
+ */
+suspend fun CatalogStore.deleteQueuedDownloads(fileIds: List<Long>): List<Long> {
+    if (fileIds.isEmpty()) return emptyList()
+    return write { db ->
+        val queued = db.longs("SELECT file_id FROM downloads WHERE file_id IN (${idList(fileIds)}) AND state = 'queued'")
+        if (queued.isNotEmpty()) db.execute("DELETE FROM downloads WHERE file_id IN (${idList(queued)})")
+        queued
+    }
+}
+
 /** What discarding a copy that won't open did ([discardCopy]). */
 enum class DiscardedCopy {
     /** The Download went with it. */

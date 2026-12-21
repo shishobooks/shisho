@@ -638,12 +638,28 @@ final class DownloadManager {
 
     /// Stops a transfer and removes Downloads, freeing their space.
     func remove(_ fileIDs: [Int]) {
-        guard !fileIDs.isEmpty else { return }
+        remove(fileIDs, onlyOnItsWay: false)
+    }
+
+    /// Stops Downloads still on their way, a replacement's with the copy it
+    /// replaces, leaving any that arrived meanwhile.
+    func stop(_ fileIDs: [Int]) {
+        remove(fileIDs, onlyOnItsWay: true)
+    }
+
+    private func remove(_ asked: [Int], onlyOnItsWay: Bool) {
+        guard !asked.isEmpty else { return }
         let rows = (try? store.pool.read { try CatalogStore.downloads($0) }) ?? []
+        let fileIDs: [Int]
         do {
-            try store.deleteDownloads(fileIDs)
+            if onlyOnItsWay {
+                fileIDs = try store.deleteQueuedDownloads(asked)
+            } else {
+                try store.deleteDownloads(asked)
+                fileIDs = asked
+            }
         } catch {
-            log("couldn't remove \(fileIDs): \(Diagnostics.describe(error))")
+            log("couldn't remove \(asked): \(Diagnostics.describe(error))")
             return
         }
         for fileID in fileIDs {
@@ -731,7 +747,7 @@ final class DownloadManager {
     /// Stops what a Book has on its way, keeping what's downloaded.
     func cancelBook(_ bookID: Int) {
         guard let book = book(bookID) else { return }
-        remove(book.cancellable)
+        stop(book.cancellable)
     }
 
     /// Removes every Download of a Book's Files, freeing their space.
@@ -967,6 +983,8 @@ final class DownloadManager {
         guard let replaced = try? store.requeueReplaced(), !replaced.isEmpty else { return }
         log("\(replaced.map { "file \($0)" }.joined(separator: ", ")) changed on the server, so it downloads again")
         for fileID in replaced {
+            // Queued again, not paused, whatever it was before.
+            pausing[fileID] = nil
             failures[fileID] = nil
             onChange?(fileID)
         }
@@ -1310,6 +1328,8 @@ final class DownloadManager {
             // file, or a Track's it doesn't have anymore.
             DownloadResume.prune(fileID: fileID, keeping: file.wanted, in: folder)
             self.gathered[fileID] = gathered
+            // Only Tracks still missing count as on their way.
+            trackFractions = trackFractions.filter { $0.key.fileID != fileID || file.wanted.contains($0.key) }
             for (key, track) in zip(file.keys, file.tracks) {
                 guard starting.contains(key) else {
                     // One waiting for a place still has the bytes kept for
@@ -1349,10 +1369,12 @@ final class DownloadManager {
         } else {
             task = session.downloadTask(with: fresh)
             // Starting over, it has got nowhere yet. A File of several
-            // Tracks keeps those it has.
+            // Tracks keeps those it has, but not what this one had.
             if key.track == nil {
                 stoppedAt[key.fileID] = nil
                 try? store.forgetPausedFraction(fileID: key.fileID)
+            } else {
+                trackFractions[key] = nil
             }
         }
         task.taskDescription = key.tag

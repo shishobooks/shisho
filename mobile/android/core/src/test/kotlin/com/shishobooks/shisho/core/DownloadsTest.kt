@@ -112,6 +112,18 @@ class DownloadStoreTest {
         assertEquals(listOf(11L, 20L), store.read(::orphanedDownloads).sorted())
     }
 
+    /** Stopping takes only Downloads still on their way, so one that arrived as Stop was confirmed stays. */
+    @Test
+    fun stoppingLeavesOneThatArrived() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11, 30))
+        store.markDownloaded(30, 5)
+        assertEquals(listOf(10L), store.deleteQueuedDownloads(listOf(10, 30, 99)))
+        assertEquals(null, store.row(10))
+        assertEquals(DownloadState.Done, store.row(30)?.state)
+        assertEquals(DownloadState.Queued, store.row(11)?.state)
+    }
+
     /**
      * A paused Download stays on its way, with what it has so far, and asking
      * for it again, as the automatic rules do, doesn't start it. Only one on

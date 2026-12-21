@@ -300,7 +300,7 @@ struct FileDownloadMenu: View {
                 }
                 .accessibilityIdentifier("file.menu.removeDownload.\(fileID)")
             } else {
-                Button { downloads?.remove([fileID]) } label: {
+                Button { downloads?.stop([fileID]) } label: {
                     Label("Stop Download", menuIcon: .x)
                 }
                 .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")

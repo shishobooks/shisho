@@ -372,7 +372,8 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
             text(if (replacing) R.string.remove_file_download_message else R.string.stop_downloading_file_message),
         ) {
             confirmingStop = false
-            downloads?.remove(listOf(fileId))
+            // One that arrived meanwhile stays.
+            downloads?.stop(listOf(fileId))
         }
     }
 }
@@ -603,7 +604,7 @@ fun FileDownloadMenuItems(fileId: Long, supported: Boolean, row: DownloadRow?, c
             DownloadMenuItem.Resume -> MenuItem(
                 text(R.string.resume_download), "file.menu.resumeDownload.$fileId", { act { manager?.resumeDownloads(listOf(fileId)) } }, Lucide.Download,
             )
-            DownloadMenuItem.Cancel -> MenuItem(text(R.string.stop_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
+            DownloadMenuItem.Cancel -> MenuItem(text(R.string.stop_download), "file.menu.cancelDownload.$fileId", { act { manager?.stop(listOf(fileId)) } }, Lucide.X)
             DownloadMenuItem.Remove -> MenuItem(
                 text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
             )
