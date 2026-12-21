@@ -20,6 +20,7 @@ struct FileView: View {
     @State private var scrolled = false
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
+    @State private var confirmingStop = false
     /// The chapter list's full height, which it's shown at up to
     /// chaptersMaxHeight.
     @State private var chaptersHeight: CGFloat = 0
@@ -268,7 +269,7 @@ struct FileView: View {
                         .accessibilityLabel(support.downloadLabel(file.label))
                     case .waiting, .running, .paused:
                         // Short, as it shares the row with Pause and Share.
-                        Button { downloads?.remove([file.id]) } label: {
+                        Button { confirmingStop = true } label: {
                             Label("Stop", icon: .x)
                         }
                         .accessibilityLabel(String(localized: "Stop downloading \(file.label)"))
@@ -293,6 +294,15 @@ struct FileView: View {
             DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                 .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .confirmationDialog(String(localized: "Stop downloading this File?"), isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button("Stop Download", role: .destructive) { downloads?.remove([file.id]) }
+                .accessibilityIdentifier("file.download.stop")
+        } message: {
+            // A Download still waiting has nothing to lose.
+            if case .waiting = status {} else {
+                Text("What's downloaded so far is deleted.")
+            }
         }
         // The buttons' icons go above their titles at accessibility sizes.
         .labelStyle(ActionLabelStyle())

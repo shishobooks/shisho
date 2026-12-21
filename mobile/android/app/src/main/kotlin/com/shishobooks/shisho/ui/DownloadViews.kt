@@ -312,6 +312,7 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
     val downloads = model.session?.downloads
     val status = downloads?.status(row) ?: DownloadStatus.NotDownloaded
     val value = downloadWords(status)
+    var confirmingStop by rememberSaveable { mutableStateOf(false) }
     val download: @Composable (Modifier) -> Unit = { width ->
         val tagged = width.testTag("file.download")
         when (status) {
@@ -322,7 +323,7 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
             )
             // Short, as it shares the row with Pause and Share.
             is DownloadStatus.Waiting, is DownloadStatus.Running, is DownloadStatus.Paused -> OutlineButton(
-                text(R.string.stop), Lucide.X, { downloads?.remove(listOf(fileId)) }, tagged,
+                text(R.string.stop), Lucide.X, { confirmingStop = true }, tagged,
                 description = listOfNotNull(text(R.string.stop_downloading, label), value).joinToString(", "),
             )
             // Short, as it shares the row with Share; the line under them
@@ -354,6 +355,16 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
             if (shares) ShareFileButton(fileId, label, enabled = online())
         }
         DownloadStatusLine(fileId, sizeBytes, row)
+    }
+    if (confirmingStop) {
+        ConfirmDialog(
+            text(R.string.stop_downloading_file_title), text(R.string.stop_download), "file.download.stop", { confirmingStop = false },
+            // A Download still waiting has nothing to lose.
+            text(R.string.stop_downloading_file_message).takeIf { status !is DownloadStatus.Waiting },
+        ) {
+            confirmingStop = false
+            downloads?.remove(listOf(fileId))
+        }
     }
 }
 

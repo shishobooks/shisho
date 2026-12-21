@@ -2,7 +2,8 @@
 # Downloads tab (#1130). The app signs in through the harness's hold proxy,
 # which holds Files' downloads with nothing sent, so the Download stays on
 # its way, with the server online, until the flow lets it go. Paused, it's
-# still paused after a relaunch, and resumed there, it downloads.
+# still paused after a relaunch, and resumed there, it downloads. Stopping
+# one from its File's page asks first, as from its Book's page.
 appId: ${APP_ID}
 name: Pause and resume a Download
 ---
@@ -83,3 +84,47 @@ name: Pause and resume a Download
     timeout: 60000
 - assertNotVisible:
     id: downloads.pause
+
+# Stop on a File's page asks before it deletes what came so far.
+- runScript:
+    file: scripts/hold_downloads.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/open_book.yaml
+    env:
+      TITLE: Harbor Lights
+- scrollUntilVisible:
+    element:
+      id: file\.open\.[0-9]+
+    direction: DOWN
+    centerElement: true
+    timeout: 90000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.open\\.[0-9]+"
+      UNTIL_ID: file.share
+# The Download starting shows Pause.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download
+      UNTIL_ID: file.pauseDownload
+# Stop now asks; the page behind its question is hidden from Maestro, as
+# from VoiceOver, until it's answered.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download
+      UNTIL_ID: file.download.stop
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.download.stop
+      UNTIL_ID: file.download.stop
+      UNTIL_GONE: "true"
+- extendedWaitUntil:
+    notVisible:
+      id: file.pauseDownload
+    timeout: 30000

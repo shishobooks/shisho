@@ -2224,6 +2224,9 @@
     "Stop downloading this Book?" : {
 
     },
+    "Stop downloading this File?" : {
+
+    },
     "Sun" : {
 
     },
@@ -2535,6 +2538,9 @@
 
     },
     "What's already downloaded stays on this device." : {
+
+    },
+    "What's downloaded so far is deleted." : {
 
     },
     "Where you read" : {

@@ -646,6 +646,8 @@
     <string name="stop_downloading_book">Stop downloading this Book</string>
     <string name="stop_downloading_book_title">Stop downloading this Book?</string>
     <string name="stop_downloading_book_message">What\'s already downloaded stays on this device.</string>
+    <string name="stop_downloading_file_title">Stop downloading this File?</string>
+    <string name="stop_downloading_file_message">What\'s downloaded so far is deleted.</string>
     <string name="remove_book_downloads_title">Remove this Book\'s Downloads from this device?</string>
     <string name="remove_book_downloads_message">It stays in your library, and you can download it again later.</string>
     <string name="download_all">Download All</string>
