@@ -7,7 +7,9 @@
 #
 # Go refreshes an entry's modification time when it uses one more than an
 # hour old, so an entry modified more than an hour before the job started
-# wasn't used by it.
+# wasn't used by it. As Go's own trim does, this judges each entry (an `-a`
+# file, or an `-d` output, which for a cached executable is a directory
+# whose own time is the one refreshed) and removes it whole.
 #
 # Usage:
 #   scripts/go-cache-trim.sh start   records the job's start, before any build
@@ -18,10 +20,17 @@ set -euo pipefail
 
 stamp="${GO_CACHE_TRIM_STAMP:-${RUNNER_TEMP:?}/go-cache-trim-start}"
 
-if [ "${1:-}" = start ]; then
-    date +%s >"$stamp"
-    exit 0
-fi
+case "${1:-}" in
+    start)
+        date +%s >"$stamp"
+        exit 0
+        ;;
+    "") ;;
+    *)
+        echo "usage: $0 [start]" >&2
+        exit 2
+        ;;
+esac
 
 if [ ! -s "$stamp" ]; then
     echo "::warning title=Go cache not trimmed::No job start recorded in $stamp; run '$0 start' before the job builds."
@@ -29,13 +38,14 @@ if [ ! -s "$stamp" ]; then
 fi
 
 cache="${GOCACHE:-$(go env GOCACHE)}"
-cutoff=$(($(cat "$stamp") - 3600))
-cutoff_time=$(date -u -d "@$cutoff" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$cutoff" +%Y%m%d%H%M.%S)
-reference=$(mktemp)
-trap 'rm -f "$reference"' EXIT
-TZ=UTC touch -t "$cutoff_time" "$reference"
+if [ ! -d "$cache" ]; then
+    echo "No Go build cache at $cache to trim"
+    exit 0
+fi
 
+# Minutes since an hour before the start, and one more, since find rounds.
+minutes=$((($(date +%s) - $(cat "$stamp")) / 60 + 61))
 before=$(du -sh "$cache" | cut -f1)
-# Entries sit in subdirectories; the cache's own files at its top stay.
-find "$cache" -mindepth 2 -type f ! -newer "$reference" -delete
+find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \
+    \( -name '*-a' -o -name '*-d' \) -mmin +"$minutes" -exec rm -rf {} +
 echo "Trimmed the Go build cache from $before to $(du -sh "$cache" | cut -f1)"

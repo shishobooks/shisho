@@ -3,9 +3,9 @@ description: >-
   Restore Go's caches, Gradle's, and the app's FFmpeg build, which the Android
   jobs would otherwise fill on every run. Only master saves Go's, as in ci.yml; Gradle's is saved by
   the run that misses it, from any branch, and pull requests then find
-  master's. Then fetch Gradle and the build's plugins, with retries. A job
-  that uses this ends with scripts/go-cache-trim.sh on master, which runs
-  before the Go cache is saved after the job's steps.
+  master's. Then fetch Gradle and the build's plugins, with retries. On
+  master, a job in ci.yml that uses this runs scripts/go-cache-trim.sh as its
+  last step, since the Go cache is saved after every step.
 
 runs:
   using: composite
@@ -17,6 +17,7 @@ runs:
         echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
         echo "go=go-android-${{ github.job }}-${{ runner.os }}-$(go env GOVERSION)-${{ hashFiles('go.sum') }}" >> "$GITHUB_OUTPUT"
+        # The job's start, for scripts/go-cache-trim.sh before the save.
         scripts/go-cache-trim.sh start
     # tygo, the type generators, the harness, and the server it builds. The
     # job is part of the key because only the flows build the server.
@@ -41,19 +42,21 @@ runs:
     # Gradle itself and the app's dependencies. Their own job's: the tests and
     # the build resolve different ones.
     - name: Cache Gradle
+      id: gradle
       uses: actions/cache@v6
       with:
         path: |
           ~/.gradle/wrapper
           ~/.gradle/caches/modules-2
         key: gradle-android-${{ github.job }}-${{ hashFiles('mobile/android/gradle/**', 'mobile/android/**/*.gradle.kts') }}
-    # On a missed cache, which the repository's full Actions cache makes
-    # common, Gradle and its plugins come from the plugin repositories, which
-    # now and then fail to resolve one. Fetched here with retries, the
-    # build's own steps then find them.
+    # On a missed cache, Gradle and its plugins come from the plugin
+    # repositories, which now and then fail to resolve one. Fetched here with
+    # retries, the build's own steps then find them. A retry refreshes, so
+    # Gradle doesn't replay a plugin it remembers as missing.
     - name: Download Gradle and its plugins
+      if: steps.gradle.outputs.cache-hit != 'true'
       shell: bash
-      run: scripts/ci-retry.sh mise android:deps
+      run: mise android:deps || scripts/ci-retry.sh mise android:deps -- --refresh-dependencies
     # FFmpeg's ALAC decoder and Media3's FFmpeg extension, which
     # mobile/android/ffmpeg/build.sh builds when the Android tasks find no
     # build for its key, a hash of the script, which pins every version. Saved

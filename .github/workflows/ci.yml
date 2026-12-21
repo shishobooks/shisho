@@ -34,6 +34,7 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
           scripts/go-cache-trim.sh start
       # Only master saves Go caches, so PR runs never evict the shared ones.
       - name: Restore Go and golangci-lint caches
@@ -56,6 +57,8 @@ jobs:
       # of code that has since changed.
       - name: Trim the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
         run: scripts/go-cache-trim.sh
       - name: Save Go and golangci-lint caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -98,6 +101,7 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
           scripts/go-cache-trim.sh start
       - name: Restore Go build cache
         # gotestsplit compiles every package with -race on every shard to list
@@ -166,6 +170,8 @@ jobs:
       # of code that has since changed.
       - name: Trim the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 1
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
         run: scripts/go-cache-trim.sh
       - name: Save Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 1
@@ -415,6 +421,7 @@ jobs:
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+          # The job's start, for scripts/go-cache-trim.sh before the save.
           scripts/go-cache-trim.sh start
       - name: Restore Go build cache
         # The first Chromium shard saves it on master only.
@@ -448,6 +455,8 @@ jobs:
       # of code that has since changed.
       - name: Trim the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.browser == 'chromium' && matrix.shard == 1
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
         run: scripts/go-cache-trim.sh
       - name: Save Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.browser == 'chromium' && matrix.shard == 1
@@ -593,6 +602,8 @@ jobs:
       # saved after the job's steps.
       - name: Trim the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
         run: scripts/go-cache-trim.sh
 
   app-android-flows:
@@ -657,6 +668,8 @@ jobs:
       # saved after the job's steps.
       - name: Trim the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        # Housekeeping, which never fails the job or keeps it from saving.
+        continue-on-error: true
         run: scripts/go-cache-trim.sh
 
   app-ios:

@@ -145,8 +145,3 @@ jobs:
           else
             echo "Uploaded version code $GITHUB_RUN_NUMBER to Google Play's internal test, which offers it within minutes. Promote it in Play Console to send it to the closed test." >> "$GITHUB_STEP_SUMMARY"
           fi
-      # Only what this run used, before the Go cache from setup-android is
-      # saved after the job's steps.
-      - name: Trim the Go build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        run: scripts/go-cache-trim.sh

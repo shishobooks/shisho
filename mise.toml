@@ -629,11 +629,12 @@ env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
 run = "./gradlew :api:test :core:test :app:lintDebug :app:checkAcknowledged --console=plain --quiet"
 
-# Configuring every project fetches Gradle and the plugins they apply, which
-# CI does on its own, with retries, before the tasks above: on a missed
-# cache, a plugin repository's bad moment would otherwise fail the tests.
+# Configuring every project fetches Gradle and the plugins they apply, but
+# not the libraries the tasks resolve later. CI runs it on its own, with
+# retries, before android:test and android:build, so a plugin repository's
+# bad moment on a missed cache doesn't fail them.
 [tasks."android:deps"]
-description = "Download Gradle and the plugins the Android build applies"
+description = "Download Gradle and the plugins the Android build applies (not its libraries)"
 tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
