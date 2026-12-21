@@ -1091,7 +1091,9 @@ func TestScanConvert_AnotherFailureEndsARunOfTimeouts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newConvertEnv(t)
-			e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
+			// Room for a busy runner: a call that fails after the limit
+			// passed counts as a timeout, and these calls must not.
+			e.worker.pluginManager.SetInputConverterTimeout(time.Second)
 			e.installPlugin("picky", pickyManifest, pickyConverterJS)
 			path := e.writeFile("Book/book.qaw", tc.text)
 
