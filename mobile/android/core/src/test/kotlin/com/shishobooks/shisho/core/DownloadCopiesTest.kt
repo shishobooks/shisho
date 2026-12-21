@@ -61,8 +61,10 @@ class DownloadCopiesTest {
             writeText("cc")
         }
         assertEquals(DownloadCopies.Gathered(2, 6), copies.kept(10), "a part without a validator starts over")
+        assertEquals(0L, DownloadCopies.carriesOn(part, third), "nor does its transfer, which a resumed Track's progress starts from")
         ApiClient.validatorFile(part).writeText("etag")
         assertEquals(DownloadCopies.Gathered(4, 6), copies.kept(10))
+        assertEquals(2L, DownloadCopies.carriesOn(part, third))
     }
 
     /** A Track's part, once kept, takes what it was fetched against with it, the last Track's too, which is put in place at once. */

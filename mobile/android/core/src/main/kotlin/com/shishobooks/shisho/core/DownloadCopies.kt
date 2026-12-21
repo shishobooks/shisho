@@ -159,10 +159,7 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
         if (fileType == null || tracks.size <= 1) return null
         val staging = staging(fileId, fileType)
         val missing = tracks.filter { !File(staging, TrackList.fileName(it, fileType)).isFile }
-        val partway = missing.sumOf { track ->
-            val part = part(fileId, fileType, track)
-            if (part.isFile && ApiClient.validatorFile(part).isFile) minOf(part.length(), maxOf(0L, track.sizeBytes)) else 0L
-        }
+        val partway = missing.sumOf { carriesOn(part(fileId, fileType, it), it) }
         return gathered(tracks, missing).let { it.copy(done = it.done + partway) }
     }
 
@@ -342,6 +339,14 @@ class DownloadCopies(private val store: CatalogStore, private val folder: File) 
     companion object {
         /** A Track's transfer before it's whole. */
         const val PART = ".part"
+
+        /**
+         * How many of track's bytes its next transfer into part carries on
+         * from: what part holds when fetched against a validator
+         * ([ApiClient.validatorFile]), and none without one, as it starts over.
+         */
+        fun carriesOn(part: File, track: AudioTrack): Long =
+            if (part.isFile && ApiClient.validatorFile(part).isFile) minOf(part.length(), maxOf(0L, track.sizeBytes)) else 0L
 
         /** Beside a part, what it was fetched against ([ApiClient.validatorFile]). */
         private const val VALIDATOR = ".validator"

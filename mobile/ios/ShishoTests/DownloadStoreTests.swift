@@ -730,6 +730,23 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "only a file iOS named for a transfer")
     }
 
+    /// A transfer carried on from its data has the bytes iOS kept for it
+    /// already, so a resumed Track's progress starts there rather than at
+    /// none until its first report.
+    func testResumeDataSaysHowMuchItCarriesOnFrom() throws {
+        let partial = FileManager.default.temporaryDirectory.appendingPathComponent("CFNetworkDownload_\(UUID().uuidString).tmp")
+        try Data("partial".utf8).write(to: partial)
+        addTeardownBlock { try? FileManager.default.removeItem(at: partial) }
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.encode(["NSURLSessionResumeInfoTempFileName": partial.lastPathComponent] as NSDictionary, forKey: "NSKeyedArchiveRootObjectKey")
+        archiver.finishEncoding()
+        XCTAssertEqual(DownloadResume.keptBytes(archiver.encodedData), 7)
+
+        try FileManager.default.removeItem(at: partial)
+        XCTAssertNil(DownloadResume.keptBytes(archiver.encodedData), "its bytes gone")
+        XCTAssertNil(DownloadResume.keptBytes(Data("resume".utf8)), "data it can't read")
+    }
+
     /// A replacement still on its way when the copy fails to open keeps
     /// going: only the copy that won't open goes, and the new one is kept
     /// when it arrives.

@@ -1022,7 +1022,11 @@ class DownloadManager(
                         part.parentFile?.mkdirs()
                         current = part
                         track = true
-                        moved(row.fileId, gathered, 0.0, wanted)
+                        // Carrying on, it has what it carries on from, as its
+                        // first report will say, so its File's progress doesn't
+                        // drop to the Tracks gathered meanwhile.
+                        val from = DownloadCopies.carriesOn(part, wanted)
+                        moved(row.fileId, gathered, if (wanted.sizeBytes > 0) from.toDouble() / wanted.sizeBytes else 0.0, wanted)
                         client.downloadTrack(row.fileId, wanted.id, part) { fraction ->
                             if (fraction != null) moved(row.fileId, gathered, fraction, wanted)
                         }

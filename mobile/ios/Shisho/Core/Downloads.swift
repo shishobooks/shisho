@@ -1234,6 +1234,12 @@ final class DownloadManager {
         if let url = fresh.url, let resumeData = DownloadResume.take(key, in: folder, at: url) {
             task = session.downloadTask(withResumeData: resumeData)
             resumed.insert(TransferID(task, in: session))
+            // A Track carried on from has those bytes already, as its first
+            // report will say, so its File's progress doesn't drop to the
+            // Tracks gathered meanwhile.
+            if let size = key.trackSize, size > 0, let kept = DownloadResume.keptBytes(resumeData) {
+                trackFractions[key] = min(1, Double(kept) / Double(size))
+            }
         } else {
             task = session.downloadTask(with: fresh)
             // Starting over, it has got nowhere yet. A File of several
@@ -2007,6 +2013,14 @@ enum DownloadResume {
             if name.hasSuffix(".resume"), let data = try? Data(contentsOf: url) { discard(data) }
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// How many bytes data carries on from, which iOS kept for its
+    /// transfer, or nil when they're gone or it doesn't say.
+    static func keptBytes(_ data: Data) -> Int64? {
+        guard let partial = partialFile(data),
+              let size = (try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? NSNumber else { return nil }
+        return size.int64Value
     }
 
     /// Drops data a transfer stopped with, deleting the bytes it received:
