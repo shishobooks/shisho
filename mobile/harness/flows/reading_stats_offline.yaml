@@ -148,9 +148,8 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     centerElement: true
     timeout: 90000
 - runFlow:
-    file: subflows/tap_until.yaml
+    file: subflows/open_file.yaml
     env:
-      TAP_ID: "file\\.open\\..*"
       UNTIL_ID: file.menu
 - runFlow:
     file: subflows/tap_until.yaml

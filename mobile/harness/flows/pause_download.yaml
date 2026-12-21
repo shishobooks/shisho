@@ -129,9 +129,8 @@ name: Pause and resume a Download
 
 # On its page, its Download starts again.
 - runFlow:
-    file: subflows/tap_until.yaml
+    file: subflows/open_file.yaml
     env:
-      TAP_ID: "file\\.open\\.[0-9]+"
       UNTIL_ID: file.share
 # The Download starting shows Pause.
 - runFlow:
