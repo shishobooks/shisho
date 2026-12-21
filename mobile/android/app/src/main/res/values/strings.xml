@@ -636,7 +636,6 @@
     <string name="download_gone">The server doesn\'t have this File anymore.</string>
     <string name="download_redirected">The server sent it to another address, which the app doesn\'t follow with your sign-in.</string>
     <string name="stop_downloading">Stop downloading %1$s</string>
-    <string name="downloading_again">Downloading %1$s again</string>
     <string name="is_downloaded">%1$s is downloaded</string>
     <string name="remove_download">Remove Download</string>
     <string name="stop_download">Stop Download</string>

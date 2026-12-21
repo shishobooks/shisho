@@ -332,6 +332,8 @@ private struct FileCard: View {
     var listen: ListenProgress?
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
+    /// How wide the actions are, kept clear beside the name.
+    @State private var actionsWidth: CGFloat = 92
 
     private var isAudiobook: Bool { FileTypes.isAudiobook(file.fileType) }
     /// An audiobook this version can play: not one that requires something
@@ -402,60 +404,62 @@ private struct FileCard: View {
     }
 
     var body: some View {
-        // One line: the File, then its actions, which go under it at
-        // accessibility text sizes or on a narrow screen, as on Android, so
-        // its text keeps the row's width. How far through it the user is
-        // sits under its facts, as on the web's row.
-        FileRowLayout(stacked: dynamicTypeSize.isAccessibilitySize) {
+        // The cover with the File's name and format beside it, and its
+        // actions at the trailing edge; its facts, narrators, how far
+        // through it the user is and its Download's status run under
+        // them, past the actions, so the words keep most of the row's
+        // width. At accessibility text sizes the name goes under too, at
+        // the row's full width, as on Android.
+        ZStack(alignment: .topTrailing) {
             Button { model.push(.file(bookID: book.id, fileID: file.id)) } label: {
-            // The cover in a square slot, as on the web, so a tall ebook cover
-            // doesn't make its row taller than an audiobook's. A cover taller
-            // than the text centers the text beside it; text taller than the
-            // cover keeps the cover at the top.
-            HStack(alignment: .top, spacing: 12) {
-                CoverView(book: book, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
-                          width: isAudiobook ? Self.coverSlot : Self.coverSlot * 2 / 3)
-                    .frame(width: Self.coverSlot)
                 VStack(alignment: .leading, spacing: 5) {
-                    // Each File by its own label, as the web app's file list does;
-                    // the Book's title would name every File the same.
-                    Text(name)
-                        .font(.geist(.subheadline, weight: .semibold))
-                        .lineLimit(2)
-                    if let notice = support.notice {
-                        Label(verbatim: notice, icon: .circleAlert, size: 14, relativeTo: .footnote)
-                            .font(.geist(.footnote))
-                            .foregroundStyle(Theme.mutedForeground)
-                    } else {
-                        // The chip sits beside the facts when they fit on one
-                        // line and above them when they don't, so the facts
-                        // keep the row's width even with the File's buttons
-                        // beside them. At accessibility sizes it's always
-                        // above, as on Android.
-                        ChipBesideOrAbove(alwaysAbove: dynamicTypeSize.isAccessibilitySize) {
-                            FileTypeChip(fileType: file.fileType, outlined: true)
+                    // The cover in a square slot, as on the web, so a tall
+                    // ebook cover doesn't make its row taller than an
+                    // audiobook's.
+                    HStack(spacing: 12) {
+                        CoverView(book: book, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
+                                  width: isAudiobook ? Self.coverSlot : Self.coverSlot * 2 / 3)
+                            .frame(width: Self.coverSlot)
+                        VStack(alignment: .leading, spacing: 5) {
+                            if !large { title }
+                            if support.notice == nil {
+                                FileTypeChip(fileType: file.fileType, outlined: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // Room for the actions, which sit over the row.
+                        Color.clear.frame(width: actionsWidth, height: 1)
+                    }
+                    .frame(minHeight: Self.coverSlot)
+                    VStack(alignment: .leading, spacing: 5) {
+                        if large { title }
+                        if let notice = support.notice {
+                            Label(verbatim: notice, icon: .circleAlert, size: 14, relativeTo: .footnote)
+                                .font(.geist(.footnote))
+                                .foregroundStyle(Theme.mutedForeground)
+                        } else {
                             Text(facts)
                                 .font(.geist(.footnote))
                                 .foregroundStyle(Theme.mutedForeground)
                                 .monospacedDigit()
+                            if !narrators.isEmpty {
+                                Text(LinkedText.muted(String(localized: "Narrated by ")) + Byline.links(narrators))
+                                    .font(.geist(.footnote))
+                                    .tint(Theme.foreground)
+                                    .accessibilityIdentifier("book.detail.narrator")
+                            }
+                            if let progress {
+                                FileProgressLine(progress: progress, durationSeconds: listeningLength, pageCount: file.pageCount,
+                                                 wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
+                                    .padding(.top, 3)
+                            }
+                            DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                         }
-                        if !narrators.isEmpty {
-                            Text(LinkedText.muted(String(localized: "Narrated by ")) + Byline.links(narrators))
-                                .font(.geist(.footnote))
-                                .tint(Theme.foreground)
-                                .accessibilityIdentifier("book.detail.narrator")
-                        }
-                        if let progress {
-                            FileProgressLine(progress: progress, durationSeconds: listeningLength, pageCount: file.pageCount,
-                                             wordCount: file.wordCount, pagesLeft: readHere.flatMap { $0.pageCount == nil ? nil : $0.pagesLeft })
-                                .padding(.top, 3)
-                        }
-                        DownloadStatusLine(fileID: file.id, sizeBytes: file.sizeBytes, row: download ?? nil)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, large ? 0 : Self.coverSlot + 12)
                 }
-                .frame(maxWidth: .infinity, minHeight: Self.coverSlot, alignment: .leading)
-            }
-            .contentShape(Rectangle())
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
@@ -478,9 +482,12 @@ private struct FileCard: View {
                 }
                 FileDownloadMenu(fileID: file.id, support: support, row: download ?? nil)
             }
-            HStack(spacing: 10) {
+            // Centered on the cover.
+            HStack(spacing: 6) {
                 actions
             }
+            .padding(.top, (Self.coverSlot - 44) / 2)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { actionsWidth = $0 }
         }
         .padding(12)
         .cardStyle()
@@ -489,6 +496,16 @@ private struct FileCard: View {
             try CatalogStore.download(db, fileID: fileID)
         }
         .clearPositionConfirmation($clearing)
+    }
+
+    private var large: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    // Each File by its own label, as the web app's file list does; the
+    // Book's title would name every File the same.
+    private var title: some View {
+        Text(name)
+            .font(.geist(.subheadline, weight: .semibold))
+            .lineLimit(large ? nil : 2)
     }
 
     /// The File has a saved place to clear.
@@ -536,8 +553,6 @@ private struct FileCard: View {
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline. One this version doesn't know
             // shows Download, disabled.
-            // One on its way pauses beside it.
-            DownloadPauseControl(fileID: file.id, label: name, row: download ?? nil)
             DownloadControl(fileID: file.id, label: name, support: support, row: download ?? nil)
         }
     }
@@ -557,89 +572,6 @@ private struct FileCard: View {
         if file.fileRole == "supplement" { parts.append(String(localized: "Supplement")) }
         // Wrapped only between facts, so "2 MB" doesn't break in two.
         return parts.map(NoBreak.spaces).joined(separator: "\u{00A0}· ")
-    }
-}
-
-/// A File's row on its Book's page: the File, then its actions beside it,
-/// centered on each other, or under it at the trailing edge when stacked
-/// says so or the File would get less than minDetailsWidth beside them,
-/// as with three buttons on a narrow screen. Android's row does the same.
-private struct FileRowLayout: Layout {
-    let stacked: Bool
-    var spacing: CGFloat = 10
-    /// The cover's slot and some words of the File's name.
-    var minDetailsWidth: CGFloat = 150
-
-    private func beside(width: CGFloat, actions: CGSize) -> Bool {
-        !stacked && width - actions.width - spacing >= minDetailsWidth
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        let actions = subviews[1].sizeThatFits(.unspecified)
-        let width = proposal.width ?? (subviews[0].sizeThatFits(.unspecified).width + spacing + actions.width)
-        if beside(width: width, actions: actions) {
-            let details = subviews[0].sizeThatFits(ProposedViewSize(width: width - actions.width - spacing, height: nil))
-            return CGSize(width: width, height: max(details.height, actions.height))
-        }
-        let details = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        return CGSize(width: width, height: details.height + spacing + actions.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        let actions = subviews[1].sizeThatFits(.unspecified)
-        if beside(width: bounds.width, actions: actions) {
-            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
-                              proposal: ProposedViewSize(width: bounds.width - actions.width - spacing, height: nil))
-            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
-        } else {
-            let proposal = ProposedViewSize(width: bounds.width, height: nil)
-            let details = subviews[0].sizeThatFits(proposal)
-            subviews[0].place(at: bounds.origin, proposal: proposal)
-            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + details.height + spacing), anchor: .topTrailing,
-                              proposal: .unspecified)
-        }
-    }
-}
-
-/// A chip and the text beside it, centered on each other while the text
-/// fits beside the chip on one line, and under the chip, wrapping, once it
-/// doesn't or alwaysAbove says so. Unlike ViewThatFits, the text keeps
-/// every line it wraps to.
-private struct ChipBesideOrAbove: Layout {
-    var alwaysAbove = false
-    var spacing: CGFloat = 8
-    var lineSpacing: CGFloat = 4
-
-    private func fitsBeside(chip: CGSize, text: CGSize, width: CGFloat) -> Bool {
-        !alwaysAbove && chip.width + spacing + text.width <= width
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
-        let width = proposal.width ?? .infinity
-        if fitsBeside(chip: chip, text: text, width: width) {
-            return CGSize(width: chip.width + spacing + text.width, height: max(chip.height, text.height))
-        }
-        let wrapped = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        return CGSize(width: min(width, max(chip.width, wrapped.width)), height: chip.height + lineSpacing + wrapped.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        let (chip, text) = (subviews[0].sizeThatFits(.unspecified), subviews[1].sizeThatFits(.unspecified))
-        if fitsBeside(chip: chip, text: text, width: bounds.width) {
-            let height = max(chip.height, text.height)
-            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + (height - chip.height) / 2), proposal: .unspecified)
-            subviews[1].place(at: CGPoint(x: bounds.minX + chip.width + spacing, y: bounds.minY + (height - text.height) / 2),
-                              proposal: .unspecified)
-        } else {
-            subviews[0].place(at: bounds.origin, proposal: .unspecified)
-            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + chip.height + lineSpacing),
-                              proposal: ProposedViewSize(width: bounds.width, height: nil))
-        }
     }
 }
 

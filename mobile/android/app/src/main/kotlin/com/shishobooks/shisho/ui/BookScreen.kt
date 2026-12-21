@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,7 +53,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -69,7 +69,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -414,13 +413,18 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     val hasMenu = canClear || hasFileDownloadItems(supported, download)
     var menu by remember { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
+    val large = Theme.largeText
+    // Listen or Read, and the Download control, each 44dp, kept clear
+    // beside the name.
+    val buttons = 1 + (if (FileTypes.isAudiobook(file.fileType) && supported) 1 else 0) + (if (file.fileType in ReaderTypes.readable && supported) 1 else 0)
+    val actionsWidth = 44.dp * buttons + 4.dp * (buttons - 1)
     val clearLabel = text(R.string.clear_saved_position)
     val opensPage = text(R.string.opens_file_page)
     val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
     // The File, which opens its page, with its menu.
     val details: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
-            Row(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .testTag("file.open.${file.id}")
@@ -443,20 +447,31 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
                     // Pressed and held, its menu clears its saved place and
                     // downloads, cancels, or removes it.
                     .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
-                Arrangement.spacedBy(12.dp),
+                Arrangement.spacedBy(5.dp),
             ) {
-                FileCover(file.id, file.fileType, file.coverVersion, book)
-                Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                    // Each File by its own label, as the web app's file list
-                    // does; the Book's title would name every File the same.
-                    Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Each File by its own label, as the web app's file list
+                // does; the Book's title would name every File the same.
+                val title: @Composable () -> Unit = {
+                    Text(file.label, style = Type.subheadline.semibold, maxLines = if (large) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.heightIn(min = COVER_SLOT), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    FileCover(file.id, file.fileType, file.coverVersion, book)
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(5.dp)) {
+                        if (!large) title()
+                        if (supported) FileTypeChip(file.fileType, outlined = true)
+                    }
+                    // Room for the actions, which sit over the row.
+                    Spacer(Modifier.width(actionsWidth))
+                }
+                Column(Modifier.fillMaxWidth().padding(start = if (large) 0.dp else COVER_SLOT + 12.dp), Arrangement.spacedBy(5.dp)) {
+                    if (large) title()
                     if (!supported) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
                             Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
                         }
                     } else {
-                        Facts(file, fileFacts(file))
+                        Text(fileFacts(file), color = Theme.mutedForeground, style = Type.footnote.tabular)
                         Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
                         FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
                         DownloadStatusLine(file.id, file.sizeBytes, download)
@@ -488,57 +503,23 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
         // opens the one read last.
         if (file.fileType in ReaderTypes.readable && supported) FileReadButton(file.id, file.label, model.canOpen(file.id))
         // Every File downloads on its own, so the space goes only to
-        // what the user wants offline. One on its way pauses beside it.
-        DownloadPauseControl(file.id, file.label, download)
+        // what the user wants offline; its ring pauses and resumes it.
         DownloadControl(file.id, file.label, supported, download)
     }
     Card(Modifier.fillMaxWidth()) {
-        // One line: the File, then its actions. How far through it the user
-        // is sits under its facts, as on the web's row. At large text sizes,
-        // or on a narrow screen, the actions go under it instead, so its
-        // words keep the card's width rather than breaking mid-word beside
-        // the buttons.
-        FileRowLayout(Theme.largeText, Modifier.padding(12.dp)) {
-            Box { details(Modifier.fillMaxWidth()) }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+        // The cover with the File's name and format beside it, and its
+        // actions at the end, centered on the cover; its facts, narrators,
+        // how far through it the user is and its Download's status run
+        // under them, past the actions, so the words keep most of the
+        // card's width. At large text sizes the name goes under too, at the
+        // card's full width. iOS's row does the same.
+        Box(Modifier.padding(12.dp)) {
+            details(Modifier.fillMaxWidth())
+            Row(Modifier.align(Alignment.TopEnd).padding(top = (COVER_SLOT - 44.dp) / 2), Arrangement.spacedBy(4.dp)) { actions() }
         }
     }
     if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }
 }
-
-/**
- * A File's row on its Book's page: the File, then its actions beside it,
- * centered on each other, or under it at the end when stacked says so or
- * the File would get less than [FILE_ROW_MIN_DETAILS] beside them, as with
- * three buttons on a narrow screen. iOS's row does the same.
- */
-@Composable
-private fun FileRowLayout(stacked: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
-    Layout(content, modifier) { measurables, constraints ->
-        val (details, actions) = measurables
-        val gap = 10.dp.roundToPx()
-        val row = actions.measure(Constraints())
-        val width = constraints.maxWidth
-        val beside = !stacked && width - row.width - gap >= FILE_ROW_MIN_DETAILS.roundToPx()
-        if (beside) {
-            val file = details.measure(Constraints.fixedWidth(width - row.width - gap))
-            val height = maxOf(file.height, row.height)
-            layout(width, height) {
-                file.placeRelative(0, (height - file.height) / 2)
-                row.placeRelative(width - row.width, (height - row.height) / 2)
-            }
-        } else {
-            val file = details.measure(Constraints.fixedWidth(width))
-            layout(width, file.height + gap + row.height) {
-                file.placeRelative(0, 0)
-                row.placeRelative(width - row.width, file.height + gap)
-            }
-        }
-    }
-}
-
-/** The cover's slot and some words of the File's name. */
-private val FILE_ROW_MIN_DETAILS = 150.dp
 
 /** Who narrates the File, each linked to their page. */
 @Composable

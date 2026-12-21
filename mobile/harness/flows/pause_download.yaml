@@ -1,9 +1,10 @@
-# Pause a Download on its way from its Book's page, and resume it from the
-# Downloads tab (#1130). The app signs in through the harness's hold proxy,
-# which holds Files' downloads with nothing sent, so the Download stays on
-# its way, with the server online, until the flow lets it go. Paused, it's
-# still paused after a relaunch, and resumed there, it downloads. Stopping
-# one from its File's page asks first, as from its Book's page.
+# Pause a Download on its way from its Book's page, by tapping its ring,
+# and resume it from the Downloads tab (#1130). The app signs in through
+# the harness's hold proxy, which holds Files' downloads with nothing sent,
+# so the Download stays on its way, with the server online, until the flow
+# lets it go. Paused, it's still paused after a relaunch, and resumed
+# there, it downloads. Pressed and held, the ring offers Stop, and
+# stopping one from its File's page asks first.
 appId: ${APP_ID}
 name: Pause and resume a Download
 ---
@@ -30,25 +31,22 @@ name: Pause and resume a Download
     centerElement: true
     timeout: 90000
 
-# A second tap stops a Download that has started, so it's tapped again only
-# while its Pause button, which a Download starting shows, hasn't.
+# A second tap pauses a Download that has started, so it's tapped again
+# only while the File's status line, which a Download starting shows,
+# hasn't.
 - runFlow:
     file: subflows/tap_until.yaml
     env:
       TAP_ID: "file\\.download\\.[0-9]+"
-      UNTIL_ID: "file\\.pauseDownload\\.[0-9]+"
-# A second tap on Resume, which takes Pause's place, would undo it, so
-# Pause is tapped again only while Resume hasn't shown.
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+# Tapped again, the ring pauses it; a further tap would resume it, so it's
+# tapped again only while the status line doesn't say Paused.
 - runFlow:
     file: subflows/tap_until.yaml
     env:
-      TAP_ID: "file\\.pauseDownload\\.[0-9]+"
-      UNTIL_ID: "file\\.resumeDownload\\.[0-9]+"
-- extendedWaitUntil:
-    visible:
-      id: file\.downloadStatus\.[0-9]+
-      text: "Paused.*"
-    timeout: 30000
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+      UNTIL_TEXT: "Paused.*"
 
 # Still paused after a relaunch, with downloads let go.
 - stopApp
@@ -100,6 +98,36 @@ name: Pause and resume a Download
     direction: DOWN
     centerElement: true
     timeout: 90000
+
+# Pressed and held, the ring offers Stop, which stops it at once.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+# A stall on CI can drop a press, so it's pressed again while the menu
+# hasn't shown.
+- repeat:
+    while:
+      notVisible:
+        id: file\.menu\.cancelDownload\.[0-9]+
+    times: 3
+    commands:
+      - longPressOn:
+          id: file\.download\.[0-9]+
+      - extendedWaitUntil:
+          visible:
+            id: file\.menu\.cancelDownload\.[0-9]+
+          timeout: 10000
+          optional: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.menu\\.cancelDownload\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
+      UNTIL_GONE: "true"
+
+# On its page, its Download starts again.
 - runFlow:
     file: subflows/tap_until.yaml
     env:

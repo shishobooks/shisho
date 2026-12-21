@@ -166,9 +166,11 @@ fun online(): Boolean = LocalModel.current.connection == Connection.Online
 // A File's Download
 
 /**
- * A File's Download button, beside Listen on its Book's page: Download, a
- * ring that fills while it downloads and stops it when tapped, or a check
- * with a menu to remove it. A File Type this version doesn't know can't be
+ * A File's Download button, beside Listen on its Book's page: Download, or
+ * Retry after one failed; a ring that fills while it downloads, pausing it
+ * when tapped, with Resume inside once paused; or a check with a menu to
+ * remove it. Pressed and held while on its way, it offers the File's
+ * Download menu, with Stop. A File Type this version doesn't know can't be
  * downloaded.
  */
 @Composable
@@ -177,7 +179,9 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
     val status = downloads?.status(row) ?: DownloadStatus.NotDownloaded
     val tag = "file.download.$fileId"
     var menu by remember { mutableStateOf(false) }
+    var downloadMenu by remember { mutableStateOf(false) }
     Box {
+        ChoiceMenu(downloadMenu, { downloadMenu = false }) { FileDownloadMenuItems(fileId, supported, row) { downloadMenu = false } }
         when (status) {
             DownloadStatus.NotDownloaded, is DownloadStatus.Failed -> {
                 val online = online()
@@ -187,18 +191,22 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                     { downloads?.download(listOf(fileId)) }, Modifier.size(44.dp).needsConnection(!supported || online), enabled = supported && online,
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    ControlSquare(tinted = supported) { FixedIcon(Lucide.Download, 18.dp, tint = if (supported) Theme.primary else Theme.mutedForeground) }
+                    val icon = if (status is DownloadStatus.Failed && supported) Lucide.RotateCcw else Lucide.Download
+                    ControlSquare(tinted = supported) { FixedIcon(icon, 18.dp, tint = if (supported) Theme.primary else Theme.mutedForeground) }
                 }
             }
             is DownloadStatus.Waiting, is DownloadStatus.Running, is DownloadStatus.Paused -> {
-                // A replaced File's new copy comes with its old one still
-                // here, which stopping it removes too, so it asks.
-                val label2 = if (row?.replacing == true) text(R.string.downloading_again, label) else text(R.string.stop_downloading, label)
+                val paused = status is DownloadStatus.Paused
                 val value = downloadProgressWords(status)
                 Control(
-                    tag, "$label2, $value", { if (row?.replacing == true) menu = true else downloads?.remove(listOf(fileId)) }, Modifier.size(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                ) { ControlSquare(tinted = true) { DownloadRing(status.fractionSoFar, moving = status !is DownloadStatus.Paused) } }
+                    tag, "${text(if (paused) R.string.resume_downloading else R.string.pause_downloading, label)}, $value",
+                    { if (paused) downloads?.resumeDownloads(listOf(fileId)) else downloads?.pauseDownloads(listOf(fileId)) }, Modifier.size(44.dp),
+                    shape = RoundedCornerShape(10.dp), onLongClick = { downloadMenu = true },
+                ) {
+                    ControlSquare(tinted = true) {
+                        DownloadRing(status.fractionSoFar, moving = !paused, glyph = if (paused) RingGlyph.Resume else RingGlyph.Pause)
+                    }
+                }
             }
             DownloadStatus.Downloaded -> {
                 Control(tag, text(R.string.is_downloaded, label), { menu = true }, Modifier.size(44.dp), shape = RoundedCornerShape(10.dp)) {
@@ -217,26 +225,6 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
                 leadingIcon = { Icon(Lucide.Trash, 17.dp, tint = Theme.destructive) },
             )
         }
-    }
-}
-
-/**
- * Pauses a File's Download on its way, beside its stop ring on its Book's
- * page, or resumes one paused. Nothing without one on its way.
- */
-@Composable
-fun DownloadPauseControl(fileId: Long, label: String, row: DownloadRow?) {
-    val downloads = LocalModel.current.session?.downloads
-    when (downloads?.status(row) ?: DownloadStatus.NotDownloaded) {
-        is DownloadStatus.Waiting, is DownloadStatus.Running -> Control(
-            "file.pauseDownload.$fileId", text(R.string.pause_downloading, label), { downloads?.pauseDownloads(listOf(fileId)) },
-            Modifier.size(44.dp), shape = RoundedCornerShape(10.dp),
-        ) { ControlSquare(tinted = true) { FixedIcon(Lucide.Pause, 18.dp, tint = Theme.primary) } }
-        is DownloadStatus.Paused -> Control(
-            "file.resumeDownload.$fileId", text(R.string.resume_downloading, label), { downloads?.resumeDownloads(listOf(fileId)) },
-            Modifier.size(44.dp), shape = RoundedCornerShape(10.dp),
-        ) { ControlSquare(tinted = true) { FixedIcon(Lucide.Download, 18.dp, tint = Theme.primary) } }
-        else -> {}
     }
 }
 
@@ -276,13 +264,17 @@ fun DownloadStatusLine(fileId: Long, sizeBytes: Long, row: DownloadRow?, modifie
     }
 }
 
+/** What a Download's ring shows inside: what tapping it does. */
+enum class RingGlyph { Stop, Pause, Resume }
+
 /**
- * A ring that fills as a Download goes, around a stop square; it turns while
- * the size isn't known or it waits. One not moving, as a paused Download,
- * shows only its track.
+ * A ring that fills as a Download goes, around what tapping it does, a stop
+ * square unless [glyph] says otherwise; it turns while the size isn't known
+ * or it waits. One not moving, as a paused Download, shows only how far it
+ * got.
  */
 @Composable
-fun DownloadRing(fraction: Double?, moving: Boolean = true) {
+fun DownloadRing(fraction: Double?, moving: Boolean = true, glyph: RingGlyph = RingGlyph.Stop) {
     val primary = Theme.primary
     val turning = if (fraction == null && moving) {
         rememberInfiniteTransition(label = "ring").animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
@@ -296,7 +288,13 @@ fun DownloadRing(fraction: Double?, moving: Boolean = true) {
             val sweep = if (fraction != null) 360f * maxOf(0.02f, fraction.toFloat()) else if (moving) 90f else 0f
             if (sweep > 0f) drawArc(primary, -90f + turning, sweep, false, style = Stroke(stroke, cap = StrokeCap.Round), topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke))
         }
-        Box(Modifier.size(7.dp).background(primary, RoundedCornerShape(1.5.dp)))
+        when (glyph) {
+            RingGlyph.Stop -> Box(Modifier.size(7.dp).background(primary, RoundedCornerShape(1.5.dp)))
+            RingGlyph.Pause -> Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                repeat(2) { Box(Modifier.size(2.5.dp, 8.dp).background(primary, RoundedCornerShape(1.dp))) }
+            }
+            RingGlyph.Resume -> FixedIcon(Lucide.Download, 11.dp, tint = primary)
+        }
     }
 }
 
