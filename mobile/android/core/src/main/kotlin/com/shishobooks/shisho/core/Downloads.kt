@@ -131,13 +131,19 @@ object DownloadRules {
         else -> null
     }
 
-    /** A row's status, given what's running and how far each has got. */
-    fun status(row: DownloadRow?, running: Boolean, progress: Double?, wait: Wait?): DownloadStatus = when (row?.state) {
+    /**
+     * A row's status, given what's running and how far each has got. One
+     * pausing was just paused here, before its row says so, with progress
+     * how far it had got: its transfer has stopped by then, which would read
+     * as waiting its turn.
+     */
+    fun status(row: DownloadRow?, running: Boolean, progress: Double?, wait: Wait?, pausing: Boolean = false): DownloadStatus = when (row?.state) {
         null -> DownloadStatus.NotDownloaded
         DownloadState.Done -> DownloadStatus.Downloaded
         DownloadState.Failed -> DownloadStatus.Failed(row.error)
         DownloadState.Queued -> when {
             row.paused -> DownloadStatus.Paused(row.pausedFraction)
+            pausing -> DownloadStatus.Paused(progress)
             wait != null -> DownloadStatus.Waiting(wait)
             running -> DownloadStatus.Running(progress)
             else -> DownloadStatus.Waiting(Wait.Turn)

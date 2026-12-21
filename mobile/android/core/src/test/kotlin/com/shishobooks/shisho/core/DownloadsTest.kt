@@ -436,6 +436,15 @@ class DownloadRulesTest {
             DownloadStatus.Paused(0.4), DownloadRules.status(paused.copy(pausedFraction = 0.4), running = true, progress = 0.5, wait = DownloadRules.Wait.Wifi),
             "paused by the user, whatever the network, and while its transfer stops, with how far it had got",
         )
+        assertEquals(
+            DownloadStatus.Paused(0.4), DownloadRules.status(row(DownloadState.Queued), running = false, progress = 0.4, wait = null, pausing = true),
+            "just paused, before its row says so, it isn't taken for one waiting its turn",
+        )
+        assertEquals(
+            DownloadStatus.Paused(0.4),
+            DownloadRules.status(row(DownloadState.Queued), running = true, progress = 0.4, wait = DownloadRules.Wait.Wifi, pausing = true),
+        )
+        assertEquals(DownloadStatus.Downloaded, DownloadRules.status(row(DownloadState.Done), running = false, progress = null, wait = null, pausing = true))
         assertTrue(row(DownloadState.Queued).waitsToTransfer)
         assertFalse(paused.waitsToTransfer, "the queue passes a paused one over")
         assertFalse(row(DownloadState.Done).waitsToTransfer)

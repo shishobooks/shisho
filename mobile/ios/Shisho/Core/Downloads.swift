@@ -70,14 +70,17 @@ enum DownloadRules {
 
     /// A row's status, given what's running and how far each has got. A
     /// transfer iOS holds until there's a network it may use is waiting,
-    /// not running.
-    static func status(_ row: DownloadRow?, running: Bool, progress: Double?, wait: Wait?) -> DownloadStatus {
+    /// not running. One pausing was just paused here, before its row says
+    /// so, with progress how far it had got: its transfer has stopped by
+    /// then, which would read as waiting its turn.
+    static func status(_ row: DownloadRow?, running: Bool, progress: Double?, wait: Wait?, pausing: Bool = false) -> DownloadStatus {
         guard let row else { return .notDownloaded }
         switch row.state {
         case .done: return .downloaded
         case .failed: return .failed(row.error ?? String(localized: "Try again."))
         case .queued:
             if row.paused { return .paused(row.pausedFraction) }
+            if pausing { return .paused(progress) }
             if let wait { return .waiting(wait) }
             return running ? .running(progress) : .waiting(.turn)
         }
@@ -305,6 +308,9 @@ final class DownloadManager {
     private(set) var progress: [Int: Double] = [:]
     /// The Files transferring now.
     private(set) var running: Set<Int> = []
+    /// Files paused here, with how far each had got, so one reads as
+    /// paused before its row, which a screen sees a moment later, says so.
+    private var pausing: [Int: Double?] = [:]
     var wifiOnly = DownloadSettings.wifiOnly {
         didSet {
             guard wifiOnly != oldValue else { return }
@@ -502,8 +508,11 @@ final class DownloadManager {
     }
 
     func status(_ row: DownloadRow?) -> DownloadStatus {
-        DownloadRules.status(row, running: row.map { running.contains($0.fileID) } ?? false,
-                             progress: row.flatMap { progress[$0.fileID] }, wait: wait)
+        if let row, let fraction = pausing[row.fileID] {
+            return DownloadRules.status(row, running: false, progress: fraction, wait: wait, pausing: true)
+        }
+        return DownloadRules.status(row, running: row.map { running.contains($0.fileID) } ?? false,
+                                    progress: row.flatMap { progress[$0.fileID] }, wait: wait)
     }
 
     // MARK: - Asking
@@ -609,6 +618,7 @@ final class DownloadManager {
     /// Stops a removed Download's transfer and forgets what it had done.
     private func forget(_ fileID: Int) {
         dropTransfers(of: fileID)
+        pausing[fileID] = nil
         failures[fileID] = nil
         onChange?(fileID)
     }
@@ -831,16 +841,18 @@ final class DownloadManager {
     /// Download paused.
     func pauseDownloads(_ fileIDs: [Int]) {
         let paused: [Int]
+        // How far each got, which the ring shows while paused: a running
+        // one's progress, or how far one that stopped meanwhile had got.
+        let fractions = stoppedAt.merging(progress) { $1 }.filter { fileIDs.contains($0.key) }
         do {
-            // How far each got, which the ring shows while paused: a running
-            // one's progress, or how far one that stopped meanwhile had got.
-            paused = try store.pauseDownloads(fileIDs, fractions: stoppedAt.merging(progress) { $1 }.filter { fileIDs.contains($0.key) })
+            paused = try store.pauseDownloads(fileIDs, fractions: fractions)
         } catch {
             log("couldn't pause \(fileIDs): \(Diagnostics.describe(error))")
             return
         }
         guard !paused.isEmpty else { return }
         for fileID in paused {
+            pausing[fileID] = .some(fractions[fileID])
             for key in transfers.runningKeys where key.fileID == fileID {
                 pause(key)
             }
@@ -865,6 +877,7 @@ final class DownloadManager {
         }
         guard !resumed.isEmpty else { return }
         for fileID in resumed {
+            pausing[fileID] = nil
             failures[fileID] = nil
             notBefore[fileID] = nil
         }

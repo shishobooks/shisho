@@ -295,6 +295,11 @@ final class DownloadRulesTests: XCTestCase {
         paused.pausedFraction = 0.4
         XCTAssertEqual(DownloadRules.status(paused, running: true, progress: 0.5, wait: .wifi), .paused(0.4),
                        "paused by the user, whatever the network, and while its transfer stops, with how far it had got")
+
+        XCTAssertEqual(DownloadRules.status(queued, running: false, progress: 0.4, wait: nil, pausing: true), .paused(0.4),
+                       "just paused, before its row says so, it isn't taken for one waiting its turn")
+        XCTAssertEqual(DownloadRules.status(queued, running: true, progress: 0.4, wait: .wifi, pausing: true), .paused(0.4))
+        XCTAssertEqual(DownloadRules.status(done, running: false, progress: nil, wait: nil, pausing: true), .downloaded)
     }
 
     /// A finished transfer is the File only when it's a success that wasn't

@@ -163,6 +163,12 @@ class DownloadManager(
     var running: Set<Long> by mutableStateOf(emptySet())
         private set
 
+    /**
+     * Files paused here, with how far each had got, so one reads as paused
+     * before its row, which a screen sees a moment later, says so.
+     */
+    private val pausing = mutableStateMapOf<Long, Double?>()
+
     var network: DownloadNetwork by mutableStateOf(DownloadNetwork.Wifi)
         private set
 
@@ -321,7 +327,12 @@ class DownloadManager(
      */
     override fun localFile(fileId: Long): File? = done[fileId]?.let { location(fileId, it) }?.takeIf(File::exists)
 
-    fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
+    fun status(row: DownloadRow?): DownloadStatus =
+        if (row != null && row.fileId in pausing) {
+            DownloadRules.status(row, running = false, progress = pausing[row.fileId], wait = wait, pausing = true)
+        } else {
+            DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
+        }
 
     // Asking for Downloads
 
@@ -377,6 +388,7 @@ class DownloadManager(
             // Its transfer has stopped writing before its files go.
             transfers[fileId]?.cancelAndJoin()
             progress.remove(fileId)
+            pausing.remove(fileId)
             failures.remove(fileId)
             fetchedCopies.remove(fileId)
             val row = rows.firstOrNull { it.fileId == fileId }
@@ -409,7 +421,11 @@ class DownloadManager(
             // Under the lock the worker starts transfers under, so it never
             // starts one paused meanwhile.
             val paused = claims.withLock {
-                store.pauseDownloads(fileIds, fractions).onEach { transfers[it]?.cancel() }
+                store.pauseDownloads(fileIds, fractions).onEach {
+                    // Before its transfer stops, which would otherwise read as waiting.
+                    pausing[it] = fractions[it]
+                    transfers[it]?.cancel()
+                }
             }
             if (paused.isEmpty()) return@launch
             paused.forEach { failures.remove(it) }
@@ -442,7 +458,10 @@ class DownloadManager(
         scope.launch {
             val resumed = store.resumeDownloads(fileIds)
             if (resumed.isEmpty()) return@launch
-            resumed.forEach { failures.remove(it) }
+            resumed.forEach {
+                pausing.remove(it)
+                failures.remove(it)
+            }
             resumedNow += resumed
             log("resumed ${files(resumed)}")
             // A worker waiting out a backoff is replaced, as when the app
@@ -752,6 +771,7 @@ class DownloadManager(
                     log("file $fileId: its copy won't open, so its Download is removed")
                     failures.remove(fileId)
                     progress.remove(fileId)
+                    pausing.remove(fileId)
                 }
                 DiscardedCopy.Copy -> log("file $fileId: its copy won't open, so it's removed and the Download stays as it is")
                 DiscardedCopy.Nothing -> return@launch
