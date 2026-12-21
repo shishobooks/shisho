@@ -256,12 +256,13 @@ final class APIClient: Sendable {
         }
     }
 
-    /// How long a check waits for each address. An address that doesn't
-    /// answer in this time, as a home address away from home, isn't used.
-    static let probeTimeout: TimeInterval = 2
-    /// How long a check waits for an account's only address, which has no
-    /// other to give way to, so a slow connection isn't taken for none.
-    static let onlyAddressTimeout: TimeInterval = 5
+    /// How long a check waits for each address, long enough that a slow
+    /// connection, or a busy phone, isn't taken for none.
+    static let probeTimeout: TimeInterval = 5
+    /// How long a check waits on more preferred addresses once a less
+    /// preferred one has answered as the server: a home address away from
+    /// home may never answer, and the check goes on without it.
+    static let preferredWait: Duration = .seconds(2)
 
     /// Checks every address at once and uses the most preferred that answers
     /// as the account's server, or none, and whether one does. A check while
@@ -274,8 +275,9 @@ final class APIClient: Sendable {
     /// nothing in the background, as when an audiobook plays on leaving
     /// home. Asking each address needs no permission, works in the
     /// background, and treats a VPN's address as just another address. The
-    /// cost: after a network change, up to probeTimeout passes before an
-    /// address that no longer answers is ruled out.
+    /// cost: after a network change, an address that no longer answers holds
+    /// up a less preferred one that does for preferredWait, and a check
+    /// where none answers lasts probeTimeout.
     @discardableResult
     func checkServer() async -> Bool {
         while true {
@@ -302,15 +304,29 @@ final class APIClient: Sendable {
         let account = instance.withLock { $0 }
         var answers: [URL: ServerAddresses.Answer] = [:]
         var probes: [URL: Probe] = [:]
-        await withTaskGroup(of: (URL, Probe).self) { group in
-            let timeout = list.count > 1 ? APIClient.probeTimeout : APIClient.onlyAddressTimeout
+        // An address's answer, or nil once the more preferred addresses have
+        // had their wait.
+        await withTaskGroup(of: (URL, Probe)?.self) { group in
             for address in list {
-                group.addTask { (address, await self.probe(address, timeout: timeout)) }
+                group.addTask { (address, await self.probe(address)) }
             }
-            for await (address, probe) in group {
-                answers[address] = ServerAddresses.answer(instance: probe.instance, account: account)
-                probes[address] = probe
-                if ServerAddresses.settled(list, answers: answers) {
+            if list.count > 1 {
+                group.addTask {
+                    try? await Task.sleep(for: APIClient.preferredWait)
+                    return nil
+                }
+            }
+            var waited = false
+            // Settled at the latest once every address is heard from, so the
+            // wait never outlasts the check.
+            for await next in group {
+                if let (address, probe) = next {
+                    answers[address] = ServerAddresses.answer(instance: probe.instance, account: account)
+                    probes[address] = probe
+                } else {
+                    waited = true
+                }
+                if ServerAddresses.settled(list, answers: answers, waitedForPreferred: waited) {
                     group.cancelAll()
                     break
                 }

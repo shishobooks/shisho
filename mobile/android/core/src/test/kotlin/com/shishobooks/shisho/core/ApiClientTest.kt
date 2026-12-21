@@ -3,6 +3,7 @@ package com.shishobooks.shisho.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -343,6 +344,37 @@ class ApiClientTest {
         assertEquals("/mobile/server", again.target)
         assertNull(again.headers["Authorization"])
         assertTrue(server.takeRequest().target.startsWith("/mobile/changes"))
+    }
+
+    /**
+     * A server that answers slowly is still used while no other address
+     * answers, rather than taken for none, as on a slow connection or a
+     * busy phone.
+     */
+    @Test
+    fun aSlowServerIsUsedWhileNoOtherAddressAnswers() = runTest {
+        server.enqueue(MockResponse.Builder().headersDelay(3, TimeUnit.SECONDS).body("""{"protocol_min":1,"protocol_max":1,"instance_id":"one"}""").build())
+        val client = ApiClient(listOf(deadAddress(), address), "c", testInstallation, "one")
+        assertTrue(withContext(Dispatchers.IO) { client.checkServer() })
+        assertEquals(address, client.addressInUse)
+    }
+
+    /**
+     * A more preferred address that never answers, as a home address away
+     * from home, holds the check up only briefly once another answers.
+     */
+    @Test
+    fun aPreferredAddressThatDoesntAnswerHoldsTheCheckUpBriefly() = runTest {
+        MockWebServer().use { home ->
+            home.start()
+            home.enqueue(MockResponse.Builder().headersDelay(10, TimeUnit.SECONDS).body("""{"protocol_min":1,"protocol_max":1,"instance_id":"one"}""").build())
+            server.enqueue(serverInfo("one"))
+            val client = ApiClient(listOf(home.url("/").toString().trimEnd('/'), address), "c", testInstallation, "one")
+            val took = measureTime { withContext(Dispatchers.IO) { client.checkServer() } }
+            assertEquals(address, client.addressInUse)
+            // Well short of the 5 seconds each address gets.
+            assertTrue(took < 4.seconds, "took $took")
+        }
     }
 
     /** A File's address for the player follows the address in use, and there is none before one answers. */

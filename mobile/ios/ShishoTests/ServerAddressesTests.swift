@@ -94,6 +94,18 @@ final class ServerAddressesTests: XCTestCase {
         XCTAssertTrue(ServerAddresses.settled([home, away], answers: [home: .none, away: .none]))
     }
 
+    /// Once the more preferred addresses have had their wait, any address
+    /// that answered as the server settles the check: a home address away
+    /// from home, which can go unanswered until the check's limit, doesn't
+    /// hold it up. Until one answers, the check keeps waiting.
+    func testALessPreferredAnswerSettlesOnceTheMorePreferredHadTheirWait() {
+        XCTAssertTrue(ServerAddresses.settled([home, away], answers: [away: .same], waitedForPreferred: true))
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [:], waitedForPreferred: true))
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [away: .none], waitedForPreferred: true))
+        XCTAssertFalse(ServerAddresses.settled([home, away], answers: [away: .other], waitedForPreferred: true))
+        XCTAssertTrue(ServerAddresses.settled([home, away], answers: [home: .none, away: .none], waitedForPreferred: true))
+    }
+
     func testAnAnswerIsTheSameServerByItsInstance() {
         XCTAssertEqual(ServerAddresses.answer(instance: "one", account: "one"), .same)
         XCTAssertEqual(ServerAddresses.answer(instance: "two", account: "one"), .other)
