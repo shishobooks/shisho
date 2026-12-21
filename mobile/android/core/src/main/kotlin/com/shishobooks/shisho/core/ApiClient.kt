@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The one HTTP layer every request of one account goes through. Nothing is
@@ -237,13 +239,13 @@ class ApiClient private constructor(
      * no credential and no instance go with it, since it may not be the
      * account's server at all.
      */
-    suspend fun probe(address: String, timeoutSeconds: Long = PROBE_TIMEOUT_SECONDS): Probe {
+    suspend fun probe(address: String): Probe {
         val url = address.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("mobile/server")?.build()
             ?: return Probe.Failed(ApiError.Unreachable("not an address"), answered = false)
         if (!url.isHttps && !ServerAddress.isLocal(url.host)) return Probe.Failed(ApiError.Unreachable("plain HTTP to ${url.host}"), answered = false)
         val request = Request.Builder().url(url).headers(identityHeaders(account = false)).header("Accept", "application/json").build()
         val call = http.newCall(request)
-        call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
+        call.timeout().timeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val response = try {
             call.answer()
         } catch (error: IOException) {
@@ -337,17 +339,32 @@ class ApiClient private constructor(
         val probes = mutableMapOf<String, Probe>()
         val answers = mutableMapOf<String, ServerAddresses.Answer>()
         coroutineScope {
-            val heard = Channel<Pair<String, Probe>>(Channel.UNLIMITED)
-            val timeout = if (distinct.size > 1) PROBE_TIMEOUT_SECONDS else ONLY_ADDRESS_TIMEOUT_SECONDS
-            val asking = distinct.map { address -> launch { heard.send(address to probe(address, timeout)) } }
+            // Null once the more preferred addresses have had their wait.
+            val heard = Channel<Pair<String, Probe>?>(Channel.UNLIMITED)
+            val asking = distinct.map { address -> launch { heard.send(address to probe(address)) } }
+            val waiting = if (distinct.size > 1) {
+                launch {
+                    delay(PREFERRED_WAIT)
+                    heard.send(null)
+                }
+            } else {
+                null
+            }
+            var waited = false
             // Done once nothing more preferred can still answer, rather than
             // waiting out the timeout for addresses after the one to use.
-            while (probes.size < distinct.size && !ServerAddresses.settled(addresses, answers)) {
-                val (address, probe) = heard.receive()
+            while (probes.size < distinct.size && !ServerAddresses.settled(addresses, answers, waited)) {
+                val next = heard.receive()
+                if (next == null) {
+                    waited = true
+                    continue
+                }
+                val (address, probe) = next
                 probes[address] = probe
                 answers[address] = ServerAddresses.answer((probe as? Probe.Answered)?.instanceId, instance)
             }
             asking.forEach { it.cancel() }
+            waiting?.cancel()
         }
         // The address is the one that answers as the same server, rather than
         // one picked by the Wi-Fi network's name, as some apps do. Reading
@@ -357,8 +374,9 @@ class ApiClient private constructor(
         // can only grant in system settings and which has its own Play
         // review. Asking every address needs no permission, works in the
         // background, and treats a VPN's address as just another. What it
-        // costs: right after a network change, up to the timeout can pass
-        // before an address that doesn't answer is ruled out.
+        // costs: right after a network change, an address that doesn't
+        // answer holds up a less preferred one that does for up to
+        // PREFERRED_WAIT, and a check where none answers lasts the timeout.
         // Whatever this check decides, nothing more goes where another
         // server answered.
         val others = answers.filterValues { it == ServerAddresses.Answer.Other }.keys
@@ -977,14 +995,19 @@ class ApiClient private constructor(
         /** The whole File's size a Content-Range ("bytes 400-999/1000") names, or null. */
         internal fun rangeTotal(header: String?): Long? = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull()
 
-        /** How long a check of an address waits for it to answer. */
-        const val PROBE_TIMEOUT_SECONDS = 2L
+        /**
+         * How long a check of an address waits for it to answer, long enough
+         * that a slow connection, or a busy phone, isn't taken for none.
+         */
+        const val PROBE_TIMEOUT_SECONDS = 5L
 
         /**
-         * How long a check waits for an account's only address, which has no
-         * other to give way to, so a slow connection isn't taken for none.
+         * How long from the start of a check more preferred addresses get
+         * before a less preferred one that answered as the server is used: a
+         * home address away from home may never answer, and the check goes on
+         * without it.
          */
-        const val ONLY_ADDRESS_TIMEOUT_SECONDS = 5L
+        val PREFERRED_WAIT = 2.seconds
 
         /** The response headers the app reads. */
         private val HEADERS = listOf("X-Shisho-Capabilities", "X-Shisho-Instance", "X-Shisho-Server-Version", "Location")

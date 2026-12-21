@@ -174,8 +174,11 @@ object ServerAddresses {
     /**
      * Whether answers so far settle the choice: one answered as the server
      * with every address before it heard from, or every address heard from.
+     * Once waitedForPreferred, the addresses before one that answered as the
+     * server have had their time, and it's used without them.
      */
-    fun settled(addresses: List<String>, answers: Map<String, Answer>): Boolean {
+    fun settled(addresses: List<String>, answers: Map<String, Answer>, waitedForPreferred: Boolean = false): Boolean {
+        if (waitedForPreferred && answers.values.any { it == Answer.Same }) return true
         for (address in addresses) {
             val answer = answers[address] ?: return false
             if (answer == Answer.Same) return true

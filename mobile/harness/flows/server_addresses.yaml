@@ -76,8 +76,13 @@ name: Use the Server Address that answers
 - assertVisible:
     id: account.address.1
     text: http://127.0.0.1:1
-- assertVisible:
-    id: account.address.0.inUse
+# Adding it checks every address again. A stall on the machine can outlast
+# that check and leave no address in use until the app checks again 20
+# seconds later.
+- extendedWaitUntil:
+    visible:
+      id: account.address.0.inUse
+    timeout: 60000
 
 # Moved first, it's tried first, and the working address stays in use.
 - runFlow:

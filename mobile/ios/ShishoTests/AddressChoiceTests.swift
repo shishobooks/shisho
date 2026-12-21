@@ -61,10 +61,15 @@ private final class StubAddresses: URLProtocol {
         case .shisho(let instance):
             answer(url, instance: instance)
         case .slow(let instance, let seconds):
-            // Waits where it is, as the loader isn't Sendable to answer from
-            // elsewhere. Only one test is slow, and briefly.
-            Thread.sleep(forTimeInterval: seconds)
-            answer(url, instance: instance)
+            // Answers later from this loader's own run loop, rather than
+            // sleeping on it, which would hold up every other address's
+            // answer behind this one.
+            let loader = Loader(stub: self)
+            let timer = Timer(timeInterval: seconds, repeats: false) { _ in
+                loader.stub.answer(url, instance: instance)
+            }
+            RunLoop.current.add(timer, forMode: .common)
+            pending = timer
         case .refusing(let status, let body):
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                            headerFields: ["Content-Type": "application/json"])!
@@ -89,7 +94,19 @@ private final class StubAddresses: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        pending?.invalidate()
+    }
+
+    /// An answer still to come, as for a slow address.
+    private var pending: Timer?
+
+    /// The stub, to answer from its loader's run loop.
+    // concurrency-exception: the timer runs on the run loop of the thread
+    // the stub loads on, the only thread that touches the stub.
+    private struct Loader: @unchecked Sendable {
+        let stub: StubAddresses
+    }
 }
 
 /// An account's requests go to the most preferred of its Server Addresses
@@ -163,6 +180,39 @@ final class AddressChoiceTests: XCTestCase {
         _ = await client.checkServer()
         XCTAssertEqual(client.addressInUse, home)
         XCTAssertEqual(changes.withLock { $0 }, [home, away, home])
+    }
+
+    /// A server that answers slowly is still used while no other address
+    /// answers, rather than taken for none, as on a slow connection or a
+    /// busy phone.
+    func testASlowServerIsUsedWhileNoOtherAddressAnswers() async {
+        StubAddresses.reset([StubAddresses.key(home): .down, StubAddresses.key(away): .slow(instance: "one", seconds: 3)])
+        let client = client([home, away])
+        let found = await client.checkServer()
+        XCTAssertTrue(found)
+        XCTAssertEqual(client.addressInUse, away)
+    }
+
+    /// A more preferred address that answers within its wait is used, though
+    /// a less preferred one answered first.
+    func testAPreferredAddressThatAnswersWithinItsWaitIsUsed() async {
+        StubAddresses.reset([StubAddresses.key(home): .slow(instance: "one", seconds: 1), StubAddresses.key(away): .shisho(instance: "one")])
+        let client = client([home, away])
+        let found = await client.checkServer()
+        XCTAssertTrue(found)
+        XCTAssertEqual(client.addressInUse, home)
+    }
+
+    /// A more preferred address that never answers, as a home address away
+    /// from home, holds the check up only briefly once another answers.
+    func testAPreferredAddressThatDoesntAnswerHoldsTheCheckUpBriefly() async {
+        StubAddresses.reset([StubAddresses.key(home): .slow(instance: "one", seconds: 10), StubAddresses.key(away): .shisho(instance: "one")])
+        let client = client([home, away])
+        let started = Date()
+        _ = await client.checkServer()
+        XCTAssertEqual(client.addressInUse, away)
+        // Well short of the 5 seconds each address gets.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
     }
 
     func testAnotherServerAtAnInternetAddressWasSetUpAgain() async {

@@ -162,7 +162,12 @@ enum ServerAddresses {
 
     /// Whether answers so far settle the choice: one answered as the server
     /// with every address before it heard from, or every address heard from.
-    static func settled(_ addresses: [URL], answers: [URL: Answer]) -> Bool {
+    /// Once waitedForPreferred, the addresses before one that answered as
+    /// the server have had their time, and it's used without them.
+    static func settled(_ addresses: [URL], answers: [URL: Answer], waitedForPreferred: Bool = false) -> Bool {
+        if waitedForPreferred, answers.values.contains(.same) {
+            return true
+        }
         for address in addresses {
             guard let answer = answers[address] else { return false }
             if answer == .same { return true }

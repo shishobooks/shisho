@@ -115,6 +115,22 @@ class ServerAddressesTest {
         assertTrue(ServerAddresses.settled(both, mapOf(home to Answer.None, away to Answer.None)))
     }
 
+    /**
+     * Once the more preferred addresses have had their wait, any address
+     * that answered as the server settles the check: a home address away
+     * from home, which can go unanswered until the check's limit, doesn't
+     * hold it up. Until one answers, the check keeps waiting.
+     */
+    @Test
+    fun aLessPreferredAnswerSettlesOnceTheMorePreferredHadTheirWait() {
+        val both = listOf(home, away)
+        assertTrue(ServerAddresses.settled(both, mapOf(away to Answer.Same), waitedForPreferred = true))
+        assertFalse(ServerAddresses.settled(both, emptyMap(), waitedForPreferred = true))
+        assertFalse(ServerAddresses.settled(both, mapOf(away to Answer.None), waitedForPreferred = true))
+        assertFalse(ServerAddresses.settled(both, mapOf(away to Answer.Other), waitedForPreferred = true))
+        assertTrue(ServerAddresses.settled(both, mapOf(home to Answer.None, away to Answer.None), waitedForPreferred = true))
+    }
+
     @Test
     fun anAnswerIsTheSameServerByItsInstance() {
         assertEquals(Answer.Same, ServerAddresses.answer("one", account = "one"))
