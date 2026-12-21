@@ -1232,14 +1232,15 @@ final class DownloadManager {
         // used only while that's the address in use; at another, the
         // transfer starts over.
         if let url = fresh.url, let resumeData = DownloadResume.take(key, in: folder, at: url) {
-            task = session.downloadTask(withResumeData: resumeData)
-            resumed.insert(TransferID(task, in: session))
             // A Track carried on from has those bytes already, as its first
             // report will say, so its File's progress doesn't drop to the
-            // Tracks gathered meanwhile.
+            // Tracks gathered meanwhile. Read before the task is made, which
+            // hands the bytes to iOS.
             if let size = key.trackSize, size > 0, let kept = DownloadResume.keptBytes(resumeData) {
                 trackFractions[key] = min(1, Double(kept) / Double(size))
             }
+            task = session.downloadTask(withResumeData: resumeData)
+            resumed.insert(TransferID(task, in: session))
         } else {
             task = session.downloadTask(with: fresh)
             // Starting over, it has got nowhere yet. A File of several
