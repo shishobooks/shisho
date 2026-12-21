@@ -86,6 +86,18 @@ status=0
 "$SCRIPT_DIR/go-cache-trim.sh" strat 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || fail "a mistyped argument: exited $status, want 2"
 expect_kept cd/stale-a "a mistyped argument"
+status=0
+"$SCRIPT_DIR/go-cache-trim.sh" start extra 2>/dev/null || status=$?
+[ "$status" -eq 2 ] || fail "an extra argument: exited $status, want 2"
+
+# A cache path with pattern characters in it is still trimmed.
+export GOCACHE="$WORK/cache[1]"
+"$SCRIPT_DIR/go-cache-trim.sh" start
+file cd/stale-a 7200
+file ab/used-a 0
+"$SCRIPT_DIR/go-cache-trim.sh" >/dev/null
+expect_gone cd/stale-a "a cache path with pattern characters"
+expect_kept ab/used-a "a cache path with pattern characters"
 
 if ((FAILURES > 0)); then
     echo "$FAILURES failed" >&2

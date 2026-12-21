@@ -5,7 +5,7 @@ description: >-
   the run that misses it, from any branch, and pull requests then find
   master's. Then fetch Gradle and the build's plugins, with retries. On
   master, a job in ci.yml that uses this runs scripts/go-cache-trim.sh as its
-  last step, since the Go cache is saved after every step.
+  last step, since the Go cache is saved after all of the job's steps.
 
 runs:
   using: composite

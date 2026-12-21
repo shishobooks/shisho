@@ -18,19 +18,17 @@
 # that holds the start (default: $RUNNER_TEMP/go-cache-trim-start).
 set -euo pipefail
 
+if [ $# -gt 1 ] || { [ $# -eq 1 ] && [ "$1" != start ]; }; then
+    echo "usage: $0 [start]" >&2
+    exit 2
+fi
+
 stamp="${GO_CACHE_TRIM_STAMP:-${RUNNER_TEMP:?}/go-cache-trim-start}"
 
-case "${1:-}" in
-    start)
-        date +%s >"$stamp"
-        exit 0
-        ;;
-    "") ;;
-    *)
-        echo "usage: $0 [start]" >&2
-        exit 2
-        ;;
-esac
+if [ $# -eq 1 ]; then
+    date +%s >"$stamp"
+    exit 0
+fi
 
 if [ ! -s "$stamp" ]; then
     echo "::warning title=Go cache not trimmed::No job start recorded in $stamp; run '$0 start' before the job builds."
@@ -43,9 +41,11 @@ if [ ! -d "$cache" ]; then
     exit 0
 fi
 
-# Minutes since an hour before the start, and one more, since find rounds.
-minutes=$((($(date +%s) - $(cat "$stamp")) / 60 + 61))
 before=$(du -sh "$cache" | cut -f1)
-find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \
-    \( -name '*-a' -o -name '*-d' \) -mmin +"$minutes" -exec rm -rf {} +
+# Minutes since the start, rounded up, plus the hour and one more, since
+# find rounds an entry's age too.
+minutes=$((($(date +%s) - $(cat "$stamp") + 59) / 60 + 61))
+# From inside the cache, so its path is never read as a pattern.
+(cd "$cache" && find . -mindepth 2 -maxdepth 2 -path './[0-9a-f][0-9a-f]/*' \
+    \( -name '*-a' -o -name '*-d' \) -mmin +"$minutes" -exec rm -rf {} +)
 echo "Trimmed the Go build cache from $before to $(du -sh "$cache" | cut -f1)"
