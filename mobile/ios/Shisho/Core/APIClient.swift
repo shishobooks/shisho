@@ -955,7 +955,7 @@ final class APIClient: Sendable {
         configuration.sessionSendsLaunchEvents = true
         // Not left for when iOS finds it convenient: the user asked for it.
         configuration.isDiscretionary = false
-        configuration.httpMaximumConnectionsPerHost = 2
+        configuration.httpMaximumConnectionsPerHost = DownloadRules.maxTransfers
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 

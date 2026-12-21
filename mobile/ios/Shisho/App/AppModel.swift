@@ -525,6 +525,7 @@ final class AppModel {
         playingInBackground = player?.isPlaying == true
         reader?.background()
         active = false
+        session?.downloads.handOver()
         stopOpenBookSyncs()
         nowPlayingOnScreen(false)
         if !carPlayShowing { stopChecking() }

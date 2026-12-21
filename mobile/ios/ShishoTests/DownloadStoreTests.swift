@@ -269,6 +269,24 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertFalse(DownloadRules.joinsTransfer(running: false, wait: nil))
     }
 
+    /// In front, iOS is handed only as many transfers as it runs, each
+    /// File getting one before any gets a second; away, every one.
+    func testHowManyTransfersIOSIsHanded() {
+        // Three Files queued, none running: the first two start.
+        XCTAssertEqual(DownloadRules.starts([(["a"], false), (["b"], false), (["c"], false)], running: 0, inFront: true), ["a", "b"])
+        // One running: the next takes the place left.
+        XCTAssertEqual(DownloadRules.starts([(["b"], false), (["c"], false)], running: 1, inFront: true), ["b"])
+        XCTAssertEqual(DownloadRules.starts([(["c"], false)], running: 2, inFront: true), [])
+        // One File of several Tracks takes both places, Track by Track.
+        XCTAssertEqual(DownloadRules.starts([(["a1", "a2", "a3"], false)], running: 0, inFront: true), ["a1", "a2"])
+        // A File with nothing running goes before another's next Track.
+        XCTAssertEqual(DownloadRules.starts([(["a2", "a3"], true), (["b1", "b2"], false)], running: 1, inFront: true), ["b1"])
+        XCTAssertEqual(DownloadRules.starts([(["a1", "a2"], false), (["b1"], false)], running: 0, inFront: true), ["a1", "b1"])
+        // Away from the screen, every one.
+        XCTAssertEqual(DownloadRules.starts([(["a2", "a3"], true), (["b1"], false), (["c"], false)], running: 2, inFront: false),
+                       ["a2", "a3", "b1", "c"])
+    }
+
     func testWiFiOnlyWaitsOffWiFi() {
         XCTAssertNil(DownloadRules.wait(wifiOnly: false, network: .cellular))
         XCTAssertNil(DownloadRules.wait(wifiOnly: true, network: .wifi))
