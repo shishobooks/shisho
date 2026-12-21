@@ -1,0 +1,18 @@
+Audiobooks
+- Audiobooks made of several Tracks, such as a folder of MP3 files, now appear in the app and can be streamed, downloaded, and played as one continuous book.
+- The File page shows how many Tracks an audiobook has, lists each Track, and names the Track each chapter starts in.
+- Chapter start times are now the same width, so the play buttons line up.
+- Now Playing closes when the Book it's playing is removed from the server or you lose access to it.
+
+Server Addresses
+- An account can now keep several Server Addresses, such as one for home and one for away, and the app uses the most preferred one that answers.
+- Add, reorder, and remove addresses in the Addresses card on the Account sheet, which marks the one In use.
+- Streaming and Downloads carry on at the address in use when you switch networks, such as from Wi-Fi to cellular.
+
+Reading Stats
+- Listening imported from Audible now shows on a Calendar day under its Book without a made-up time and is left out of the day's strip of hours.
+- Opening a day in the Calendar now updates the month and the heatmap too, so their totals match the day's.
+
+Other
+- Sorting by title now reads numbers by value, so v2 comes before v10.
+- A Download underway now shows the total size, as in "Downloading · 42% of 180 MB".
