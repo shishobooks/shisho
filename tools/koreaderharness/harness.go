@@ -125,6 +125,11 @@ type PluginReport struct {
 	// SyncedOffline says whether a sync started before Wi-Fi reached the
 	// internet.
 	SyncedOffline bool `json:"synced_offline"`
+	// WifiScriptRunning says whether a background reconnect was still running
+	// at the end, and WifiScriptsOverlapped whether one started while an
+	// earlier one was, or while a script was turning the radio on or off.
+	WifiScriptRunning     bool `json:"wifi_script_running"`
+	WifiScriptsOverlapped bool `json:"wifi_scripts_overlapped"`
 	// WifiOnAfterWake and WifiOnAfterOpen say whether Wi-Fi was on once
 	// plugin-wake woke in the file browser, and once it then opened a book.
 	WifiOnAfterWake bool `json:"wifi_on_after_wake"`
@@ -285,17 +290,21 @@ type Args struct {
 	// own reconnect doesn't know.
 	WifiFails      bool
 	ReconnectFails bool
-	// WifiTakenBy turns Wi-Fi off on a Kobo while KOReader's background
-	// reconnect is still connecting: "bluetooth", as a Bluetooth plugin that
-	// powers the shared radio by itself does, without telling KOReader;
-	// "bluetooth_again", which does so to the next reconnect too; or
-	// "person", from KOReader's Wi-Fi menu.
+	// WifiTakenBy turns Wi-Fi off while KOReader's background reconnect is
+	// still connecting: "person", from KOReader's Wi-Fi menu, or "bluetooth",
+	// as a Bluetooth plugin that powers the shared radio by itself does,
+	// without telling KOReader. That also happens to the next reconnect with
+	// "bluetooth_again", or with "bluetooth_connected" once that one has an
+	// address but isn't online yet. With "bluetooth_person_off" and
+	// "bluetooth_person_on", the person turns Wi-Fi off or on 3 seconds later.
 	WifiTakenBy string
-	// Kobo makes the device a Kobo, whose failed background reconnect turns
-	// Wi-Fi off again by itself. WifiTakenBy and SleepAfter imply the device,
-	// but not that.
-	Kobo bool
-	// SleepAfter puts plugin-wake's device, a Kobo, back to sleep that many
+	// ReconnectKnown starts with the background reconnect known to work on
+	// the device, as after a run where it connected.
+	ReconnectKnown bool
+	// RadioSwitching has a script of an earlier connection still turning the
+	// radio on or off for that many of the plugin's looks.
+	RadioSwitching int
+	// SleepAfter puts plugin-wake's device back to sleep that many
 	// seconds after the wake, and what's then left on the sleep screen is
 	// reported.
 	SleepAfter int
@@ -476,8 +485,11 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	if a.SleepAfter > 0 {
 		payload["sleep_after"] = a.SleepAfter
 	}
-	if a.Kobo {
-		payload["kobo"] = true
+	if a.ReconnectKnown {
+		payload["reconnect_known"] = true
+	}
+	if a.RadioSwitching > 0 {
+		payload["radio_switching"] = a.RadioSwitching
 	}
 	if a.WifiTakenBy != "" {
 		payload["wifi_taken_by"] = a.WifiTakenBy

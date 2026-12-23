@@ -1,8 +1,8 @@
 -- How the plugin gets online (ADR 0029).
 local Wifi = require("shisho/wifi")
 
--- kobo is a Kobo or Cervantes, or a Kindle with scan_freezes false, with Wi-Fi off and KOReader's Turn on
--- left at its default, with overrides.
+-- kobo is a Kobo or Cervantes, or a Kindle with scan_freezes false, with Wi-Fi
+-- off and KOReader's Turn on left at its default, with overrides.
 local function kobo(context, overrides)
     local facts = {
         context = context,
@@ -94,26 +94,20 @@ return {
             "a Kindle's own Wi-Fi service scans, which doesn't freeze it")
     end,
 
-    ["Wi-Fi that went off early in a reconnect was taken by something else"] = function()
-        local base = { kobo = true, on = false, seen_on = true, elapsed = 4 }
-        local function with(changes)
-            local o = {}
-            for k, v in pairs(base) do o[k] = v end
+    ["Wi-Fi that went off under a waiting reconnect was taken by something else"] = function()
+        local function taken(changes)
+            local o = { script = true, on = false, stranded = 2 }
             for k, v in pairs(changes) do o[k] = v end
-            return o
+            return Wifi.takenAway(o) and true or false
         end
-        assert_eq(Wifi.takenAway(with{}), true)
-        assert_eq(Wifi.takenAway(with{ on = true }), false)
-        assert_eq(Wifi.takenAway(with{ seen_on = false }), false, "the radio takes a few seconds to come on")
-        assert_eq(Wifi.takenAway(with{ seen_on = false, elapsed = Wifi.RADIO_ON_BY }), true,
-            "it went on and off between looks")
-        assert_eq(Wifi.takenAway(with{ elapsed = Wifi.GIVES_UP_AFTER }), false,
-            "a Kobo's reconnect turns Wi-Fi off itself when it finds no network")
-        assert_eq(Wifi.takenAway(with{ announced = true }), false, "someone turned it off in KOReader")
-        assert_eq(Wifi.takenAway(with{ again = true }), false, "it reconnects once")
-        assert_eq(Wifi.takenAway(with{ kobo = false }), false, "the timings are a Kobo's")
-        assert_eq(Wifi.takenAway(with{ connected = true, elapsed = 60 }), true,
-            "once connected, the reconnect is done and turns nothing off")
+        assert_eq(taken{}, true)
+        assert_eq(taken{ on = true }, false)
+        assert_eq(taken{ stranded = 1 }, false, "it may be between two of its steps")
+        assert_eq(taken{ stranded = 0 }, false, "a reconnect that gave up is done")
+        assert_eq(taken{ stranded = 0, connected = true }, true, "once connected, it turns nothing off")
+        assert_eq(taken{ announced = true }, false, "someone turned it off in KOReader")
+        assert_eq(taken{ again = true }, false, "it reconnects once")
+        assert_eq(taken{ script = false, connected = true }, false, "a Kindle's own service reconnects")
     end,
 
     ["behind the sleep screen without the background reconnect, Turn on is still needed"] = function()
