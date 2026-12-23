@@ -29,6 +29,7 @@ import {
   DataSourceManual,
   FileRoleMain,
   FileTypeEPUB,
+  FileTypeM4B,
   type Book,
   type File,
 } from "@/types";
@@ -232,6 +233,32 @@ describe("IdentifyBookDialog search sequencing", () => {
     );
   });
 
+  it("lists only providers that searched and keeps the tip tied to the submitted filters", async () => {
+    const user = createUser();
+    renderDialog(makeBook({ title: "Query A" }));
+    deferredFor("Query A").resolve({
+      results: [],
+      total_plugins: 3,
+      searched_plugin_names: ["Google Books", "Open Library"],
+      skipped_plugins: [
+        { plugin_scope: "test", plugin_id: "audible", plugin_name: "Audible" },
+      ],
+    });
+
+    expect(
+      await screen.findByText("Searched Google Books and Open Library."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Audible/)).toBeNull();
+    await user.type(screen.getByLabelText("Author"), "Herbert");
+    expect(
+      screen.getByText("Check the spelling or try a shorter title."),
+    ).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByText("Try searching without the author."),
+    ).toBeInTheDocument();
+  });
+
   it("renders the most-recently-submitted query's results even when an earlier search resolves last", async () => {
     const user = createUser();
     // Opening the dialog auto-searches "Query A".
@@ -277,6 +304,37 @@ describe("IdentifyBookDialog search sequencing", () => {
       expect(screen.getByText("Result B")).toBeInTheDocument();
     });
     expect(screen.queryByText("Result A")).not.toBeInTheDocument();
+  });
+
+  it("hides the previous file's empty state when keeping a custom query", async () => {
+    const user = createUser();
+    renderDialog(
+      makeBook({
+        files: [
+          makeFile({ id: 1, reviewed: true }),
+          makeFile({
+            id: 2,
+            file_type: FileTypeM4B,
+            filepath: "/test/book.m4b",
+          }),
+        ],
+      }),
+    );
+    const input = screen.getByPlaceholderText(/Search by title/i);
+    await user.clear(input);
+    await user.type(input, "Custom title{Enter}");
+    deferredFor("Custom title").resolve({
+      results: [],
+      total_plugins: 1,
+      searched_plugin_names: ["Audible"],
+    });
+    expect(await screen.findByText("Searched Audible.")).toBeInTheDocument();
+
+    const picker = screen.getByRole("group", { name: "Apply to file" });
+    await user.click(within(picker).getByRole("button", { name: /EPUB/ }));
+    expect(input).toHaveValue("Custom title");
+    expect(screen.queryByText("Searched Audible.")).toBeNull();
+    expect(screen.queryByText("No results found.")).toBeNull();
   });
 
   it("searches a picked file's filename when its name is only whitespace", async () => {

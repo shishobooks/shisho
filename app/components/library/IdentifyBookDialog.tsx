@@ -37,6 +37,7 @@ import {
   formatDuration,
   formatFileSize,
   formatIdentifierType,
+  formatList,
   formatPageCount,
   getFilename,
 } from "@/utils/format";
@@ -180,7 +181,7 @@ export function IdentifyBookDialog({
   const isSearching = searchQuery.isFetching || searchQuery.isPaused;
   const results = searchQuery.data?.results ?? [];
   const pluginErrors = searchQuery.data?.errors ?? [];
-  const skippedPlugins = searchQuery.data?.skipped_plugins ?? [];
+  const searchedNames = searchQuery.data?.searched_plugin_names ?? [];
   const totalPlugins = searchQuery.data?.total_plugins ?? 0;
   const selectedFileType = selectedFile?.file_type;
 
@@ -453,28 +454,36 @@ export function IdentifyBookDialog({
                 )}
 
                 {searchQuery.data &&
+                  // A custom query stays in the input when switching files.
+                  // Its previous providers and tips belong to the old search.
+                  submittedParams?.fileId === selectedFileId &&
+                  !searchQuery.isPlaceholderData &&
                   // The enricher list loads alongside the automatic search,
                   // so wait for it before saying none are installed.
                   enricherPlugins !== undefined &&
                   results.length === 0 &&
-                  pluginErrors.length === 0 &&
-                  (() => {
-                    const message = computeIdentifyEmptyState({
-                      hasEnricherPlugins,
-                      totalPlugins,
-                      skippedPlugins,
-                      fileType: selectedFileType,
-                    });
-                    return (
-                      <div className="text-center py-12 text-muted-foreground space-y-2">
-                        <p>No results found.</p>
-                        <p className="text-xs">{message.primary}</p>
-                        {message.secondary && (
-                          <p className="text-xs">{message.secondary}</p>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  pluginErrors.length === 0 && (
+                    <div className="text-center py-12 text-muted-foreground space-y-2">
+                      <p>No results found.</p>
+                      <p className="text-xs">
+                        {computeIdentifyEmptyState({
+                          hasEnricherPlugins,
+                          totalPlugins,
+                          skippedCount:
+                            searchQuery.data.skipped_plugins?.length ?? 0,
+                          fileType: selectedFileType,
+                          hasAuthor: !!submittedParams?.author,
+                          hasIdentifiers:
+                            !!submittedParams?.identifiers?.length,
+                        })}
+                      </p>
+                      {searchedNames.length > 0 && (
+                        <p className="text-xs wrap-anywhere">
+                          Searched {formatList(searchedNames)}.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                 {searchQuery.data && results.length > 0 && (
                   <div

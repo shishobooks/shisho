@@ -95,8 +95,13 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	log := logger.FromContext(ctx)
+	var searchedPluginNames []string
 	runSearch := func(ctx context.Context, rt *Runtime) (*SearchResponse, error) {
-		return h.manager.RunMetadataSearch(ctx, rt, searchCtx, readablePaths...)
+		resp, err := h.manager.RunMetadataSearch(ctx, rt, searchCtx, readablePaths...)
+		if err == nil {
+			searchedPluginNames = append(searchedPluginNames, rt.Manifest().Name)
+		}
+		return resp, err
 	}
 	disabledFields := func(ctx context.Context, rt *Runtime) []string {
 		manifest := rt.Manifest()
@@ -123,10 +128,11 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, PluginSearchResponse{
-		Results:        allResults,
-		Errors:         pluginErrors,
-		SkippedPlugins: skippedPlugins,
-		TotalPlugins:   len(runtimes),
+		Results:             allResults,
+		Errors:              pluginErrors,
+		SearchedPluginNames: searchedPluginNames,
+		SkippedPlugins:      skippedPlugins,
+		TotalPlugins:        len(runtimes),
 	})
 }
 

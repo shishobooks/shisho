@@ -41,7 +41,9 @@ describe("computeIdentifyEmptyState", () => {
   const baseInput = {
     hasEnricherPlugins: true,
     totalPlugins: 0,
-    skippedPlugins: [],
+    skippedCount: 0,
+    hasAuthor: false,
+    hasIdentifiers: false,
     fileType: "epub",
   };
 
@@ -50,10 +52,7 @@ describe("computeIdentifyEmptyState", () => {
       ...baseInput,
       hasEnricherPlugins: false,
     });
-    expect(result.primary).toContain(
-      "No metadata enricher plugins are installed",
-    );
-    expect(result.secondary).toBeUndefined();
+    expect(result).toContain("No metadata enricher plugins are installed");
   });
 
   it("reports when plugins are installed but none are enabled for this library", () => {
@@ -62,117 +61,56 @@ describe("computeIdentifyEmptyState", () => {
       hasEnricherPlugins: true,
       totalPlugins: 0,
     });
-    expect(result.primary).toBe(
+    expect(result).toBe(
       "No metadata enricher plugins are enabled for this library.",
     );
-    expect(result.secondary).toBeUndefined();
   });
 
-  it("reports all-skipped with singular wording for one plugin", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 1,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-      ],
-    });
-    expect(result.primary).toBe(
-      "No installed enricher supports EPUB files (Audible Enricher).",
-    );
-    expect(result.secondary).toBeUndefined();
+  it.each([
+    ["epub", "EPUB files"],
+    ["kepub", "KePub files"],
+    [undefined, "this file type"],
+  ])("explains when no provider supports %s", (fileType, label) => {
+    expect(
+      computeIdentifyEmptyState({
+        ...baseInput,
+        fileType,
+        totalPlugins: 2,
+        skippedCount: 2,
+      }),
+    ).toBe(`No metadata providers enabled for this library support ${label}.`);
   });
 
-  it("writes KePub in Kobo's casing", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      fileType: "kepub",
-      totalPlugins: 1,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-      ],
-    });
-    expect(result.primary).toBe(
-      "No installed enricher supports KePub files (Audible Enricher).",
-    );
-  });
+  it.each([
+    [true, false, "Try searching without the author."],
+    [false, true, "Try removing the identifiers and searching by title."],
+    [true, true, "Try searching with just the title."],
+  ] as const)(
+    "suggests relaxing the submitted filters (author %s, identifiers %s)",
+    (hasAuthor, hasIdentifiers, tip) => {
+      expect(
+        computeIdentifyEmptyState({
+          ...baseInput,
+          totalPlugins: 1,
+          hasAuthor,
+          hasIdentifiers,
+        }),
+      ).toBe(tip);
+    },
+  );
 
-  it("reports all-skipped with plural wording for multiple plugins", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 2,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-        { plugin_id: "librivox", plugin_name: "LibriVox Enricher" },
-      ],
-    });
-    expect(result.primary).toBe(
-      "No installed enrichers support EPUB files (Audible Enricher, LibriVox Enricher).",
-    );
-  });
-
-  it("shows 'try a different query' with a secondary skip note on partial skip", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 2,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-      ],
-    });
-    expect(result.primary).toBe("Try a different search query.");
-    expect(result.secondary).toBe(
-      "Audible Enricher was skipped because it doesn't support EPUB files.",
-    );
-  });
-
-  it("pluralizes the secondary skip note when multiple plugins were skipped", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 3,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-        { plugin_id: "librivox", plugin_name: "LibriVox Enricher" },
-      ],
-    });
-    expect(result.primary).toBe("Try a different search query.");
-    expect(result.secondary).toBe(
-      "Audible Enricher, LibriVox Enricher were skipped because they don't support EPUB files.",
-    );
-  });
-
-  it("shows 'try a different query' with no secondary note when nothing was skipped", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 2,
-      skippedPlugins: [],
-    });
-    expect(result.primary).toBe("Try a different search query.");
-    expect(result.secondary).toBeUndefined();
-  });
-
-  it("falls back to 'this file type' when fileType is undefined", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 1,
-      fileType: undefined,
-      skippedPlugins: [
-        { plugin_id: "audible", plugin_name: "Audible Enricher" },
-      ],
-    });
-    expect(result.primary).toBe(
-      "No installed enricher supports this file type files (Audible Enricher).",
-    );
-  });
-
-  it("uses plugin_id as a fallback when plugin_name is missing", () => {
-    const result = computeIdentifyEmptyState({
-      ...baseInput,
-      totalPlugins: 1,
-      skippedPlugins: [{ plugin_id: "audible" }],
-    });
-    expect(result.primary).toBe(
-      "No installed enricher supports EPUB files (audible).",
-    );
-  });
+  it.each([0, 1, 2])(
+    "only suggests refining the search when a provider ran and %i were skipped",
+    (skippedCount) => {
+      expect(
+        computeIdentifyEmptyState({
+          ...baseInput,
+          totalPlugins: 3,
+          skippedCount,
+        }),
+      ).toBe("Check the spelling or try a shorter title.");
+    },
+  );
 });
 
 describe("resolveIdentifiers", () => {

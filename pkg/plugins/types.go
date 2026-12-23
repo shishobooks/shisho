@@ -193,10 +193,11 @@ type PluginSearchSkipped struct {
 // which lets the frontend distinguish "every enricher was skipped" from
 // "some enrichers ran and returned nothing".
 type PluginSearchResponse struct {
-	Results        []EnrichSearchResult  `json:"results"`
-	Errors         []PluginSearchError   `json:"errors,omitempty"`
-	SkippedPlugins []PluginSearchSkipped `json:"skipped_plugins,omitempty"`
-	TotalPlugins   int                   `json:"total_plugins"`
+	Results             []EnrichSearchResult  `json:"results"`
+	Errors              []PluginSearchError   `json:"errors,omitempty"`
+	SearchedPluginNames []string              `json:"searched_plugin_names,omitempty"`
+	SkippedPlugins      []PluginSearchSkipped `json:"skipped_plugins,omitempty"`
+	TotalPlugins        int                   `json:"total_plugins"`
 }
 
 // ---------------------------------------------------------------------------

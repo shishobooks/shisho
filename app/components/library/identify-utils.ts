@@ -42,66 +42,44 @@ export function pickInitialFile(book: Book): File | undefined {
   return mains[0];
 }
 
-export interface SkippedPlugin {
-  plugin_id: string;
-  plugin_name?: string;
-}
-
-export interface IdentifyEmptyStateInput {
+interface IdentifyEmptyStateInput {
   hasEnricherPlugins: boolean;
   totalPlugins: number;
-  skippedPlugins: SkippedPlugin[];
+  skippedCount: number;
+  hasAuthor: boolean;
+  hasIdentifiers: boolean;
   fileType: string | undefined;
-}
-
-export interface IdentifyEmptyStateMessage {
-  primary: string;
-  secondary?: string;
 }
 
 export function computeIdentifyEmptyState(
   input: IdentifyEmptyStateInput,
-): IdentifyEmptyStateMessage {
-  const typeLabel = input.fileType
-    ? fileTypeLabel(input.fileType)
-    : "this file type";
-  const skippedNames = input.skippedPlugins
-    .map((p) => p.plugin_name || p.plugin_id)
-    .join(", ");
-
+): string {
   if (!input.hasEnricherPlugins) {
-    return {
-      primary:
-        "No metadata enricher plugins are installed. Install one from the plugin settings to search for books.",
-    };
+    return "No metadata enricher plugins are installed. Install one from the plugin settings to search for books.";
   }
 
   if (input.totalPlugins === 0) {
-    return {
-      primary: "No metadata enricher plugins are enabled for this library.",
-    };
+    return "No metadata enricher plugins are enabled for this library.";
   }
 
-  const allSkipped = input.skippedPlugins.length >= input.totalPlugins;
-
-  if (allSkipped) {
-    const plural = input.skippedPlugins.length !== 1;
-    return {
-      primary: `No installed enricher${plural ? "s" : ""} support${plural ? "" : "s"} ${typeLabel} files (${skippedNames}).`,
-    };
+  if (input.skippedCount >= input.totalPlugins) {
+    const label = input.fileType
+      ? `${fileTypeLabel(input.fileType)} files`
+      : "this file type";
+    return `No metadata providers enabled for this library support ${label}.`;
   }
 
-  if (input.skippedPlugins.length > 0) {
-    const plural = input.skippedPlugins.length !== 1;
-    return {
-      primary: "Try a different search query.",
-      secondary: plural
-        ? `${skippedNames} were skipped because they don't support ${typeLabel} files.`
-        : `${skippedNames} was skipped because it doesn't support ${typeLabel} files.`,
-    };
+  if (input.hasAuthor && input.hasIdentifiers) {
+    return "Try searching with just the title.";
+  }
+  if (input.hasIdentifiers) {
+    return "Try removing the identifiers and searching by title.";
+  }
+  if (input.hasAuthor) {
+    return "Try searching without the author.";
   }
 
-  return { primary: "Try a different search query." };
+  return "Check the spelling or try a shorter title.";
 }
 
 /** Collapse duplicate types, last wins. The DB invariant is one identifier
