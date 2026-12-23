@@ -55,9 +55,12 @@ const links: DemoLink[] = [
 ];
 
 const DemoBanner = () => {
-  const { demoMode } = useAuth();
+  const { demoMode, isAuthenticated } = useAuth();
 
-  if (!demoMode) return null;
+  // The server reports Demo Mode before the auth check finishes, so without
+  // the sign-in check the banner flashes on the way to the login page, which
+  // has its own notice.
+  if (!demoMode || !isAuthenticated) return null;
 
   // TopBanners positions this and publishes its height.
   return (
