@@ -298,13 +298,15 @@ describe("IdentifyBookDialog search sequencing", () => {
       errors: [
         {
           plugin_scope: "test",
-          plugin_id: "open",
-          plugin_name: "Open Library",
+          plugin_id: "books",
+          plugin_name: "Books",
           message: "Timeout",
         },
       ],
     });
-    expect(await screen.findByText("Open Library failed")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Books (test/books) failed"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
         "Searched Books (first/books) and Books (second/books).",
