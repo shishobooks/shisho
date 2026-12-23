@@ -342,9 +342,15 @@ class DownloadStoreTest {
     fun aFinishTheFirstCopyBringsIsntNew() = runTest {
         val store = store()
         store.queueDownloads(listOf(10), at = nowSeconds() - 60)
-        store.write { it.execute("UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        // Each page here is the feed's last, which ends the first copy.
+        suspend fun copying() = store.write { it.execute("UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        copying()
         store.readThrough()
         assertEquals(emptyList(), store.finished())
+        store.readThrough(8, "underway")
+        copying()
+        store.readThrough(8)
+        assertEquals(listOf(10L), store.finished(), "one it saw underway is")
     }
 
     /** A Book finished before the update that keeps when it was first seen finished still counts, so a Download left behind goes. */

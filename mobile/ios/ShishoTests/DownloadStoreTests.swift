@@ -618,10 +618,19 @@ final class DownloadManagerTests: XCTestCase {
     func testAFinishTheFirstCopyBringsIsntNew() throws {
         turnOnRemoveWhenFinished()
         _ = try downloaded(10, "m4b")
-        try session.store.pool.write { try $0.execute(sql: "UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        // Each page here is the feed's last, which ends the first copy.
+        func copying() throws {
+            try session.store.pool.write { try $0.execute(sql: "UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        }
+        try copying()
         try readThrough()
         session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10])
+        try readThrough(8, "underway")
+        try copying()
+        try readThrough(8)
+        session.downloads.removeFinished(reading: nil, playing: nil)
+        XCTAssertEqual(onDevice, [], "one it saw underway is")
     }
 
     /// A File the server replaced downloads again, and the copy on the

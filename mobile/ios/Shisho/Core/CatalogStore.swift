@@ -467,7 +467,8 @@ final class CatalogStore: Sendable {
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
                             ELSE excluded.ended_seen_seq END,
                         finished_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
-                            THEN synced_read_throughs.finished_seen_at ELSE excluded.finished_seen_at END,
+                            THEN synced_read_throughs.finished_seen_at
+                            WHEN excluded.outcome = 'finished' THEN excluded.ended_seen_at END,
                         former_book_id = CASE WHEN excluded.book_id IS NULL
                             THEN COALESCE(synced_read_throughs.book_id, synced_read_throughs.former_book_id) END
                     """,
