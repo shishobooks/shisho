@@ -59,6 +59,16 @@ describe("DemoBanner", () => {
     expect(filled).toEqual(["Install Shisho"]);
   });
 
+  // Signed out covers both the wait for the first auth check and the render
+  // before the redirect to the login page, where the banner would flash.
+  it("is hidden until someone is signed in", () => {
+    setAuth({ demoMode: true, user: null });
+
+    const { container } = render(<DemoBanner />);
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("is hidden outside Demo Mode", () => {
     setAuth();
 
