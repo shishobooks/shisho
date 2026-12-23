@@ -32,7 +32,6 @@ import com.shishobooks.shisho.core.ToReadDownloads
 import com.shishobooks.shisho.core.DownloadCopies
 import com.shishobooks.shisho.core.TrackList
 import com.shishobooks.shisho.core.bookDownloads
-import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.currentlyReadingFiles
 import com.shishobooks.shisho.core.deleteDownloads
 import com.shishobooks.shisho.core.deleteQueuedDownloads
@@ -40,15 +39,14 @@ import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.discardCopy
 import com.shishobooks.shisho.core.download
 import com.shishobooks.shisho.core.downloads
-import com.shishobooks.shisho.core.isSupplement
+import com.shishobooks.shisho.core.finishedDownloads
 import com.shishobooks.shisho.core.markDownloadFailed
-import com.shishobooks.shisho.core.markRemovePending
+import com.shishobooks.shisho.core.nowSeconds
 import com.shishobooks.shisho.core.orphanedDownloads
 import com.shishobooks.shisho.core.pauseDownloads
 import com.shishobooks.shisho.core.pendingAccess
 import com.shishobooks.shisho.core.protocolHiddenDownloads
 import com.shishobooks.shisho.core.queueDownloads
-import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
 import com.shishobooks.shisho.core.resumeDownloads
@@ -100,9 +98,19 @@ class DownloadSettings(private val settings: Settings) {
     var removeWhenFinished: Boolean
         get() = removeWhenFinishedState.value
         set(value) {
+            if (value == removeWhenFinishedState.value) return
             removeWhenFinishedState.value = value
             settings.set(REMOVE_WHEN_FINISHED, value.toString())
+            if (value) settings.set(REMOVE_WHEN_FINISHED_SINCE, nowSeconds().toString())
         }
+
+    /**
+     * When Remove when finished was last turned on, in seconds, so turning
+     * it on removes nothing finished before then. 0 when it was turned on
+     * before this was kept.
+     */
+    val removeWhenFinishedSince: Double
+        get() = settings.string(REMOVE_WHEN_FINISHED_SINCE)?.toDoubleOrNull() ?: 0.0
 
     /** Whether the File each Book on Currently Reading is read in downloads by itself (`CurrentlyReadingDownloads`). */
     var currentlyReading: Boolean
@@ -123,6 +131,7 @@ class DownloadSettings(private val settings: Settings) {
     private companion object {
         const val WIFI_ONLY = "downloads.wifiOnly"
         const val REMOVE_WHEN_FINISHED = "downloads.removeWhenFinished"
+        const val REMOVE_WHEN_FINISHED_SINCE = "downloads.removeWhenFinishedSince"
         const val TO_READ_COUNT = "downloads.toReadCount"
         const val CURRENTLY_READING = "downloads.currentlyReading"
     }
@@ -257,8 +266,6 @@ class DownloadManager(
                 watchToRead()
                 return@launch
             }
-            // A book finished while the reader held it goes now.
-            store.read(::removePending).takeIf { it.isNotEmpty() }?.let(::remove)
             // So does a File of several Tracks missing one, which streams meanwhile.
             val incomplete = try {
                 copies.incomplete().toSet()
@@ -595,63 +602,32 @@ class DownloadManager(
         kept.set(toReadKey, remembered.sorted().joinToString(",").ifEmpty { null })
     }
 
-    /** A File was listened to or read to its end: its Download goes when the user asked for that. */
-    override fun finished(fileId: Long) = finished(fileId, holding = false)
+    /**
+     * A finished Book's Downloads stayed because it was open in the reader
+     * ([removeFinished]), so they go at a sync after it closes.
+     */
+    var waitingForReader = false
+        private set
 
     /**
-     * A File was listened to or read to its end, which finishes its
-     * Read-through: its Download goes when the user asked for that. One
-     * still open, as in the reader, which reads it as pages open, is marked
-     * to go once it's let go ([released]), or at the next launch.
+     * Removes the Downloads of finished Books, when the user asked for that
+     * ([finishedDownloads]). It runs only once a sync has caught up, so a
+     * Book finished offline keeps its Downloads until the device is back
+     * online, still there to look something up in. reading is the Book open
+     * in the reader, whose pages read the File as they open, and where going
+     * back from the end undoes an automatic finish.
      */
-    fun finished(fileId: Long, holding: Boolean) {
-        if (!settings.removeWhenFinished || localFile(fileId) == null) return
-        inOrder {
-            if (store.read { isSupplement(it, fileId) }) return@inOrder
-            if (holding) {
-                store.markRemovePending(fileId)
-                return@inOrder
-            }
-            log("file $fileId: finished, so its Download is removed")
-            remove(listOf(fileId))
-        }
-    }
-
-    /** The reader went back from the end, which undoes an automatic finish, so a removal waiting for it to let go is called off. */
-    fun unfinished(fileId: Long) {
-        inOrder { store.clearRemovePending(fileId) }
-    }
-
-    /** The reader let go of a File: a Download finished meanwhile goes now. */
-    fun released(fileId: Long) {
-        inOrder {
-            if (fileId !in store.read(::removePending)) return@inOrder
-            log("file $fileId: finished, so its Download is removed")
-            remove(listOf(fileId))
-        }
-    }
-
-    /**
-     * Finishing, undoing it, and letting go, run one at a time in the order
-     * they came: each reads what the one before wrote, as a release right
-     * after the last page must see the finish.
-     */
-    private val finishes = Channel<suspend () -> Unit>(Channel.UNLIMITED).also { queue ->
-        scope.launch {
-            for (step in queue) {
-                try {
-                    step()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    log("couldn't note a finish: ${describe(error)}")
-                }
-            }
-        }
-    }
-
-    private fun inOrder(step: suspend () -> Unit) {
-        finishes.trySend(step)
+    suspend fun removeFinished(reading: () -> Long?) {
+        waitingForReader = false
+        if (!settings.removeWhenFinished) return
+        val finished = store.read { finishedDownloads(it, settings.removeWhenFinishedSince) }
+        // Asked after the read, so a Book opened meanwhile stays.
+        val open = reading()
+        waitingForReader = finished.any { it.bookId == open }
+        val fileIds = finished.filter { it.bookId != open }.map { it.fileId }
+        if (fileIds.isEmpty()) return
+        log("${files(fileIds)}: Book finished, so removed")
+        remove(fileIds)
     }
 
     // Opening a File now

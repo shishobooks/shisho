@@ -131,8 +131,6 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     /// The book couldn't open for want of a connection: it opens once the
     /// connection is back.
     @ObservationIgnored private var waitingForConnection = false
-    /// A page at the end showed, which finishes the Read-through.
-    @ObservationIgnored private var readToEnd = false
     /// The copy this open downloaded, which can go if it won't open, to be
     /// downloaded again on Try Again.
     @ObservationIgnored private var fetchedCopy: UUID?
@@ -567,9 +565,6 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
 
     func close() {
         noteReaderPlace()
-        if !closed {
-            session.downloads.released(fileID: file.fileID)
-        }
         closed = true
         reloading?.cancel()
         turnWait?.cancel()
@@ -671,16 +666,6 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         noteSection(location)
         fraction = location.fraction ?? fraction
         tracker.moved(arrival(location))
-        if location.atEnd == true, !readToEnd {
-            readToEnd = true
-            // The pages read the file as they open, so it goes once the
-            // reader closes, or at the next launch.
-            session.downloads.finished(fileID: file.fileID, holding: true)
-        } else if location.atEnd != true, readToEnd {
-            // Back from the end, which undoes an automatic finish.
-            readToEnd = false
-            session.downloads.unfinished(fileID: file.fileID)
-        }
     }
 
     /// location as the tracker saves it: the page a jump lands on as the

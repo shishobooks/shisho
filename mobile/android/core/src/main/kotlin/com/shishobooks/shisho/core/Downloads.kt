@@ -551,9 +551,27 @@ fun notDownloaded(db: Db, fileIds: List<Long>): Int {
     return fileIds.size - wanted
 }
 
-/** A supplement never finishes a Read-through, so Remove when finished leaves it. */
-fun isSupplement(db: Db, fileId: Long): Boolean =
-    db.first("SELECT file_role FROM book_files WHERE id = ?", fileId) { it.string(0) } == "supplement"
+/** A finished Book's Download ([finishedDownloads]). */
+data class FinishedDownload(val fileId: Long, val bookId: Long)
+
+/**
+ * The Downloads of Books finished since they were asked for, for Remove when
+ * finished: every File's, supplements included, whether the Book was read to
+ * its end or marked Read, here, on another Device, or on the web, and
+ * whatever day it was finished. Only a finish the feed has brought counts,
+ * after since, when the setting was turned on. A Book that isn't Read now,
+ * as one being read again, on To Read, or a Reference, keeps its Downloads.
+ */
+fun finishedDownloads(db: Db, since: Double): List<FinishedDownload> = db.query(
+    """
+    SELECT d.file_id, f.book_id FROM downloads d JOIN book_files f ON f.id = d.file_id
+    WHERE EXISTS (SELECT 1 FROM synced_read_throughs s
+            WHERE s.book_id = f.book_id AND s.outcome = 'finished' AND s.finished_seen_at > MAX(d.requested_at, ?))
+        AND ${statusExpression("f.book_id")} = 'read'
+    ORDER BY d.file_id
+    """,
+    since,
+) { FinishedDownload(it.long("file_id"), it.long("book_id")) }
 
 private const val BOOK_DOWNLOADS_SQL = """
     SELECT f.id, f.book_id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing, d.paused, d.paused_fraction
@@ -611,7 +629,7 @@ suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSec
                 INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, catalog_tracks, error, requested_at)
                 VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued', size_bytes = excluded.size_bytes,
-                    catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks, error = NULL, remove_pending = 0,
+                    catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks, error = NULL,
                     paused = 0, paused_fraction = NULL, requested_at = excluded.requested_at
                 """,
                 fileId, file.first, file.second, file.second, file.third, at + offset / 1000.0,
@@ -688,7 +706,7 @@ suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
     for (fileId in replaced) {
         db.execute(
             """
-            UPDATE downloads SET state = 'queued', error = NULL, remove_pending = 0, replacing = 1,
+            UPDATE downloads SET state = 'queued', error = NULL, replacing = 1,
                 size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
                 catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
                 catalog_tracks = (SELECT track_key FROM book_files WHERE id = downloads.file_id)
@@ -699,23 +717,6 @@ suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
     }
     replaced
 }
-
-/**
- * Marks a finished Download to go once the reader lets go of it: the
- * reader's pages read the file as they open. Only one on the device, or
- * whose old copy still is.
- */
-suspend fun CatalogStore.markRemovePending(fileId: Long) = write { db ->
-    db.execute("UPDATE downloads SET remove_pending = 1 WHERE file_id = ? AND (state = 'done' OR replacing = 1)", fileId)
-}
-
-/** Calls off a removal waiting for the reader, as going back from the end does. */
-suspend fun CatalogStore.clearRemovePending(fileId: Long) = write { db ->
-    db.execute("UPDATE downloads SET remove_pending = 0 WHERE file_id = ?", fileId)
-}
-
-/** The Downloads waiting for the reader to let go of them before they're removed. */
-fun removePending(db: Db): List<Long> = db.longs("SELECT file_id FROM downloads WHERE remove_pending = 1")
 
 suspend fun CatalogStore.deleteDownloads(fileIds: List<Long>) {
     if (fileIds.isEmpty()) return

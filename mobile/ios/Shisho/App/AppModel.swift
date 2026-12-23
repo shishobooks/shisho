@@ -761,8 +761,14 @@ final class AppModel {
 
     /// Closes the reader, recording what was read.
     func closeReader() {
-        reader?.close()
+        guard let open = reader else { return }
+        open.close()
         reader = nil
+        // A Book finished while it was open here keeps its Downloads until
+        // a sync after it closes.
+        if session?.downloads.waitingForReader == true {
+            Task { await syncNow() }
+        }
     }
 
     /// The diagnostics export, for the user to read before sharing it: the
@@ -1459,6 +1465,7 @@ final class AppModel {
             // Caught up, so a File missing from the copy has left the library,
             // and one with a new size was replaced.
             session.downloads.dropOrphans()
+            session.downloads.removeFinished(reading: reader?.bookID)
             session.downloads.refreshReplaced()
             prefetchCoversIfWanted(session)
         } catch {
@@ -1946,6 +1953,13 @@ enum OpenReader {
         switch self {
         case .reflowable(let model): model.id
         case .pages(let model): model.id
+        }
+    }
+
+    @MainActor var bookID: Int {
+        switch self {
+        case .reflowable(let model): model.file.book.id
+        case .pages(let model): model.file.book.id
         }
     }
 

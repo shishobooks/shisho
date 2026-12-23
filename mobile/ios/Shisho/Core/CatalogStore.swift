@@ -204,6 +204,9 @@ final class CatalogStore: Sendable {
         migrator.registerMigration("v7") { db in
             try CatalogStore.addDownloadPause(db)
         }
+        migrator.registerMigration("v8") { db in
+            try CatalogStore.addFinishedSeen(db)
+        }
         return migrator
     }
 
@@ -447,9 +450,9 @@ final class CatalogStore: Sendable {
                 try db.execute(
                     sql: """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation, ended_seen_at, ended_seen_seq)
+                        book_authors, generation, ended_seen_at, ended_seen_seq, finished_seen_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END,
-                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
+                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END, CASE WHEN ? = 'finished' THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day,
                         end_day = excluded.end_day, outcome = excluded.outcome, paused = excluded.paused,
                         last_read_at = excluded.last_read_at, book_title = excluded.book_title,
@@ -461,6 +464,8 @@ final class CatalogStore: Sendable {
                             WHEN synced_read_throughs.ended_seen_seq IS NOT NULL AND synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
                             ELSE excluded.ended_seen_seq END,
+                        finished_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                            THEN synced_read_throughs.finished_seen_at ELSE excluded.finished_seen_at END,
                         former_book_id = CASE WHEN excluded.book_id IS NULL
                             THEN COALESCE(synced_read_throughs.book_id, synced_read_throughs.former_book_id) END
                     """,
@@ -474,7 +479,8 @@ final class CatalogStore: Sendable {
                                 // before ADR 0033 sends no seq; the log never
                                 // uses 0.
                                 readThrough.outcome.rawValue, Date().timeIntervalSince1970, readThrough.outcome.rawValue,
-                                readThrough.endSeq ?? (entry.seq == 0 ? nil : entry.seq), readThrough.endSeq != nil]
+                                readThrough.endSeq ?? (entry.seq == 0 ? nil : entry.seq),
+                                readThrough.outcome.rawValue, Date().timeIntervalSince1970, readThrough.endSeq != nil]
                 )
             }
         case .bookmark:

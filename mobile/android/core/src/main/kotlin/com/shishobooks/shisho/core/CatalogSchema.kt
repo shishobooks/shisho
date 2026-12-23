@@ -28,6 +28,14 @@ internal val catalogMigrations = listOf(
         // How far it had got when paused (DownloadRow.pausedFraction).
         db.run("ALTER TABLE downloads ADD COLUMN paused_fraction REAL")
     },
+    Migration("v4") { db ->
+        // When the feed first brought a Read-through as finished, for
+        // finishedDownloads. Unlike ended_seen_at, changing the day it was
+        // finished leaves it. Those already here take that, the closest
+        // known.
+        db.run("ALTER TABLE synced_read_throughs ADD COLUMN finished_seen_at REAL")
+        db.run("UPDATE synced_read_throughs SET finished_seen_at = ended_seen_at WHERE outcome = 'finished'")
+    },
 )
 
 /**
@@ -629,7 +637,8 @@ private fun createJournal(db: Db) {
  * One row per File the user downloaded or asked to (ADR 0022). It has no
  * foreign key to book_files, whose rows a Book's update deletes and inserts
  * again; a row whose File left the catalog is found by [orphanedDownloads]
- * and removed with its file.
+ * and removed with its file. remove_pending is unused since Remove when
+ * finished goes by [finishedDownloads].
  */
 private fun createDownloads(db: Db) {
     db.run(

@@ -145,7 +145,6 @@ class PageReaderModel(
     private var closed = false
     private var loading: Job? = null
     private var waitingForConnection = false
-    private var readToEnd = false
     private var shownChapters: List<ReaderChapter> = file.chapters
     private val adjustments = AdjustmentRun()
     private var attempt = 0
@@ -519,7 +518,6 @@ class PageReaderModel(
 
     fun close() {
         noteReaderPlace()
-        if (!closed) session.downloads.released(fileId)
         closed = true
         context.unregisterComponentCallbacks(memory)
         loading?.cancel()
@@ -607,15 +605,6 @@ class PageReaderModel(
         if (phase != ReaderModel.Phase.Reading) return
         val place = place(page)
         tracker.moved(place)
-        if (place.atEnd && !readToEnd) {
-            readToEnd = true
-            // The pages are read from the File as they show, so it goes once the reader closes, or at the next launch.
-            session.downloads.finished(fileId, holding = true)
-        } else if (!place.atEnd && readToEnd) {
-            // Back from the end, which undoes an automatic finish.
-            readToEnd = false
-            session.downloads.unfinished(fileId)
-        }
     }
 
     override fun imageSourceLaidOut() {

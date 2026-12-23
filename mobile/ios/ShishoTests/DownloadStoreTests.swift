@@ -90,16 +90,10 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.orphanedDownloads).sorted(), [10, 11, 20, 30])
     }
 
-    /// A book read to its end goes once the reader lets go of it, so the
-    /// mark is kept, and a finished Download whose file is gone downloads
-    /// again.
-    func testPendingRemovalsAndRequeues() throws {
+    /// A finished Download whose file is gone downloads again.
+    func testRequeues() throws {
         try store.queueDownloads([10, 11])
         XCTAssertNotNil(try store.markDownloaded(fileID: 10, sizeBytes: 5))
-        try store.markRemovePending(fileID: 11)
-        XCTAssertEqual(try store.pool.read(CatalogStore.removePending), [], "only a finished Download")
-        try store.markRemovePending(fileID: 10)
-        XCTAssertEqual(try store.pool.read(CatalogStore.removePending), [10])
 
         try store.requeueDownloads([10])
         XCTAssertEqual(try store.pool.read { try CatalogStore.download($0, fileID: 10) }?.state, .queued)
@@ -429,6 +423,28 @@ final class DownloadWordsTests: XCTestCase {
     }
 }
 
+/// A Book finished before the update that keeps when it was first seen
+/// finished still counts, so a Download left behind goes.
+final class FinishedSeenMigrationTests: XCTestCase {
+    func testAFinishAlreadyOnTheDeviceCounts() throws {
+        let path = try temporaryDatabasePath()
+        let queue = try DatabaseQueue(path: path)
+        try CatalogStore.migrator.migrate(queue, upTo: "v7")
+        try queue.write { db in
+            for (id, outcome) in [(7, "finished"), (8, "abandoned")] {
+                try db.execute(sql: """
+                    INSERT INTO synced_read_throughs (id, book_id, end_day, outcome, paused, generation, ended_seen_at)
+                    VALUES (?, 1, '2026-12-01', ?, 0, 0, 100)
+                    """, arguments: [id, outcome])
+            }
+        }
+        try queue.close()
+
+        let updated = try temporaryStore(path: path)
+        XCTAssertEqual(try updated.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM synced_read_throughs WHERE finished_seen_at = 100") }, [7])
+    }
+}
+
 /// The manager's rules for Downloads already on the device: Remove when
 /// finished, which the Maestro flow reaches only through the player, and a
 /// File the server replaced.
@@ -436,9 +452,11 @@ final class DownloadWordsTests: XCTestCase {
 final class DownloadManagerTests: XCTestCase {
     private var session: AccountSession!
     private var removeWhenFinished = false
+    private var removeWhenFinishedSince = 0.0
 
     override func setUp() async throws {
         removeWhenFinished = DownloadSettings.removeWhenFinished
+        removeWhenFinishedSince = DownloadSettings.removeWhenFinishedSince
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-server-\(UUID().uuidString)", isDirectory: true)
         let account = Account(id: "test-\(UUID().uuidString)", addresses: [missing], username: "u", userID: 1,
                               deviceID: "me", serverVersion: "dev", thumbnailRenderKey: "", capabilities: [], signedOut: false,
@@ -456,6 +474,7 @@ final class DownloadManagerTests: XCTestCase {
 
     override func tearDown() async throws {
         DownloadSettings.removeWhenFinished = removeWhenFinished
+        DownloadSettings.removeWhenFinishedSince = removeWhenFinishedSince
         session.downloads.stop()
         AccountData(accountID: session.account.id).remove()
     }
@@ -467,49 +486,102 @@ final class DownloadManagerTests: XCTestCase {
         return session.downloads.location(fileID: fileID, fileType: fileType)
     }
 
-    func testAFinishedFileIsRemovedOnlyWithTheSettingOn() throws {
-        let audiobook = try downloaded(10, "m4b")
+    /// What the feed brings as Book 1's Read-through begins or ends, here or
+    /// anywhere else.
+    private func readThrough(_ id: Int = 7, _ outcome: String = "finished", endDay: String = "2026-12-23") throws {
+        let end = outcome == "underway" ? "" : "\"end_day\":\"\(endDay)\","
+        try apply(#"{"kind":"read_through","id":\#(id),"read_through":{"id":\#(id),"book_id":1,\#(end)"outcome":"\#(outcome)","paused":false}}"#)
+    }
+
+    private func apply(_ entry: String) throws {
+        try session.store.apply(makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data("""
+        {"entries":[\(entry)],"cursor":\(try session.store.syncState().cursor + 1)}
+        """.utf8)))
+    }
+
+    private func turnOnRemoveWhenFinished() {
         session.downloads.removeWhenFinished = false
-        session.downloads.finished(fileID: 10)
-        XCTAssertNotNil(session.downloads.localFile(fileID: 10), "kept with the setting off")
-
         session.downloads.removeWhenFinished = true
-        session.downloads.finished(fileID: 10)
-        XCTAssertNil(session.downloads.localFile(fileID: 10))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: audiobook.path))
-        XCTAssertNil(try session.store.pool.read { try CatalogStore.download($0, fileID: 10) })
     }
 
-    func testABookFinishedInTheReaderGoesWhenTheReaderLetsGo() throws {
-        let ebook = try downloaded(11, "epub")
-        session.downloads.removeWhenFinished = true
-        session.downloads.finished(fileID: 11, holding: true)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: ebook.path), "the reader's pages still read it")
+    private var onDevice: [Int] { [10, 11, 12].filter { session.downloads.localFile(fileID: $0) != nil } }
 
-        session.downloads.released(fileID: 11)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: ebook.path))
-        XCTAssertNil(try session.store.pool.read { try CatalogStore.download($0, fileID: 11) })
-    }
-
-    /// Peeking at the end and going back, which undoes an automatic finish,
-    /// keeps the Download.
-    func testGoingBackFromTheEndKeepsTheDownload() throws {
-        let ebook = try downloaded(11, "epub")
-        session.downloads.removeWhenFinished = true
-        session.downloads.finished(fileID: 11, holding: true)
-        session.downloads.unfinished(fileID: 11)
-        session.downloads.released(fileID: 11)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: ebook.path))
-        XCTAssertNotNil(session.downloads.localFile(fileID: 11))
-    }
-
-    /// A supplement never finishes a Read-through, so reaching its end
-    /// doesn't remove it.
-    func testASupplementIsntRemovedAtItsEnd() throws {
+    /// Every File goes, the supplement too, whatever day it was finished.
+    func testAFinishedBooksDownloadsAreRemoved() throws {
+        turnOnRemoveWhenFinished()
+        let audiobook = try downloaded(10, "m4b")
         _ = try downloaded(12, "epub")
-        session.downloads.removeWhenFinished = true
-        session.downloads.finished(fileID: 12)
-        XCTAssertNotNil(session.downloads.localFile(fileID: 12))
+        try session.store.queueDownloads([11])
+        try readThrough(7, "underway")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10, 12], "still being read")
+
+        try readThrough(7, endDay: "2026-01-02")
+        XCTAssertEqual(onDevice, [10, 12], "until the sync that brings it is done")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audiobook.path))
+        XCTAssertEqual(try session.store.pool.read { try CatalogStore.downloads($0) }.map(\.fileID), [], "nor is one on its way wanted")
+    }
+
+    /// Turning the setting on removes nothing finished before then.
+    func testFinishedDownloadsAreRemovedOnlyWithTheSettingOn() throws {
+        _ = try downloaded(10, "m4b")
+        session.downloads.removeWhenFinished = false
+        try readThrough()
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10])
+
+        turnOnRemoveWhenFinished()
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10])
+        try readThrough(8)
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [], "finished again since")
+    }
+
+    /// Downloaded after it was finished, or not Read now: being read again,
+    /// on To Read, a Reference, or given up on since.
+    func testADownloadStillWantedIsKept() throws {
+        turnOnRemoveWhenFinished()
+        try readThrough()
+        _ = try downloaded(10, "m4b")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10], "downloaded after it was finished")
+        try readThrough(endDay: "2026-01-02")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10], "a new date for the same finish isn't a new one")
+
+        try readThrough(8)
+        for wanted in [#""to_read_position":1,"reference":false"#, #""to_read_position":null,"reference":true"#] {
+            try apply(#"{"kind":"user_book","id":1,"user_book":{"book_id":1,\#(wanted)}}"#)
+            session.downloads.removeFinished()
+            XCTAssertEqual(onDevice, [10], wanted)
+        }
+        try apply(#"{"kind":"user_book","id":1,"deleted":true}"#)
+        try readThrough(9, "abandoned")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10], "given up on since")
+        try readThrough(9, "underway")
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [10], "being read again")
+    }
+
+    /// The reader's pages read the File, and going back from the end undoes
+    /// an automatic finish, so a Book open in it stays, whichever File is
+    /// open, until a sync after the reader closes.
+    func testABookOpenInTheReaderIsKeptUntilItCloses() throws {
+        turnOnRemoveWhenFinished()
+        _ = try downloaded(10, "m4b")
+        _ = try downloaded(11, "epub")
+        try readThrough()
+        session.downloads.removeFinished(reading: 1)
+        XCTAssertEqual(onDevice, [10, 11])
+        XCTAssertTrue(session.downloads.waitingForReader)
+
+        session.downloads.removeFinished()
+        XCTAssertEqual(onDevice, [])
+        XCTAssertFalse(session.downloads.waitingForReader)
     }
 
     /// A File the server replaced downloads again, and the copy on the
@@ -526,11 +598,11 @@ final class DownloadManagerTests: XCTestCase {
         // Still on the device for the Library's filter and dimming.
         XCTAssertEqual(try session.store.pool.read(CatalogStore.downloadedBookIDs), [1])
 
-        // Finished in the reader meanwhile, with Remove when finished on, it
-        // goes when the reader lets go, replacement and all.
-        session.downloads.removeWhenFinished = true
-        session.downloads.finished(fileID: 10, holding: true)
-        session.downloads.released(fileID: 10)
+        // Finished meanwhile, with Remove when finished on, it goes,
+        // replacement and all.
+        turnOnRemoveWhenFinished()
+        try readThrough()
+        session.downloads.removeFinished()
         XCTAssertNil(session.downloads.localFile(fileID: 10))
         XCTAssertNil(try session.store.pool.read { try CatalogStore.download($0, fileID: 10) })
     }

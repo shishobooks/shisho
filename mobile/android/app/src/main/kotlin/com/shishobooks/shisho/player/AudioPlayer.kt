@@ -92,9 +92,6 @@ sealed interface PlayerProblem {
 interface PlayerDownloads {
     /** The File's Download on the device, or null. */
     fun localFile(fileId: Long): java.io.File?
-
-    /** The File was listened to its end: Remove when finished applies. */
-    fun finished(fileId: Long)
 }
 
 /**
@@ -1334,7 +1331,6 @@ class AudioPlayer(
         stopSitting(now)
         updateNowPlaying()
         requestSync()
-        downloads.finished(file.fileId)
     }
 
     /**

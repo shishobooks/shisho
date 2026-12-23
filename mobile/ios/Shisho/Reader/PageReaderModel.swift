@@ -59,8 +59,6 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
     /// The File couldn't open for want of a connection: it opens once the
     /// connection is back.
     @ObservationIgnored private var waitingForConnection = false
-    /// The last page showed, which finishes the Read-through.
-    @ObservationIgnored private var readToEnd = false
     @ObservationIgnored private var shownChapters: [ReaderChapter]
     /// When the last run of VoiceOver adjustments to the scrubber was.
     @ObservationIgnored private var lastAdjustment: Date?
@@ -418,9 +416,6 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
 
     func close() {
         noteReaderPlace()
-        if !closed {
-            session.downloads.released(fileID: file.fileID)
-        }
         closed = true
         reloading?.cancel()
         turnWait?.cancel()
@@ -507,16 +502,6 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         guard phase == .reading else { return }
         let place = place(page)
         tracker.moved(place)
-        if place.atEnd, !readToEnd {
-            readToEnd = true
-            // The pages are read from the File as they show, so it goes
-            // once the reader closes, or at the next launch.
-            session.downloads.finished(fileID: file.fileID, holding: true)
-        } else if !place.atEnd, readToEnd {
-            // Back from the end, which undoes an automatic finish.
-            readToEnd = false
-            session.downloads.unfinished(fileID: file.fileID)
-        }
     }
 
     func imageSourceLaidOut() {

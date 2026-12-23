@@ -332,9 +332,6 @@
     "1 star" : {
 
     },
-    "A Download is removed once you listen to or read it to the end." : {
-
-    },
     "A change made on this device couldn't be saved on the server: %@" : {
 
     },
@@ -1520,6 +1517,9 @@
 
     },
     "On disk" : {
+
+    },
+    "Once you finish a Book, on this device or another, its Downloads are removed the next time the app syncs." : {
 
     },
     "One" : {
