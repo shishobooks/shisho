@@ -17,7 +17,9 @@ browser is on, or coming on, and held for a while), was_on (KOReader's note
 that Wi-Fi was on), auto_restore (KOReader's Restore Wi-Fi connection on
 resume), check (a check for a newer place the person is waiting on),
 reconnect_known (the background reconnect has connected on this device
-before), can_block (KOReader's blocking wait exists), can_turn_on
+before), can_block (KOReader's blocking wait exists), scan_freezes (that
+wait's scan can freeze the device, as everywhere but on a Kindle, whose own
+Wi-Fi service scans), can_turn_on
 (KOReader's direct turn-on exists) }.
 ]]
 local Wifi = {}
@@ -52,9 +54,26 @@ Wifi.WAIT_POLLS = 60
 Wifi.WATCH_EVERY = 15
 Wifi.WATCH_POLLS = 40
 
+-- BLOCK_EVERY is how often, and BLOCK_POLLS how many times, the plugin looks
+-- for the background reconnect's connection behind the sleep screen, where
+-- the device does nothing else meanwhile: RECONNECT_TIMEOUT at most.
+Wifi.BLOCK_EVERY = 0.25
+Wifi.BLOCK_POLLS = Wifi.RECONNECT_TIMEOUT / Wifi.BLOCK_EVERY
+
+-- A Kobo's background reconnect has the radio on within RADIO_ON_BY seconds,
+-- and turns it off itself only after waiting 15 seconds for a network, so no
+-- sooner than GIVES_UP_AFTER (takenAway).
+Wifi.RADIO_ON_BY = 8
+Wifi.GIVES_UP_AFTER = 15
+
+-- START_AGAIN_AFTER is how many seconds after something took Wi-Fi away the
+-- plugin reconnects, so what took it is done with the radio.
+Wifi.START_AGAIN_AFTER = 5
+
 --[[--
 plan is how to get online: "run" on Wi-Fi that's already up; "wait" for
-KOReader's own reconnect at wake; "reconnect" in the background; "block" on
+KOReader's own reconnect at wake; "reconnect" in the background;
+"block_reconnect" to do that while holding up the device; "block" on
 KOReader's blocking wait, with a second value saying whether Turn on is
 assumed for it; "usual" for KOReader's documented calls, which follow Turn
 on; or nil to stay offline.
@@ -64,6 +83,11 @@ network, is the permission to turn it on, but only where KOReader's
 background reconnect lets the plugin do it without getting in the way.
 Elsewhere KOReader's Turn on decides, as it always did, and a sync while away
 never turns Wi-Fi on where that needs the person.
+
+Behind the sleep screen, KOReader's blocking wait scans for networks, and
+that scan freezes a Kobo for minutes, past the power button, when Wi-Fi goes
+off under it. So there it's only for a device whose background reconnect has
+never connected, whose network may be saved only in KOReader.
 ]]
 function Wifi.plan(facts)
     if facts.online then return "run" end
@@ -76,6 +100,9 @@ function Wifi.plan(facts)
         return facts.context ~= "asleep" and "wait" or nil
     end
     if facts.context == "asleep" then
+        if facts.seamless and facts.reconnect and facts.reconnect_known and facts.scan_freezes then
+            return "block_reconnect"
+        end
         if not facts.seamless or not facts.can_block then return nil end
         if facts.restore then return "block", not facts.turn_on end
         if facts.turn_on then return "block", false end
@@ -108,6 +135,23 @@ function Wifi.fallback(facts)
     if facts.can_turn_on then return "turn_on" end
     if facts.turn_on then return "usual" end
     return nil
+end
+
+--[[--
+takenAway reports whether something else turned Wi-Fi off under a background
+reconnect, which then can't connect, from opts { kobo (the device is one,
+whose reconnect the timings are), on (Wi-Fi is on now), seen_on (it was
+since the reconnect began), elapsed (seconds since then), connected (it had
+connected), announced (KOReader announced Wi-Fi going off, as when the
+person turns it off), again (the plugin already reconnected once) }. A
+Bluetooth plugin on a Kobo whose Wi-Fi and Bluetooth share a radio does this:
+it turns Wi-Fi on to start Bluetooth, and off again after, without telling
+KOReader.
+]]
+function Wifi.takenAway(opts)
+    if not opts.kobo or opts.on or opts.announced or opts.again then return false end
+    if opts.connected then return true end
+    return (opts.seen_on or opts.elapsed >= Wifi.RADIO_ON_BY) and opts.elapsed < Wifi.GIVES_UP_AFTER
 end
 
 -- afterWaitFailed is what to do once KOReader's own reconnect, which the

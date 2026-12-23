@@ -285,6 +285,20 @@ type Args struct {
 	// own reconnect doesn't know.
 	WifiFails      bool
 	ReconnectFails bool
+	// WifiTakenBy turns Wi-Fi off on a Kobo while KOReader's background
+	// reconnect is still connecting: "bluetooth", as a Bluetooth plugin that
+	// powers the shared radio by itself does, without telling KOReader;
+	// "bluetooth_again", which does so to the next reconnect too; or
+	// "person", from KOReader's Wi-Fi menu.
+	WifiTakenBy string
+	// Kobo makes the device a Kobo, whose failed background reconnect turns
+	// Wi-Fi off again by itself. WifiTakenBy and SleepAfter imply the device,
+	// but not that.
+	Kobo bool
+	// SleepAfter puts plugin-wake's device, a Kobo, back to sleep that many
+	// seconds after the wake, and what's then left on the sleep screen is
+	// reported.
+	SleepAfter int
 	// NoWifiRestore makes the device one without KOReader's background
 	// reconnect, which only Kobo, Kindle, and Cervantes have, and NotSeamless
 	// one that can't turn Wi-Fi on without the person, as Android opens its
@@ -458,6 +472,15 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.ReconnectFails {
 		payload["reconnect_fails"] = true
+	}
+	if a.SleepAfter > 0 {
+		payload["sleep_after"] = a.SleepAfter
+	}
+	if a.Kobo {
+		payload["kobo"] = true
+	}
+	if a.WifiTakenBy != "" {
+		payload["wifi_taken_by"] = a.WifiTakenBy
 	}
 	if a.NoWifiRestore {
 		payload["no_wifi_restore"] = true

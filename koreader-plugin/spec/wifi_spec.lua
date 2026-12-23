@@ -1,7 +1,7 @@
 -- How the plugin gets online (ADR 0029).
 local Wifi = require("shisho/wifi")
 
--- kobo is a Kobo, Kindle, or Cervantes with Wi-Fi off and KOReader's Turn on
+-- kobo is a Kobo or Cervantes, or a Kindle with scan_freezes false, with Wi-Fi off and KOReader's Turn on
 -- left at its default, with overrides.
 local function kobo(context, overrides)
     local facts = {
@@ -13,6 +13,7 @@ local function kobo(context, overrides)
         turn_on = false,
         koreader_reconnecting = false,
         can_block = true,
+        scan_freezes = true,
         can_turn_on = true,
     }
     for key, value in pairs(overrides or {}) do facts[key] = value end
@@ -79,6 +80,40 @@ return {
         action, assume = Wifi.plan(kobo("asleep", { turn_on = true }))
         assert_eq(action, "block")
         assert_eq(assume, false, "nothing to assume when Turn on is set")
+    end,
+
+    ["behind the sleep screen, a background reconnect known to work is waited for instead of a scan"] = function()
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true })), "block_reconnect")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, turn_on = true })), "block_reconnect")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, can_block = false })), "block_reconnect",
+            "KOReader's blocking wait isn't needed")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, reconnect = false })), "block")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, koreader_reconnecting = true })), nil)
+        assert_eq(Wifi.plan(other("asleep", { reconnect_known = true })), nil)
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, scan_freezes = false })), "block",
+            "a Kindle's own Wi-Fi service scans, which doesn't freeze it")
+    end,
+
+    ["Wi-Fi that went off early in a reconnect was taken by something else"] = function()
+        local base = { kobo = true, on = false, seen_on = true, elapsed = 4 }
+        local function with(changes)
+            local o = {}
+            for k, v in pairs(base) do o[k] = v end
+            for k, v in pairs(changes) do o[k] = v end
+            return o
+        end
+        assert_eq(Wifi.takenAway(with{}), true)
+        assert_eq(Wifi.takenAway(with{ on = true }), false)
+        assert_eq(Wifi.takenAway(with{ seen_on = false }), false, "the radio takes a few seconds to come on")
+        assert_eq(Wifi.takenAway(with{ seen_on = false, elapsed = Wifi.RADIO_ON_BY }), true,
+            "it went on and off between looks")
+        assert_eq(Wifi.takenAway(with{ elapsed = Wifi.GIVES_UP_AFTER }), false,
+            "a Kobo's reconnect turns Wi-Fi off itself when it finds no network")
+        assert_eq(Wifi.takenAway(with{ announced = true }), false, "someone turned it off in KOReader")
+        assert_eq(Wifi.takenAway(with{ again = true }), false, "it reconnects once")
+        assert_eq(Wifi.takenAway(with{ kobo = false }), false, "the timings are a Kobo's")
+        assert_eq(Wifi.takenAway(with{ connected = true, elapsed = 60 }), true,
+            "once connected, the reconnect is done and turns nothing off")
     end,
 
     ["behind the sleep screen without the background reconnect, Turn on is still needed"] = function()

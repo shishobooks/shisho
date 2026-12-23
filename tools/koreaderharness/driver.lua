@@ -503,12 +503,40 @@ end
 -- Wi-Fi on, as Android does; missing removes network manager functions;
 -- wifi_was_on sets KOReader's note that Wi-Fi was on; radio_on starts with
 -- Wi-Fi on but connected to nothing; no_internet leaves the background
--- reconnect's network without a way to the internet.
+-- reconnect's network without a way to the internet; wifi_taken_by turns
+-- Wi-Fi off a few seconds into the background reconnect (takeWifi).
+--
+-- Behind the sleep screen the plugin waits without KOReader's event loop
+-- running, sleeping between looks, so there each sleep is what brings the
+-- background reconnect along: online after a few, or, when it fails, Wi-Fi
+-- off again after 15 seconds of them, as a Kobo's reconnect turns it off.
+-- With kobo, the device is one, and a reconnect that fails while the event
+-- loop runs turns Wi-Fi off too, 17 seconds in.
 --
 -- Loading NetworkMgr broadcasts NetworkConnected when the machine running
 -- the container is online, so that's dropped until net.listening, and
 -- commands deliver the event themselves until then.
 local function stubNetwork(online)
+    -- takeWifi has something else turn Wi-Fi off 4 seconds into a background
+    -- reconnect, before it connects, as wifi_taken_by says, and reports
+    -- whether it does.
+    local takes = 0
+    local function takeWifi()
+        local by = args.wifi_taken_by
+        takes = takes + 1
+        if not by or takes > (by == "bluetooth_again" and 2 or 1) then return false end
+        local NetworkMgr = require("ui/network/manager")
+        net.take = function()
+            net.take = nil
+            if by == "person" then
+                NetworkMgr:disableWifi(nil, true)
+            else
+                NetworkMgr:turnOffWifi()
+            end
+        end
+        UIManager:scheduleIn(4, function() if net.take then net.take() end end)
+        return true
+    end
     net = {
         online = online and true or false,
         radio = (online or args.radio_on) and true or false,
@@ -522,10 +550,18 @@ local function stubNetwork(online)
     end
     local Device = require("device")
     Device.hasWifiToggle = function() return true end
+    if args.kobo or args.wifi_taken_by or args.sleep_after then Device.isKobo = function() return true end end
     Device.hasWifiRestore = function() return not args.no_wifi_restore end
     Device.hasSeamlessWifiToggle = function() return not args.not_seamless end
     local NetworkMgr = require("ui/network/manager")
     local InfoMessage = require("ui/widget/infomessage")
+    local sleeps = 0
+    require("ffi/util").usleep = function()
+        sleeps = sleeps + 1
+        if net.connected and not args.no_internet and sleeps >= 4 then net.online = true end
+        if args.reconnect_fails and sleeps >= 60 then net.radio = false end
+        if net.take and sleeps >= 16 then net.take() end
+    end
     NetworkMgr.isOnline = function() return net.online end
     NetworkMgr.isConnected = function() return net.connected or net.online end
     NetworkMgr.isWifiOn = function() return net.radio end
@@ -537,7 +573,14 @@ local function stubNetwork(online)
         net.reconnects = net.reconnects + 1
         if not net.radio then net.turned_on = true end
         net.radio = true
-        if args.wifi_fails or args.reconnect_fails then return end
+        sleeps = 0
+        if args.kobo and args.reconnect_fails then
+            local reconnect = net.reconnects
+            UIManager:scheduleIn(17, function()
+                if net.reconnects == reconnect then net.radio = false end
+            end)
+        end
+        if args.wifi_fails or args.reconnect_fails or takeWifi() then return end
         -- A Kobo's background reconnect gets an address a moment before
         -- Wi-Fi reaches the internet, which KOReader's connectivity check
         -- doesn't wait for: here two of stepUI's steps later, after
@@ -589,6 +632,7 @@ local function stubNetwork(online)
     function net.startKOReaderReconnect()
         NetworkMgr:scheduleConnectivityCheck()
         net.radio = true
+        if takeWifi() then return end
         UIManager:scheduleIn(5, function() net.online = true end)
     end
     return net
@@ -1207,6 +1251,19 @@ commands["plugin-wake"] = function()
             net.listening = true
             local out = {}
             wake(plugin)
+            if args.sleep_after then
+                stepSeconds(args.sleep_after)
+                -- As KOReader does: the sleep screen, then Wi-Fi off, then
+                -- plugins hear of it.
+                require("device").screen_saver_mode = true
+                if net.radio then require("ui/network/manager"):disableWifi() end
+                -- What's left of the wake's reconnect turns the radio back
+                -- on, which KOReader doesn't stop.
+                net.radio = true
+                plugin:onSuspend()
+                out.plugin = pluginReport(plugin, { left_on_screen = sleepScreen() })
+                return out
+            end
             stepSeconds(1)
             turnPages(ui)
             stepSeconds(wait)
