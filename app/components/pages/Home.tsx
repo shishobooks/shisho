@@ -70,6 +70,10 @@ import {
   sortSpecsEqual,
   type SortLevel,
 } from "@/libraries/sortSpec";
+import {
+  AddBooksButton,
+  DropAnywhere,
+} from "@/prototype/upload/UploadPrototype";
 import type {
   Book,
   Genre,
@@ -652,6 +656,9 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
             />
           </div>
           <div className="flex-1" />
+          {/* PROTOTYPE, throwaway */}
+          {import.meta.env.DEV && <AddBooksButton label="Add books" />}
+          {import.meta.env.DEV && <DropAnywhere />}
           {!currentlyReading && libraryIdNum !== undefined && (
             <LibraryActionsMenu
               libraryId={libraryIdNum}

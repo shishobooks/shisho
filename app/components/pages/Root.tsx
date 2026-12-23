@@ -10,6 +10,7 @@ import { GettingStartedPanelProvider } from "@/contexts/GettingStarted";
 import { MobileNavProvider } from "@/contexts/MobileNav";
 import { NavigationHistoryProvider } from "@/contexts/NavigationHistory";
 import { useFillTimeZone } from "@/hooks/useFillTimeZone";
+import { UploadIndicator } from "@/prototype/upload/UploadPrototype";
 
 const Root = () => {
   useFillTimeZone();
@@ -28,6 +29,8 @@ const Root = () => {
               <MobileDrawer />
               <Toaster richColors />
               <BulkDownloadToast />
+              {/* PROTOTYPE, throwaway */}
+              {import.meta.env.DEV && <UploadIndicator />}
             </div>
           </ContentWidthProvider>
         </GettingStartedPanelProvider>

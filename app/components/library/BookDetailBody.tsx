@@ -60,6 +60,7 @@ import { useFileDownload } from "@/hooks/useFileDownload";
 import { useLeaveDeletedBook } from "@/hooks/useLeaveDeletedBook";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
+import { AddBooksButton } from "@/prototype/upload/UploadPrototype";
 import type {
   Book,
   CoverAspectRatio,
@@ -527,6 +528,12 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         >
           {formatCount(mainFiles.length, "file")}
         </h2>
+        {/* PROTOTYPE, throwaway */}
+        {import.meta.env.DEV && !isShareLink && (
+          <div className="mb-3">
+            <AddBooksButton label="Add files" />
+          </div>
+        )}
         <div className="space-y-2">
           {mainFiles.map((file) => renderFileRow(file, false))}
         </div>

@@ -57,6 +57,7 @@ import TagsList from "@/components/pages/TagsList";
 import ToRead from "@/components/pages/ToRead";
 import UserDetail from "@/components/pages/UserDetail";
 import { PASSWORD_SECTION_ID } from "@/components/preferences/PasswordSection";
+import UploadPrototype from "@/prototype/upload/UploadPrototype";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
 export const routes: RouteObject[] = [
@@ -395,6 +396,19 @@ export const routes: RouteObject[] = [
           </ProtectedRoute>
         ),
       },
+      // PROTOTYPE, throwaway: the upload flow. Do not merge.
+      ...(import.meta.env.DEV
+        ? [
+            {
+              path: "libraries/:libraryId/prototype-upload",
+              element: (
+                <ProtectedRoute checkLibraryAccess>
+                  <UploadPrototype />
+                </ProtectedRoute>
+              ),
+            },
+          ]
+        : []),
       {
         path: "libraries/:libraryId",
         element: (
