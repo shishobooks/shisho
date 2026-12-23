@@ -79,7 +79,7 @@ export function computeIdentifyEmptyState(
     return "Try searching without the author.";
   }
 
-  return "Check the spelling or try a shorter title.";
+  return "Check the spelling or try a different search term.";
 }
 
 /** Collapse duplicate types, last wins. The DB invariant is one identifier

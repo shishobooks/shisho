@@ -60,12 +60,12 @@ func TestAggregateEnricherSearches_StopsOnContextCancel(t *testing.T) {
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, pluginErrors, _ := aggregateEnricherSearches(ctx, runtimes, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(ctx, runtimes, "epub", runSearch, disabled, testLogger())
 
 	assert.Equal(t, []string{"first"}, invoked, "should stop invoking plugins once the context is cancelled")
-	require.Len(t, results, 1)
-	assert.Equal(t, "first", results[0].Title)
-	assert.Empty(t, pluginErrors, "client cancellation must not be reported as a plugin error")
+	require.Len(t, response.Results, 1)
+	assert.Equal(t, "first", response.Results[0].Title)
+	assert.Empty(t, response.Errors, "client cancellation must not be reported as a plugin error")
 }
 
 func TestAggregateEnricherSearches_CancellationNotReportedAsError(t *testing.T) {
@@ -81,10 +81,11 @@ func TestAggregateEnricherSearches_CancellationNotReportedAsError(t *testing.T) 
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, pluginErrors, _ := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
 
-	assert.Empty(t, results)
-	assert.Empty(t, pluginErrors, "context.Canceled must not be added to plugin errors")
+	assert.Empty(t, response.Results)
+	assert.Empty(t, response.SearchedPlugins)
+	assert.Empty(t, response.Errors, "context.Canceled must not be added to plugin errors")
 }
 
 func TestAggregateEnricherSearches_TimeoutStillReported(t *testing.T) {
@@ -100,11 +101,12 @@ func TestAggregateEnricherSearches_TimeoutStillReported(t *testing.T) {
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, pluginErrors, _ := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
 
-	assert.Empty(t, results)
-	require.Len(t, pluginErrors, 1, "per-plugin timeout must still be reported")
-	assert.Equal(t, "timed-out", pluginErrors[0].PluginID)
+	assert.Empty(t, response.Results)
+	assert.Empty(t, response.SearchedPlugins)
+	require.Len(t, response.Errors, 1, "per-plugin timeout must still be reported")
+	assert.Equal(t, "timed-out", response.Errors[0].PluginID)
 }
 
 func TestAggregateEnricherSearches_SkipsUnsupportedFileType(t *testing.T) {
@@ -121,13 +123,15 @@ func TestAggregateEnricherSearches_SkipsUnsupportedFileType(t *testing.T) {
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, _, skipped := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
 
 	assert.Equal(t, []string{"epub-only"}, invoked)
-	require.Len(t, results, 1)
-	assert.Equal(t, "epub-only", results[0].Title)
-	require.Len(t, skipped, 1)
-	assert.Equal(t, "cbz-only", skipped[0].PluginID)
+	require.Len(t, response.Results, 1)
+	assert.Equal(t, "epub-only", response.Results[0].Title)
+	require.Len(t, response.SearchedPlugins, 1)
+	assert.Equal(t, "epub-only", response.SearchedPlugins[0].PluginID)
+	require.Len(t, response.SkippedPlugins, 1)
+	assert.Equal(t, "cbz-only", response.SkippedPlugins[0].PluginID)
 }
 
 // Identify searches an enricher that declares no fileTypes for any File
@@ -139,14 +143,16 @@ func TestAggregateEnricherSearches_RunsEnricherWithoutFileTypes(t *testing.T) {
 	var invoked []string
 	runSearch := func(_ context.Context, rt *fakeEnricherRuntime) (*SearchResponse, error) {
 		invoked = append(invoked, rt.PluginID())
-		return &SearchResponse{Results: []mediafile.ParsedMetadata{{Title: rt.PluginID()}}}, nil
+		return &SearchResponse{}, nil
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	_, _, skipped := aggregateEnricherSearches(context.Background(), runtimes, "cbz", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), runtimes, "cbz", runSearch, disabled, testLogger())
 
 	assert.Equal(t, []string{"any-type"}, invoked)
-	assert.Empty(t, skipped)
+	assert.Empty(t, response.SkippedPlugins)
+	require.Len(t, response.SearchedPlugins, 1)
+	assert.Equal(t, "any-type", response.SearchedPlugins[0].PluginID)
 }
 
 // Each result names the plugin that produced it, so the review form can
@@ -161,10 +167,10 @@ func TestAggregateEnricherSearches_ResultsCarryPluginName(t *testing.T) {
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, _, _ := aggregateEnricherSearches(context.Background(), []*fakeEnricherRuntime{rt}, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), []*fakeEnricherRuntime{rt}, "epub", runSearch, disabled, testLogger())
 
-	require.Len(t, results, 1)
-	assert.Equal(t, "Goodreads Metadata", results[0].PluginName)
+	require.Len(t, response.Results, 1)
+	assert.Equal(t, "Goodreads Metadata", response.Results[0].PluginName)
 }
 
 // Results from every enricher are merged into one list ranked by confidence,
@@ -196,10 +202,10 @@ func TestAggregateEnricherSearches_SortsByConfidence(t *testing.T) {
 	}
 	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
 
-	results, _, _ := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
+	response := aggregateEnricherSearches(context.Background(), runtimes, "epub", runSearch, disabled, testLogger())
 
-	titles := make([]string, len(results))
-	for i, r := range results {
+	titles := make([]string, len(response.Results))
+	for i, r := range response.Results {
 		titles[i] = r.Title
 	}
 	assert.Equal(t, []string{

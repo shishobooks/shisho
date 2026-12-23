@@ -239,7 +239,18 @@ describe("IdentifyBookDialog search sequencing", () => {
     deferredFor("Query A").resolve({
       results: [],
       total_plugins: 3,
-      searched_plugin_names: ["Google Books", "Open Library"],
+      searched_plugins: [
+        {
+          plugin_scope: "test",
+          plugin_id: "google",
+          plugin_name: "Google Books",
+        },
+        {
+          plugin_scope: "test",
+          plugin_id: "open",
+          plugin_name: "Open Library",
+        },
+      ],
       skipped_plugins: [
         { plugin_scope: "test", plugin_id: "audible", plugin_name: "Audible" },
       ],
@@ -251,11 +262,53 @@ describe("IdentifyBookDialog search sequencing", () => {
     expect(screen.queryByText(/Audible/)).toBeNull();
     await user.type(screen.getByLabelText("Author"), "Herbert");
     expect(
-      screen.getByText("Check the spelling or try a shorter title."),
+      screen.getByText("Check the spelling or try a different search term."),
     ).toBeInTheDocument();
-    await user.keyboard("{Enter}");
+    const input = screen.getByPlaceholderText(/Search by title/i);
+    await user.clear(input);
+    await user.type(input, "Query B{Enter}");
+    expect(screen.queryByText("No results found.")).toBeNull();
+    expect(screen.queryByText("Try searching without the author.")).toBeNull();
+    deferredFor("Query B").resolve({
+      results: [],
+      total_plugins: 1,
+      searched_plugins: [
+        {
+          plugin_scope: "test",
+          plugin_id: "google",
+          plugin_name: "Google Books",
+        },
+      ],
+    });
     expect(
       await screen.findByText("Try searching without the author."),
+    ).toBeInTheDocument();
+  });
+
+  it("distinguishes successful providers alongside a failed search", async () => {
+    renderDialog(makeBook({ title: "Query A" }));
+    deferredFor("Query A").resolve({
+      results: [],
+      total_plugins: 3,
+      searched_plugins: ["first", "second"].map((plugin_scope) => ({
+        plugin_scope,
+        plugin_id: "books",
+        plugin_name: "Books",
+      })),
+      errors: [
+        {
+          plugin_scope: "test",
+          plugin_id: "open",
+          plugin_name: "Open Library",
+          message: "Timeout",
+        },
+      ],
+    });
+    expect(await screen.findByText("Open Library failed")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Searched Books (first/books) and Books (second/books).",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -326,13 +379,18 @@ describe("IdentifyBookDialog search sequencing", () => {
     deferredFor("Custom title").resolve({
       results: [],
       total_plugins: 1,
-      searched_plugin_names: ["Audible"],
+      searched_plugins: [
+        { plugin_scope: "test", plugin_id: "audible", plugin_name: "Audible" },
+      ],
     });
     expect(await screen.findByText("Searched Audible.")).toBeInTheDocument();
 
     const picker = screen.getByRole("group", { name: "Apply to file" });
     await user.click(within(picker).getByRole("button", { name: /EPUB/ }));
     expect(input).toHaveValue("Custom title");
+    expect(
+      screen.getByText("Search again to find matches for this file."),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Searched Audible.")).toBeNull();
     expect(screen.queryByText("No results found.")).toBeNull();
   });

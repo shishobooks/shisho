@@ -181,7 +181,16 @@ export function IdentifyBookDialog({
   const isSearching = searchQuery.isFetching || searchQuery.isPaused;
   const results = searchQuery.data?.results ?? [];
   const pluginErrors = searchQuery.data?.errors ?? [];
-  const searchedNames = searchQuery.data?.searched_plugin_names ?? [];
+  const sameFile = submittedParams?.fileId === selectedFileId;
+  const searched = searchQuery.data?.searched_plugins ?? [];
+  const searchedNames = searched.map((provider) =>
+    searched.some(
+      (other) =>
+        other !== provider && other.plugin_name === provider.plugin_name,
+    )
+      ? `${provider.plugin_name} (${provider.plugin_scope}/${provider.plugin_id})`
+      : provider.plugin_name,
+  );
   const totalPlugins = searchQuery.data?.total_plugins ?? 0;
   const selectedFileType = selectedFile?.file_type;
 
@@ -429,7 +438,7 @@ export function IdentifyBookDialog({
                 )}
                 inert={isSearching && !!searchQuery.data}
               >
-                {searchQuery.data && pluginErrors.length > 0 && (
+                {searchQuery.data && sameFile && pluginErrors.length > 0 && (
                   <div className="mb-3 space-y-2">
                     {pluginErrors.map((err) => (
                       <div
@@ -453,16 +462,20 @@ export function IdentifyBookDialog({
                   </div>
                 )}
 
+                {searchQuery.data && !sameFile && results.length === 0 && (
+                  <p className="text-center py-12 text-muted-foreground">
+                    Search again to find matches for this file.
+                  </p>
+                )}
+
                 {searchQuery.data &&
-                  // A custom query stays in the input when switching files.
-                  // Its previous providers and tips belong to the old search.
-                  submittedParams?.fileId === selectedFileId &&
+                  sameFile &&
                   !searchQuery.isPlaceholderData &&
                   // The enricher list loads alongside the automatic search,
                   // so wait for it before saying none are installed.
                   enricherPlugins !== undefined &&
                   results.length === 0 &&
-                  pluginErrors.length === 0 && (
+                  (pluginErrors.length === 0 || searchedNames.length > 0) && (
                     <div className="text-center py-12 text-muted-foreground space-y-2">
                       <p>No results found.</p>
                       <p className="text-xs">

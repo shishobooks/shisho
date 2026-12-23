@@ -177,11 +177,8 @@ type PluginSearchError struct {
 	Message     string `json:"message"`
 }
 
-// PluginSearchSkipped reports an enricher that was skipped because it does
-// not declare support for the target file type. The frontend uses this to
-// distinguish "no plugins handle this file type" from "plugins ran and
-// returned nothing".
-type PluginSearchSkipped struct {
+// PluginSearchProvider identifies a provider by its scoped ID and display name.
+type PluginSearchProvider struct {
 	PluginScope string `json:"plugin_scope"`
 	PluginID    string `json:"plugin_id"`
 	PluginName  string `json:"plugin_name"`
@@ -192,12 +189,15 @@ type PluginSearchSkipped struct {
 // this search (after library + mode filtering but before file-type skipping),
 // which lets the frontend distinguish "every enricher was skipped" from
 // "some enrichers ran and returned nothing".
+// SearchedPlugins lists providers that completed successfully, including
+// those that found no matches. SkippedPlugins lists providers that
+// do not support the selected file type.
 type PluginSearchResponse struct {
-	Results             []EnrichSearchResult  `json:"results"`
-	Errors              []PluginSearchError   `json:"errors,omitempty"`
-	SearchedPluginNames []string              `json:"searched_plugin_names,omitempty"`
-	SkippedPlugins      []PluginSearchSkipped `json:"skipped_plugins,omitempty"`
-	TotalPlugins        int                   `json:"total_plugins"`
+	Results         []EnrichSearchResult   `json:"results"`
+	Errors          []PluginSearchError    `json:"errors,omitempty"`
+	SearchedPlugins []PluginSearchProvider `json:"searched_plugins,omitempty"`
+	SkippedPlugins  []PluginSearchProvider `json:"skipped_plugins,omitempty"`
+	TotalPlugins    int                    `json:"total_plugins"`
 }
 
 // ---------------------------------------------------------------------------

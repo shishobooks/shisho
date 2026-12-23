@@ -108,7 +108,7 @@ describe("computeIdentifyEmptyState", () => {
           totalPlugins: 3,
           skippedCount,
         }),
-      ).toBe("Check the spelling or try a shorter title.");
+      ).toBe("Check the spelling or try a different search term.");
     },
   );
 });
