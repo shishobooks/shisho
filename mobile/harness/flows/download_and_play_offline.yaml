@@ -11,6 +11,13 @@ name: Download, share, then listen and read offline
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
+# Listening to a Book already Read finishes nothing new, so an earlier
+# flow's finish goes first.
+- runScript:
+    file: scripts/reset_record.js
+    env:
+      CONTROL: ${CONTROL}
+      TITLES: Quiet Lighthouse
 - runFlow: subflows/launch_signed_in.yaml
 
 # Remove when finished on, from the Downloads tab's settings. Tapping the

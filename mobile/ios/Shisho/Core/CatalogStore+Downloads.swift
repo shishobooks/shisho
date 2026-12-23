@@ -424,13 +424,17 @@ extension CatalogStore {
     /// the web, and whatever day it was finished. Only a finish the feed has
     /// brought counts, after since, when the setting was turned on. A Book
     /// that isn't Read now, as one being read again, on To Read, or a
-    /// Reference, keeps its Downloads.
+    /// Reference, keeps its Downloads, and so does one whose place still
+    /// has to be sent, which may undo the finish, as going back from the end
+    /// does.
     static func finishedDownloads(_ db: Database, since: Double) throws -> [(fileID: Int, bookID: Int)] {
         try Row.fetchAll(db, sql: """
             SELECT d.file_id, f.book_id FROM downloads d JOIN book_files f ON f.id = d.file_id
             WHERE EXISTS (SELECT 1 FROM synced_read_throughs s
                     WHERE s.book_id = f.book_id AND s.outcome = 'finished' AND s.finished_seen_at > MAX(d.requested_at, ?))
                 AND \(statusExpression("f.book_id")) = 'read'
+                AND NOT EXISTS (SELECT 1 FROM journal j JOIN book_files jf ON jf.id = j.file_id
+                    WHERE jf.book_id = f.book_id AND j.type = 'reading_position' AND j.held_for IS NULL)
             ORDER BY d.file_id
             """, arguments: [since]).map { ($0["file_id"], $0["book_id"]) }
     }

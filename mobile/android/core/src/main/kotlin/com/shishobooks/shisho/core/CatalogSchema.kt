@@ -637,8 +637,7 @@ private fun createJournal(db: Db) {
  * One row per File the user downloaded or asked to (ADR 0022). It has no
  * foreign key to book_files, whose rows a Book's update deletes and inserts
  * again; a row whose File left the catalog is found by [orphanedDownloads]
- * and removed with its file. remove_pending is unused since Remove when
- * finished goes by [finishedDownloads].
+ * and removed with its file.
  */
 private fun createDownloads(db: Db) {
     db.run(
@@ -660,8 +659,8 @@ private fun createDownloads(db: Db) {
             -- Queued again for a replaced File, its old copy still here.
             replacing INTEGER NOT NULL DEFAULT 0,
             requested_at REAL NOT NULL,
-            -- Finished while the reader still had it open, so it goes once
-            -- the reader lets go of it, or at the next launch.
+            -- Unused: Remove when finished once marked a Download here for
+            -- the reader to let go of (finishedDownloads).
             remove_pending INTEGER NOT NULL DEFAULT 0
         )
         """,

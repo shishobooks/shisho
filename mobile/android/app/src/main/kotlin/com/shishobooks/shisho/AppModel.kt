@@ -1681,7 +1681,9 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             // Once the copy has caught up, never between its pages, where a
             // File moving between Books can be out of both for a moment.
             session.downloads.dropOrphans()
-            session.downloads.removeFinished { reader?.bookId }
+            session.downloads.removeFinished(
+                reading = { reader?.bookId }, playing = { session.player.file?.book?.id.takeIf { session.player.isPlaying } },
+            )
             session.downloads.refreshReplaced()
         } catch (error: CancellationException) {
             throw error

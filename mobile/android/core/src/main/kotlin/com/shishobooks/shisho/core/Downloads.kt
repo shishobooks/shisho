@@ -560,7 +560,9 @@ data class FinishedDownload(val fileId: Long, val bookId: Long)
  * its end or marked Read, here, on another Device, or on the web, and
  * whatever day it was finished. Only a finish the feed has brought counts,
  * after since, when the setting was turned on. A Book that isn't Read now,
- * as one being read again, on To Read, or a Reference, keeps its Downloads.
+ * as one being read again, on To Read, or a Reference, keeps its Downloads,
+ * and so does one whose place still has to be sent, which may undo the
+ * finish, as going back from the end does.
  */
 fun finishedDownloads(db: Db, since: Double): List<FinishedDownload> = db.query(
     """
@@ -568,6 +570,8 @@ fun finishedDownloads(db: Db, since: Double): List<FinishedDownload> = db.query(
     WHERE EXISTS (SELECT 1 FROM synced_read_throughs s
             WHERE s.book_id = f.book_id AND s.outcome = 'finished' AND s.finished_seen_at > MAX(d.requested_at, ?))
         AND ${statusExpression("f.book_id")} = 'read'
+        AND NOT EXISTS (SELECT 1 FROM journal j JOIN book_files jf ON jf.id = j.file_id
+            WHERE jf.book_id = f.book_id AND j.type = 'reading_position' AND j.held_for IS NULL)
     ORDER BY d.file_id
     """,
     since,

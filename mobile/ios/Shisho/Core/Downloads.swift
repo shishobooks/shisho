@@ -881,13 +881,15 @@ final class DownloadManager {
     /// device is back online, still there to look something up in. reading
     /// is the Book open in the reader, whose pages read the File as they
     /// open, and where going back from the end undoes an automatic finish.
-    func removeFinished(reading: Int? = nil) {
+    /// playing is the one being listened to, whose later Tracks open as they
+    /// play: pausing it, or its end, syncs, and it goes then.
+    func removeFinished(reading: Int?, playing: Int?) {
         waitingForReader = false
         guard removeWhenFinished, let finished = try? store.pool.read({ db in
             try CatalogStore.finishedDownloads(db, since: DownloadSettings.removeWhenFinishedSince)
         }) else { return }
         waitingForReader = finished.contains { $0.bookID == reading }
-        let fileIDs = finished.filter { $0.bookID != reading }.map(\.fileID)
+        let fileIDs = finished.filter { $0.bookID != reading && $0.bookID != playing }.map(\.fileID)
         guard !fileIDs.isEmpty else { return }
         log("\(fileIDs.map { "file \($0)" }.joined(separator: ", ")): Book finished, so removed")
         remove(fileIDs)

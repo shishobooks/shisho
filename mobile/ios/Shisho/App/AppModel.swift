@@ -1465,7 +1465,7 @@ final class AppModel {
             // Caught up, so a File missing from the copy has left the library,
             // and one with a new size was replaced.
             session.downloads.dropOrphans()
-            session.downloads.removeFinished(reading: reader?.bookID)
+            session.downloads.removeFinished(reading: reader?.bookID, playing: player?.isPlaying == true ? player?.file?.book.id : nil)
             session.downloads.refreshReplaced()
             prefetchCoversIfWanted(session)
         } catch {

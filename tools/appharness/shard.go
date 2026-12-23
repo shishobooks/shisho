@@ -15,7 +15,7 @@ import (
 var flowSeconds = map[string]struct{ ios, android float64 }{
 	"access_change.yaml":                    {ios: 61.5, android: 42},
 	"browse_offline.yaml":                   {ios: 123.5, android: 50.5},
-	"download_and_play_offline.yaml":        {ios: 307.5, android: 146},
+	"download_and_play_offline.yaml":        {ios: 330, android: 152},
 	"download_and_play_tracks_offline.yaml": {ios: 163.5, android: 77.5},
 	"listen_offline.yaml":                   {ios: 258, android: 170.5},
 	"listen_to_the_end.yaml":                {ios: 63.5, android: 28},

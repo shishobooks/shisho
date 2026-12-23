@@ -513,12 +513,12 @@ final class DownloadManagerTests: XCTestCase {
         _ = try downloaded(12, "epub")
         try session.store.queueDownloads([11])
         try readThrough(7, "underway")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10, 12], "still being read")
 
         try readThrough(7, endDay: "2026-01-02")
         XCTAssertEqual(onDevice, [10, 12], "until the sync that brings it is done")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: audiobook.path))
         XCTAssertEqual(try session.store.pool.read { try CatalogStore.downloads($0) }.map(\.fileID), [], "nor is one on its way wanted")
@@ -529,14 +529,14 @@ final class DownloadManagerTests: XCTestCase {
         _ = try downloaded(10, "m4b")
         session.downloads.removeWhenFinished = false
         try readThrough()
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10])
 
         turnOnRemoveWhenFinished()
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10])
         try readThrough(8)
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [], "finished again since")
     }
 
@@ -546,24 +546,24 @@ final class DownloadManagerTests: XCTestCase {
         turnOnRemoveWhenFinished()
         try readThrough()
         _ = try downloaded(10, "m4b")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10], "downloaded after it was finished")
         try readThrough(endDay: "2026-01-02")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10], "a new date for the same finish isn't a new one")
 
         try readThrough(8)
         for wanted in [#""to_read_position":1,"reference":false"#, #""to_read_position":null,"reference":true"#] {
             try apply(#"{"kind":"user_book","id":1,"user_book":{"book_id":1,\#(wanted)}}"#)
-            session.downloads.removeFinished()
+            session.downloads.removeFinished(reading: nil, playing: nil)
             XCTAssertEqual(onDevice, [10], wanted)
         }
         try apply(#"{"kind":"user_book","id":1,"deleted":true}"#)
         try readThrough(9, "abandoned")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10], "given up on since")
         try readThrough(9, "underway")
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [10], "being read again")
     }
 
@@ -575,13 +575,53 @@ final class DownloadManagerTests: XCTestCase {
         _ = try downloaded(10, "m4b")
         _ = try downloaded(11, "epub")
         try readThrough()
-        session.downloads.removeFinished(reading: 1)
+        session.downloads.removeFinished(reading: 1, playing: nil)
         XCTAssertEqual(onDevice, [10, 11])
         XCTAssertTrue(session.downloads.waitingForReader)
 
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertEqual(onDevice, [])
         XCTAssertFalse(session.downloads.waitingForReader)
+    }
+
+    /// A Book playing stays, whose later Tracks still open, until the sync
+    /// pausing it asks for.
+    func testABookPlayingIsKeptUntilItStops() throws {
+        turnOnRemoveWhenFinished()
+        _ = try downloaded(10, "m4b")
+        try readThrough()
+        session.downloads.removeFinished(reading: nil, playing: 1)
+        XCTAssertEqual(onDevice, [10])
+        XCTAssertFalse(session.downloads.waitingForReader)
+        session.downloads.removeFinished(reading: nil, playing: nil)
+        XCTAssertEqual(onDevice, [])
+    }
+
+    /// A place still to send may undo the finish, as going back from the end
+    /// just before closing the reader does.
+    func testABookWithAPlaceToSendIsKept() throws {
+        turnOnRemoveWhenFinished()
+        _ = try downloaded(10, "m4b")
+        try readThrough()
+        try session.store.pool.write { db in
+            try db.execute(sql: "INSERT INTO journal (event_id, type, at, payload, file_id) VALUES ('e', 'reading_position', 1, '{}', 11)")
+        }
+        session.downloads.removeFinished(reading: nil, playing: nil)
+        XCTAssertEqual(onDevice, [10])
+        try session.store.pool.write { try $0.execute(sql: "DELETE FROM journal") }
+        session.downloads.removeFinished(reading: nil, playing: nil)
+        XCTAssertEqual(onDevice, [])
+    }
+
+    /// An account's first copy brings finishes from before this device,
+    /// which can come after their Book was downloaded.
+    func testAFinishTheFirstCopyBringsIsntNew() throws {
+        turnOnRemoveWhenFinished()
+        _ = try downloaded(10, "m4b")
+        try session.store.pool.write { try $0.execute(sql: "UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        try readThrough()
+        session.downloads.removeFinished(reading: nil, playing: nil)
+        XCTAssertEqual(onDevice, [10])
     }
 
     /// A File the server replaced downloads again, and the copy on the
@@ -602,7 +642,7 @@ final class DownloadManagerTests: XCTestCase {
         // replacement and all.
         turnOnRemoveWhenFinished()
         try readThrough()
-        session.downloads.removeFinished()
+        session.downloads.removeFinished(reading: nil, playing: nil)
         XCTAssertNil(session.downloads.localFile(fileID: 10))
         XCTAssertNil(try session.store.pool.read { try CatalogStore.download($0, fileID: 10) })
     }

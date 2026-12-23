@@ -452,7 +452,9 @@ final class CatalogStore: Sendable {
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
                         book_authors, generation, ended_seen_at, ended_seen_seq, finished_seen_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END,
-                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END, CASE WHEN ? = 'finished' THEN ? END)
+                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END, CASE WHEN ? = 'finished'
+                            -- The first copy brings finishes from before this device.
+                            AND NOT (SELECT starting_over AND first_copy FROM sync_state WHERE id = 1) THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day,
                         end_day = excluded.end_day, outcome = excluded.outcome, paused = excluded.paused,
                         last_read_at = excluded.last_read_at, book_title = excluded.book_title,

@@ -615,16 +615,19 @@ class DownloadManager(
      * Book finished offline keeps its Downloads until the device is back
      * online, still there to look something up in. reading is the Book open
      * in the reader, whose pages read the File as they open, and where going
-     * back from the end undoes an automatic finish.
+     * back from the end undoes an automatic finish. playing is the one being
+     * listened to, whose later Tracks open as they play: pausing it, or its
+     * end, syncs, and it goes then.
      */
-    suspend fun removeFinished(reading: () -> Long?) {
+    suspend fun removeFinished(reading: () -> Long?, playing: () -> Long?) {
         waitingForReader = false
         if (!settings.removeWhenFinished) return
         val finished = store.read { finishedDownloads(it, settings.removeWhenFinishedSince) }
         // Asked after the read, so a Book opened meanwhile stays.
         val open = reading()
+        val heard = playing()
         waitingForReader = finished.any { it.bookId == open }
-        val fileIds = finished.filter { it.bookId != open }.map { it.fileId }
+        val fileIds = finished.filter { it.bookId != open && it.bookId != heard }.map { it.fileId }
         if (fileIds.isEmpty()) return
         log("${files(fileIds)}: Book finished, so removed")
         remove(fileIds)

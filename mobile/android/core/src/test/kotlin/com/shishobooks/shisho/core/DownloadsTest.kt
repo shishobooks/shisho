@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import java.util.concurrent.TimeUnit
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -322,6 +323,52 @@ class DownloadStoreTest {
         assertEquals(emptyList(), store.finished(), "given up on since")
         store.readThrough(9, "underway")
         assertEquals(emptyList(), store.finished(), "being read again")
+    }
+
+    /** A place still to send may undo the finish, as going back from the end just before closing the reader does. */
+    @Test
+    fun aBookWithAPlaceToSendKeepsItsDownloads() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10), at = nowSeconds() - 60)
+        store.readThrough()
+        store.write { it.execute("INSERT INTO journal (event_id, type, at, payload, file_id) VALUES ('e', 'reading_position', 1, '{}', 11)") }
+        assertEquals(emptyList(), store.finished())
+        store.write { it.execute("DELETE FROM journal") }
+        assertEquals(listOf(10L), store.finished())
+    }
+
+    /** An account's first copy brings finishes from before this device, which can come after their Book was downloaded. */
+    @Test
+    fun aFinishTheFirstCopyBringsIsntNew() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10), at = nowSeconds() - 60)
+        store.write { it.execute("UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        store.readThrough()
+        assertEquals(emptyList(), store.finished())
+    }
+
+    /** A Book finished before the update that keeps when it was first seen finished still counts, so a Download left behind goes. */
+    @Test
+    fun aFinishAlreadyOnTheDeviceCounts() = runTest {
+        val path = File.createTempFile("catalog", ".sqlite").apply { delete(); deleteOnExit() }.path
+        Database(path, catalogMigrations.takeWhile { it.name != "v4" }).apply {
+            write { db ->
+                for ((id, outcome) in listOf(7 to "finished", 8 to "abandoned")) {
+                    db.execute(
+                        """
+                        INSERT INTO synced_read_throughs (id, book_id, end_day, outcome, paused, generation, ended_seen_at)
+                        VALUES (?, 1, '2026-12-01', ?, 0, 0, 100)
+                        """,
+                        id, outcome,
+                    )
+                }
+            }
+            close()
+        }
+        Database(path, catalogMigrations).apply {
+            assertEquals(listOf(7L), read { db -> db.longs("SELECT id FROM synced_read_throughs WHERE finished_seen_at = 100") })
+            close()
+        }
     }
 
     @Test
