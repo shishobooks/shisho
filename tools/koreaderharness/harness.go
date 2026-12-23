@@ -295,7 +295,9 @@ type Args struct {
 	// as a Bluetooth plugin that powers the shared radio by itself does,
 	// without telling KOReader. That also happens to the next reconnect with
 	// "bluetooth_again", or with "bluetooth_connected" once that one has an
-	// address but isn't online yet. With "bluetooth_person_off" and
+	// address but isn't online yet. "bluetooth_address" does so to the first
+	// one, and "bluetooth_unseen" just as that one is done, before KOReader
+	// sees it connected. With "bluetooth_person_off" and
 	// "bluetooth_person_on", the person turns Wi-Fi off or on 3 seconds later.
 	WifiTakenBy string
 	// ReconnectKnown starts with the background reconnect known to work on

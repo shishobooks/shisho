@@ -63,11 +63,15 @@ Wifi.BLOCK_POLLS = Wifi.RECONNECT_TIMEOUT / Wifi.BLOCK_EVERY
 -- plugin reconnects, so what took it is done with the radio.
 Wifi.START_AGAIN_AFTER = 5
 
+-- GIVES_UP_AFTER is how many seconds a script that reconnects waits for a
+-- network at least before it gives up and turns Wi-Fi off.
+Wifi.GIVES_UP_AFTER = 15
+
 -- SWITCHING_EVERY is how often, and SWITCHING_POLLS how many times, a
 -- reconnect about to start looks whether a script is still turning the radio
 -- on or off.
 Wifi.SWITCHING_EVERY = 0.5
-Wifi.SWITCHING_POLLS = 10
+Wifi.SWITCHING_POLLS = 20
 
 --[[--
 plan is how to get online: "run" on Wi-Fi that's already up; "wait" for
@@ -142,17 +146,20 @@ takenAway reports whether something else turned Wi-Fi off under a background
 reconnect, which then can't connect, from opts { script (that reconnect is a
 script, as on a Kobo), on (Wi-Fi is on now), stranded (how many looks in a row
 found the script waiting for a network with Wi-Fi off, twice being more than
-the moment between its steps), connected (it had connected, so its script is
-done), announced (KOReader announced Wi-Fi going off, as when the person turns
+the moment between its steps), done_after (how many seconds after it began the
+script was over with Wi-Fi off, at most, or nil if it isn't or that isn't
+known), connected (it had connected, so its script is done), announced (KOReader announced Wi-Fi going off, as when the person turns
 it off), again (it already happened to this reconnect) }. A script that gives
-up turns Wi-Fi off as its last step, so it's never left waiting. A Bluetooth
+up turns Wi-Fi off as its last step, so it's never left waiting, and one over
+sooner than it gives up had connected. A Bluetooth
 plugin on a Kobo whose Wi-Fi and Bluetooth share a radio takes it away: it
 turns Wi-Fi on to start Bluetooth, and off again after, without telling
 KOReader.
 ]]
 function Wifi.takenAway(opts)
     if not opts.script or opts.on or opts.announced or opts.again then return false end
-    return opts.connected or opts.stranded >= 2
+    if opts.connected or opts.stranded >= 2 then return true end
+    return opts.done_after ~= nil and opts.done_after < Wifi.GIVES_UP_AFTER
 end
 
 -- afterWaitFailed is what to do once KOReader's own reconnect, which the

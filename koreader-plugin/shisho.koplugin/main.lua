@@ -109,16 +109,23 @@ local function scriptMatches(signal, pattern)
     return os.execute(('pkill %s -f "%s" 2>/dev/null'):format(signal, pattern)) == 0
 end
 
+-- newReconnect is a background reconnect that begins now, for
+-- shared.reconnect (watchReconnect).
+local function newReconnect()
+    return { began = os.time(), looks = 0 }
+end
+
 -- radioSwitching reports whether a script is turning the radio on or off.
 local function radioSwitching()
     return reconnectIsScript() and scriptMatches("-0", "[a]ble-wifi.sh")
 end
 
--- reconnectStranded reports whether the background reconnect is waiting for a
--- network with the radio off, which it never turns off before it's done.
-local function reconnectStranded()
-    return reconnectIsScript() and not NetworkMgr:isWifiOn()
-        and scriptMatches("-0", "[r]estore-wifi-async.sh") and not radioSwitching()
+-- scriptWithoutWifi is what the background reconnect's script is doing while
+-- Wi-Fi is off: "waiting" for a network, or "done". It's nil while the radio
+-- is being turned on or off.
+local function scriptWithoutWifi()
+    if radioSwitching() then return nil end
+    return scriptMatches("-0", "[r]estore-wifi-async.sh") and "waiting" or "done"
 end
 
 --[[--
@@ -726,6 +733,7 @@ end
 local RECHECK_AFTER = 60
 
 function Shisho:onNetworkConnected()
+    if shared.reconnect then shared.reconnect.connected = true end
     -- Wi-Fi a sync while away turned on is known now, before that sync turns
     -- it off again.
     local background = self:inBackgroundSync()
@@ -788,6 +796,7 @@ end
 -- when the person turns it off, so a reconnect under way isn't started again
 -- (Wifi.takenAway).
 function Shisho:onNetworkDisconnecting()
+    if shared.reconnect then shared.reconnect.connected = nil end
     for attempt in pairs(self.attempts or {}) do attempt.announced = true end
 end
 
@@ -914,10 +923,11 @@ function Shisho:onSuspend()
     if reconnecting and NetworkMgr.pending_connectivity_check and managerHas("unscheduleConnectivityCheck") then
         NetworkMgr:unscheduleConnectivityCheck()
     end
-    stopLeftoverReconnects(true)
+    local stopped = stopLeftoverReconnects(true)
     -- The reconnect may just have turned the radio on, after KOReader looked
-    -- whether to turn it off, and would now leave it on.
-    if reconnecting and reconnectIsScript() and NetworkMgr:isWifiOn() and not NetworkMgr:isConnected()
+    -- whether to turn it off, and would now leave it on. KOReader looks again
+    -- before the device sleeps.
+    if stopped and reconnecting and reconnectIsScript() and NetworkMgr:isWifiOn() and not NetworkMgr:isConnected()
         and managerHas("disableWifi") then
         NetworkMgr:disableWifi()
     end
@@ -1144,6 +1154,7 @@ function Shisho:goOnline(context, callback, key, opts)
         tapped = context == "tapped",
         was_on = self:wifiWasOn(),
         radio_was_on = NetworkMgr:isWifiOn(),
+        hold = opts.hold,
         reconnect = {},
         timers = {},
     }
@@ -1318,7 +1329,8 @@ function Shisho:startAttempt(attempt, action, assume_turn_on)
         -- file browser that closed meanwhile, so its failure counts.
         attempt.held_wait = attempt.facts.held
         if attempt.facts.reconnect then
-            shared.reconnect = shared.reconnect or {}
+            -- One whose beginning the plugin didn't see has no began.
+            shared.reconnect = shared.reconnect or { looks = 0 }
             attempt.reconnect = shared.reconnect
             attempt.start = function()
                 NetworkMgr:restoreWifiAsync()
@@ -1354,11 +1366,10 @@ else is turning on.
 ]]
 function Shisho:reconnect(attempt)
     attempt.reconnecting = true
-    shared.reconnect = {}
+    shared.reconnect = newReconnect()
     attempt.reconnect = shared.reconnect
     attempt.start = function()
-        -- What had the radio on when attempt began turned it off since.
-        if not NetworkMgr:isWifiOn() then attempt.radio_was_on = false end
+        if not NetworkMgr:isWifiOn() then self:ownRadio(attempt) end
         attempt.timeout = self:schedule(attempt, Wifi.RECONNECT_TIMEOUT, function() self:reconnectTimedOut(attempt) end)
         if NetworkMgr.pending_connectivity_check then NetworkMgr:unscheduleConnectivityCheck() end
         NetworkMgr:restoreWifiAsync()
@@ -1399,24 +1410,31 @@ end
 -- wifiTaken reports whether something else turned Wi-Fi off under attempt's
 -- background reconnect (Wifi.takenAway).
 local function wifiTaken(attempt)
-    attempt.stranded = reconnectStranded() and (attempt.stranded or 0) + 1 or 0
+    local reconnect = attempt.reconnect
+    local on = NetworkMgr:isWifiOn() and true or false
+    local doing = reconnectIsScript() and not on and scriptWithoutWifi()
+    attempt.stranded = doing == "waiting" and (attempt.stranded or 0) + 1 or 0
     return Wifi.takenAway{
         script = reconnectIsScript(),
-        on = NetworkMgr:isWifiOn() and true or false,
+        on = on,
         stranded = attempt.stranded,
-        connected = attempt.connected,
+        -- Something holding up KOReader's event loop makes looks late.
+        done_after = doing == "done" and reconnect.began
+            and math.max(reconnect.looks, os.time() - reconnect.began) or nil,
+        connected = attempt.connected or reconnect.connected,
         announced = attempt.announced,
-        again = attempt.reconnect.taken,
+        again = reconnect.taken,
     }
 end
 
 --[[--
 watchReconnect looks every second whether something else turned Wi-Fi off
 under attempt's background reconnect, and starts it again if so (startAgain).
-attempt.reconnect is that reconnect: taken once Wi-Fi was taken from it, and
-starting while it waits to start (startReconnect). It's shared, so a book
-opened meanwhile, whose reader waits for the same reconnect, goes on from
-there rather than start it once more.
+attempt.reconnect is that reconnect: when it began, and how many looks since;
+connected once KOReader announced its connection; taken once Wi-Fi was taken
+from it; and starting while it waits to start (startReconnect). It's shared,
+so a book opened meanwhile, whose reader waits for the same reconnect, goes on
+from there rather than start it once more.
 ]]
 function Shisho:watchReconnect(attempt)
     if not reconnectIsScript() then return end
@@ -1424,10 +1442,22 @@ function Shisho:watchReconnect(attempt)
         -- From here on, settleOnceOnline looks, or KOReader connects its own
         -- way (goOnlineUsually, fallBack).
         if attempt.connected or attempt.reconnect_over then return end
+        attempt.reconnect.looks = attempt.reconnect.looks + 1
         if not attempt.reconnect.starting and wifiTaken(attempt) then self:startAgain(attempt) end
         self:schedule(attempt, 1, look)
     end
     self:schedule(attempt, 1, look)
+end
+
+-- ownRadio notes that the radio is off now, so what attempt's reconnect turns
+-- on is the plugin's, even where something else, as a Bluetooth plugin, had it
+-- on when attempt began. That includes holding it for a book (openWindow).
+function Shisho:ownRadio(attempt)
+    if not attempt.radio_was_on then return end
+    attempt.radio_was_on = false
+    if Wifi.holds{ hold = attempt.hold, context = attempt.context, action = "reconnect", radio_was_on = false } then
+        self:openWindow(attempt, "reconnect")
+    end
 end
 
 -- startAgain starts attempt's background reconnect again, after something
@@ -1437,7 +1467,8 @@ end
 function Shisho:startAgain(attempt)
     logger.info("Shisho: something turned Wi-Fi off while it was connecting; reconnecting")
     attempt.reconnect.taken = true
-    attempt.connected = nil
+    attempt.connected, attempt.reconnect.connected = nil, nil
+    if attempt.reconnecting then self:ownRadio(attempt) end
     if attempt.timeout then UIManager:unschedule(attempt.timeout) end
     if attempt.reconnecting and NetworkMgr.pending_connectivity_check then NetworkMgr:unscheduleConnectivityCheck() end
     stopLeftoverReconnects()
@@ -1445,19 +1476,31 @@ function Shisho:startAgain(attempt)
 end
 
 -- startReconnect starts attempt's background reconnect in seconds, or later
--- while a script is still turning the radio on or off. What the person does
--- with Wi-Fi meanwhile stands: turned off, attempt gives up, and turned on, it
--- waits for that connection, which isn't the plugin's to turn off.
+-- while a script is still turning the radio on or off, giving up on one that
+-- takes too long, which isn't being out of range. What the person does with
+-- Wi-Fi meanwhile stands: turned off, attempt gives up, and turned on, it waits
+-- for that connection, which isn't the plugin's to turn off or hold.
 function Shisho:startReconnect(attempt, seconds, tries)
     tries = tries or 0
     attempt.reconnect.starting = true
     self:schedule(attempt, seconds, function()
-        if tries < Wifi.SWITCHING_POLLS and radioSwitching() then
+        local switching = radioSwitching()
+        if switching and tries < Wifi.SWITCHING_POLLS then
             return self:startReconnect(attempt, Wifi.SWITCHING_EVERY, tries + 1)
         end
         attempt.reconnect.starting = nil
         local theirs = NetworkMgr.pending_connection or NetworkMgr:isConnected()
-        if not theirs and not attempt.announced then return attempt.start() end
+        if theirs and shared.window then
+            UIManager:unschedule(shared.window.task)
+            shared.window = nil
+        end
+        if not theirs and not attempt.announced then
+            if not switching then return attempt.start() end
+            logger.info("Shisho: Wi-Fi is still being turned on or off; not reconnecting")
+            attempt.reconnect.taken = true
+            if contextOf(attempt) == "tapped" then return self:fallBack(attempt) end
+            return self:settleAttempt(attempt, false)
+        end
         -- An attempt that waits for a connection sees either by itself.
         if attempt.waiting then return end
         if theirs then
@@ -1493,9 +1536,10 @@ range either (settleAttempt).
 function Shisho:reconnectBlocking(attempt)
     attempt.reconnecting = true
     if not self:readyToBlock(attempt) then return end
+    attempt.reconnect = newReconnect()
     NetworkMgr:restoreWifiAsync()
     local connected, seen_on = false, false
-    for __ = 1, Wifi.BLOCK_POLLS do
+    for look = 1, Wifi.BLOCK_POLLS do
         ffiUtil.usleep(Wifi.BLOCK_EVERY * 1000 * 1000)
         if NetworkMgr:isConnected() then
             connected = true
@@ -1504,6 +1548,7 @@ function Shisho:reconnectBlocking(attempt)
         if NetworkMgr:isWifiOn() then
             seen_on = true
         elseif seen_on then
+            attempt.reconnect.looks = look * Wifi.BLOCK_EVERY
             attempt.reconnect.taken = wifiTaken(attempt)
             if attempt.reconnect.taken or attempt.stranded == 0 then break end
         end
@@ -2055,7 +2100,7 @@ function Shisho:onResume()
     -- (onNetworkConnected).
     shared.background_until = nil
     -- KOReader's own reconnect, if it makes one, is a new one.
-    shared.reconnect = nil
+    shared.reconnect = newReconnect()
     self:removeDailyWakeup()
     self:scheduleDaily()
     -- After the rest of KOReader hears of the wake, so its own Restore

@@ -559,7 +559,8 @@ local function stubNetwork(online)
         net.take = function()
             net.take = nil
             if by == "person" then return NetworkMgr:disableWifi(nil, true) end
-            startScript()
+            -- It ran a reconnect of its own, unless Wi-Fi was already on.
+            if by == "bluetooth_unseen" or by == "bluetooth_address" then scripts = {} else startScript() end
             NetworkMgr:turnOffWifi()
             if by == "bluetooth_person_off" then
                 UIManager:scheduleIn(3, function() NetworkMgr:disableWifi(nil, true) end)
@@ -567,6 +568,7 @@ local function stubNetwork(online)
                 UIManager:scheduleIn(3, function() NetworkMgr:turnOnWifiAndWaitForConnection() end)
             end
         end
+        if by == "bluetooth_address" then UIManager:scheduleIn(3, function() net.connected = true end) end
         local connects = by == "bluetooth_connected" and takes == 2
         UIManager:scheduleIn(connects and 1 or 4, function() if net.take then net.take() end end)
         return not connects
