@@ -241,9 +241,6 @@ class ReaderModel(
     /** The book couldn't open for want of a connection: it opens once the connection is back. */
     private var waitingForConnection = false
 
-    /** A page at the end showed, which finishes the Read-through. */
-    private var readToEnd = false
-
     /** The copy this open downloaded, which can go if it won't open, to be downloaded again on Try Again. */
     private var fetchedCopy: String? = null
 
@@ -701,7 +698,6 @@ class ReaderModel(
 
     fun close() {
         noteReaderPlace()
-        if (!closed) session.downloads.released(file.fileId)
         closed = true
         loading?.cancel()
         turnWait?.cancel()
@@ -778,15 +774,6 @@ class ReaderModel(
         place(location)
         fraction = location.fraction ?: fraction
         tracker.moved(ReadingPlace.of(arrival(location)))
-        if (location.atEnd == true && !readToEnd) {
-            readToEnd = true
-            // The pages read the file as they open, so it goes once the reader closes, or at the next launch.
-            session.downloads.finished(file.fileId, holding = true)
-        } else if (location.atEnd != true && readToEnd) {
-            // Back from the end, which undoes an automatic finish.
-            readToEnd = false
-            session.downloads.unfinished(file.fileId)
-        }
     }
 
     /** Notes where the page is; laidOutAgain when the page stayed put, which keeps the start known before. */

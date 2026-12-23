@@ -607,7 +607,7 @@ private struct DownloadSettingsCard: View {
                           emphasized: downloads.wifiOnly && downloads.wait == .wifi)
             SettingsDivider()
             SettingToggle(title: "Remove when finished",
-                          description: "A Download is removed once you listen to or read it to the end.",
+                          description: "Once you finish a Book, on this device or another, its Downloads are removed the next time the app syncs.",
                           isOn: $downloads.removeWhenFinished, identifier: "downloads.removeWhenFinished")
             SettingsDivider()
             SettingToggle(title: "Download Currently Reading",

@@ -28,6 +28,14 @@ internal val catalogMigrations = listOf(
         // How far it had got when paused (DownloadRow.pausedFraction).
         db.run("ALTER TABLE downloads ADD COLUMN paused_fraction REAL")
     },
+    Migration("v4") { db ->
+        // When the feed first brought a Read-through as finished, for
+        // finishedDownloads. Unlike ended_seen_at, changing the day it was
+        // finished leaves it. Those already here take that, the closest
+        // known.
+        db.run("ALTER TABLE synced_read_throughs ADD COLUMN finished_seen_at REAL")
+        db.run("UPDATE synced_read_throughs SET finished_seen_at = ended_seen_at WHERE outcome = 'finished'")
+    },
 )
 
 /**
@@ -651,8 +659,8 @@ private fun createDownloads(db: Db) {
             -- Queued again for a replaced File, its old copy still here.
             replacing INTEGER NOT NULL DEFAULT 0,
             requested_at REAL NOT NULL,
-            -- Finished while the reader still had it open, so it goes once
-            -- the reader lets go of it, or at the next launch.
+            -- Unused: Remove when finished once marked a Download here for
+            -- the reader to let go of (finishedDownloads).
             remove_pending INTEGER NOT NULL DEFAULT 0
         )
         """,

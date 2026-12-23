@@ -352,6 +352,9 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         open.close()
         reader = null
         bookOpenChanged()
+        // A Book finished while it was open here keeps its Downloads until
+        // a sync after it closes.
+        if (session?.downloads?.waitingForReader == true) scope.launch { syncNow() }
     }
 
     /** Clears the notes about changes the server refused, once read. */
@@ -1678,6 +1681,9 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             // Once the copy has caught up, never between its pages, where a
             // File moving between Books can be out of both for a moment.
             session.downloads.dropOrphans()
+            session.downloads.removeFinished(
+                reading = { reader?.bookId }, playing = { session.player.file?.book?.id.takeIf { session.player.isPlaying } },
+            )
             session.downloads.refreshReplaced()
         } catch (error: CancellationException) {
             throw error

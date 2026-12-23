@@ -84,9 +84,8 @@ extension CatalogStore {
             // bytes doesn't download it over and over.
             t.column("catalog_size", .integer).notNull().defaults(to: 0)
             t.column("error", .text)
-            // Read to its end with Remove when finished on, while the reader
-            // still had it open: it goes once the reader lets go of it, or
-            // at the next launch.
+            // Unused: Remove when finished once marked a Download here for
+            // the reader to let go of (finishedDownloads).
             t.column("remove_pending", .boolean).notNull().defaults(to: false)
             // Queued again for a replaced File, its old copy still here.
             t.column("replacing", .boolean).notNull().defaults(to: false)
@@ -105,6 +104,16 @@ extension CatalogStore {
             t.add(column: "paused", .boolean).notNull().defaults(to: false)
             t.add(column: "paused_fraction", .double)
         }
+    }
+
+    /// When the feed first brought a Read-through as finished, for
+    /// `finishedDownloads`. Unlike ended_seen_at, changing the day it was
+    /// finished leaves it. Those already here take that, the closest known.
+    static func addFinishedSeen(_ db: Database) throws {
+        try db.alter(table: "synced_read_throughs") { t in
+            t.add(column: "finished_seen_at", .double)
+        }
+        try db.execute(sql: "UPDATE synced_read_throughs SET finished_seen_at = ended_seen_at WHERE outcome = 'finished'")
     }
 
     /// The File Types a Download can be made of: the ones this version
@@ -297,7 +306,7 @@ extension CatalogStore {
                 VALUES (?, ?, 'queued', ?, ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued',
                     size_bytes = excluded.size_bytes, catalog_size = excluded.catalog_size, catalog_tracks = excluded.catalog_tracks,
-                    error = NULL, remove_pending = 0, paused = 0, paused_fraction = NULL, requested_at = excluded.requested_at
+                    error = NULL, paused = 0, paused_fraction = NULL, requested_at = excluded.requested_at
                 """, arguments: [fileID, row["file_type"], row["size_bytes"], row["size_bytes"], row["track_key"],
                                  at.timeIntervalSince1970 + Double(offset) / 1000])
             queued.append(fileID)
@@ -398,7 +407,7 @@ extension CatalogStore {
             let replaced = try CatalogStore.replacedDownloads(db)
             for fileID in replaced {
                 try db.execute(sql: """
-                    UPDATE downloads SET state = 'queued', error = NULL, remove_pending = 0, replacing = 1,
+                    UPDATE downloads SET state = 'queued', error = NULL, replacing = 1,
                         size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
                         catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
                         catalog_tracks = (SELECT track_key FROM book_files WHERE id = downloads.file_id)
@@ -409,29 +418,25 @@ extension CatalogStore {
         }
     }
 
-    /// Marks a Download to go once the reader lets go of it.
-    func markRemovePending(fileID: Int) throws {
-        try pool.write { db in
-            try db.execute(sql: "UPDATE downloads SET remove_pending = 1 WHERE file_id = ? AND (state = 'done' OR replacing)",
-                           arguments: [fileID])
-        }
-    }
-
-    /// Going back from the end, which undoes an automatic finish, keeps it.
-    func clearRemovePending(fileID: Int) throws {
-        try pool.write { db in
-            try db.execute(sql: "UPDATE downloads SET remove_pending = 0 WHERE file_id = ?", arguments: [fileID])
-        }
-    }
-
-    /// A supplement never finishes a Read-through, so Remove when finished
-    /// leaves it.
-    static func isSupplement(_ db: Database, fileID: Int) throws -> Bool {
-        try String.fetchOne(db, sql: "SELECT file_role FROM book_files WHERE id = ?", arguments: [fileID]) == "supplement"
-    }
-
-    static func removePending(_ db: Database) throws -> [Int] {
-        try Int.fetchAll(db, sql: "SELECT file_id FROM downloads WHERE remove_pending")
+    /// The Downloads of Books finished since they were asked for, for Remove
+    /// when finished: every File's, supplements included, whether the Book
+    /// was read to its end or marked Read, here, on another Device, or on
+    /// the web, and whatever day it was finished. Only a finish the feed has
+    /// brought counts, after since, when the setting was turned on. A Book
+    /// that isn't Read now, as one being read again, on To Read, or a
+    /// Reference, keeps its Downloads, and so does one whose place still
+    /// has to be sent, which may undo the finish, as going back from the end
+    /// does.
+    static func finishedDownloads(_ db: Database, since: Double) throws -> [(fileID: Int, bookID: Int)] {
+        try Row.fetchAll(db, sql: """
+            SELECT d.file_id, f.book_id FROM downloads d JOIN book_files f ON f.id = d.file_id
+            WHERE EXISTS (SELECT 1 FROM synced_read_throughs s
+                    WHERE s.book_id = f.book_id AND s.outcome = 'finished' AND s.finished_seen_at > MAX(d.requested_at, ?))
+                AND \(statusExpression("f.book_id")) = 'read'
+                AND NOT EXISTS (SELECT 1 FROM journal j JOIN book_files jf ON jf.id = j.file_id
+                    WHERE jf.book_id = f.book_id AND j.type = 'reading_position' AND j.held_for IS NULL)
+            ORDER BY d.file_id
+            """, arguments: [since]).map { ($0["file_id"], $0["book_id"]) }
     }
 
     func deleteDownloads(_ fileIDs: [Int]) throws {

@@ -3,6 +3,7 @@ package com.shishobooks.shisho.core
 import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
 import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -392,6 +393,23 @@ class SyncEngineTest {
         assertEquals(1, store.read(::pendingCount))
         assertFailsWith<ApiError.ServerPredatesApp> { ApiClient.journalResponse("""{"results":[{"id":"a","result":"accepted"}]}""".toByteArray(), sent = 2) }
         ApiClient.journalResponse("""{"results":[{"id":"a","result":"accepted"}]}""".toByteArray(), sent = 1)
+    }
+
+    /** A change made just as the journal is sent is pulled back too, so what follows a sync goes by what the server made of it. */
+    @Test
+    fun aChangeMadeAsTheJournalIsSentIsPulledToo() = runTest {
+        val store = CatalogFixture.dune()
+        var made = false
+        answer = acceptingJournal()
+        SyncEngine(client, store, capabilities = {
+            if (!made) {
+                made = true
+                runBlocking { store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null) }
+            }
+            emptyList()
+        }).run()
+        assertEquals(0, store.read(::pendingCount))
+        assertEquals(listOf("changes", "journal", "changes"), asked.map { if ("journal" in it) "journal" else "changes" })
     }
 
     /** Signing out sends what's waiting first. */

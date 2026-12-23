@@ -672,7 +672,7 @@
     <string name="wifi_only_waiting">Downloads wait until you\'re on Wi-Fi.</string>
     <string name="wifi_only_hint">Keeps Downloads off mobile data and metered Wi-Fi.</string>
     <string name="remove_when_finished">Remove when finished</string>
-    <string name="remove_when_finished_hint">A Download is removed once you listen to or read it to the end.</string>
+    <string name="remove_when_finished_hint">Once you finish a Book, on this device or another, its Downloads are removed the next time the app syncs.</string>
     <string name="currently_reading_downloads">Download Currently Reading</string>
     <string name="currently_reading_downloads_hint">The File you\'re reading or listening to in each Book on Currently Reading downloads by itself, so you can keep going offline.</string>
     <string name="to_read_downloads">Download the top of To Read</string>

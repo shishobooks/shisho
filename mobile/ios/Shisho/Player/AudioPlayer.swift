@@ -1053,7 +1053,6 @@ final class AudioPlayer {
         stopSitting(at: Date())
         updateNowPlaying()
         requestSync()
-        session.downloads.finished(fileID: file.fileID)
     }
 
     /// A File's Download arrived, went, or was replaced. The open File,

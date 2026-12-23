@@ -61,12 +61,14 @@ class SyncEngine(
             feedError = error
         }
         val pending = store.read(::pendingCount)
-        sendJournal()
+        // Counted too when made since: Remove when finished goes by a copy
+        // that holds what was sent.
+        val sent = sendJournal()
         feedError?.let { throw it }
         // A Read-through delete that got its id from that pull goes now,
         // with the changes waiting behind it, rather than next sync, and so
         // on while each pull lets more go.
-        var released = pending > 0 && pullFeedAndConfirm()
+        var released = (pending > 0 || sent) && pullFeedAndConfirm()
         var rounds = 0
         while (released && rounds++ < 5) {
             sendJournal()
@@ -186,15 +188,17 @@ class SyncEngine(
 
     /**
      * Sends the journal in batches until nothing sendable is left. Any
-     * failure keeps the whole batch, to send again.
+     * failure keeps the whole batch, to send again. It returns whether it
+     * sent anything.
      */
-    suspend fun sendJournal() {
+    suspend fun sendJournal(): Boolean {
+        var sent = false
         // Each round takes at least one event off the sendable list, so this
         // ends; the cap only guards against a server that answers oddly.
         repeat(50) {
             val listed = capabilities().sorted().joinToString(",")
             val rows = store.pendingJournal(listed, BATCH_SIZE)
-            if (rows.isEmpty()) return
+            if (rows.isEmpty()) return sent
             // Noted first, so a sync that stops once the server has them
             // still leaves the calendar's copies to fetch again.
             store.markCalendarStale(rows)
@@ -222,7 +226,9 @@ class SyncEngine(
             for (result in response.results.filter { it.reason.isNotEmpty() }) {
                 log("journal event ${result.result.raw}: ${result.reason}")
             }
+            sent = true
         }
+        return sent
     }
 
     /**

@@ -145,26 +145,4 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: book.path))
         XCTAssertNotNil(session.downloads.localFile(fileID: 8))
     }
-
-    /// Going back from the end undoes an automatic finish, so Remove when
-    /// finished keeps the book.
-    func testPeekingAtTheEndKeepsTheDownload() throws {
-        let removeWhenFinished = DownloadSettings.removeWhenFinished
-        defer { DownloadSettings.removeWhenFinished = removeWhenFinished }
-        let book = try downloadedBook()
-        session.downloads.removeWhenFinished = true
-        let model = model()
-        var end = page(nextChapter: nil)
-        end.atEnd = true
-        model.foliateMoved(end)
-        model.foliateMoved(page(nextChapter: nil))
-        model.close()
-        XCTAssertTrue(FileManager.default.fileExists(atPath: book.path))
-
-        // Reaching the end and staying there does remove it.
-        let again = self.model()
-        again.foliateMoved(end)
-        again.close()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: book.path))
-    }
 }

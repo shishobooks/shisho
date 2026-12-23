@@ -1,8 +1,9 @@
 # Download an ebook, a comic, and an audiobook and share the audiobook's
 # File, then take the server offline and relaunch the app, so nothing
 # streamed is left in memory: the audiobook plays from its Download to its
-# end, which removes the Download with Remove when finished on, and the
-# comic and the ebook open from their Downloads (#915, #921, #923, #927).
+# end, and the comic and the ebook open from their Downloads (#915, #921,
+# #923, #927). With Remove when finished on, the audiobook's Download stays
+# while offline and goes once the server is back.
 appId: ${APP_ID}
 name: Download, share, then listen and read offline
 ---
@@ -10,6 +11,13 @@ name: Download, share, then listen and read offline
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
+# Listening to a Book already Read finishes nothing new, so an earlier
+# flow's finish goes first.
+- runScript:
+    file: scripts/reset_record.js
+    env:
+      CONTROL: ${CONTROL}
+      TITLES: Quiet Lighthouse
 - runFlow: subflows/launch_signed_in.yaml
 
 # Remove when finished on, from the Downloads tab's settings. Tapping the
@@ -236,18 +244,13 @@ name: Download, share, then listen and read offline
       TAP_ID: tab.library
       UNTIL_ID: library.grid
 
-# Finished, so its Download is gone; the ebook's stays.
+# Finished, but its Download stays while offline.
 - runFlow:
     file: subflows/tap_until.yaml
     env:
       TAP_ID: tab.downloads
       UNTIL_ID: downloads.row
-      UNTIL_TEXT: "The Harness Novel.*"
-- extendedWaitUntil:
-    notVisible:
-      id: downloads.row
-      text: "Quiet Lighthouse.*"
-    timeout: 30000
+      UNTIL_TEXT: "Quiet Lighthouse.*"
 
 # The ebook opens offline.
 - runFlow:
@@ -282,3 +285,30 @@ name: Download, share, then listen and read offline
       id: reader.progress
       text: ".*Page [0-9]+ of 8.*"
     timeout: 30000
+
+# Back online, the finish syncs and the audiobook's Download goes; the
+# ebook's stays.
+- runFlow: subflows/show_reader_controls.yaml
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "The Harness Novel.*"
+- extendedWaitUntil:
+    notVisible:
+      id: downloads.row
+      text: "Quiet Lighthouse.*"
+    timeout: 120000
+- assertVisible:
+    id: downloads.row
+    text: "The Harness Novel.*"

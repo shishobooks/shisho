@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import java.util.concurrent.TimeUnit
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -274,30 +275,106 @@ class DownloadStoreTest {
         assertEquals(0, deletes)
     }
 
-    /**
-     * A File finished while the reader still has it open goes once the
-     * reader lets go of it. Going back from the end calls that off, and so
-     * does asking for it again.
-     */
-    @Test
-    fun aDownloadFinishedInTheReaderWaitsForItToLetGo() = runTest {
-        val store = store()
-        store.queueDownloads(listOf(10, 11))
-        store.markRemovePending(10)
-        assertEquals(emptyList(), store.read(::removePending), "only one on the device")
-        store.markDownloaded(10, 987)
-        store.markDownloaded(11, 1100)
-        store.markRemovePending(10)
-        store.markRemovePending(11)
-        assertEquals(listOf(10L, 11L), store.read(::removePending))
-        store.clearRemovePending(11)
-        assertEquals(listOf(10L), store.read(::removePending))
+    /** What the feed brings as Book 1's Read-through begins or ends, here or anywhere else. */
+    private suspend fun CatalogStore.readThrough(id: Int = 7, outcome: String = "finished", endDay: String = "2026-12-23") {
+        val end = if (outcome == "underway") "" else """"end_day":"$endDay","""
+        applyEntry("""{"kind":"read_through","id":$id,"read_through":{"id":$id,"book_id":1,$end"outcome":"$outcome","paused":false}}""")
+    }
 
-        store.apply(CatalogFixture.page(listOf(book(1, book1, sizes = mapOf(10 to 5000))), 5))
-        store.requeueReplaced()
-        assertEquals(emptyList(), store.read(::removePending), "a new copy of it is on its way")
-        store.markRemovePending(10)
-        assertEquals(listOf(10L), store.read(::removePending), "its old copy is still here")
+    private suspend fun CatalogStore.applyEntry(entry: String) = apply(CatalogFixture.page(listOf(entry), syncState().cursor + 1))
+
+    private suspend fun CatalogStore.finished(since: Double = 0.0) = read { finishedDownloads(it, since) }.map { it.fileId }
+
+    /** Every File's, the supplement's and one still on its way too, whatever day it was finished. */
+    @Test
+    fun aFinishedBooksDownloadsGo() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11, 12, 20), at = nowSeconds() - 60)
+        store.markDownloaded(10, 1)
+        store.markDownloaded(12, 1)
+        store.readThrough(outcome = "underway")
+        assertEquals(emptyList(), store.finished(), "still being read")
+        store.readThrough(endDay = "2026-01-02")
+        assertEquals(listOf(10L, 11L, 12L), store.finished(), "not another Book's")
+        assertEquals(listOf(1L), store.read { finishedDownloads(it, 0.0) }.map { it.bookId }.distinct())
+        assertEquals(emptyList(), store.finished(since = nowSeconds() + 1), "finished before the setting was turned on")
+    }
+
+    /** Downloaded after it was finished, or not Read now: being read again, on To Read, a Reference, or given up on since. */
+    @Test
+    fun aDownloadStillWantedStays() = runTest {
+        val store = store()
+        store.readThrough()
+        store.queueDownloads(listOf(10), at = nowSeconds() + 0.001)
+        assertEquals(emptyList(), store.finished(), "downloaded after it was finished")
+        Thread.sleep(5)
+        store.readThrough(endDay = "2026-01-02")
+        assertEquals(emptyList(), store.finished(), "a new date for the same finish isn't a new one")
+
+        store.deleteDownloads(listOf(10))
+        store.queueDownloads(listOf(10), at = nowSeconds() - 60)
+        assertEquals(listOf(10L), store.finished())
+        for (wanted in listOf(""""to_read_position":1,"reference":false""", """"to_read_position":null,"reference":true""")) {
+            store.applyEntry("""{"kind":"user_book","id":1,"user_book":{"book_id":1,$wanted}}""")
+            assertEquals(emptyList(), store.finished(), wanted)
+        }
+        store.applyEntry("""{"kind":"user_book","id":1,"deleted":true}""")
+        store.readThrough(9, "abandoned")
+        assertEquals(emptyList(), store.finished(), "given up on since")
+        store.readThrough(9, "underway")
+        assertEquals(emptyList(), store.finished(), "being read again")
+    }
+
+    /** A place still to send may undo the finish, as going back from the end just before closing the reader does. */
+    @Test
+    fun aBookWithAPlaceToSendKeepsItsDownloads() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10), at = nowSeconds() - 60)
+        store.readThrough()
+        store.write { it.execute("INSERT INTO journal (event_id, type, at, payload, file_id) VALUES ('e', 'reading_position', 1, '{}', 11)") }
+        assertEquals(emptyList(), store.finished())
+        store.write { it.execute("DELETE FROM journal") }
+        assertEquals(listOf(10L), store.finished())
+    }
+
+    /** An account's first copy brings finishes from before this device, which can come after their Book was downloaded. */
+    @Test
+    fun aFinishTheFirstCopyBringsIsntNew() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10), at = nowSeconds() - 60)
+        // Each page here is the feed's last, which ends the first copy.
+        suspend fun copying() = store.write { it.execute("UPDATE sync_state SET starting_over = 1, first_copy = 1") }
+        copying()
+        store.readThrough()
+        assertEquals(emptyList(), store.finished())
+        store.readThrough(8, "underway")
+        copying()
+        store.readThrough(8)
+        assertEquals(listOf(10L), store.finished(), "one it saw underway is")
+    }
+
+    /** A Book finished before the update that keeps when it was first seen finished still counts, so a Download left behind goes. */
+    @Test
+    fun aFinishAlreadyOnTheDeviceCounts() = runTest {
+        val path = File.createTempFile("catalog", ".sqlite").apply { delete(); deleteOnExit() }.path
+        Database(path, catalogMigrations.takeWhile { it.name != "v4" }).apply {
+            write { db ->
+                for ((id, outcome) in listOf(7 to "finished", 8 to "abandoned")) {
+                    db.execute(
+                        """
+                        INSERT INTO synced_read_throughs (id, book_id, end_day, outcome, paused, generation, ended_seen_at)
+                        VALUES (?, 1, '2026-12-01', ?, 0, 0, 100)
+                        """,
+                        id, outcome,
+                    )
+                }
+            }
+            close()
+        }
+        Database(path, catalogMigrations).apply {
+            assertEquals(listOf(7L), read { db -> db.longs("SELECT id FROM synced_read_throughs WHERE finished_seen_at = 100") })
+            close()
+        }
     }
 
     @Test
@@ -370,8 +447,6 @@ class DownloadStoreTest {
         val store = store()
         assertEquals(listOf(10L, 11L, 12L), store.read { bookDownloads(it, 1) }.files.map { it.fileId }, "the supplement comes with it")
         assertEquals(listOf(20L), store.read { bookDownloads(it, 2) }.files.map { it.fileId }, "not a File Type it doesn't know")
-        assertTrue(store.read { isSupplement(it, 12) })
-        assertFalse(store.read { isSupplement(it, 10) })
     }
 
     @Test

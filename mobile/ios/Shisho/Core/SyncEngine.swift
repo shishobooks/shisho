@@ -56,14 +56,16 @@ final class SyncEngine: Sendable {
             feedError = error
         }
         let pending = try await store.pool.read(CatalogStore.pendingCount)
-        try await sendJournal()
+        // Counted too when made since: Remove when finished goes by a copy
+        // that holds what was sent.
+        let sent = try await sendJournal()
         if let feedError {
             throw feedError
         }
         // A Read-through delete that got its id from that pull goes now,
         // with the changes waiting behind it, rather than next sync, and so
         // on while each pull lets more go.
-        var released = pending > 0 ? try await pullFeedAndConfirm() : false
+        var released = pending > 0 || sent ? try await pullFeedAndConfirm() : false
         for _ in 0..<5 where released {
             try await sendJournal()
             released = try await pullFeedAndConfirm()
@@ -172,14 +174,17 @@ final class SyncEngine: Sendable {
     }
 
     /// Sends the journal in batches until nothing sendable is left. Any
-    /// failure keeps the whole batch, to send again.
-    func sendJournal() async throws {
+    /// failure keeps the whole batch, to send again. It returns whether it
+    /// sent anything.
+    @discardableResult
+    func sendJournal() async throws -> Bool {
+        var sent = false
         // Each round takes at least one event off the sendable list, so this
         // ends; the cap only guards against a server that answers oddly.
         for _ in 0..<50 {
             let listed = capabilities().sorted().joined(separator: ",")
             let rows = try store.pendingJournal(capabilities: listed, limit: SyncEngine.batchSize)
-            guard !rows.isEmpty else { return }
+            guard !rows.isEmpty else { return sent }
             // Noted first, so a sync that stops once the server has them
             // still leaves the calendar's copies to fetch again.
             try store.markCalendarStale(rows)
@@ -200,7 +205,9 @@ final class SyncEngine: Sendable {
             let judgedBy = capabilities().sorted().joined(separator: ",")
             try store.applyJournalResults(response.results, sent: rows, capabilities: judgedBy)
             await Diagnostics.shared.logJournal(response, sent: rows)
+            sent = true
         }
+        return sent
     }
 
     /// Pulls the feed to its end, reporting false when another sync moved

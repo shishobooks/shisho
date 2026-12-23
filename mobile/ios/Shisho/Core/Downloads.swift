@@ -295,6 +295,7 @@ struct TransferID: Hashable, Sendable {
 enum DownloadSettings {
     private static let wifiOnlyKey = "downloads.wifiOnly"
     private static let removeWhenFinishedKey = "downloads.removeWhenFinished"
+    private static let removeWhenFinishedSinceKey = "downloads.removeWhenFinishedSince"
     private static let toReadCountKey = "downloads.toReadCount"
     private static let currentlyReadingKey = "downloads.currentlyReading"
 
@@ -323,6 +324,14 @@ enum DownloadSettings {
     static var removeWhenFinished: Bool {
         get { UserDefaults.standard.bool(forKey: removeWhenFinishedKey) }
         set { UserDefaults.standard.set(newValue, forKey: removeWhenFinishedKey) }
+    }
+
+    /// When Remove when finished was last turned on, so turning it on
+    /// removes nothing finished before then. 0 when it was turned on before
+    /// this was kept.
+    static var removeWhenFinishedSince: Double {
+        get { UserDefaults.standard.double(forKey: removeWhenFinishedSinceKey) }
+        set { UserDefaults.standard.set(newValue, forKey: removeWhenFinishedSinceKey) }
     }
 }
 
@@ -356,7 +365,11 @@ final class DownloadManager {
         }
     }
     var removeWhenFinished = DownloadSettings.removeWhenFinished {
-        didSet { DownloadSettings.removeWhenFinished = removeWhenFinished }
+        didSet {
+            guard removeWhenFinished != oldValue else { return }
+            DownloadSettings.removeWhenFinished = removeWhenFinished
+            if removeWhenFinished { DownloadSettings.removeWhenFinishedSince = Date().timeIntervalSince1970 }
+        }
     }
     /// How many Books from the top of To Read download by themselves, or 0
     /// for none.
@@ -392,6 +405,9 @@ final class DownloadManager {
     @ObservationIgnored nonisolated private let store: CatalogStore
     @ObservationIgnored private let client: APIClient
     @ObservationIgnored private let accountID: String
+    /// A finished Book's Downloads stayed because it was open in the reader
+    /// (`removeFinished`), so they go at a sync after it closes.
+    @ObservationIgnored private(set) var waitingForReader = false
     /// The session for any network, under false, and the one kept off
     /// cellular, under true.
     @ObservationIgnored private var sessions: [Bool: URLSession] = [:]
@@ -489,10 +505,6 @@ final class DownloadManager {
         copies = DownloadCopies(store: store, folder: folder)
         watchCurrentlyReading()
         watchToRead()
-        // A book finished while the reader held it goes now.
-        if let pending = try? store.pool.read(CatalogStore.removePending), !pending.isEmpty {
-            remove(pending)
-        }
         // One whose file is gone, as after restoring a backup, which leaves
         // Downloads out, downloads again. A read that fails leaves
         // everything as it is: an empty list would sweep every file away.
@@ -863,33 +875,24 @@ final class DownloadManager {
         UserDefaults.standard.set(Array(remembered.subtracting(waiting)).sorted(), forKey: key)
     }
 
-    /// A File was listened to or read to its end, which finishes its
-    /// Read-through: its Download goes when the user asked for that. One
-    /// still open, as in the reader, which reads it as pages open, is
-    /// marked to go once it's let go (`released`), or at the next launch.
-    func finished(fileID: Int, holding: Bool = false) {
-        guard removeWhenFinished, localFile(fileID: fileID) != nil,
-              (try? store.pool.read({ try CatalogStore.isSupplement($0, fileID: fileID) })) == false
-        else { return }
-        if holding {
-            try? store.markRemovePending(fileID: fileID)
-            return
-        }
-        log("file \(fileID): finished, so its Download is removed")
-        remove([fileID])
-    }
-
-    /// The reader went back from the end, which undoes an automatic finish,
-    /// so a removal waiting for it to let go is called off.
-    func unfinished(fileID: Int) {
-        try? store.clearRemovePending(fileID: fileID)
-    }
-
-    /// The reader let go of a File: a Download finished meanwhile goes now.
-    func released(fileID: Int) {
-        guard let pending = try? store.pool.read(CatalogStore.removePending), pending.contains(fileID) else { return }
-        log("file \(fileID): finished, so its Download is removed")
-        remove([fileID])
+    /// Removes the Downloads of finished Books, when the user asked for that
+    /// (`CatalogStore.finishedDownloads`). It runs only once a sync has
+    /// caught up, so a Book finished offline keeps its Downloads until the
+    /// device is back online, still there to look something up in. reading
+    /// is the Book open in the reader, whose pages read the File as they
+    /// open, and where going back from the end undoes an automatic finish.
+    /// playing is the one being listened to, whose later Tracks open as they
+    /// play: pausing it, or its end, syncs, and it goes then.
+    func removeFinished(reading: Int?, playing: Int?) {
+        waitingForReader = false
+        guard removeWhenFinished, let finished = try? store.pool.read({ db in
+            try CatalogStore.finishedDownloads(db, since: DownloadSettings.removeWhenFinishedSince)
+        }) else { return }
+        waitingForReader = finished.contains { $0.bookID == reading }
+        let fileIDs = finished.filter { $0.bookID != reading && $0.bookID != playing }.map(\.fileID)
+        guard !fileIDs.isEmpty else { return }
+        log("\(fileIDs.map { "file \($0)" }.joined(separator: ", ")): Book finished, so removed")
+        remove(fileIDs)
     }
 
     // MARK: - Pausing
