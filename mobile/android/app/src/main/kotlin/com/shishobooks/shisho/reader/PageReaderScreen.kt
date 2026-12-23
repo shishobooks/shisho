@@ -11,8 +11,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -56,13 +53,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.invisibleToUser
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -80,7 +74,6 @@ import com.shishobooks.shisho.ui.Scrubber
 import com.shishobooks.shisho.ui.SettingToggle
 import com.shishobooks.shisho.ui.Theme
 import com.shishobooks.shisho.ui.Type
-import com.shishobooks.shisho.ui.medium
 import com.shishobooks.shisho.ui.scrollsInPlace
 import com.shishobooks.shisho.ui.semibold
 import com.shishobooks.shisho.ui.sheetBelow
@@ -338,48 +331,16 @@ private fun PagePreview(cache: PageBitmaps, page: Int, label: String, chapter: S
 
 private val PREVIEW_SIDE = 150.dp
 
-/**
- * Where the reader is, small under the page while the controls are
- * hidden: the chapter, which gives way first so the counts always show,
- * the pages left, and how far through. A tap counts the book's pages
- * rather than the chapter's.
- */
+/** Where the reader is, small under the page while the controls are hidden. */
 @Composable
 private fun PageReaderReadout(model: PageReaderModel, overButtons: Dp) {
-    val pagesLeft = model.pagesLeftLabel(model.pagesLeftInBook)
+    val pagesLeft = model.pagesLeftLabel(model.progress.inBook)
     // The page as well, which the readout leaves to the bar.
-    val place = listOfNotNull(model.placeLabel, pagesLeft).joinToString(" · ")
-    val hint = text(if (model.pagesLeftInBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
-    val style = Type.caption2.medium.tabular
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(bottom = overButtons)
-            .heightIn(min = 24.dp)
-            .testTag("reader.progress")
-            .clearAndSetSemantics {
-                contentDescription = place
-                if (pagesLeft != null) {
-                    role = Role.Button
-                    onClick(hint) { model.togglePagesLeftInBook(); true }
-                }
-            }
-            .clickable(enabled = pagesLeft != null, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
-            .padding(horizontal = 24.dp),
-        Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-    ) {
-        val color = PageForeground.copy(alpha = 0.55f)
-        model.chapterTitle?.let {
-            Text(it, Modifier.weight(1f, fill = false), color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("·", color = color, style = style)
-        }
-        pagesLeft?.let {
-            Text(it, color = color, style = style, maxLines = 1)
-            Text("·", color = color, style = style)
-        }
-        Text(model.percentShown, color = color, style = style)
-    }
+    val place = listOfNotNull(model.readoutTitle, model.pagesLabel(), model.percentShown, pagesLeft).joinToString(" · ")
+    Readout(
+        model.readoutTitle, pagesLeft, model.percentShown, place, model.progress,
+        model.countsChapter, PageForeground, 24.dp, overButtons, model::stepProgress,
+    )
 }
 
 /**

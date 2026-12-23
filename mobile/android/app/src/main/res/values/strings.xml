@@ -712,6 +712,9 @@
     <string name="reader_place_in_book">Place in the book</string>
     <string name="reader_counts_chapter">Counts pages left in the chapter</string>
     <string name="reader_counts_book">Counts pages left in the book</string>
+    <string name="reader_hides_progress">Hides progress</string>
+    <string name="reader_shows_progress">Shows progress</string>
+    <string name="reader_progress_hidden">Progress hidden</string>
     <string name="last_page_in_book">Last page in book</string>
     <string name="last_page_in_chapter">Last page in chapter</string>
     <string name="reader_release_for">Release for %1$s</string>

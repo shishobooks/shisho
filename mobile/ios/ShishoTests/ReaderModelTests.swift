@@ -62,6 +62,22 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(text(model.pagesLeftLabel(inBook: false)), "18 pages left in book")
     }
 
+    /// The readout names the chapter, or the book where there's none, but
+    /// not the book while the chapters are still being placed.
+    func testTheReadoutNamesTheChapterOrTheBook() {
+        let model = model()
+        model.foliateOpened(toc: [])
+        model.foliateShowed(page(nextChapter: nil))
+        XCTAssertEqual(model.readoutTitle, "Book", "a book with no contents")
+
+        model.foliateOpened(toc: [.init(label: "One", href: "one.xhtml", depth: 0)])
+        XCTAssertNil(model.readoutTitle, "the chapter isn't known yet")
+        model.foliateContents([.init(target: "one.xhtml", position: 0.5)])
+        XCTAssertEqual(model.readoutTitle, "Book", "before the first chapter")
+        model.foliateContents([.init(target: "one.xhtml", position: 0)])
+        XCTAssertEqual(model.readoutTitle, "One")
+    }
+
     /// A setting changed in one book is kept, and the next book opens in it.
     func testAChangedSettingIsKeptForTheNextBook() {
         // Kept settings other than the ones the test sets, so it can't pass

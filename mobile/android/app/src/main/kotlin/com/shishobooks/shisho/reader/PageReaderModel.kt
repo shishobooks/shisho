@@ -21,7 +21,7 @@ import com.shishobooks.shisho.core.PageReaderSettings
 import com.shishobooks.shisho.core.PageSize
 import com.shishobooks.shisho.core.PlaceRules
 import com.shishobooks.shisho.core.ReaderChapter
-import com.shishobooks.shisho.core.ReaderSettings
+import com.shishobooks.shisho.core.ReaderProgress
 import com.shishobooks.shisho.core.ReadingFile
 import com.shishobooks.shisho.core.ReadingPlace
 import com.shishobooks.shisho.core.ReadingTracker
@@ -123,13 +123,17 @@ class PageReaderModel(
     /** The pages turn right to left, the File's direction followed. */
     val rightToLeft: Boolean get() = settings.rightToLeft(file.rightToLeft)
 
-    /** Pages left count to the end of the book rather than the chapter, kept for both readers. */
-    var pagesLeftInBook by mutableStateOf(shared.settings.string(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY) == "1")
+    /** How the readout shows progress, kept for both readers. */
+    var progress by mutableStateOf(ReaderProgress.load(shared.settings))
         private set
 
-    fun togglePagesLeftInBook() {
-        pagesLeftInBook = !pagesLeftInBook
-        shared.settings.set(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY, if (pagesLeftInBook) "1" else null)
+    /** The page is in a chapter, so pages left can count to its end. */
+    val countsChapter: Boolean get() = PageLayout.entry(page, entries) != null
+
+    /** A tap on the readout. */
+    fun stepProgress() {
+        progress = progress.tapped(countsChapter)
+        progress.save(shared.settings)
     }
 
     private val tracker = ReadingTracker(file.fileId, session.store, shared.appScope, log = shared.log, requestSync = requestSync)
@@ -180,6 +184,9 @@ class PageReaderModel(
 
     val chapterTitle: String? get() = PageLayout.entry(page, entries)?.title
 
+    /** What the readout names: the chapter, or the book where there's none. */
+    val readoutTitle: String get() = chapterTitle ?: file.book.title
+
     /** The chapter page is in, as the scrubber names where it goes. */
     fun chapterTitle(page: Int): String? = PageLayout.entry(page, entries)?.title
 
@@ -210,7 +217,7 @@ class PageReaderModel(
 
     val percentShown: String get() = Format.percent(fraction)
 
-    /** Where the reader is, as the bar and readout tell TalkBack. */
+    /** Where the reader is, as the bar tells TalkBack. */
     val placeLabel: String get() = listOfNotNull(chapterTitle, pagesLabel(), percentShown).joinToString(" · ")
 
     // Opening
