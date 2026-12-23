@@ -380,8 +380,15 @@ private struct ReaderBottomBar: View {
         }
     }
 
-    /// The chapter, pages left, and how far through.
+    private func pagesLeftText(_ pagesLeft: AttributedString) -> some View {
+        Text(pagesLeft)
+            .lineLimit(1)
+            .contentTransition(.numericText())
+            .frame(minHeight: 32)
+    }
 
+    /// The chapter, pages left, and how far through. A tap on pages left
+    /// counts the other, where both are known.
     private func placeRow(showingChapter: Bool) -> some View {
         let pagesLeftHidden = !showingChapter && scrubbing != nil
         return HStack(spacing: 6) {
@@ -395,15 +402,18 @@ private struct ReaderBottomBar: View {
             // Kept while the scrubber's dragged, hidden, in the one-row bar,
             // so the scrubber beside it doesn't change width under the drag.
             if let pagesLeft = showingChapter ? pagesLeftLabel : model.pagesLeftLabel(inBook: pagesLeftInBook) {
-                Button { pagesLeftInBook.toggle() } label: {
-                    Text(pagesLeft)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                        .frame(minHeight: 32)
-                        .hitArea(height: 32)
+                Group {
+                    if model.countsBoth {
+                        Button { pagesLeftInBook.toggle() } label: {
+                            pagesLeftText(pagesLeft)
+                                .hitArea(height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
+                    } else {
+                        pagesLeftText(pagesLeft)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
                 .accessibilityIdentifier("reader.pagesLeft")
                 .opacity(pagesLeftHidden ? 0 : 1)
                 .accessibilityHidden(pagesLeftHidden)

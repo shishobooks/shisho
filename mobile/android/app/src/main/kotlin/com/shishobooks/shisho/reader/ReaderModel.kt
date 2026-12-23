@@ -751,6 +751,9 @@ class ReaderModel(
         if (!chaptersFromShisho || chapters == shownChapters) return
         shownChapters = chapters
         placeContents(entries(chapters))
+        // It may be gone, or another chapter now, and the page tells again
+        // only as it moves.
+        nextChapter = null
         source?.updateChapters(chapters)
     }
 

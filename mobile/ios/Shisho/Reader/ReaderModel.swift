@@ -632,6 +632,9 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         shownChapters = chapters
         contentsPlaced = false
         contents = ReaderModel.entries(chapters)
+        // It may be gone, or another chapter now, and the page tells again
+        // only as it moves.
+        nextChapter = nil
         source?.updateChapters(chapters)
     }
 

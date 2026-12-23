@@ -532,6 +532,8 @@ private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Dou
         val left = if (showingChapter) pagesLeft else model.pagesLeftLabel(model.progress.inBook)
         if (left != null) {
             val hidden = !showingChapter && scrubbing != null
+            // A tap counts the other, where both are known.
+            val countsBoth = model.countsBoth
             val hint = text(if (model.progress.inBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
             Text(
                 left,
@@ -541,11 +543,16 @@ private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Dou
                     .clearAndSetSemantics {
                         if (!hidden) {
                             contentDescription = left
-                            role = Role.Button
-                            onClick(hint) { model.togglePagesLeftInBook(); true }
+                            if (countsBoth) {
+                                role = Role.Button
+                                onClick(hint) { model.togglePagesLeftInBook(); true }
+                            }
                         }
                     }
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = countsBoth,
+                        onClick = model::togglePagesLeftInBook,
+                    )
                     .heightIn(min = 32.dp)
                     .wrapContentHeight(Alignment.CenterVertically),
                 Theme.mutedForeground, style = style, maxLines = 1,
