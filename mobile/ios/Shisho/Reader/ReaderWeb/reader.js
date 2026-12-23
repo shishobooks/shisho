@@ -1129,7 +1129,12 @@ const contents = async (chapters, relative) => {
     entries.push({ target: null, position: null });
     if (!href) continue;
     const target = relative ? fromNavigation(href, base) : href;
-    const resolved = await view.book.resolveHref(target);
+    let resolved;
+    try {
+      resolved = await view.book.resolveHref(target);
+    } catch {
+      // A link that can't be read leaves out its own chapter, not the rest.
+    }
     if (!resolved || resolved.index < 0) continue;
     entries[i].target = target;
     const start = fractions[resolved.index];
@@ -1147,10 +1152,20 @@ const contents = async (chapters, relative) => {
   for (const [index, waiting] of inSections) {
     const start = fractions[index];
     const end = fractions[index + 1] ?? 1;
-    const doc = await view.book.sections[index]?.createDocument?.();
+    // A chapter whose place in the section can't be found starts it.
+    let doc = null;
+    try {
+      doc = await view.book.sections[index]?.createDocument?.();
+    } catch {
+      // The section can't be read.
+    }
     const targets = waiting.map(({ resolved }) => {
-      const t = doc ? resolved.anchor(doc) : null;
-      return t?.nodeType === 1 ? t : null;
+      try {
+        const t = doc ? resolved.anchor(doc) : null;
+        return t?.nodeType === 1 ? t : null;
+      } catch {
+        return null;
+      }
     });
     const shares = doc ? sharesBefore(doc, targets.filter(Boolean)) : new Map();
     waiting.forEach(({ i }, k) => {
@@ -1556,7 +1571,13 @@ window.R = {
   contents(chapters, relative, token) {
     contents(chapters, relative)
       .then((entries) => post({ type: "contents", contents: entries, token }))
-      .catch((err) => post({ type: "log", message: "contents: " + err }));
+      .catch((err) => {
+        post({ type: "log", message: "contents: " + err });
+        // Answered all the same, with no chapter placed: the readout waits
+        // for the chapters before it names the book instead.
+        const entries = chapters.map(() => ({ target: null, position: null }));
+        post({ type: "contents", contents: entries, token });
+      });
   },
 };
 

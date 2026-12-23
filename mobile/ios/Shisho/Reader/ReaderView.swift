@@ -280,7 +280,7 @@ private struct ReaderReadout: View {
     var body: some View {
         let percent = model.fraction.formatted(.percent.precision(.fractionLength(0)))
         ReaderReadoutButton(title: model.readoutTitle, percent: percent, foreground: foreground,
-                            countsChapter: model.pagesLeft?.chapter != nil,
+                            countsBoth: model.countsBoth,
                             pagesLeft: { model.pagesLeftLabel(inBook: $0) },
                             place: { model.placeLabel(model.readoutTitle, percent: percent, pagesLeft: $0) })
     }
@@ -352,7 +352,7 @@ private struct ReaderBottomBar: View {
         return [model.chapterTitle(at: fraction), percentShown].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Where the reader is, as VoiceOver says it, and as the readout does.
+    /// Where the reader is, as VoiceOver says it.
     private var place: String {
         model.placeLabel(model.chapterTitle, percent: percentShown, pagesLeft: pagesLeftLabel)
     }

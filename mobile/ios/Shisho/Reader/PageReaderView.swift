@@ -142,12 +142,9 @@ private struct PageReaderReadout: View {
 
     var body: some View {
         ReaderReadoutButton(title: model.readoutTitle, percent: model.percentShown, foreground: .white,
-                            countsChapter: model.countsChapter,
+                            countsBoth: model.countsBoth,
                             pagesLeft: { model.pagesLeftLabel(inBook: $0) },
-                            // The page as well, which the readout leaves to the bar.
-                            place: { pagesLeft in
-                                [model.readoutTitle, model.pagesLabel(), model.percentShown, pagesLeft.map { String($0.characters) }].compactMap { $0 }.joined(separator: " · ")
-                            })
+                            place: { model.placeLabel(model.readoutTitle, pagesLeft: $0) })
     }
 }
 
@@ -210,7 +207,7 @@ private struct PageReaderBottomBar: View {
             Text(verbatim: "\(model.pagesLabel()) · \(model.percentShown)")
                 .monospacedDigit()
                 .lineLimit(1)
-                .accessibilityLabel(Text(model.placeLabel))
+                .accessibilityLabel(Text(model.placeLabel(model.chapterTitle)))
                 .accessibilityIdentifier("reader.progress")
         }
         .font(.geist(.caption))

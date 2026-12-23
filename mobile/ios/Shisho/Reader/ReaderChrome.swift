@@ -59,20 +59,30 @@ struct ReaderProgress: Equatable {
     /// Pages left count to the end of the book rather than the chapter. The
     /// ebook reader's bar counts by it too.
     var inBook = false
-    /// The readout shows only the chapter, or the book. The bar still says where the
-    /// reader is, since it's asked for.
+    /// The readout shows only the chapter, or the book. The bar still says
+    /// where the reader is, since it's asked for.
     var hidden = false
 
+    /// Named before progress could be hidden, so an earlier version's choice
+    /// carries on.
     static let inBookKey = "reader.pagesLeftInBook"
     static let hiddenKey = "reader.progressHidden"
 
-    /// What a tap on the readout shows next. Where there are no pages left
-    /// in the chapter to count, scrolled or in a book with no chapters, it
-    /// only hides progress and shows it again, and the count chosen is kept.
-    func tapped(countsChapter: Bool) -> ReaderProgress {
-        if hidden { return ReaderProgress(inBook: inBook && !countsChapter) }
-        if countsChapter, !inBook { return ReaderProgress(inBook: true) }
+    /// What a tap on the readout shows next. Where there aren't two counts to
+    /// choose between, scrolled or in a book with no chapters, it only hides
+    /// progress and shows it again, and the count chosen is kept.
+    func tapped(countsBoth: Bool) -> ReaderProgress {
+        if hidden { return ReaderProgress(inBook: inBook && !countsBoth) }
+        if countsBoth, !inBook { return ReaderProgress(inBook: true) }
         return ReaderProgress(inBook: inBook, hidden: true)
+    }
+
+    /// What the readout names: the chapter, or the book where there's none or
+    /// it has no title. Nothing while the chapters are still being placed, so
+    /// the book's title doesn't flash before the chapter's.
+    static func title(chapter: String?, book: String, chaptersKnown: Bool = true) -> String? {
+        guard chaptersKnown || chapter != nil else { return nil }
+        return chapter.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? book
     }
 }
 
@@ -85,8 +95,9 @@ struct ReaderReadoutButton: View {
     let title: String?
     let percent: String
     let foreground: Color
-    /// The chapter's own pages left are known, so a tap can count either.
-    let countsChapter: Bool
+    /// Pages left are known for the chapter and the book, so a tap can count
+    /// either.
+    let countsBoth: Bool
     let pagesLeft: (_ inBook: Bool) -> AttributedString?
     /// What VoiceOver says while progress shows.
     let place: (_ pagesLeft: AttributedString?) -> String
@@ -94,7 +105,7 @@ struct ReaderReadoutButton: View {
     @AppStorage(ReaderProgress.hiddenKey) private var hidden = false
 
     private var next: ReaderProgress {
-        ReaderProgress(inBook: inBook, hidden: hidden).tapped(countsChapter: countsChapter)
+        ReaderProgress(inBook: inBook, hidden: hidden).tapped(countsBoth: countsBoth)
     }
 
     private var hint: Text {
@@ -104,6 +115,7 @@ struct ReaderReadoutButton: View {
 
     var body: some View {
         let left = hidden ? nil : pagesLeft(inBook)
+        let spoken = hidden ? title.map { Text($0) } ?? Text("Progress hidden") : Text(place(left))
         Button {
             let next = next
             inBook = next.inBook
@@ -137,7 +149,8 @@ struct ReaderReadoutButton: View {
         // As the bars are: past this the counts would be cut off, and the
         // readout would cover the page.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel(hidden ? title.map { Text($0) } ?? Text("Progress hidden") : Text(place(left)))
+        .accessibilityShowsLargeContentViewer { spoken }
+        .accessibilityLabel(spoken)
         .accessibilityHint(hint)
         .accessibilityIdentifier("reader.progress")
     }

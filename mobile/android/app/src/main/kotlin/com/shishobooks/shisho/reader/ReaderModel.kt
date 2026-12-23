@@ -191,7 +191,7 @@ class ReaderModel(
         private set
 
     /** A tap on the readout. */
-    fun stepProgress() = keep(progress.tapped(countsChapter = pagesLeft?.chapter != null))
+    fun stepProgress() = keep(progress.tapped(countsBoth))
 
     /** A tap on the bar's pages left, which count the chapter's or the book's. */
     fun togglePagesLeftInBook() = keep(progress.copy(inBook = !progress.inBook))
@@ -257,12 +257,14 @@ class ReaderModel(
     /** The chapter the reader is in: the last one starting at or before the place. */
     val chapterTitle: String? get() = currentEntry?.title
 
-    /**
-     * What the readout names: the chapter, or the book where there's none.
-     * Nothing until the contents are placed, just after the first page
-     * shows, so the book's title doesn't flash before the chapter's.
-     */
-    val readoutTitle: String? get() = chapterTitle ?: file.book.title.takeIf { contents.isEmpty() || contentsPlaced }
+    /** What the readout names. An ebook's contents are placed just after its first page shows. */
+    val readoutTitle: String? get() = ReaderProgress.title(chapterTitle, file.book.title, chaptersKnown)
+
+    /** Whether the page is in a chapter, and which, is known. */
+    private val chaptersKnown: Boolean get() = contents.isEmpty() || contentsPlaced
+
+    /** Pages left are known for the chapter and the book, so the readout can count either. */
+    val countsBoth: Boolean get() = pagesLeft?.let { it.chapter != null && it.book != null } ?: false
 
     /** The page has said where the contents' chapters start. */
     private var contentsPlaced by mutableStateOf(false)
@@ -281,8 +283,15 @@ class ReaderModel(
             // Where the page knows the next chapter's page, it counts to it
             // exactly: a chapter's share of the text misplaces its end among
             // pages that are photos.
-            val chapter = nextChapter?.let { PagesLeft.countToChapter(section, it.page, it.atTop) }
-                ?: chapterEnd?.let { PagesLeft.count(section, it, rate, reflowable) }
+            // On a page before the first chapter there's no chapter to count,
+            // though the next one's page is known.
+            val inNoChapter = chaptersKnown && currentEntry == null
+            val chapter = if (inNoChapter) {
+                null
+            } else {
+                nextChapter?.let { PagesLeft.countToChapter(section, it.page, it.atTop) }
+                    ?: chapterEnd?.let { PagesLeft.count(section, it, rate, reflowable) }
+            }
             return PagesLeftCount(chapter, PagesLeft.count(section, 1.0, rate, reflowable))
         }
 

@@ -590,8 +590,10 @@ private fun ReaderReadout(model: ReaderModel, foreground: Color, overButtons: Dp
     val percent = Format.percent(model.fraction)
     val pagesLeft = model.pagesLeftLabel(model.progress.inBook)
     Readout(
-        model.readoutTitle, pagesLeft, percent, model.placeLabel(model.readoutTitle, percent, pagesLeft), model.progress,
-        model.pagesLeft?.chapter != null, foreground, 28.dp, overButtons, model::stepProgress,
+        title = model.readoutTitle, pagesLeft = pagesLeft, percent = percent,
+        place = model.placeLabel(model.readoutTitle, percent, pagesLeft),
+        progress = model.progress, countsBoth = model.countsBoth, foreground = foreground,
+        minHeight = 28.dp, overButtons = overButtons, step = model::stepProgress,
     )
 }
 
@@ -600,8 +602,8 @@ private fun ReaderReadout(model: ReaderModel, foreground: Color, overButtons: Dp
  * which gives way first so the counts always show, pages left, and how far
  * through. title is null while the chapter isn't known yet. A tap changes
  * the progress it shows. place is what TalkBack says while progress shows,
- * and countsChapter that the chapter's own pages left are known, so a tap
- * can count either.
+ * and countsBoth that pages left are known for the chapter and the book, so
+ * a tap can count either.
  */
 @Composable
 internal fun Readout(
@@ -610,7 +612,7 @@ internal fun Readout(
     percent: String,
     place: String,
     progress: ReaderProgress,
-    countsChapter: Boolean,
+    countsBoth: Boolean,
     foreground: Color,
     minHeight: Dp,
     overButtons: Dp,
@@ -620,11 +622,20 @@ internal fun Readout(
     val hint = text(
         when {
             progress.hidden -> R.string.reader_shows_progress
-            progress.tapped(countsChapter).hidden -> R.string.reader_hides_progress
+            progress.tapped(countsBoth).hidden -> R.string.reader_hides_progress
             else -> R.string.reader_counts_book
         },
     )
     val style = Type.caption2.medium.tabular
+    // The room by the gesture handle, which takes the tap too, unlike the
+    // three buttons' bar.
+    val byHandle = with(LocalDensity.current) {
+        (WindowInsets.safeDrawing.getBottom(this) - WindowInsets.tappableElement.getBottom(this)).coerceAtLeast(0).toDp()
+    }
+    // Over the page's margin, as far as iOS's reaches, and further where
+    // there's less room below, so what takes the tap is 44 dp tall. Compose's
+    // own larger touch target loses to the page under it.
+    val overPage = maxOf(11.dp, 44.dp - minHeight - overButtons - byHandle)
     Row(
         Modifier
             .fillMaxWidth()
@@ -636,11 +647,8 @@ internal fun Readout(
                 onClick(hint) { step(); true }
             }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = step)
-            // Inside what takes the tap: the room by the gesture handle, and
-            // a little over the page's margin, as iOS's reaches. Compose's
-            // own larger touch target loses to the page under it.
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(top = 11.dp, bottom = overButtons)
+            .padding(top = overPage, bottom = overButtons)
             .heightIn(min = minHeight)
             .padding(horizontal = 24.dp),
         Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,

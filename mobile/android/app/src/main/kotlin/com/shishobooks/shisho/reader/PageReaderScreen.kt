@@ -271,7 +271,7 @@ private fun PagePlaceRow(model: PageReaderModel, showingChapter: Boolean) {
         if (showingChapter) {
             Text(model.chapterTitle.orEmpty(), Modifier.weight(1f).clearAndSetSemantics {}, Theme.mutedForeground, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        val place = model.placeLabel
+        val place = model.placeLabel(model.chapterTitle)
         Text(
             "${model.pagesLabel()} · ${model.percentShown}",
             Modifier.testTag("reader.progress").clearAndSetSemantics { contentDescription = place },
@@ -335,11 +335,11 @@ private val PREVIEW_SIDE = 150.dp
 @Composable
 private fun PageReaderReadout(model: PageReaderModel, overButtons: Dp) {
     val pagesLeft = model.pagesLeftLabel(model.progress.inBook)
-    // The page as well, which the readout leaves to the bar.
-    val place = listOfNotNull(model.readoutTitle, model.pagesLabel(), model.percentShown, pagesLeft).joinToString(" · ")
     Readout(
-        model.readoutTitle, pagesLeft, model.percentShown, place, model.progress,
-        model.countsChapter, PageForeground, 24.dp, overButtons, model::stepProgress,
+        title = model.readoutTitle, pagesLeft = pagesLeft, percent = model.percentShown,
+        place = model.placeLabel(model.readoutTitle, pagesLeft),
+        progress = model.progress, countsBoth = model.countsBoth, foreground = PageForeground,
+        minHeight = 24.dp, overButtons = overButtons, step = model::stepProgress,
     )
 }
 

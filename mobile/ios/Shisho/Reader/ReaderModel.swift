@@ -155,12 +155,18 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         currentEntry?.title
     }
 
-    /// What the readout names: the chapter, or the book where there's none.
-    /// Nothing until the contents are placed, just after the first page
-    /// shows, so the book's title doesn't flash before the chapter's.
+    /// What the readout names. An ebook's contents are placed just after its
+    /// first page shows.
     var readoutTitle: String? {
-        chapterTitle ?? (contents.isEmpty || contentsPlaced ? file.book.title : nil)
+        ReaderProgress.title(chapter: chapterTitle, book: file.book.title, chaptersKnown: chaptersKnown)
     }
+
+    /// Whether the page is in a chapter, and which, is known.
+    private var chaptersKnown: Bool { contents.isEmpty || contentsPlaced }
+
+    /// Pages left are known for the chapter and the book, so the readout can
+    /// count either.
+    var countsBoth: Bool { pagesLeft.map { $0.chapter != nil && $0.book != nil } ?? false }
 
     /// The table of contents' entry for the chapter the reader is in.
     var currentEntry: ContentsEntry? {
@@ -168,7 +174,8 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     }
 
     /// Pages left in the chapter and in the book, or nil scrolled. The
-    /// chapter's are nil before the contents know where it ends, and the
+    /// chapter's are nil before the contents know where it ends and on a page
+    /// before the first chapter, though the next one's page is known, and the
     /// book's before a section has measured how long its pages are.
     var pagesLeft: (chapter: Int?, book: Int?)? {
         guard let place = pageSection else { return nil }
@@ -180,7 +187,8 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         // Where the page knows the next chapter's page, it counts to it
         // exactly: a chapter's share of the text misplaces its end among
         // pages that are photos.
-        let chapter = nextChapter.map { PagesLeft.count(in: section, toChapterOn: $0.page, atTop: $0.atTop) }
+        let inNoChapter = chaptersKnown && currentEntry == nil
+        let chapter = inNoChapter ? nil : nextChapter.map { PagesLeft.count(in: section, toChapterOn: $0.page, atTop: $0.atTop) }
             ?? chapterEnd.flatMap { PagesLeft.count(in: section, to: $0, pagesPerShare: rate, reflowable: reflowable) }
         return (chapter, PagesLeft.count(in: section, to: 1, pagesPerShare: rate, reflowable: reflowable))
     }

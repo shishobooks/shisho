@@ -127,12 +127,12 @@ class PageReaderModel(
     var progress by mutableStateOf(ReaderProgress.load(shared.settings))
         private set
 
-    /** The page is in a chapter, so pages left can count to its end. */
-    val countsChapter: Boolean get() = PageLayout.entry(page, entries) != null
+    /** The page is in a chapter, so the readout can count its pages left or the book's. */
+    val countsBoth: Boolean get() = PageLayout.entry(page, entries) != null
 
     /** A tap on the readout. */
     fun stepProgress() {
-        progress = progress.tapped(countsChapter)
+        progress = progress.tapped(countsBoth)
         progress.save(shared.settings)
     }
 
@@ -184,8 +184,8 @@ class PageReaderModel(
 
     val chapterTitle: String? get() = PageLayout.entry(page, entries)?.title
 
-    /** What the readout names: the chapter, or the book where there's none. */
-    val readoutTitle: String get() = chapterTitle ?: file.book.title
+    /** What the readout names. */
+    val readoutTitle: String? get() = ReaderProgress.title(chapterTitle, file.book.title)
 
     /** The chapter page is in, as the scrubber names where it goes. */
     fun chapterTitle(page: Int): String? = PageLayout.entry(page, entries)?.title
@@ -217,8 +217,9 @@ class PageReaderModel(
 
     val percentShown: String get() = Format.percent(fraction)
 
-    /** Where the reader is, as the bar tells TalkBack. */
-    val placeLabel: String get() = listOfNotNull(chapterTitle, pagesLabel(), percentShown).joinToString(" · ")
+    /** Where the reader is, as TalkBack says it: the title, the page, how far through, and any pages left. */
+    fun placeLabel(title: String?, pagesLeft: String? = null): String =
+        listOfNotNull(title, pagesLabel(), percentShown, pagesLeft).joinToString(" · ")
 
     // Opening
 
