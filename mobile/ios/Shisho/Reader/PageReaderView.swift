@@ -139,45 +139,12 @@ struct PageReaderView: View {
 /// passes, redraws only it.
 private struct PageReaderReadout: View {
     let model: PageReaderModel
-    /// Counts pages left in the book rather than the chapter, as the ebook
-    /// reader does, and kept with its choice.
-    @AppStorage(ReaderPagesLeft.inBookKey) private var pagesLeftInBook = false
-    private static let pageForeground = Color.white
 
     var body: some View {
-        // As the ebook reader's: the chapter, which gives way first so the
-        // counts always show, the pages left, and how far through. A tap
-        // counts the book's pages rather than the chapter's.
-        let pagesLeft = model.pagesLeftLabel(inBook: pagesLeftInBook)
-        return Button { pagesLeftInBook.toggle() } label: {
-            HStack(spacing: 4) {
-                if let chapter = model.chapterTitle {
-                    Text(chapter)
-                        .lineLimit(1)
-                    Text(verbatim: "·")
-                }
-                if let pagesLeft {
-                    Text(pagesLeft)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Text(verbatim: "·")
-                }
-                Text(model.percentShown)
-                    .layoutPriority(1)
-            }
-            .font(.geist(.caption2, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(Self.pageForeground.opacity(0.55))
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, minHeight: 22)
-            .hitArea(height: 22)
-        }
-        .buttonStyle(.plain)
-        .disabled(pagesLeft == nil)
-        // The page as well, which the readout leaves to the bar.
-        .accessibilityLabel(Text([model.placeLabel, pagesLeft.map { String($0.characters) }].compactMap { $0 }.joined(separator: " · ")))
-        .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
-        .accessibilityIdentifier("reader.progress")
+        ReaderReadoutButton(title: model.readoutTitle, percent: model.percentShown, foreground: .white,
+                            countsBoth: model.countsBoth,
+                            pagesLeft: { model.pagesLeftLabel(inBook: $0) },
+                            place: { model.placeLabel(model.readoutTitle, pagesLeft: $0) })
     }
 }
 
@@ -240,7 +207,7 @@ private struct PageReaderBottomBar: View {
             Text(verbatim: "\(model.pagesLabel()) · \(model.percentShown)")
                 .monospacedDigit()
                 .lineLimit(1)
-                .accessibilityLabel(Text(model.placeLabel))
+                .accessibilityLabel(Text(model.placeLabel(model.chapterTitle)))
                 .accessibilityIdentifier("reader.progress")
         }
         .font(.geist(.caption))

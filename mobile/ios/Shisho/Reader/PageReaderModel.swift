@@ -92,6 +92,13 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
 
     var chapterTitle: String? { currentEntry?.title }
 
+    /// What the readout names.
+    var readoutTitle: String? { ReaderProgress.title(chapter: chapterTitle, book: file.book.title) }
+
+    /// The page is in a chapter, so the readout can count its pages left or
+    /// the book's.
+    var countsBoth: Bool { currentEntry != nil }
+
     /// Pages left in the chapter, or the book, as the ebook reader says
     /// it. Without chapters, the book's count stands in.
     func pagesLeftLabel(inBook: Bool) -> AttributedString? {
@@ -135,9 +142,10 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         fraction.formatted(.percent.precision(.fractionLength(0)))
     }
 
-    /// Where the reader is, as the bar and readout tell VoiceOver.
-    var placeLabel: String {
-        [chapterTitle, pagesLabel(), percentShown].compactMap { $0 }.joined(separator: " · ")
+    /// Where the reader is, as VoiceOver says it: the title, the page, how
+    /// far through, and any pages left.
+    func placeLabel(_ title: String?, pagesLeft: AttributedString? = nil) -> String {
+        [title, pagesLabel(), percentShown, pagesLeft.map { String($0.characters) }].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: - Opening

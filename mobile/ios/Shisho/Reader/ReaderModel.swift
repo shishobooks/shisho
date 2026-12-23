@@ -66,6 +66,8 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     private(set) var contents: [ContentsEntry] = [] {
         didSet { indexStarts() }
     }
+    /// The page has said where the contents' chapters start.
+    private var contentsPlaced = false
     /// Where the chapters start along the book, one per point the scrubber
     /// can show: a table of contents can run to thousands of entries.
     private(set) var marks: [Double] = []
@@ -153,13 +155,27 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         currentEntry?.title
     }
 
+    /// What the readout names. An ebook's contents are placed just after its
+    /// first page shows.
+    var readoutTitle: String? {
+        ReaderProgress.title(chapter: chapterTitle, book: file.book.title, chaptersKnown: chaptersKnown)
+    }
+
+    /// Whether the page is in a chapter, and which, is known.
+    private var chaptersKnown: Bool { contents.isEmpty || contentsPlaced }
+
+    /// Pages left are known for the chapter and the book, so the readout can
+    /// count either.
+    var countsBoth: Bool { pagesLeft.map { $0.chapter != nil && $0.book != nil } ?? false }
+
     /// The table of contents' entry for the chapter the reader is in.
     var currentEntry: ContentsEntry? {
         start(atOrBefore: pageStart ?? fraction).map { contents[starts[$0].index] }
     }
 
     /// Pages left in the chapter and in the book, or nil scrolled. The
-    /// chapter's are nil before the contents know where it ends, and the
+    /// chapter's are nil before the contents know where it ends and on a page
+    /// before the first chapter, though the next one's page is known, and the
     /// book's before a section has measured how long its pages are.
     var pagesLeft: (chapter: Int?, book: Int?)? {
         guard let place = pageSection else { return nil }
@@ -171,7 +187,8 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         // Where the page knows the next chapter's page, it counts to it
         // exactly: a chapter's share of the text misplaces its end among
         // pages that are photos.
-        let chapter = nextChapter.map { PagesLeft.count(in: section, toChapterOn: $0.page, atTop: $0.atTop) }
+        let inNoChapter = chaptersKnown && currentEntry == nil
+        let chapter = inNoChapter ? nil : nextChapter.map { PagesLeft.count(in: section, toChapterOn: $0.page, atTop: $0.atTop) }
             ?? chapterEnd.flatMap { PagesLeft.count(in: section, to: $0, pagesPerShare: rate, reflowable: reflowable) }
         return (chapter, PagesLeft.count(in: section, to: 1, pagesPerShare: rate, reflowable: reflowable))
     }
@@ -182,9 +199,10 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     }
 
     /// Where the reader is, as the bar and the readout both tell VoiceOver:
-    /// the chapter, pages left, and how far through.
-    func placeLabel(percent: String, pagesLeft: AttributedString?) -> String {
-        var parts = [chapterTitle, pagesLeft.map { String($0.characters) }].compactMap { $0 }
+    /// the chapter, or what the readout names instead, pages left, and how
+    /// far through.
+    func placeLabel(_ title: String?, percent: String, pagesLeft: AttributedString?) -> String {
+        var parts = [title, pagesLeft.map { String($0.characters) }].compactMap { $0 }
         parts.append(percent)
         return parts.joined(separator: " · ")
     }
@@ -612,7 +630,11 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     private func chaptersChanged(_ chapters: [ReaderChapter]) {
         guard chaptersFromShisho, chapters != shownChapters else { return }
         shownChapters = chapters
+        contentsPlaced = false
         contents = ReaderModel.entries(chapters)
+        // It may be gone, or another chapter now, and the page tells again
+        // only as it moves.
+        nextChapter = nil
         source?.updateChapters(chapters)
     }
 
@@ -620,6 +642,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
 
     func foliateOpened(toc: [PageMessage.TocItem]) {
         if !chaptersFromShisho {
+            contentsPlaced = false
             contents = toc.enumerated().map { index, item in
                 ContentsEntry(id: index, title: item.label, depth: item.depth, target: nil, position: nil)
             }
@@ -695,6 +718,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
             placed[index].position = entry.position
         }
         contents = placed
+        contentsPlaced = true
     }
 
     func foliateNote(paragraphs: [String], at rect: CGRect, href: String, font: NoteFont, lineHeight: Double?) {

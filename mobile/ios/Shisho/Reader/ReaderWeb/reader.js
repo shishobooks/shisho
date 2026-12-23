@@ -16,17 +16,13 @@
 import "../foliate/view.js";
 
 import { deflatedBytes, localFile } from "./bookfile.js";
+import { placeChapters } from "./contents.js";
 import { cleanPackage } from "./package.js";
 import { stepPull } from "./pull.js";
 import { documentHrefs, readAhead, stylesheetHrefs } from "./readahead.js";
 import { preferStandardFont, standardFontCSS } from "./standardfont.js";
 import { bookCSS, bookLayout, recordBookAlignment } from "./styles.js";
-import {
-  measureByText,
-  shareBefore,
-  sharesBefore,
-  textLength,
-} from "./textlength.js";
+import { measureByText, shareBefore, textLength } from "./textlength.js";
 
 const post = (msg) =>
   (window.webkit?.messageHandlers?.bridge ?? window.shishoBridge)?.postMessage(
@@ -1072,95 +1068,6 @@ const step = async (base, dir, token) => {
 
 // MARK: - Contents
 
-// Where a chapter's link goes in this book. Shisho keeps an EPUB's chapter
-// links as its navigation document wrote them, relative to that document,
-// as foliate's own table of contents resolves them.
-const ROOT = "https://invalid.invalid/";
-const fromNavigation = (href, base) => {
-  try {
-    const url = new URL(href, ROOT + base);
-    url.search = "";
-    return decodeURI(url.href.replace(ROOT, ""));
-  } catch {
-    return href;
-  }
-};
-
-// Where each chapter goes and starts along the book, as the web reader
-// places its chapter marks.
-// The navigation document Shisho's chapter links are written relative to:
-// the scan reads the nav, or the NCX when it can't, so the base is the one
-// that resolves more of a few of them.
-const navigationBase = async (chapters) => {
-  const bases = [
-    ...new Set(
-      [view.book.resources?.navPath, view.book.resources?.ncxPath].filter(
-        Boolean,
-      ),
-    ),
-  ];
-  if (bases.length < 2) return bases[0] ?? "";
-  const sample = chapters.filter((c) => c.href).slice(0, 12);
-  let best = bases[0];
-  let bestCount = -1;
-  for (const base of bases) {
-    let count = 0;
-    for (const { href } of sample) {
-      try {
-        const resolved = await view.book.resolveHref(
-          fromNavigation(href, base),
-        );
-        if (resolved && resolved.index >= 0) count += 1;
-      } catch {
-        // Not in this book.
-      }
-    }
-    if (count > bestCount) [best, bestCount] = [base, count];
-  }
-  return best;
-};
-
-const contents = async (chapters, relative) => {
-  const fractions = view.getSectionFractions();
-  const base = relative ? await navigationBase(chapters) : "";
-  const entries = [];
-  const inSections = new Map();
-  for (const [i, { href }] of chapters.entries()) {
-    entries.push({ target: null, position: null });
-    if (!href) continue;
-    const target = relative ? fromNavigation(href, base) : href;
-    const resolved = await view.book.resolveHref(target);
-    if (!resolved || resolved.index < 0) continue;
-    entries[i].target = target;
-    const start = fractions[resolved.index];
-    if (start === undefined) continue;
-    // An EPUB link without a #fragment starts its section; a MOBI's
-    // filepos or kindle:pos link can be anywhere in one.
-    if (relative && !target.includes("#")) {
-      entries[i].position = start;
-      continue;
-    }
-    const waiting = inSections.get(resolved.index) ?? [];
-    waiting.push({ i, resolved });
-    inSections.set(resolved.index, waiting);
-  }
-  for (const [index, waiting] of inSections) {
-    const start = fractions[index];
-    const end = fractions[index + 1] ?? 1;
-    const doc = await view.book.sections[index]?.createDocument?.();
-    const targets = waiting.map(({ resolved }) => {
-      const t = doc ? resolved.anchor(doc) : null;
-      return t?.nodeType === 1 ? t : null;
-    });
-    const shares = doc ? sharesBefore(doc, targets.filter(Boolean)) : new Map();
-    waiting.forEach(({ i }, k) => {
-      const share = targets[k] ? (shares.get(targets[k]) ?? 0) : 0;
-      entries[i].position = start + share * (end - start);
-    });
-  }
-  return entries;
-};
-
 const flattenToc = (items, depth = 0, out = []) => {
   for (const item of items ?? []) {
     out.push({
@@ -1554,9 +1461,9 @@ window.R = {
   // Native accepts the answer from whichever page gives it, by token,
   // since a turn can make this page a neighbor before it answers.
   contents(chapters, relative, token) {
-    contents(chapters, relative)
-      .then((entries) => post({ type: "contents", contents: entries, token }))
-      .catch((err) => post({ type: "log", message: "contents: " + err }));
+    placeChapters(view, chapters, relative, (message) =>
+      post({ type: "log", message }),
+    ).then((entries) => post({ type: "contents", contents: entries, token }));
   },
 };
 

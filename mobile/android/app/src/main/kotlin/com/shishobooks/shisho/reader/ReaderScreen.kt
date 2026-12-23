@@ -136,6 +136,7 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ImageDismiss
 import com.shishobooks.shisho.core.ImageZoom
 import com.shishobooks.shisho.core.NotePlacement
+import com.shishobooks.shisho.core.ReaderProgress
 import com.shishobooks.shisho.core.ReaderSettings
 import com.shishobooks.shisho.core.ReaderTitleLayout
 import com.shishobooks.shisho.core.TurnDirection
@@ -470,8 +471,8 @@ private fun ReaderBottomBar(model: ReaderModel) {
     var scrubbing by remember { mutableStateOf<Double?>(null) }
     val shown = scrubbing ?: model.fraction
     val percent = Format.percent(shown)
-    val pagesLeft = if (scrubbing == null) model.pagesLeftLabel(model.pagesLeftInBook) else null
-    val place = model.placeLabel(percent, pagesLeft)
+    val pagesLeft = if (scrubbing == null) model.pagesLeftLabel(model.progress.inBook) else null
+    val place = model.placeLabel(model.chapterTitle, percent, pagesLeft)
     val scrubValue = listOfNotNull(model.chapterTitle(shown), percent).joinToString(", ")
     // Short, as a phone held sideways: one row, so the bar covers less of the page.
     val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
@@ -528,10 +529,12 @@ private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Dou
             )
         }
         // Kept while the scrubber's dragged, hidden, in the one-row bar, so the scrubber beside it doesn't change width under the drag.
-        val left = if (showingChapter) pagesLeft else model.pagesLeftLabel(model.pagesLeftInBook)
+        val left = if (showingChapter) pagesLeft else model.pagesLeftLabel(model.progress.inBook)
         if (left != null) {
             val hidden = !showingChapter && scrubbing != null
-            val hint = text(if (model.pagesLeftInBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
+            // A tap counts the other, where both are known.
+            val countsBoth = model.countsBoth
+            val hint = text(if (model.progress.inBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
             Text(
                 left,
                 Modifier
@@ -540,11 +543,16 @@ private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Dou
                     .clearAndSetSemantics {
                         if (!hidden) {
                             contentDescription = left
-                            role = Role.Button
-                            onClick(hint) { model.togglePagesLeftInBook(); true }
+                            if (countsBoth) {
+                                role = Role.Button
+                                onClick(hint) { model.togglePagesLeftInBook(); true }
+                            }
                         }
                     }
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = countsBoth,
+                        onClick = model::togglePagesLeftInBook,
+                    )
                     .heightIn(min = 32.dp)
                     .wrapContentHeight(Alignment.CenterVertically),
                 Theme.mutedForeground, style = style, maxLines = 1,
@@ -583,46 +591,87 @@ private fun ScrubLabel(chapter: String?, percent: String, modifier: Modifier) {
     }
 }
 
-/**
- * Where the reader is, small under the page while the controls are
- * hidden. A tap counts the book's pages rather than the chapter's, as the
- * bar's does. The chapter gives way first, so the counts always show.
- */
+/** Where the reader is, small under the page while the controls are hidden. */
 @Composable
 private fun ReaderReadout(model: ReaderModel, foreground: Color, overButtons: Dp) {
     val percent = Format.percent(model.fraction)
-    val pagesLeft = model.pagesLeftLabel(model.pagesLeftInBook)
-    val place = model.placeLabel(percent, pagesLeft)
-    val hint = text(if (model.pagesLeftInBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
+    val pagesLeft = model.pagesLeftLabel(model.progress.inBook)
+    Readout(
+        title = model.readoutTitle, pagesLeft = pagesLeft, percent = percent,
+        place = model.placeLabel(model.readoutTitle, percent, pagesLeft),
+        progress = model.progress, countsBoth = model.countsBoth, foreground = foreground,
+        minHeight = 28.dp, overButtons = overButtons, step = model::stepProgress,
+    )
+}
+
+/**
+ * Both readers' readout: title, the chapter or the book where there's none,
+ * which gives way first so the counts always show, pages left, and how far
+ * through. title is null while the chapter isn't known yet. A tap changes
+ * the progress it shows. place is what TalkBack says while progress shows,
+ * and countsBoth that pages left are known for the chapter and the book, so
+ * a tap can count either.
+ */
+@Composable
+internal fun Readout(
+    title: String?,
+    pagesLeft: String?,
+    percent: String,
+    place: String,
+    progress: ReaderProgress,
+    countsBoth: Boolean,
+    foreground: Color,
+    minHeight: Dp,
+    overButtons: Dp,
+    step: () -> Unit,
+) {
+    val spoken = if (progress.hidden) title ?: text(R.string.reader_progress_hidden) else place
+    val hint = text(
+        when {
+            progress.hidden -> R.string.reader_shows_progress
+            progress.tapped(countsBoth).hidden -> R.string.reader_hides_progress
+            else -> R.string.reader_counts_book
+        },
+    )
     val style = Type.caption2.medium.tabular
+    // The room by the gesture handle, which takes the tap too, unlike the
+    // three buttons' bar.
+    val byHandle = with(LocalDensity.current) {
+        (WindowInsets.safeDrawing.getBottom(this) - WindowInsets.tappableElement.getBottom(this)).coerceAtLeast(0).toDp()
+    }
+    // Over the page's margin, as far as iOS's reaches, and further where
+    // there's less room below, so what takes the tap is 44 dp tall. Compose's
+    // own larger touch target loses to the page under it.
+    val overPage = maxOf(11.dp, 44.dp - minHeight - overButtons - byHandle)
     Row(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(bottom = overButtons)
-            .heightIn(min = 28.dp)
+            .windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))
             .testTag("reader.progress")
             .clearAndSetSemantics {
-                contentDescription = place
-                if (pagesLeft != null) {
-                    role = Role.Button
-                    onClick(hint) { model.togglePagesLeftInBook(); true }
-                }
+                contentDescription = spoken
+                role = Role.Button
+                onClick(hint) { step(); true }
             }
-            .clickable(enabled = pagesLeft != null, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = step)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(top = overPage, bottom = overButtons)
+            .heightIn(min = minHeight)
             .padding(horizontal = 24.dp),
         Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
     ) {
         val color = foreground.copy(alpha = 0.55f)
-        model.chapterTitle?.let {
+        title?.let {
             Text(it, Modifier.weight(1f, fill = false), color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("·", color = color, style = style)
         }
-        pagesLeft?.let {
-            Text(it, color = color, style = style, maxLines = 1)
-            Text("·", color = color, style = style)
+        if (!progress.hidden) {
+            if (title != null) Text("·", color = color, style = style)
+            pagesLeft?.let {
+                Text(it, color = color, style = style, maxLines = 1)
+                Text("·", color = color, style = style)
+            }
+            Text(percent, color = color, style = style)
         }
-        Text(percent, color = color, style = style)
     }
 }
 

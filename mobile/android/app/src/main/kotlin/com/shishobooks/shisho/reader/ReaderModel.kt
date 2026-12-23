@@ -25,6 +25,7 @@ import com.shishobooks.shisho.core.PageLocation
 import com.shishobooks.shisho.core.PagesLeft
 import com.shishobooks.shisho.core.PlaceRules
 import com.shishobooks.shisho.core.ReaderChapter
+import com.shishobooks.shisho.core.ReaderProgress
 import com.shishobooks.shisho.core.ReaderSearch
 import com.shishobooks.shisho.core.ReaderSettings
 import com.shishobooks.shisho.core.ReadingFile
@@ -185,13 +186,19 @@ class ReaderModel(
     /** Search inside the Book. */
     val search = ReaderSearch(this, scope)
 
-    /** Pages left count to the end of the book rather than the chapter, kept for every reader, as Now Playing keeps its time left. */
-    var pagesLeftInBook by mutableStateOf(shared.settings.string(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY) == "1")
+    /** How the readout shows progress, kept for every reader. */
+    var progress by mutableStateOf(ReaderProgress.load(shared.settings))
         private set
 
-    fun togglePagesLeftInBook() {
-        pagesLeftInBook = !pagesLeftInBook
-        shared.settings.set(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY, if (pagesLeftInBook) "1" else null)
+    /** A tap on the readout. */
+    fun stepProgress() = keep(progress.tapped(countsBoth))
+
+    /** A tap on the bar's pages left, which count the chapter's or the book's. */
+    fun togglePagesLeftInBook() = keep(progress.copy(inBook = !progress.inBook))
+
+    private fun keep(changed: ReaderProgress) {
+        progress = changed
+        changed.save(shared.settings)
     }
 
     /** The reader screen's keyboard shortcuts, which the activity hands each key press first. */
@@ -250,6 +257,18 @@ class ReaderModel(
     /** The chapter the reader is in: the last one starting at or before the place. */
     val chapterTitle: String? get() = currentEntry?.title
 
+    /** What the readout names. An ebook's contents are placed just after its first page shows. */
+    val readoutTitle: String? get() = ReaderProgress.title(chapterTitle, file.book.title, chaptersKnown)
+
+    /** Whether the page is in a chapter, and which, is known. */
+    private val chaptersKnown: Boolean get() = contents.isEmpty() || contentsPlaced
+
+    /** Pages left are known for the chapter and the book, so the readout can count either. */
+    val countsBoth: Boolean get() = pagesLeft?.let { it.chapter != null && it.book != null } ?: false
+
+    /** The page has said where the contents' chapters start. */
+    private var contentsPlaced by mutableStateOf(false)
+
     /** The table of contents' entry for the chapter the reader is in. */
     val currentEntry: ContentsEntry? get() = start(pageStart ?: fraction)?.let { contents[starts[it].second] }
 
@@ -264,8 +283,15 @@ class ReaderModel(
             // Where the page knows the next chapter's page, it counts to it
             // exactly: a chapter's share of the text misplaces its end among
             // pages that are photos.
-            val chapter = nextChapter?.let { PagesLeft.countToChapter(section, it.page, it.atTop) }
-                ?: chapterEnd?.let { PagesLeft.count(section, it, rate, reflowable) }
+            // On a page before the first chapter there's no chapter to count,
+            // though the next one's page is known.
+            val inNoChapter = chaptersKnown && currentEntry == null
+            val chapter = if (inNoChapter) {
+                null
+            } else {
+                nextChapter?.let { PagesLeft.countToChapter(section, it.page, it.atTop) }
+                    ?: chapterEnd?.let { PagesLeft.count(section, it, rate, reflowable) }
+            }
             return PagesLeftCount(chapter, PagesLeft.count(section, 1.0, rate, reflowable))
         }
 
@@ -275,8 +301,8 @@ class ReaderModel(
         if (section.to > section.from) seenSections[index] = PagesLeft.Seen(section.pages, section.to - section.from)
     }
 
-    /** Where the reader is, as the bar and the readout both tell TalkBack: the chapter, pages left, and how far through. */
-    fun placeLabel(percent: String, pagesLeft: String?): String = (listOfNotNull(chapterTitle, pagesLeft) + percent).joinToString(" · ")
+    /** Where the reader is, as the bar and the readout both tell TalkBack: the chapter, or what the readout names instead, pages left, and how far through. */
+    fun placeLabel(title: String?, percent: String, pagesLeft: String?): String = (listOfNotNull(title, pagesLeft) + percent).joinToString(" · ")
 
     /** Pages left in the chapter, or the book, as the bar and readout say it. Scrolled there are no pages. */
     fun pagesLeftLabel(inBook: Boolean): String? {
@@ -309,7 +335,8 @@ class ReaderModel(
         marks = starts.mapNotNull { (position, _) -> position.takeIf { seen.add((position * 2000).roundToInt()) } }
     }
 
-    private fun placeContents(entries: List<ContentsEntry>) {
+    private fun placeContents(entries: List<ContentsEntry>, placed: Boolean = false) {
+        contentsPlaced = placed
         contents = entries
         indexStarts()
     }
@@ -724,6 +751,9 @@ class ReaderModel(
         if (!chaptersFromShisho || chapters == shownChapters) return
         shownChapters = chapters
         placeContents(entries(chapters))
+        // It may be gone, or another chapter now, and the page tells again
+        // only as it moves.
+        nextChapter = null
         source?.updateChapters(chapters)
     }
 
@@ -791,7 +821,10 @@ class ReaderModel(
 
     override fun foliateContents(entries: List<PageMessage.ContentsEntry>) {
         if (entries.size != contents.size) return
-        placeContents(contents.mapIndexed { index, entry -> entry.copy(target = entries[index].target?.let(ReaderTarget::Href), position = entries[index].position) })
+        placeContents(
+            contents.mapIndexed { index, entry -> entry.copy(target = entries[index].target?.let(ReaderTarget::Href), position = entries[index].position) },
+            placed = true,
+        )
     }
 
     override fun foliateNote(paragraphs: List<String>, rect: RectF, href: String, fontFamily: String, lineHeight: Double?) {

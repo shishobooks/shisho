@@ -1039,6 +1039,9 @@
     "Heatmap year" : {
 
     },
+    "Hides progress" : {
+
+    },
     "Highest rating" : {
 
     },
@@ -1730,6 +1733,9 @@
     "Primary" : {
 
     },
+    "Progress hidden" : {
+
+    },
     "Published" : {
 
     },
@@ -2082,6 +2088,9 @@
 
     },
     "Shows a menu to remove the Download" : {
+
+    },
+    "Shows progress" : {
 
     },
     "Shows the chapters" : {

@@ -51,10 +51,109 @@ struct ReaderTopBar<Title: View, Buttons: View>: View {
     }
 }
 
-/// Where both readers keep whether pages left count to the end of the book
-/// rather than the chapter, so the choice holds in either.
-enum ReaderPagesLeft {
+/// How the readout under the page shows progress, which a tap on it steps
+/// through: pages left in the chapter, then in the book, then none. Both
+/// readers keep it under the same keys, so the choice holds in either, for
+/// every book on the device.
+struct ReaderProgress: Equatable {
+    /// Pages left count to the end of the book rather than the chapter. The
+    /// ebook reader's bar counts by it too.
+    var inBook = false
+    /// The readout shows only the chapter, or the book. The bar still says
+    /// where the reader is, since it's asked for.
+    var hidden = false
+
+    /// Named before progress could be hidden, so an earlier version's choice
+    /// carries on.
     static let inBookKey = "reader.pagesLeftInBook"
+    static let hiddenKey = "reader.progressHidden"
+
+    /// What a tap on the readout shows next. Where there aren't two counts to
+    /// choose between, scrolled or in a book with no chapters, it only hides
+    /// progress and shows it again, and the count chosen is kept.
+    func tapped(countsBoth: Bool) -> ReaderProgress {
+        if hidden { return ReaderProgress(inBook: inBook && !countsBoth) }
+        if countsBoth, !inBook { return ReaderProgress(inBook: true) }
+        return ReaderProgress(inBook: inBook, hidden: true)
+    }
+
+    /// What the readout names: the chapter, or the book where there's none or
+    /// it has no title. Nothing while the chapters are still being placed, so
+    /// the book's title doesn't flash before the chapter's.
+    static func title(chapter: String?, book: String, chaptersKnown: Bool = true) -> String? {
+        guard chaptersKnown || chapter != nil else { return nil }
+        return chapter.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? book
+    }
+}
+
+/// Where the reader is, small under the page while the controls are
+/// hidden: the chapter, or the book where there's none, which gives way
+/// first so the counts always show, pages left, and how far through. A tap
+/// changes the progress it shows.
+struct ReaderReadoutButton: View {
+    /// The chapter or the book, or nil while the chapter isn't known yet.
+    let title: String?
+    let percent: String
+    let foreground: Color
+    /// Pages left are known for the chapter and the book, so a tap can count
+    /// either.
+    let countsBoth: Bool
+    let pagesLeft: (_ inBook: Bool) -> AttributedString?
+    /// What VoiceOver says while progress shows.
+    let place: (_ pagesLeft: AttributedString?) -> String
+    @AppStorage(ReaderProgress.inBookKey) private var inBook = false
+    @AppStorage(ReaderProgress.hiddenKey) private var hidden = false
+
+    private var next: ReaderProgress {
+        ReaderProgress(inBook: inBook, hidden: hidden).tapped(countsBoth: countsBoth)
+    }
+
+    private var hint: Text {
+        if hidden { return Text("Shows progress") }
+        return next.hidden ? Text("Hides progress") : Text("Counts pages left in the book")
+    }
+
+    var body: some View {
+        let left = hidden ? nil : pagesLeft(inBook)
+        let spoken = hidden ? title.map { Text($0) } ?? Text("Progress hidden") : Text(place(left))
+        Button {
+            let next = next
+            inBook = next.inBook
+            hidden = next.hidden
+        } label: {
+            HStack(spacing: 4) {
+                if let title {
+                    Text(title)
+                        .lineLimit(1)
+                    if !hidden { Text(verbatim: "·") }
+                }
+                if let left {
+                    Text(left)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Text(verbatim: "·")
+                }
+                if !hidden {
+                    Text(percent)
+                        .layoutPriority(1)
+                }
+            }
+            .font(.geist(.caption2, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(foreground.opacity(0.55))
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, minHeight: 22)
+            .hitArea(height: 22)
+        }
+        .buttonStyle(.plain)
+        // As the bars are: past this the counts would be cut off, and the
+        // readout would cover the page.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityShowsLargeContentViewer { spoken }
+        .accessibilityLabel(spoken)
+        .accessibilityHint(hint)
+        .accessibilityIdentifier("reader.progress")
+    }
 }
 
 /// The chapter and the book over the page, or the book alone.

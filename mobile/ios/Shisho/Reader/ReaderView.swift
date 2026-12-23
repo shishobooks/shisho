@@ -274,62 +274,15 @@ struct ReaderView: View {
 /// Where the reader is, small under the page while the controls are
 /// hidden: its own view, so a page turn redraws only it, not the reader.
 private struct ReaderReadout: View {
-    /// The readout counts pages left in the book rather than the chapter,
-    /// as the bar does.
-    @AppStorage(ReaderPagesLeft.inBookKey) private var pagesLeftInBook = false
     let model: ReaderModel
     let foreground: Color
 
     var body: some View {
-        readout
-    }
-
-    private var percentShown: String {
-        model.fraction.formatted(.percent.precision(.fractionLength(0)))
-    }
-
-    private var pagesLeftLabel: AttributedString? {
-        model.pagesLeftLabel(inBook: pagesLeftInBook)
-    }
-
-    /// Where the reader is, small under the page while the controls are
-    /// hidden.
-    private var readout: some View {
-        // The chapter gives way first, so the counts always show. A tap
-        // counts the book's pages rather than the chapter's, as the bar's
-        // does.
-        Button { pagesLeftInBook.toggle() } label: {
-            HStack(spacing: 4) {
-                if let chapter = model.chapterTitle {
-                    Text(chapter)
-                        .lineLimit(1)
-                    Text(verbatim: "·")
-                }
-                if let pagesLeft = pagesLeftLabel {
-                    Text(pagesLeft)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Text(verbatim: "·")
-                }
-                Text(percentShown)
-                    .layoutPriority(1)
-            }
-            .font(.geist(.caption2, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(foreground.opacity(0.55))
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, minHeight: 22)
-            .hitArea(height: 22)
-        }
-        .buttonStyle(.plain)
-        .disabled(pagesLeftLabel == nil)
-        .accessibilityLabel(Text(readoutLabel))
-        .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
-        .accessibilityIdentifier("reader.progress")
-    }
-
-    private var readoutLabel: String {
-        model.placeLabel(percent: percentShown, pagesLeft: pagesLeftLabel)
+        let percent = model.fraction.formatted(.percent.precision(.fractionLength(0)))
+        ReaderReadoutButton(title: model.readoutTitle, percent: percent, foreground: foreground,
+                            countsBoth: model.countsBoth,
+                            pagesLeft: { model.pagesLeftLabel(inBook: $0) },
+                            place: { model.placeLabel(model.readoutTitle, percent: percent, pagesLeft: $0) })
     }
 }
 
@@ -386,7 +339,7 @@ private struct ReaderBottomBar: View {
     @State private var scrubbing: Double?
     /// Counts pages left in the book rather than the chapter, as Now
     /// Playing counts time.
-    @AppStorage(ReaderPagesLeft.inBookKey) private var pagesLeftInBook = false
+    @AppStorage(ReaderProgress.inBookKey) private var pagesLeftInBook = false
 
     private var percentShown: String {
         (scrubbing ?? model.fraction).formatted(.percent.precision(.fractionLength(0)))
@@ -399,9 +352,9 @@ private struct ReaderBottomBar: View {
         return [model.chapterTitle(at: fraction), percentShown].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Where the reader is, as VoiceOver says it, and as the readout does.
+    /// Where the reader is, as VoiceOver says it.
     private var place: String {
-        model.placeLabel(percent: percentShown, pagesLeft: pagesLeftLabel)
+        model.placeLabel(model.chapterTitle, percent: percentShown, pagesLeft: pagesLeftLabel)
     }
 
     /// While the scrubber rests.
@@ -427,8 +380,15 @@ private struct ReaderBottomBar: View {
         }
     }
 
-    /// The chapter, pages left, and how far through.
+    private func pagesLeftText(_ pagesLeft: AttributedString) -> some View {
+        Text(pagesLeft)
+            .lineLimit(1)
+            .contentTransition(.numericText())
+            .frame(minHeight: 32)
+    }
 
+    /// The chapter, pages left, and how far through. A tap on pages left
+    /// counts the other, where both are known.
     private func placeRow(showingChapter: Bool) -> some View {
         let pagesLeftHidden = !showingChapter && scrubbing != nil
         return HStack(spacing: 6) {
@@ -442,15 +402,18 @@ private struct ReaderBottomBar: View {
             // Kept while the scrubber's dragged, hidden, in the one-row bar,
             // so the scrubber beside it doesn't change width under the drag.
             if let pagesLeft = showingChapter ? pagesLeftLabel : model.pagesLeftLabel(inBook: pagesLeftInBook) {
-                Button { pagesLeftInBook.toggle() } label: {
-                    Text(pagesLeft)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                        .frame(minHeight: 32)
-                        .hitArea(height: 32)
+                Group {
+                    if model.countsBoth {
+                        Button { pagesLeftInBook.toggle() } label: {
+                            pagesLeftText(pagesLeft)
+                                .hitArea(height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
+                    } else {
+                        pagesLeftText(pagesLeft)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint(pagesLeftInBook ? Text("Counts pages left in the chapter") : Text("Counts pages left in the book"))
                 .accessibilityIdentifier("reader.pagesLeft")
                 .opacity(pagesLeftHidden ? 0 : 1)
                 .accessibilityHidden(pagesLeftHidden)

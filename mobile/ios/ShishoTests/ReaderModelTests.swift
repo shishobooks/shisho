@@ -48,6 +48,7 @@ final class ReaderModelTests: XCTestCase {
     func testPagesLeftReadInTheChapterOrTheBook() {
         let model = model()
         XCTAssertNil(model.pagesLeftLabel(inBook: false), "none before a page shows")
+        model.foliateOpened(toc: [.init(label: "One", href: "one.xhtml", depth: 0)])
 
         model.foliateShowed(page(nextChapter: .init(page: 6, atTop: true)))
         XCTAssertEqual(text(model.pagesLeftLabel(inBook: false)), "3 pages left in chapter")
@@ -60,6 +61,50 @@ final class ReaderModelTests: XCTestCase {
         // stands in.
         model.foliateMoved(page(nextChapter: nil))
         XCTAssertEqual(text(model.pagesLeftLabel(inBook: false)), "18 pages left in book")
+    }
+
+    /// Before the first chapter there's no chapter to count, though the page
+    /// knows where the next one starts.
+    func testPagesLeftCountTheBooksBeforeTheFirstChapter() {
+        let model = model()
+        model.foliateOpened(toc: [.init(label: "One", href: "one.xhtml#1", depth: 0)])
+        model.foliateShowed(page(nextChapter: .init(page: 6, atTop: true)))
+        model.foliateContents([.init(target: "one.xhtml#1", position: 0.25)])
+        XCTAssertEqual(text(model.pagesLeftLabel(inBook: false)), "18 pages left in book")
+        XCTAssertFalse(model.countsBoth)
+
+        model.foliateContents([.init(target: "one.xhtml#1", position: 0)])
+        XCTAssertEqual(text(model.pagesLeftLabel(inBook: false)), "3 pages left in chapter")
+        XCTAssertTrue(model.countsBoth)
+    }
+
+    /// A chapter of one page, before a longer section has measured the book:
+    /// only the chapter's count is known, so there's no choice of two.
+    func testOnePageAloneCountsOnlyTheChapter() {
+        let model = model()
+        model.foliateOpened(toc: [.init(label: "Cover", href: "cover.xhtml", depth: 0), .init(label: "One", href: "one.xhtml", depth: 0)])
+        model.foliateShowed(PageLocation(cfi: "epubcfi(/6/2!/4/2)", fraction: 0, start: 0,
+                                         section: .init(from: 0, to: 0.1, page: 1, pages: 1), nextChapter: nil,
+                                         index: 0, page: 1, pages: 1, screen: "0:1"))
+        model.foliateContents([.init(target: "cover.xhtml", position: 0), .init(target: "one.xhtml", position: 0.1)])
+        XCTAssertEqual(text(model.pagesLeftLabel(inBook: true)), "Last page in chapter")
+        XCTAssertFalse(model.countsBoth)
+    }
+
+    /// The readout names the chapter, or the book where there's none, but
+    /// not the book while the chapters are still being placed.
+    func testTheReadoutNamesTheChapterOrTheBook() {
+        let model = model()
+        model.foliateOpened(toc: [])
+        model.foliateShowed(page(nextChapter: nil))
+        XCTAssertEqual(model.readoutTitle, "Book", "a book with no contents")
+
+        model.foliateOpened(toc: [.init(label: "One", href: "one.xhtml", depth: 0)])
+        XCTAssertNil(model.readoutTitle, "the chapter isn't known yet")
+        model.foliateContents([.init(target: "one.xhtml", position: 0.5)])
+        XCTAssertEqual(model.readoutTitle, "Book", "before the first chapter")
+        model.foliateContents([.init(target: "one.xhtml", position: 0)])
+        XCTAssertEqual(model.readoutTitle, "One")
     }
 
     /// A setting changed in one book is kept, and the next book opens in it.
