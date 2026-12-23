@@ -136,11 +136,12 @@ func TestSearchMetadata_ResponseWireShape(t *testing.T) {
 	require.NoError(t, h.searchMetadata(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
 
-	// Top-level envelope: results + total_plugins only (errors and
+	// Top-level envelope (errors and
 	// skipped_plugins are omitempty and absent on the happy path).
 	var top map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &top))
-	assert.Equal(t, []string{"results", "total_plugins"}, sortedJSONKeys(t, rec.Body.Bytes()))
+	assert.Equal(t, []string{"results", "searched_plugins", "total_plugins"}, sortedJSONKeys(t, rec.Body.Bytes()))
+	assert.JSONEq(t, `[{"plugin_scope":"test","plugin_id":"shape-enricher","plugin_name":"Shape Enricher"}]`, string(top["searched_plugins"]))
 
 	var results []json.RawMessage
 	require.NoError(t, json.Unmarshal(top["results"], &results))

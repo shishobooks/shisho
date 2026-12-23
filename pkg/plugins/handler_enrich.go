@@ -117,17 +117,12 @@ func (h *handler) searchMetadata(c echo.Context) error {
 		return out
 	}
 
-	allResults, pluginErrors, skippedPlugins := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
-	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, allResults); err != nil {
+	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
+	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
 		return err
 	}
 
-	return c.JSON(http.StatusOK, PluginSearchResponse{
-		Results:        allResults,
-		Errors:         pluginErrors,
-		SkippedPlugins: skippedPlugins,
-		TotalPlugins:   len(runtimes),
-	})
+	return c.JSON(http.StatusOK, response)
 }
 
 // enricherRuntime is the subset of *Runtime that aggregateEnricherSearches
@@ -160,8 +155,8 @@ func aggregateEnricherSearches[T enricherRuntime](
 	runSearch func(context.Context, T) (*SearchResponse, error),
 	disabledFields func(context.Context, T) []string,
 	log logger.Logger,
-) (results []EnrichSearchResult, pluginErrors []PluginSearchError, skippedPlugins []PluginSearchSkipped) {
-	results = make([]EnrichSearchResult, 0)
+) PluginSearchResponse {
+	response := PluginSearchResponse{Results: []EnrichSearchResult{}, TotalPlugins: len(runtimes)}
 	for _, rt := range runtimes {
 		// Stop early if the client has cancelled the request. Continuing would
 		// fan out to plugins (and their external APIs) for a superseded search.
@@ -170,6 +165,7 @@ func aggregateEnricherSearches[T enricherRuntime](
 		}
 
 		manifest := rt.Manifest()
+		provider := PluginSearchProvider{PluginScope: rt.Scope(), PluginID: rt.PluginID(), PluginName: manifest.Name}
 		// Skip plugins that don't handle this file type.
 		if fileType != "" {
 			enricherCap := manifest.Capabilities.MetadataEnricher
@@ -177,11 +173,7 @@ func aggregateEnricherSearches[T enricherRuntime](
 				continue
 			}
 			if !enricherCap.HandlesFileType(fileType) {
-				skippedPlugins = append(skippedPlugins, PluginSearchSkipped{
-					PluginScope: rt.Scope(),
-					PluginID:    rt.PluginID(),
-					PluginName:  manifest.Name,
-				})
+				response.SkippedPlugins = append(response.SkippedPlugins, provider)
 				continue
 			}
 		}
@@ -198,7 +190,7 @@ func aggregateEnricherSearches[T enricherRuntime](
 			log.Warn("enricher search failed", LogData(rt.Scope(), rt.PluginID(), logger.Data{
 				"error": sErr.Error(),
 			}))
-			pluginErrors = append(pluginErrors, PluginSearchError{
+			response.Errors = append(response.Errors, PluginSearchError{
 				PluginScope: rt.Scope(),
 				PluginID:    rt.PluginID(),
 				PluginName:  manifest.Name,
@@ -206,13 +198,14 @@ func aggregateEnricherSearches[T enricherRuntime](
 			})
 			continue
 		}
+		response.SearchedPlugins = append(response.SearchedPlugins, provider)
 		if resp == nil {
 			continue
 		}
 
 		df := disabledFields(ctx, rt)
 		for _, md := range resp.Results {
-			results = append(results, EnrichSearchResult{
+			response.Results = append(response.Results, EnrichSearchResult{
 				ParsedMetadata: md,
 				PluginScope:    md.PluginScope,
 				PluginID:       md.PluginID,
@@ -221,10 +214,10 @@ func aggregateEnricherSearches[T enricherRuntime](
 			})
 		}
 	}
-	slices.SortStableFunc(results, func(a, b EnrichSearchResult) int {
+	slices.SortStableFunc(response.Results, func(a, b EnrichSearchResult) int {
 		return mediafile.CompareConfidence(b.Confidence, a.Confidence)
 	})
-	return results, pluginErrors, skippedPlugins
+	return response
 }
 
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.

@@ -23,6 +23,7 @@ import {
   usePluginOrder,
   usePluginSearch,
   type PluginSearchParams,
+  type PluginSearchProvider,
   type PluginSearchResult,
 } from "@/hooks/queries/plugins";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
@@ -37,6 +38,7 @@ import {
   formatDuration,
   formatFileSize,
   formatIdentifierType,
+  formatList,
   formatPageCount,
   getFilename,
 } from "@/utils/format";
@@ -180,7 +182,17 @@ export function IdentifyBookDialog({
   const isSearching = searchQuery.isFetching || searchQuery.isPaused;
   const results = searchQuery.data?.results ?? [];
   const pluginErrors = searchQuery.data?.errors ?? [];
-  const skippedPlugins = searchQuery.data?.skipped_plugins ?? [];
+  const sameFile = submittedParams?.fileId === selectedFileId;
+  const searched = searchQuery.data?.searched_plugins ?? [];
+  const providers = [...searched, ...pluginErrors];
+  const providerLabel = (provider: PluginSearchProvider) =>
+    providers.some(
+      (other) =>
+        other !== provider && other.plugin_name === provider.plugin_name,
+    )
+      ? `${provider.plugin_name} (${provider.plugin_scope}/${provider.plugin_id})`
+      : provider.plugin_name || provider.plugin_id;
+  const searchedNames = searched.map(providerLabel);
   const totalPlugins = searchQuery.data?.total_plugins ?? 0;
   const selectedFileType = selectedFile?.file_type;
 
@@ -428,53 +440,67 @@ export function IdentifyBookDialog({
                 )}
                 inert={isSearching && !!searchQuery.data}
               >
-                {searchQuery.data && pluginErrors.length > 0 && (
-                  <div className="mb-3 space-y-2">
-                    {pluginErrors.map((err) => (
-                      <div
-                        className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs"
-                        key={`${err.plugin_scope}-${err.plugin_id}`}
-                      >
-                        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium text-destructive">
-                            {err.plugin_name || err.plugin_id} failed
-                          </p>
-                          <p
-                            className="text-muted-foreground break-words"
-                            title={err.message}
-                          >
-                            {err.message}
-                          </p>
+                {searchQuery.data &&
+                  (sameFile || results.length > 0) &&
+                  pluginErrors.length > 0 && (
+                    <div className="mb-3 space-y-2">
+                      {pluginErrors.map((err) => (
+                        <div
+                          className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs"
+                          key={`${err.plugin_scope}-${err.plugin_id}`}
+                        >
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-destructive mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-destructive wrap-anywhere">
+                              {providerLabel(err)} failed
+                            </p>
+                            <p
+                              className="text-muted-foreground break-words"
+                              title={err.message}
+                            >
+                              {err.message}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
+
+                {searchQuery.data && !sameFile && results.length === 0 && (
+                  <p className="text-center py-12 text-muted-foreground">
+                    Search again to find matches for this file.
+                  </p>
                 )}
 
                 {searchQuery.data &&
+                  sameFile &&
+                  !searchQuery.isPlaceholderData &&
                   // The enricher list loads alongside the automatic search,
                   // so wait for it before saying none are installed.
                   enricherPlugins !== undefined &&
                   results.length === 0 &&
-                  pluginErrors.length === 0 &&
-                  (() => {
-                    const message = computeIdentifyEmptyState({
-                      hasEnricherPlugins,
-                      totalPlugins,
-                      skippedPlugins,
-                      fileType: selectedFileType,
-                    });
-                    return (
-                      <div className="text-center py-12 text-muted-foreground space-y-2">
-                        <p>No results found.</p>
-                        <p className="text-xs">{message.primary}</p>
-                        {message.secondary && (
-                          <p className="text-xs">{message.secondary}</p>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  (pluginErrors.length === 0 || searchedNames.length > 0) && (
+                    <div className="text-center py-12 text-muted-foreground space-y-2">
+                      <p>No results found.</p>
+                      <p className="text-xs">
+                        {computeIdentifyEmptyState({
+                          hasEnricherPlugins,
+                          totalPlugins,
+                          skippedCount:
+                            searchQuery.data.skipped_plugins?.length ?? 0,
+                          fileType: selectedFileType,
+                          hasAuthor: !!submittedParams?.author,
+                          hasIdentifiers:
+                            !!submittedParams?.identifiers?.length,
+                        })}
+                      </p>
+                      {searchedNames.length > 0 && (
+                        <p className="text-xs wrap-anywhere">
+                          Searched {formatList(searchedNames)}.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                 {searchQuery.data && results.length > 0 && (
                   <div
