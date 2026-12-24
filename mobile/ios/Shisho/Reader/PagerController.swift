@@ -365,8 +365,10 @@ final class PagerController: UIViewController, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         // Taps run alongside WebKit's, which clear a selection; a page drag
-        // wins and cancels WebKit's touches.
-        recognizer is UITapGestureRecognizer
+        // wins and cancels WebKit's touches. A tap never runs alongside a
+        // scroll or a drag: it allows several times the movement that
+        // starts one, so a short scroll would show the controls too.
+        recognizer is UITapGestureRecognizer && !(other is UIPanGestureRecognizer)
     }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
