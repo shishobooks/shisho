@@ -4158,29 +4158,20 @@ func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source 
 		target.Narrators = enrichment.Narrators
 		target.FieldDataSources["narrators"] = source
 	}
-	seriesFilled := false
 	if target.Series == "" && enrichment.Series != "" {
 		target.Series = enrichment.Series
 		target.FieldDataSources["series"] = source
-		seriesFilled = true
 	}
-	// A number belongs to its series: it fills in only when the series is
-	// still unnamed or is the one this source names, so a winner's series
-	// never takes the number of a different series in the file. A number
-	// for a series an earlier source named keeps that source's attribution.
-	sameSeries := target.Series == "" || strings.EqualFold(strings.TrimSpace(target.Series), strings.TrimSpace(enrichment.Series))
 	if target.SeriesNumber == nil {
 		// The start, end, and unit are one atomic group. Fill the complete
 		// group from one source only, and discard malformed external groups.
 		target.SeriesNumberEnd = nil
 		target.SeriesNumberUnit = nil
-		if sameSeries && seriesnum.ValidGroup(enrichment.SeriesNumber, enrichment.SeriesNumberEnd, enrichment.SeriesNumberUnit) {
+		if seriesnum.ValidGroup(enrichment.SeriesNumber, enrichment.SeriesNumberEnd, enrichment.SeriesNumberUnit) {
 			target.SeriesNumber = enrichment.SeriesNumber
 			target.SeriesNumberEnd = enrichment.SeriesNumberEnd
 			target.SeriesNumberUnit = enrichment.SeriesNumberUnit
-			if seriesFilled || target.FieldDataSources["series"] == "" {
-				target.FieldDataSources["series"] = source
-			}
+			target.FieldDataSources["series"] = source
 		}
 	}
 	if len(target.Genres) == 0 && len(enrichment.Genres) > 0 {

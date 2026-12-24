@@ -153,7 +153,7 @@ func TestCanonicalizeSearchResultIdentifiers(t *testing.T) {
 	t.Parallel()
 	results := []EnrichSearchResult{
 		{ParsedMetadata: mediafile.ParsedMetadata{Identifiers: []mediafile.ParsedIdentifier{
-			{Type: "isbn_13", Value: "978-0-316-76948-8"},
+			{Type: " isbn_13 ", Value: "978-0-316-76948-8"},
 			{Type: "asin", Value: "b01abc1234"},
 			{Type: "uuid", Value: "urn:uuid:2D049387-8F5A-4C3E-9B1A-6F2E1D0C9A7B"},
 			{Type: "goodreads", Value: " 12345 "},
