@@ -24,6 +24,17 @@ object StatsLayout {
     /** Whether a breakdown has more rows than it shows, so it offers them all. */
     fun showsAll(rows: Int): Boolean = rows > BREAKDOWN_ROWS
 
+    /** All rows use the same layout, including matches outside the scroll window. */
+    fun stackFigures(
+        rows: Sequence<Pair<String, String>>,
+        width: Int,
+        gap: Int,
+        trailing: Int,
+        measure: (String, String) -> Int,
+    ): Boolean = rows.any { (label, value) ->
+        label.any { it == '\n' || it == '\r' } || measure(label, value) > width - gap - trailing
+    }
+
     /** The Ratings breakdown, the highest first. */
     fun ratings(ratings: List<StatsRatingCount>): List<StatsRatingCount> = ratings.sortedByDescending { it.rating }
 

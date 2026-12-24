@@ -856,6 +856,7 @@ enum ChartTicks {
 // MARK: - Lists
 
 private struct PaceList: View {
+    var metrics = StatsRowMetrics()
     let pace: Shishoapp.StatsPace
 
     var body: some View {
@@ -863,18 +864,11 @@ private struct PaceList: View {
         if rows.isEmpty {
             EmptyNote(text: String(localized: "Not enough timed reading yet."))
         } else {
+            let width = metrics.inlineWidth(rows, pace: true) { ($0.kind, $0.value) }
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows, id: \.kind) { row in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(row.kind)
-                        Spacer(minLength: 12)
-                        Text(row.value)
-                            .monospacedDigit()
-                            .multilineTextAlignment(.trailing)
-                    }
-                    .font(.geist(.subheadline))
-                    .foregroundStyle(Theme.foreground)
-                    .accessibilityElement(children: .combine)
+                    StatsRowHeader(label: row.kind, figures: row.value, inlineWidth: width, pace: true)
+                        .accessibilityElement(children: .combine)
                 }
                 Text("From timed reading, leaving out skips ahead and time with a book left open, judged against your own usual pace.")
                     .font(.geist(.caption))
@@ -885,10 +879,73 @@ private struct PaceList: View {
     }
 }
 
+/// Give every header the same minimum inline width, including rows a lazy
+/// list hasn't drawn yet. Scrolling then never changes the card's layout.
+struct StatsRowMetrics: DynamicProperty {
+    @ScaledMetric(relativeTo: .subheadline) private var labelSize = Font.textStyleSize(.subheadline)
+    @ScaledMetric(relativeTo: .caption) private var captionSize = Font.textStyleSize(.caption)
+    @Environment(\.legibilityWeight) private var weight
+
+    func inlineWidth<Rows: Sequence>(_ rows: Rows, pace: Bool = false, text: (Rows.Element) -> (String, String)) -> CGFloat? {
+        let regular = UIFontDescriptor(fontAttributes: [.family: Theme.Fonts.geist])
+        let face = weight == .bold ? regular.withSymbolicTraits(.traitBold) ?? regular : regular
+        let labelFont = UIFont(descriptor: face, size: labelSize)
+        let figuresFont = UIFont(descriptor: face.addingAttributes([.featureSettings: [
+            [UIFontDescriptor.FeatureKey.type: kNumberSpacingType, .selector: kMonospacedNumbersSelector],
+        ]]), size: pace ? labelSize : captionSize)
+        var widest: CGFloat = 0
+        for row in rows {
+            let (label, figures) = text(row)
+            guard !label.contains(where: \.isNewline) else { return nil }
+            let name = (label as NSString).size(withAttributes: [.font: labelFont]).width
+            let value = (figures as NSString).size(withAttributes: [.font: figuresFont]).width
+            widest = max(widest, ceil(name) + (pace ? 12 : 8) + ceil(value))
+        }
+        return widest
+    }
+}
+
+private struct StatsRowHeader: View {
+    let label: String
+    let figures: String
+    let inlineWidth: CGFloat?
+    var pace = false
+
+    var body: some View {
+        let name = Text(label)
+            .font(.geist(.subheadline))
+            .foregroundStyle(Theme.foreground)
+        let value = Text(verbatim: figures)
+            .font(.geist(pace ? .subheadline : .caption))
+            .monospacedDigit()
+            .foregroundStyle(pace ? Theme.foreground : Theme.mutedForeground)
+
+        let stacked = VStack(alignment: .leading, spacing: 2) {
+            name
+            value
+        }
+        if let inlineWidth {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    name
+                    Spacer(minLength: pace ? 12 : 8)
+                    value
+                }
+                .frame(minWidth: inlineWidth, idealWidth: inlineWidth)
+                stacked
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            stacked.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// Where the time went: each place with a bar of its reading and listening
 /// as its share of all the time, so the bars add up to a whole, as the
 /// web's.
-private struct PlaceList: View {
+struct PlaceList: View {
+    var metrics = StatsRowMetrics()
     let places: [StatsText.Place]
 
     var body: some View {
@@ -896,21 +953,13 @@ private struct PlaceList: View {
             EmptyNote(text: String(localized: "No reading time recorded."))
         } else {
             let total = Double(max(1, places.reduce(0) { $0 + $1.seconds }))
+            let figures = places.map { "\(StatsText.placeTime($0)) · \(StatsText.share(Double($0.seconds) / total))" }
+            let width = metrics.inlineWidth(places.indices) { (places[$0].label, figures[$0]) }
             VStack(alignment: .leading, spacing: 12) {
                 StatsLegend()
-                ForEach(Array(places.enumerated()), id: \.offset) { _, place in
+                ForEach(Array(places.enumerated()), id: \.offset) { index, place in
                     VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(place.label)
-                                .font(.geist(.subheadline))
-                                .foregroundStyle(Theme.foreground)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text(verbatim: "\(StatsText.placeTime(place)) · \(StatsText.share(Double(place.seconds) / total))")
-                                .font(.geist(.caption))
-                                .monospacedDigit()
-                                .foregroundStyle(Theme.mutedForeground)
-                        }
+                        StatsRowHeader(label: place.label, figures: figures[index], inlineWidth: width)
                         ShareBar(segments: [.init(share: Double(place.readingSeconds) / total, color: StatsColors.reading),
                                             .init(share: Double(place.listeningSeconds) / total, color: StatsColors.listening)])
                     }
@@ -929,13 +978,14 @@ private struct PlaceList: View {
 /// row that opens a page lists the finished books it counts, as the web's
 /// rows filter its Finished section.
 private struct CountList: View {
+    var metrics = StatsRowMetrics()
     struct Row {
         let label: String
         let books: Int
         var opens: Route?
     }
 
-    @Environment(AppModel.self) private var model
+    @State private var expanded = false
 
     /// The distinct finished books the rows count from, or nil from a
     /// server that doesn't say, when the largest row stands in.
@@ -945,66 +995,85 @@ private struct CountList: View {
     let emptyMessage: String
     let identifier: String
 
-    @Environment(\.revealCard) private var revealCard
-    @FocusState private var searching: Bool
-    @State private var expanded = false
-    @State private var search = ""
-    /// The list's height with its first few rows, which it keeps expanded,
-    /// so "Show all" never changes the card's size.
-    @State private var collapsedHeight: CGFloat?
-
     private static let visibleRows = 5
-
-    private var shown: [Row] {
-        guard expanded else { return Array(rows.prefix(Self.visibleRows)) }
-        let needle = search.trimmingCharacters(in: .whitespaces)
-        return needle.isEmpty ? rows : rows.filter { $0.label.localizedCaseInsensitiveContains(needle) }
-    }
 
     var body: some View {
         if rows.isEmpty {
             EmptyNote(text: emptyMessage)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                if expanded {
-                    searchField
-                    ScrollView {
-                        list
-                    }
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .scrollBounceBehavior(.basedOnSize)
-                } else {
+            // Measure before filtering so typing doesn't remeasure the list or
+            // move the figures when a long label drops out of the matches.
+            let visible = expanded ? rows : Array(rows.prefix(Self.visibleRows))
+            let total = StatsText.BreakdownTotal(finished: books, largest: rows.map(\.books).max() ?? 0)
+            let width = metrics.inlineWidth(visible) { ($0.label, total.text($0.books)) }
+            CountRows(rows: visible, total: total, width: width, noun: noun, identifier: identifier,
+                      rowCount: rows.count, expanded: $expanded)
+        }
+    }
+}
+
+private struct CountRows: View {
+    typealias Row = CountList.Row
+    let rows: [Row]
+    let total: StatsText.BreakdownTotal
+    let width: CGFloat?
+    let noun: StatsText.Noun
+    let identifier: String
+    let rowCount: Int
+    @Binding var expanded: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.revealCard) private var revealCard
+    @FocusState private var searching: Bool
+    @State private var search = ""
+    /// The list's height with its first few rows, which it keeps expanded,
+    /// so "Show all" never changes the card's size.
+    @State private var collapsedHeight: CGFloat?
+
+    private var shown: [Row] {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty ? rows : rows.filter { $0.label.localizedCaseInsensitiveContains(needle) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if expanded {
+                searchField
+                ScrollView {
                     list
                 }
-                if expanded || rows.count > Self.visibleRows {
-                    Button {
-                        expanded.toggle()
-                        search = ""
-                    } label: {
-                        Text(expanded ? String(localized: "Show fewer") : String(localized: "Show all \(noun.count(rows.count))"))
-                            .font(.geist(.footnote, weight: .medium))
-                            .foregroundStyle(Theme.primary)
-                            .frame(minHeight: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .hitArea(height: 32)
-                    .accessibilityIdentifier("\(identifier).toggle")
-                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                list
             }
-            .frame(height: expanded ? collapsedHeight : nil, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if !expanded { collapsedHeight = height }
-            }
-            .id(identifier)
-            // Typing in the search, the whole list shows, not only the
-            // field the keyboard makes room for: the matches are under it.
-            .onChange(of: searching) { _, searching in
-                guard searching else { return }
-                Task {
-                    // After the keyboard's own scrolling, which would undo it.
-                    try? await Task.sleep(for: .milliseconds(350))
-                    revealCard?.reveal(identifier)
+            if expanded || rows.count < rowCount {
+                Button {
+                    expanded.toggle()
+                    search = ""
+                } label: {
+                    Text(expanded ? String(localized: "Show fewer") : String(localized: "Show all \(noun.count(rowCount))"))
+                        .font(.geist(.footnote, weight: .medium))
+                        .foregroundStyle(Theme.primary)
+                        .frame(minHeight: 32)
                 }
+                .buttonStyle(.plain)
+                .hitArea(height: 32)
+                .accessibilityIdentifier("\(identifier).toggle")
+            }
+        }
+        .frame(height: expanded ? collapsedHeight : nil, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !expanded { collapsedHeight = height }
+        }
+        .id(identifier)
+        // Typing in the search, the whole list shows, not only the
+        // field the keyboard makes room for: the matches are under it.
+        .onChange(of: searching) { _, searching in
+            guard searching else { return }
+            Task {
+                // After the keyboard's own scrolling, which would undo it.
+                try? await Task.sleep(for: .milliseconds(350))
+                revealCard?.reveal(identifier)
             }
         }
     }
@@ -1047,47 +1116,37 @@ private struct CountList: View {
     }
 
     private var list: some View {
-        // Never less than a row's own count, so no bar overflows.
-        let total = StatsText.BreakdownTotal(finished: books, largest: rows.map(\.books).max() ?? 0)
+        let visible = shown
         return LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
+            ForEach(Array(visible.enumerated()), id: \.offset) { _, row in
                 if let route = row.opens {
                     Button {
                         model.push(route)
                     } label: {
-                        rowContent(row, total: total, opens: true)
+                        rowContent(row, opens: true)
                     }
                     .buttonStyle(.plain)
                     .hitArea(height: 32)
-                    .accessibilityLabel(rowLabel(row, total: total))
+                    .accessibilityLabel(rowLabel(row))
                     .accessibilityIdentifier("\(identifier).row")
                 } else {
-                    rowContent(row, total: total, opens: false)
+                    rowContent(row, opens: false)
                         .accessibilityElement(children: .combine)
                 }
             }
-            if shown.isEmpty {
+            if visible.isEmpty {
                 EmptyNote(text: String(localized: "No \(noun.many) match."))
             }
         }
     }
 
-    private func rowContent(_ row: Row, total: StatsText.BreakdownTotal, opens: Bool) -> some View {
+    private func rowContent(_ row: Row, opens: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(row.label)
-                    .font(.geist(.subheadline))
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(verbatim: total.text(row.books))
-                    .font(.geist(.caption))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.mutedForeground)
+            HStack(spacing: 10) {
+                StatsRowHeader(label: row.label, figures: total.text(row.books), inlineWidth: width)
                 if opens {
                     Icon(.chevronRight, size: 13, relativeTo: .caption)
                         .foregroundStyle(Theme.mutedForeground)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                         .accessibilityHidden(true)
                 }
             }
@@ -1097,7 +1156,7 @@ private struct CountList: View {
     }
 
     /// A row as VoiceOver reads it: "Mystery, 2 books, 67%".
-    private func rowLabel(_ row: Row, total: StatsText.BreakdownTotal) -> String {
+    private func rowLabel(_ row: Row) -> String {
         "\(row.label), \(total.text(row.books).replacingOccurrences(of: " · ", with: ", "))"
     }
 }

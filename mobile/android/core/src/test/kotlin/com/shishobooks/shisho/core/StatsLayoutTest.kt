@@ -11,6 +11,20 @@ import kotlin.test.assertTrue
 /** Reading Stats lays out its range picker, charts, and breakdowns as iOS's does. */
 class StatsLayoutTest {
     @Test
+    fun oneOverflowStacksTheWholeCardIncludingRowsWithoutAnOverflow() {
+        val rows = listOf("Kobo", "Phone", "Tablet")
+        fun stacked(labels: List<String>, trailing: Int = 0) =
+            StatsLayout.stackFigures(labels.asSequence().map { it to "10%" }, width = 11, gap = 2, trailing = trailing) { label, value ->
+                label.length + value.length
+            }
+
+        assertFalse(stacked(rows))
+        assertTrue(stacked(rows, trailing = 1))
+        assertFalse(stacked(rows.take(2), trailing = 1))
+        assertTrue(stacked(rows + "TV\n2"))
+    }
+
+    @Test
     fun theRangePickerListsEveryYearWithReadingThisYearAndTheOneShowingNewestFirst() {
         assertEquals(listOf(2026, 2024, 2023), StatsLayout.years(listOf(2024, 2023), current = 2026, shown = 2026))
         // A year picked before the copy names it stays on the list.

@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,9 +60,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.content.res.Resources
 import android.icu.text.RelativeDateTimeFormatter
 import android.text.format.DateUtils
@@ -333,11 +334,11 @@ private fun RangePicker(year: Int?, years: List<Int>, pick: (Int?) -> Unit) {
 
 /** A titled card, as the web's `StatsCard`. */
 @Composable
-private fun StatsCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun StatsCard(title: String, modifier: Modifier = Modifier, content: @Composable BoxWithConstraintsScope.() -> Unit) {
     Card(modifier.padding(top = 16.dp).fillMaxWidth(), Theme.rowShape) {
         Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
             Text(title, Modifier.semantics { heading() }, style = Type.subheadline.semibold)
-            content()
+            BoxWithConstraints(Modifier.fillMaxWidth(), content = content)
         }
     }
 }
@@ -439,19 +440,17 @@ private fun StatTileFrame(label: String, note: String?, spokenValue: String, tag
 // Lists
 
 @Composable
-private fun PaceList(rows: List<PaceRow>) {
+private fun BoxWithConstraintsScope.PaceList(rows: List<PaceRow>) {
     if (rows.isEmpty()) {
         EmptyNote(text(R.string.stats_no_pace))
         return
     }
     val resources = resources()
+    val labels = rows.map(resources::pace)
+    val stacked = stackFigures(labels, pace = true) { it }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rows.forEach { row ->
-            val (kind, value) = resources.pace(row)
-            Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp)) {
-                Text(kind, Modifier.weight(1f), style = Type.subheadline)
-                Text(value, style = Type.subheadline.tabular, textAlign = TextAlign.End)
-            }
+        labels.forEach { (kind, value) ->
+            LabelAndFigures(kind, value, stacked, Modifier.semantics(mergeDescendants = true) {}, pace = true)
         }
         Text(text(R.string.stats_pace_note), Modifier.padding(top = 4.dp), Theme.mutedForeground, style = Type.caption)
     }
@@ -462,13 +461,15 @@ private fun PaceList(rows: List<PaceRow>) {
  * its share of all the time, so the bars add up to a whole, as the web's.
  */
 @Composable
-private fun PlaceList(places: List<Place>) {
+private fun BoxWithConstraintsScope.PlaceList(places: List<Place>) {
     if (places.isEmpty()) {
         EmptyNote(text(R.string.stats_no_places))
         return
     }
     val resources = resources()
     val total = maxOf(1L, places.sumOf { it.seconds }).toDouble()
+    val labels = places.map { resources.placeName(it.name) to "${resources.placeTime(it)} · ${Format.share(it.seconds / total)}" }
+    val stacked = stackFigures(labels) { it }
     val reading = StatsColors.reading
     val listening = StatsColors.listening
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -481,33 +482,57 @@ private fun PlaceList(places: List<Place>) {
                 }
             }
         }
-        places.forEach { place ->
-            val figures = "${resources.placeTime(place)} · ${Format.share(place.seconds / total)}"
+        places.forEachIndexed { index, place ->
+            val (label, figures) = labels[index]
             Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(5.dp)) {
-                LabelAndFigures(resources.placeName(place.name), figures)
+                LabelAndFigures(label, figures, stacked)
                 ShareBar(place.readingSeconds / total to reading, place.listeningSeconds / total to listening)
             }
         }
     }
 }
 
-/** A row's name beside its figures, or over them at large text sizes, where they'd squeeze it. */
+/** Measure the rows in the list, including those a lazy column hasn't drawn yet. */
 @Composable
-private fun LabelAndFigures(label: String, figures: String, trailing: @Composable () -> Unit = {}) {
-    if (Theme.largeText) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f), style = Type.subheadline, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                trailing()
+private fun <T> BoxWithConstraintsScope.stackFigures(
+    rows: List<T>,
+    pace: Boolean = false,
+    chevron: Boolean = false,
+    text: (T) -> Pair<String, String>,
+): Boolean {
+    val measurer = rememberTextMeasurer()
+    val labelStyle = Type.subheadline
+    val valueStyle = if (pace) Type.subheadline.tabular else Type.caption.tabular
+    val density = LocalDensity.current
+    val gap = with(density) { (if (pace) 12.dp else 8.dp).roundToPx() }
+    val trailing = if (chevron) with(density) { 10.dp.roundToPx() + 13.sp.roundToPx() } else 0
+    return StatsLayout.stackFigures(rows.asSequence().map(text), constraints.maxWidth, gap, trailing) { label, figures ->
+        measurer.measure(label, labelStyle).size.width + measurer.measure(figures, valueStyle).size.width
+    }
+}
+
+@Composable
+private fun LabelAndFigures(
+    label: String,
+    figures: String,
+    stacked: Boolean,
+    modifier: Modifier = Modifier,
+    pace: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+) {
+    val color = if (pace) Theme.foreground else Theme.mutedForeground
+    val style = if (pace) Type.subheadline.tabular else Type.caption.tabular
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (stacked) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Text(label, style = Type.subheadline)
+                Text(figures, color = color, style = style)
             }
-            Text(figures, color = Theme.mutedForeground, style = Type.caption.tabular)
+        } else {
+            Text(label, Modifier.weight(1f), style = Type.subheadline)
+            Text(figures, color = color, style = style)
         }
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OneLine(label, Modifier.weight(1f), style = Type.subheadline)
-            Text(figures, color = Theme.mutedForeground, style = Type.caption.tabular, maxLines = 1)
-            trailing()
-        }
+        trailing()
     }
 }
 
@@ -527,16 +552,34 @@ private class Noun(val many: Int, val count: Int)
  * books it counts, as the web's rows filter its Finished section.
  */
 @Composable
-private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, emptyMessage: String, tag: String) {
+private fun BoxWithConstraintsScope.CountList(books: Long?, rows: List<CountRow>, noun: Noun, emptyMessage: String, tag: String) {
     if (rows.isEmpty()) {
         EmptyNote(emptyMessage)
         return
     }
-    val model = LocalModel.current
     val resources = resources()
-    // Never less than a row's own count, so no bar overflows.
     val total = BreakdownTotal(books, rows.maxOf { it.books })
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // Keep search state below the measurement so filtering doesn't move the
+    // figures or measure the whole list again on every keystroke.
+    val visible = if (expanded) rows else rows.take(StatsLayout.BREAKDOWN_ROWS)
+    val stacked = stackFigures(visible, chevron = rows.first().opens != null) { it.label to resources.figures(it, total) }
+    CountRows(visible, rows.size, total, stacked, noun, tag, expanded) { expanded = !expanded }
+}
+
+@Composable
+private fun CountRows(
+    rows: List<CountRow>,
+    rowCount: Int,
+    total: BreakdownTotal,
+    stacked: Boolean,
+    noun: Noun,
+    tag: String,
+    expanded: Boolean,
+    toggle: () -> Unit,
+) {
+    val model = LocalModel.current
+    val resources = resources()
     var search by rememberSaveable { mutableStateOf("") }
     // The list's height with its first few rows, which it keeps expanded,
     // so "Show all" never changes the card's size.
@@ -574,23 +617,23 @@ private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, emptyMessa
                 },
                 tag = "$tag.search",
             )
-            val matching = StatsLayout.matching(rows, search) { it.label }
+            val shown = StatsLayout.matching(rows, search) { it.label }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(matching) { row -> CountRowView(row, total, tag) { model.push(it) } }
-                if (matching.isEmpty()) item("none") { EmptyNote(text(R.string.stats_no_match, text(noun.many))) }
+                items(shown) { row -> CountRowView(row, total, stacked, tag) { model.push(it) } }
+                if (shown.isEmpty()) item("none") { EmptyNote(text(R.string.stats_no_match, text(noun.many))) }
             }
         } else {
-            rows.take(StatsLayout.BREAKDOWN_ROWS).forEach { row -> CountRowView(row, total, tag) { model.push(it) } }
+            rows.forEach { row -> CountRowView(row, total, stacked, tag) { model.push(it) } }
         }
-        if (expanded || StatsLayout.showsAll(rows.size)) {
+        if (expanded || StatsLayout.showsAll(rowCount)) {
             TextLink(
                 if (expanded) {
                     text(R.string.stats_show_fewer)
                 } else {
-                    text(R.string.stats_show_all, resources.getQuantityString(noun.count, rows.size, grouped(rows.size.toLong())))
+                    text(R.string.stats_show_all, resources.getQuantityString(noun.count, rowCount, grouped(rowCount.toLong())))
                 },
                 {
-                    expanded = !expanded
+                    toggle()
                     search = ""
                 },
                 Modifier.testTag("$tag.toggle"), Type.footnote.medium,
@@ -599,17 +642,21 @@ private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, emptyMessa
     }
 }
 
+private fun Resources.figures(row: CountRow, total: BreakdownTotal): String {
+    val count = books(row.books)
+    return if (total.showsShare) "$count · ${Format.share(total.share(row.books))}" else count
+}
+
 @Composable
-private fun CountRowView(row: CountRow, total: BreakdownTotal, tag: String, open: (Route) -> Unit) {
-    val count = resources().books(row.books)
+private fun CountRowView(row: CountRow, total: BreakdownTotal, stacked: Boolean, tag: String, open: (Route) -> Unit) {
     val share = total.share(row.books)
-    val figures = if (total.showsShare) "$count · ${Format.share(share)}" else count
+    val figures = resources().figures(row, total)
     // Every row the height of a tap target, whether it opens a page or not,
     // so a breakdown's rows are evenly spaced.
     val content = @Composable {
         Column(Modifier.heightIn(min = 44.dp), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-            LabelAndFigures(row.label, figures) {
-                if (row.opens != null) Icon(Lucide.ChevronRight, 13.dp, Modifier.padding(start = 2.dp), Theme.mutedForeground)
+            LabelAndFigures(row.label, figures, stacked) {
+                if (row.opens != null) Icon(Lucide.ChevronRight, 13.dp, Modifier.padding(start = 10.dp), Theme.mutedForeground)
             }
             ShareBar(share to StatsColors.reading)
         }
@@ -620,7 +667,7 @@ private fun CountRowView(row: CountRow, total: BreakdownTotal, tag: String, open
         return
     }
     // "Mystery, 2 books, 67%", on the one node that holds the row's id.
-    val spoken = listOfNotNull(row.label, count, Format.share(share).takeIf { total.showsShare }).joinToString(", ")
+    val spoken = listOfNotNull(row.label, resources().books(row.books), Format.share(share).takeIf { total.showsShare }).joinToString(", ")
     Box(
         Modifier
             .testTag("$tag.row")

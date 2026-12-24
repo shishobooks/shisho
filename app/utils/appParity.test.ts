@@ -78,7 +78,7 @@ const appStrings = () =>
     ...all(appStats, /emptyMessage: String\(localized: "([^"]+)"\)/g),
     ...all(appStats, /EmptyNote\(text: String\(localized: "([^"]+)"\)\)/g),
     ...all(
-      between(appStats, "private struct PaceList", "private struct PlaceList"),
+      between(appStats, "struct PaceList", "struct PlaceList"),
       /Text\("([^"]+)"\)/g,
     ),
   ].map(squash);
@@ -104,7 +104,7 @@ const androidStrings = () =>
     ...all(androidStats, /emptyMessage = text\(R\.string\.(\w+)\)/g),
     ...all(androidStats, /EmptyNote\(text\(R\.string\.(\w+)\)\)/g),
     ...all(
-      between(androidStats, "private fun PaceList", "private fun PlaceList"),
+      between(androidStats, "PaceList(rows:", "PlaceList(places:"),
       /\bText\(text\(R\.string\.(\w+)\)/g,
     ),
   ]
