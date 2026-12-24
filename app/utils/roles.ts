@@ -1,4 +1,4 @@
-import type { Role } from "@/types";
+import type { PermissionInput, Role } from "@/types";
 
 /**
  * Sorts roles with system roles first (admin, editor, viewer)
@@ -12,4 +12,18 @@ export function sortRoles(roles: Role[]): Role[] {
     if (aOrder !== bOrder) return aOrder - bOrder;
     return a.name.localeCompare(b.name);
   });
+}
+
+/**
+ * True when two permission lists grant the same permissions. Order doesn't
+ * count, since the permission matrix appends a permission ticked again.
+ */
+export function samePermissions(
+  a: PermissionInput[],
+  b: PermissionInput[],
+): boolean {
+  const keys = (list: PermissionInput[]) =>
+    list.map((p) => `${p.resource}:${p.operation}`).sort();
+  const [ka, kb] = [keys(a), keys(b)];
+  return ka.length === kb.length && ka.every((key, i) => key === kb[i]);
 }

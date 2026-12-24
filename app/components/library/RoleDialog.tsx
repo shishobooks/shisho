@@ -1,4 +1,3 @@
-import equal from "fast-deep-equal";
 import { Loader2, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -31,6 +30,7 @@ import {
   type PermissionInput,
   type Role,
 } from "@/types";
+import { samePermissions } from "@/utils/roles";
 
 interface RoleDialogProps {
   open: boolean;
@@ -58,6 +58,10 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
     permissions: PermissionInput[];
   } | null>(null);
 
+  // Counts each opening, so a save that finishes after the dialog was
+  // closed and opened again leaves the new opening's snapshot alone.
+  const openingRef = useRef(0);
+
   // Track previous open state to detect open transitions.
   // Start with false so that if dialog starts open, we detect it as "just opened".
   const prevOpenRef = useRef(false);
@@ -70,6 +74,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
 
     // Only initialize when dialog just opened, not on every prop change
     if (!justOpened) return;
+    openingRef.current += 1;
 
     if (role) {
       const initialName = role.name;
@@ -110,7 +115,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
     return (
       name !== initialValues.name ||
       description !== initialValues.description ||
-      !equal(permissions, initialValues.permissions)
+      !samePermissions(permissions, initialValues.permissions)
     );
   }, [name, description, permissions, initialValues]);
 
@@ -122,6 +127,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
       return;
     }
 
+    const opening = openingRef.current;
     try {
       if (isEditMode && role) {
         await updateRoleMutation.mutateAsync({
@@ -134,9 +140,11 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
               description !== initialValues?.description
                 ? description
                 : undefined,
-            permissions: !equal(permissions, initialValues?.permissions)
-              ? permissions
-              : undefined,
+            permissions:
+              initialValues &&
+              samePermissions(permissions, initialValues.permissions)
+                ? undefined
+                : permissions,
           },
         });
         toast.success("Role updated successfully");
@@ -148,6 +156,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
         });
         toast.success("Role created successfully");
       }
+      if (opening !== openingRef.current) return;
       // Reset initial values so hasChanges becomes false, then close via effect
       setInitialValues({
         name,

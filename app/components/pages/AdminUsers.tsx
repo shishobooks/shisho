@@ -297,7 +297,7 @@ const RolesTab = ({
               <span className="min-w-0 space-y-0.5">
                 <span className="flex flex-wrap items-center gap-2 md:gap-3">
                   <span
-                    className="font-medium text-foreground text-sm md:text-base"
+                    className="min-w-0 wrap-anywhere font-medium text-foreground text-sm md:text-base"
                     id={`${id}-name`}
                   >
                     {role.name}

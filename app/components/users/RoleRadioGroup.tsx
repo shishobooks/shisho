@@ -46,7 +46,7 @@ const RoleRadioGroup = ({
             />
             <div className="min-w-0 space-y-0.5">
               <Label
-                className="text-sm font-normal cursor-pointer"
+                className="text-sm font-normal cursor-pointer wrap-anywhere"
                 htmlFor={id}
               >
                 {role.name}

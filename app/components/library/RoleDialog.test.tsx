@@ -42,6 +42,7 @@ describe("RoleDialog", () => {
   const mockRole: Role = {
     id: 1,
     name: "Admin",
+    description: null,
     is_system: false,
     permissions: [
       { id: 1, role_id: 1, resource: "library", operation: "read" },
@@ -468,6 +469,76 @@ describe("RoleDialog", () => {
           payload: expect.not.objectContaining({
             description: expect.anything(),
           }),
+        }),
+      );
+    });
+
+    it("leaves permissions out when they're ticked back to how they were", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({
+        ...mockRole,
+        permissions: [
+          { id: 1, role_id: 1, resource: "books", operation: "read" },
+          { id: 2, role_id: 1, resource: "books", operation: "write" },
+        ],
+      });
+
+      const booksRead = screen.getByRole("checkbox", { name: "Read Books" });
+      await user.click(booksRead);
+      await user.click(booksRead);
+      await user.type(screen.getByLabelText("Description"), "Edits books.");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.objectContaining({ permissions: undefined }),
+        }),
+      );
+    });
+
+    it("compares the next role it opens with that role, even if an earlier save finishes later", async () => {
+      let finishSave: (value: unknown) => void = () => {};
+      mockUpdateRole
+        .mockReset()
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (finishSave = resolve)),
+        )
+        .mockResolvedValue({});
+      const user = createUser();
+      const queryClient = createQueryClient();
+      const roleA = { ...mockRole, id: 1, name: "A", description: "Old" };
+      const roleB = { ...mockRole, id: 2, name: "B", description: "Kept" };
+      const dialog = (role: Role, open: boolean) => (
+        <QueryClientProvider client={queryClient}>
+          <RoleDialog onOpenChange={vi.fn()} open={open} role={role} />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(dialog(roleA, true));
+
+      const description = screen.getByLabelText("Description");
+      await user.clear(description);
+      await user.type(description, "New");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      rerender(dialog(roleA, false));
+      rerender(dialog(roleB, true));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Description")).toHaveValue("Kept"),
+      );
+      finishSave({});
+      await waitFor(() => expect(mockUpdateRole).toHaveBeenCalledTimes(1));
+
+      const descriptionB = screen.getByLabelText("Description");
+      await user.clear(descriptionB);
+      await user.type(descriptionB, "New");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenLastCalledWith({
+          id: 2,
+          payload: expect.objectContaining({ description: "New" }),
         }),
       );
     });
