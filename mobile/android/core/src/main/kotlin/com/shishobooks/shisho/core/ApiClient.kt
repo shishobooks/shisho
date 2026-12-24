@@ -799,11 +799,11 @@ class ApiClient private constructor(
      * server sends it as immutable.
      */
     suspend fun cover(bookId: Long, version: String, size: Int, renderKey: String): ByteArray =
-        data("mobile/books/$bookId/cover", query = coverQuery(version, size, renderKey), readsCapabilities = false)
+        data("mobile/books/$bookId/cover", query = coverQuery(version, size, renderKey), readsCapabilities = false, image = true)
 
     /** A File's own cover at size pixels, keyed by its cover version. */
     suspend fun fileCover(fileId: Long, version: String, size: Int, renderKey: String): ByteArray =
-        data("mobile/files/$fileId/cover", query = coverQuery(version, size, renderKey), readsCapabilities = false)
+        data("mobile/files/$fileId/cover", query = coverQuery(version, size, renderKey), readsCapabilities = false, image = true)
 
     /**
      * A CBZ's pages, in the server's order, from a server that lists them
@@ -849,10 +849,16 @@ class ApiClient private constructor(
         return headers.build()
     }
 
-    /** With flagsUnsent, a failure before any of the request reached the server comes as [RequestNotSent]. */
+    /**
+     * With flagsUnsent, a failure before any of the request reached the
+     * server comes as [RequestNotSent]. With image, an answer that says it's
+     * something else fails, as a page from a proxy, which would be kept on the
+     * device as a cover and never fetched again.
+     */
     private suspend fun data(
         path: String, method: String = "GET", query: List<Pair<String, String>> = emptyList(), body: String? = null,
         readsCapabilities: Boolean = true, timeoutSeconds: Long? = null, check: Boolean = false, flagsUnsent: Boolean = false,
+        image: Boolean = false,
     ): ByteArray {
         fun unsent(error: ApiError): Exception = if (flagsUnsent) RequestNotSent(error) else error
         // Known not to answer: fail at once rather than wait out a timeout.
@@ -910,7 +916,10 @@ class ApiClient private constructor(
             if (another) throw anotherServerAt(address)
             if (adopted) onInstance?.invoke(served)
         }
-        if (response.ok) return response.body
+        if (response.ok) {
+            if (image && response.headers["Content-Type"]?.startsWith("image/", ignoreCase = true) == false) throw ApiError.BlockedByProxy
+            return response.body
+        }
         throw errorAt(address, errorFor(response.status, response.headers, response.body))
     }
 
@@ -1018,7 +1027,7 @@ class ApiClient private constructor(
         val PREFERRED_WAIT = 2.seconds
 
         /** The response headers the app reads. */
-        private val HEADERS = listOf("X-Shisho-Capabilities", "X-Shisho-Instance", "X-Shisho-Server-Version", "Location")
+        private val HEADERS = listOf("X-Shisho-Capabilities", "X-Shisho-Instance", "X-Shisho-Server-Version", "Location", "Content-Type")
 
         /** Strict about what's required, unlike [ShishoJson]. */
         private val strict = Json { ignoreUnknownKeys = true }

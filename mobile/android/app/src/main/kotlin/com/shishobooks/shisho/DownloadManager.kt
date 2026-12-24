@@ -191,6 +191,9 @@ class DownloadManager(
     /** Told when Files are newly queued or a Download arrives, so they get their covers, and the CBZs among them their page lists. */
     var onQueuedOrArrived: (() -> Unit)? = null
 
+    /** Told when a File downloaded to open it arrives, so it gets its covers. The reader asks for a CBZ's page list itself. */
+    var onFetchedToOpen: (() -> Unit)? = null
+
     /**
      * Told when a transfer finds the catalog out of date
      * ([DownloadRules.catalogStale]), so a sync brings it as it is and the
@@ -705,7 +708,7 @@ class DownloadManager(
             withContext(Dispatchers.Main) {
                 pausing.remove(fileId)
                 onChange?.invoke(fileId)
-                onQueuedOrArrived?.invoke()
+                onFetchedToOpen?.invoke()
             }
             return Fetched(location, copy)
         } catch (error: CancellationException) {

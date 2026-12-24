@@ -4,10 +4,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -23,14 +28,37 @@ class DownloadCoversTest {
     /** The covers asked for, as path, version, and size. */
     private val asked = mutableListOf<String>()
 
+    /** How often it was asked which server it is. */
+    private val checks = AtomicInteger()
+
+    /** The path whose answer waits for [release], once it has [arrived]. */
+    @Volatile private var held: String? = null
+    private val arrived = CountDownLatch(1)
+    private val release = CountDownLatch(1)
+
+    private var now = 1_000_000L
+
     @BeforeTest
     fun start() {
-        // The server has every cover but File 10's.
+        // The server has every cover but File 10's, and never finishes File
+        // 11's. File 12's is a page from something in front of it.
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
                 if (path.endsWith("/cover")) {
                     synchronized(asked) { asked += "$path ${request.url.queryParameter("v")} ${request.url.queryParameter("size")}" }
+                    if (path == held) {
+                        arrived.countDown()
+                        release.await(15, TimeUnit.SECONDS)
+                    }
+                }
+                when (path) {
+                    "/mobile/server" -> {
+                        checks.incrementAndGet()
+                        return MockResponse.Builder().body("""{"instance_id":"one"}""").build()
+                    }
+                    "/mobile/files/11/cover" -> return MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
+                    "/mobile/files/12/cover" -> return MockResponse.Builder().addHeader("Content-Type", "text/html").body("<html>Sign in</html>").build()
                 }
                 val found = path != "/mobile/files/10/cover"
                 return MockResponse.Builder().code(if (found) 200 else 404).body(if (found) "cover" else "{}").build()
@@ -45,15 +73,15 @@ class DownloadCoversTest {
     private val client by lazy { ApiClient(server.url("/").toString().trimEnd('/'), "c", testInstallation) }
     private val covers by lazy { CoverFiles(client, TempFiles.folder("covers"), renderKey = "1") }
 
-    private fun downloadCovers(store: CatalogStore) = DownloadCovers(client, store, covers, gridSize = 256)
+    private fun downloadCovers(store: CatalogStore) = DownloadCovers(client, store, covers, gridSize = 256, now = { now })
 
-    /** A Book with an ebook, whose cover is its own, and an audiobook with none. */
-    private fun book(id: Int, fileCover: String = "f1") = """
-        {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
-         "created_at":"2026-01-01T00:00:00Z","authors":[],"series":[],"genres":[],"tags":[],
-         "files":[{"id":${id * 10},"file_type":"epub","file_role":"main","size_bytes":5,"cover_version":"$fileCover"},
-                  {"id":${id * 10 + 1},"file_type":"m4b","file_role":"main","size_bytes":5,"cover_version":""}],"cover_version":"b1"}}
-    """
+    /** A Book with an ebook, whose cover is its own, and an audiobook with none unless it's given. */
+    private fun book(id: Int, fileCover: String = "f1", audiobookCover: String = "", audiobook: Int = id * 10 + 1) = CatalogFixture.bookWithFiles(
+        id,
+        """{"id":${id * 10},"file_type":"epub","file_role":"main","size_bytes":5,"cover_version":"$fileCover"},
+           {"id":$audiobook,"file_type":"m4b","file_role":"main","size_bytes":5,"cover_version":"$audiobookCover"}""",
+        coverVersion = "b1",
+    )
 
     private suspend fun store(vararg downloads: Long): CatalogStore = CatalogFixture.store().apply {
         startOverIfNeeded()
@@ -104,14 +132,104 @@ class DownloadCoversTest {
         assertTrue(covers.isKept(file(20), 512))
     }
 
-    /** With the server gone, the rest wait for the next sync rather than each finding that out. */
+    /**
+     * With the server gone, the rest wait for the next sync rather than each
+     * finding that out, and none counts as the server not having it.
+     */
     @Test
     fun losingTheServerStopsIt() = runTest {
-        val store = store(10, 20, 30)
-        server.close()
-        downloadCovers(store).fetchMissing()
+        val downloadCovers = downloadCovers(store(20, 30))
+        // Every request is dropped, the check of which server it is too.
+        val working = server.dispatcher
+        val dropped = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath == "/mobile/server") dropped.incrementAndGet()
+                return MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
+            }
+        }
+        downloadCovers.fetchMissing()
+        val afterOne = dropped.get()
         assertFalse(client.reachability.allowsRequests)
-        assertFalse(covers.isKept(file(20), 512))
+
+        server.dispatcher = working
+        client.checkServer()
+        downloadCovers.fetchMissing()
+        assertTrue(covers.isKept(file(20), 512))
+        assertTrue(covers.isKept(file(30), 512))
+        assertTrue(afterOne in 1..2, "the server is asked once whether it's there, not for every cover: $afterOne")
+    }
+
+    /**
+     * A cover that times out marks the server unreachable, and asking it
+     * brings the app back online, which syncs, which asks for covers again:
+     * one that keeps timing out waits longer each time, or that would never
+     * end.
+     */
+    @Test
+    fun aCoverThatKeepsFailingWaitsBeforeItsAskedForAgain() = runTest {
+        val store = store()
+        store.apply(CatalogFixture.page(listOf(book(1, audiobookCover = "a1")), cursor = 5))
+        store.queueDownloads(listOf(20, 11))
+        val downloadCovers = downloadCovers(store)
+        // OkHttp may try a dropped connection again by itself, so what
+        // counts is whether it was asked for at all since.
+        fun askedSince(before: Int) = synchronized(asked) { asked.drop(before).any { it.startsWith("/mobile/files/11/cover ") } }
+        suspend fun asksAgain(): Boolean {
+            val before = asked.size
+            downloadCovers.fetchMissing()
+            return askedSince(before)
+        }
+        assertTrue(asksAgain())
+        assertTrue(covers.isKept(file(20), 512), "it doesn't keep the rest from coming")
+        assertFalse(asksAgain())
+
+        now += 61_000
+        assertTrue(asksAgain())
+        now += 61_000
+        assertFalse(asksAgain(), "longer each time")
+
+        store.apply(CatalogFixture.page(listOf(book(1, audiobookCover = "a2")), cursor = 6))
+        assertTrue(asksAgain(), "another cover is asked for at once")
+    }
+
+    /**
+     * What's downloaded while many covers are being fetched, as after the
+     * update that began keeping them, comes before the rest of those.
+     */
+    @Test
+    fun aDownloadQueuedDuringARunComesNext() = runTest {
+        val store = store(20, 30)
+        val downloadCovers = downloadCovers(store)
+        held = "/mobile/files/30/cover"
+        coroutineScope {
+            launch(Dispatchers.Default) { downloadCovers.fetchMissing() }
+            withContext(Dispatchers.IO) { assertTrue(arrived.await(15, TimeUnit.SECONDS)) }
+            store.apply(CatalogFixture.page(listOf(book(4)), cursor = 5))
+            store.queueDownloads(listOf(40))
+            // Runs until it waits for the held cover.
+            val asking = launch(Dispatchers.Unconfined) { downloadCovers.fetchMissing() }
+            release.countDown()
+            asking.join()
+            assertTrue(covers.isKept(file(40), 512), "asking waits for what it asked for")
+        }
+        assertEquals(
+            listOf(
+                "/mobile/files/30/cover", "/mobile/files/40/cover", "/mobile/books/4/cover",
+                "/mobile/books/3/cover", "/mobile/files/20/cover", "/mobile/books/2/cover",
+            ),
+            asked.map { it.substringBefore(' ') },
+        )
+    }
+
+    /** Something in front of the server answering with a page of its own isn't kept as a cover. */
+    @Test
+    fun onlyAnImageIsKept() = runTest {
+        val store = store()
+        store.apply(CatalogFixture.page(listOf(book(1, audiobookCover = "a1", audiobook = 12)), cursor = 5))
+        store.queueDownloads(listOf(12))
+        downloadCovers(store).fetchMissing()
+        assertFalse(covers.isKept(file(12, "a1"), 512))
     }
 
     /** Several asking at once, as each Download queued and the sync do, fetch each cover once. */

@@ -46,16 +46,39 @@ final class AccountSession {
         sync = SyncEngine(client: client, store: store, deviceID: account.deviceID, capabilities: { capabilities.withLock { $0 } },
                           pageLists: pageLists, onProgress: onFeedProgress)
         covers = CoverCache(client: client, accountID: account.id, renderKey: account.thumbnailRenderKey)
-        let downloadCovers = DownloadCovers(client: client, store: store, covers: covers, gridSize: CoverCache.gridSize)
-        self.downloadCovers = downloadCovers
+        downloadCovers = DownloadCovers(client: client, store: store, covers: covers, gridSize: CoverCache.gridSize)
         downloads = DownloadManager(account: account, client: client, store: store)
         // A File queued gets its covers, and a CBZ its pages, while the
         // connection that queued it is likely still there, and again once it
         // arrives if that failed, so it shows and opens offline.
-        downloads.onQueuedOrArrived = {
+        downloads.onQueuedOrArrived = { [weak self] in
             Task { await pageLists.fetchMissing() }
-            Task { await downloadCovers.fetchMissing() }
+            self?.fetchDownloadCovers()
         }
+        downloads.onFetchedToOpen = { [weak self] in self?.fetchDownloadCovers() }
+    }
+
+    @MainActor private var coverFetches: [UUID: UIBackgroundTaskIdentifier] = [:]
+
+    /// Fetches the covers of Downloads that aren't on the device. In the
+    /// background, as when iOS wakes the app for a Download that arrived, it
+    /// gets the time to finish rather than being suspended partway.
+    @MainActor
+    func fetchDownloadCovers() {
+        let key = UUID()
+        coverFetches[key] = UIApplication.shared.beginBackgroundTask(withName: "Covers") { [weak self] in
+            self?.endCoverFetch(key)
+        }
+        Task {
+            await downloadCovers.fetchMissing()
+            endCoverFetch(key)
+        }
+    }
+
+    @MainActor
+    private func endCoverFetch(_ key: UUID) {
+        guard let task = coverFetches.removeValue(forKey: key), task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
     }
 }
 
@@ -1475,7 +1498,7 @@ final class AppModel {
             session.downloads.removeFinished(reading: reader?.bookID, playing: player?.isPlaying == true ? player?.file?.book.id : nil)
             session.downloads.refreshReplaced()
             // Covers edited since, or that couldn't be fetched before.
-            Task { await session.downloadCovers.fetchMissing() }
+            session.fetchDownloadCovers()
             prefetchCoversIfWanted(session)
         } catch {
             await Diagnostics.shared.log(.sync, "sync failed: \(Diagnostics.describe(error))")

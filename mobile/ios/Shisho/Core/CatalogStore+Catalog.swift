@@ -1228,8 +1228,9 @@ extension CatalogStore {
         }
     }
 
-    /// The covers of what's downloaded or on its way, the newest first, for
-    /// keeping them with it: each File's own, and its Book's.
+    /// The covers of every Download, the newest first, for keeping them with
+    /// it: each File's own, and its Book's. Failed ones count, since the
+    /// Downloads tab lists them.
     static func downloadCovers(_ db: Database) throws -> [(owner: CoverCache.Owner, version: String)] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT f.id AS file_id, f.cover_version AS file_cover, b.id AS book_id, b.cover_version AS book_cover

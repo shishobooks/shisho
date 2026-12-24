@@ -28,9 +28,9 @@ internal object CatalogFixture {
     """
 
     /** A Book whose Files are given as JSON. */
-    fun bookWithFiles(id: Int, files: String): String = """
+    fun bookWithFiles(id: Int, files: String, coverVersion: String = ""): String = """
         {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
-         "created_at":"2026-01-01T00:00:00Z","authors":[],"series":[],"genres":[],"tags":[],"files":[$files],"cover_version":""}}
+         "created_at":"2026-01-01T00:00:00Z","authors":[],"series":[],"genres":[],"tags":[],"files":[$files],"cover_version":"$coverVersion"}}
     """
 
     val resources = listOf(

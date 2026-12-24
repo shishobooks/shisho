@@ -116,6 +116,7 @@ class AccountSession(
             scope.launch { pageLists.fetchMissing() }
             fetchDownloadCovers()
         }
+        downloads.onFetchedToOpen = { fetchDownloadCovers() }
         downloads.onNeedsSync = onNeedsSync
         player.onNeedsSync = onNeedsSync
         player.onFileGone = onPlayerFileGone

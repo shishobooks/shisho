@@ -89,6 +89,19 @@ final class CoverCache: Sendable {
         if let image = memory[name] {
             return image
         }
+        return await load(owner, version: version, size: size)
+    }
+
+    /// Puts the cover on the device, for later, unless it's there. One in
+    /// memory may not be: another version's, fetched since, pruned it.
+    func keep(_ owner: Owner, version: String, size: Int) async {
+        guard !version.isEmpty, !isKept(owner, version: version, size: size) else { return }
+        _ = await load(owner, version: version, size: size)
+    }
+
+    /// The cover from disk or the server, kept in memory and on disk.
+    private func load(_ owner: Owner, version: String, size: Int) async -> UIImage? {
+        let name = fileName(owner, version: version, size: size)
         let file = folder(owner).appendingPathComponent(name)
         if let data = try? Data(contentsOf: file), let image = await Self.decoded(data) {
             memory[name] = image
