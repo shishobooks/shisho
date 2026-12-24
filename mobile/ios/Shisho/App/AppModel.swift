@@ -285,6 +285,8 @@ final class AppModel {
         old?.downloads.stop()
         if let old { Task { await old.downloadCovers.stop() } }
         navigation = TabNavigation()
+        // The last tab tap's pages were the old account's.
+        tabTaps.forget()
         showingAccount = false
         stopPrefetching()
         stopChecking()
@@ -652,9 +654,47 @@ final class AppModel {
     /// number, which the screen watches.
     private(set) var scrollToTop: [AppTab: Int] = [:]
 
+    /// Taps on the tab bar that came with swiping out of the app or back in.
+    @ObservationIgnored private var tabTaps = TabTapGuard()
+
+    private var tabState: TabTapGuard.State {
+        TabTapGuard.State(tab: tab, navigation: navigation)
+    }
+
+    /// A tab tapped on the tab bar: shown, or, already showing, back to its
+    /// first screen or its top, unless the tap came with a swipe out of the
+    /// app or back into it.
+    func tapTab(_ tab: AppTab) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard tabTaps.allows(at: now) else { return }
+        let before = tabState
+        if self.tab == tab {
+            reselect(tab)
+        } else {
+            self.tab = tab
+        }
+        tabTaps.tapped(from: before, to: tabState, at: now)
+    }
+
+    /// The phone's screen is leaving: a tab tapped by the swipe away is
+    /// undone. MainTabs says so from the phone's own scene, since CarPlay
+    /// keeps the app active with the phone's screen gone.
+    func tabBarLeaving(background: Bool) {
+        if let before = tabTaps.resigned(at: ProcessInfo.processInfo.systemUptime, showing: tabState) {
+            tab = before.tab
+            navigation = before.navigation
+        }
+        if background { tabTaps.enteredBackground() }
+    }
+
+    /// The phone's screen is back in front.
+    func tabBarBack() {
+        tabTaps.becameActive(at: ProcessInfo.processInfo.systemUptime)
+    }
+
     /// The tab showing, tapped again: back to its first screen, or on it,
     /// back to its top, as a native tab bar does.
-    func reselect(_ tab: AppTab) {
+    private func reselect(_ tab: AppTab) {
         if navigation.path(tab).isEmpty {
             scrollToTop[tab, default: 0] += 1
         } else {
@@ -1887,7 +1927,10 @@ enum AppTab: Hashable {
 /// `isPresented` to `searchActive` and opens pages with `AppModel.push`,
 /// never `NavigationLink(value:)`, which changes the path behind its back.
 struct TabNavigation: Equatable {
-    private var paths: [AppTab: [Route]] = [:]
+    /// A tab at its first screen has no entry, so it equals one never left.
+    private var paths: [AppTab: [Route]] = [:] {
+        didSet { paths = paths.filter { !$0.value.isEmpty } }
+    }
     var searchActive: Set<AppTab> = []
 
     /// The pages pushed on tab.

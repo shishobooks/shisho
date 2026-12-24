@@ -25,7 +25,7 @@
 				<string>CA92.1</string>
 			</array>
 		</dict>
-		<!-- The readers time touches with systemUptime. -->
+		<!-- The readers and the tab bar time touches with systemUptime. -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>

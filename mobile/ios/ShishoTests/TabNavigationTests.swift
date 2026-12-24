@@ -72,6 +72,19 @@ final class TabNavigationTests: XCTestCase {
         XCTAssertEqual(onHome.path(.lists), [.list(id: 3, name: "Beach")])
     }
 
+    /// TabTapGuard undoes a tap only over the very state it left, so a tab
+    /// back at its first screen is the same as one never left.
+    func testATabBackAtItsFirstScreenEqualsOneNeverLeft() {
+        var popped = TabNavigation()
+        popped.push(.search, on: .library)
+        popped.popToRoot(.library)
+        popped.push(.search, on: .home)
+        popped.popLast(.home)
+        popped.setPath([], on: .lists)
+
+        XCTAssertEqual(popped, TabNavigation())
+    }
+
     func testAListMadeHereIsTheSamePageByItsLocalID() {
         XCTAssertTrue(Route.list(id: -3, name: "Trip", localID: "made-here").isSamePage(as: .list(id: 40, name: "Trip", localID: "made-here")))
         XCTAssertFalse(Route.list(id: -3, name: "Trip").isSamePage(as: .list(id: 40, name: "Trip")))
