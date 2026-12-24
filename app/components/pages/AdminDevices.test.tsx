@@ -90,6 +90,58 @@ describe("AdminDevices", () => {
     expect(screen.getByText(/reader · App 1\.2\.0 \(34\)/)).toBeInTheDocument();
   });
 
+  it("marks a Shisho app Device that signed out", async () => {
+    setAuth({ permissions: ["users:read"] });
+    vi.spyOn(API, "request").mockResolvedValue([
+      {
+        ...readersKobo,
+        id: "app-1",
+        name: "iPhone 17 Pro",
+        device_type: "shisho_app",
+        connections: ["shisho_app"],
+        signed_out_at: "2026-03-05T09:00:00Z",
+      },
+    ]);
+    renderPage();
+
+    expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+    expect(screen.getByText("Signed out")).toBeInTheDocument();
+  });
+
+  it("says what revoking a Shisho app Device does, signed in or out", async () => {
+    setAuth({ permissions: ["users:read", "users:write"] });
+    const app = {
+      ...readersKobo,
+      device_type: "shisho_app" as const,
+      connections: ["shisho_app" as const],
+    };
+    vi.spyOn(API, "request").mockResolvedValue([
+      { ...app, id: "app-1", name: "iPhone" },
+      {
+        ...app,
+        id: "app-2",
+        name: "Pixel",
+        signed_out_at: "2026-03-05T09:00:00Z",
+      },
+    ]);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke iPhone" }),
+    );
+    let dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/signed out of the Shisho app/);
+    expect(dialog).toHaveTextContent(/can sign in from the app again/);
+    expect(dialog).not.toHaveTextContent(/add a new Device/);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Revoke Pixel" }));
+    dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/already signed out/);
+    expect(dialog).toHaveTextContent(/reading history stays/);
+  });
+
   it("hides revoke from a role that cannot write users", async () => {
     setAuth({ permissions: ["users:read"] });
     vi.spyOn(API, "request").mockResolvedValue([readersKobo]);

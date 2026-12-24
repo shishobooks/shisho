@@ -93,7 +93,7 @@ func opensMultiTrack(protocol int) bool {
 // and adds a File's Tracks, their routes, and its requires list.
 var capabilities = map[int][]string{
 	1: {CapabilityPageLists, CapabilityJournalOutcomes},
-	2: {},
+	2: {CapabilityEarlierCredentials},
 }
 
 // CapabilityPageLists offers each CBZ's pages on their own (PageList), and a
@@ -107,6 +107,11 @@ const CapabilityPageLists = "page_lists"
 // says whether it reset its Book's places (JournalResult.ResetPositions).
 // Only an event taken in by a server listing it has what it made kept.
 const CapabilityJournalOutcomes = "journal_outcomes"
+
+// CapabilityEarlierCredentials takes earlier credentials at sign-in
+// (SignInPayload.EarlierCredentials), so an app installed again without
+// signing out gets its Device back.
+const CapabilityEarlierCredentials = "earlier_credentials"
 
 // Contract is the range of app protocols this server accepts and what it
 // offers each. Development servers can narrow the range to try the

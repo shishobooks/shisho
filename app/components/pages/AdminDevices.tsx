@@ -20,6 +20,18 @@ import {
 } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
 
+// What revoking device does. A Shisho app Device comes back by signing in
+// from the app, and one already signed out only goes from the list.
+const revokeDescription = (device: AdminDeviceResponse | null) => {
+  const named = `"${device?.name ?? ""}" (${device?.owner.username ?? ""})`;
+  if (device && isShishoApp(device)) {
+    return device.signed_out_at
+      ? `${named} is already signed out of the Shisho app. Revoking deletes it. Its reading history stays, and moves to a new Device if the app on it signs in again.`
+      : `${named} is signed out of the Shisho app right away and deleted. Its owner can sign in from the app again to keep using it.`;
+  }
+  return `${named} stops reaching the library right away and is deleted. To use that device again, its owner must add a new Device and set it up again.`;
+};
+
 const AdminDevices = () => {
   usePageTitle("Devices");
 
@@ -77,6 +89,9 @@ const AdminDevices = () => {
                     {device.name}
                   </span>
                   <Badge variant="secondary">{deviceTypeLabel(device)}</Badge>
+                  {device.signed_out_at && (
+                    <Badge variant="outline">Signed out</Badge>
+                  )}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground md:text-sm">
                   {device.owner.username}
@@ -106,7 +121,7 @@ const AdminDevices = () => {
       {canRevoke && (
         <ConfirmDialog
           confirmLabel="Revoke"
-          description={`"${revoking?.name ?? ""}" (${revoking?.owner.username ?? ""}) stops reaching the library right away and is deleted. To use that device again, its owner must add a new Device and set it up again.`}
+          description={revokeDescription(revoking)}
           isPending={revokeDevice.isPending}
           onConfirm={handleRevoke}
           onOpenChange={(open) => !open && setRevoking(null)}

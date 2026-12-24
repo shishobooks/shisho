@@ -33,7 +33,7 @@ struct AccountSheet: View {
                         detailsCard(account)
                         acknowledgementsCard
                         actions
-                        Text("Signing out removes this device from your account on the server. The library on it stays until you sign in again.")
+                        Text("Signing out stops this device syncing with your account. The library stays on it, and signing in again brings it up to date.")
                             .font(.geist(.footnote))
                             .foregroundStyle(Theme.mutedForeground)
                             .multilineTextAlignment(.center)

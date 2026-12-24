@@ -563,6 +563,19 @@ func (svc *Service) RecordSession(ctx context.Context, userID, fileID int, sourc
 	return bookID, err
 }
 
+// NameDevice names deviceID as the source of userID's Reading Sessions
+// that sessionIDs selects and that name no Device, as a deleted Device
+// leaves them, so a Device signing in again gathers its history. Reading
+// Sessions' update triggers don't compare the Device, so the feed sends
+// nothing.
+func (svc *Service) NameDevice(ctx context.Context, userID int, deviceID string, sessionIDs *bun.SelectQuery) error {
+	_, err := svc.db.NewUpdate().Model((*models.ReadingSession)(nil)).
+		Set("source_device_id = ?", deviceID).
+		Where("user_id = ? AND source_device_id IS NULL AND id IN (?)", userID, sessionIDs).
+		Exec(ctx)
+	return errors.WithStack(err)
+}
+
 // ExtendSession moves the end of userID's Reading Session sessionID to a
 // later snapshot of it, as a source that sends a session so far on every
 // pause does, keeping the Read-through it was placed on. A snapshot that

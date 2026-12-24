@@ -347,18 +347,35 @@ const StatusSection = ({ device }: { device: DeviceResponse }) => {
   if (isShishoApp(device)) {
     return (
       <DeviceSection id="status-heading" title="Status">
-        <p
-          className="flex items-center gap-2 text-sm"
-          data-testid="device-status"
-        >
-          <CircleCheck
-            aria-hidden="true"
-            className="h-4 w-4 shrink-0 text-primary"
-          />
-          {lastUsed
-            ? `Connected. Last used ${formatDateTime(lastUsed)}.`
-            : "Signed in from the Shisho app."}
-        </p>
+        {device.signed_out_at ? (
+          // Signing out keeps the Device, so the installation's next
+          // sign-in takes it back, with its reading history.
+          <p
+            className="flex items-center gap-2 text-sm"
+            data-testid="device-status"
+          >
+            <CircleDashed
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-muted-foreground"
+            />
+            Signed out {formatDateTime(device.signed_out_at)}. Signing in again
+            from the Shisho app on &ldquo;{device.name}&rdquo; picks this Device
+            back up.
+          </p>
+        ) : (
+          <p
+            className="flex items-center gap-2 text-sm"
+            data-testid="device-status"
+          >
+            <CircleCheck
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-primary"
+            />
+            {lastUsed
+              ? `Connected. Last used ${formatDateTime(lastUsed)}.`
+              : "Signed in from the Shisho app."}
+          </p>
+        )}
         {device.app_version && (
           <p
             className="text-sm text-muted-foreground"
@@ -773,9 +790,11 @@ const DeviceDetail = () => {
         <ConfirmDialog
           confirmLabel="Delete"
           description={
-            isApp
-              ? `This signs this installation of the Shisho app out of your account. Its copy of your library stays on "${device.name}" until you sign in there again.`
-              : `"${device.name}" will no longer be able to reach your library. To use it again, add it as a new Device and set it up again.`
+            isApp && device.signed_out_at
+              ? `"${device.name}" is already signed out. Deleting it removes it from your Devices. Its reading history stays, and moves to a new Device if the app on it signs in again.`
+              : isApp
+                ? `This signs the Shisho app on "${device.name}" out of your account and deletes this Device. Its copy of your library stays on the phone, and its reading history moves to a new Device when it signs in again.`
+                : `"${device.name}" will no longer be able to reach your library. To use it again, add it as a new Device and set it up again.`
           }
           isPending={deleteDevice.isPending}
           onConfirm={handleDelete}

@@ -31,6 +31,11 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 
 	result := make([]BookDevice, 0, len(list))
 	for _, device := range list {
+		if device.SignedOutAt != nil {
+			// A signed-out Shisho app Device gets nothing until it signs
+			// in again.
+			continue
+		}
 		line := BookDevice{
 			DeviceID:     device.ID,
 			DeviceName:   device.Name,

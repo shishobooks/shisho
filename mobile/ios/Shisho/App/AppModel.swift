@@ -253,6 +253,16 @@ final class AppModel {
                                      network: DeviceNetwork(path))
             }
         }
+        // Read at launch, so an install from before the Keychain kept them
+        // puts its id there, and notes where its credentials came from,
+        // before the app can be deleted and installed again.
+        _ = Installation.id
+        let kept = Dictionary(Keychain.keptCredentials().map { ($0.accountID, $0) }, uniquingKeysWith: { first, _ in first })
+        for account in accounts.accounts {
+            if let credential = kept[account.id], let origin = Self.credentialOrigin(of: account), credential.origin != origin {
+                Keychain.noteOrigin(origin, for: account.id)
+            }
+        }
         // Observers don't run for what init sets.
         sessionChanged(from: nil)
         let device = Installation.deviceName
@@ -473,6 +483,7 @@ final class AppModel {
         guard let session, var account = currentAccount, !list.isEmpty, list != account.addresses else { return }
         account.addresses = list
         guard accounts.save(account, makeCurrent: false) else { return }
+        if let origin = Self.credentialOrigin(of: account) { Keychain.noteOrigin(origin, for: account.id) }
         accountsChanged += 1
         session.client.setAddresses(list)
         session.downloads.addressesListed()
@@ -951,6 +962,7 @@ final class AppModel {
             }
         }
         let response: Shishoapp.SignInResponse
+        var earlier: [Keychain.KeptCredential] = []
         do {
             // Signs in with the newest protocol both sides accept, from the
             // server info (ADR 0037). One that can't be read signs in with
@@ -958,8 +970,10 @@ final class AppModel {
             // what's wrong.
             if let info = try? await client.serverInfo() {
                 client.speak(AppProtocol.choose(serverMin: info.protocolMin, serverMax: info.protocolMax))
+                earlier = await earlierCredentials(from: info.instanceId, at: address.url, asking: client)
             }
-            response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName)
+            response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName,
+                                               earlierCredentials: earlier.map(\.credential))
         } catch let error as APIError {
             throw SignInError(
                 message: Messages.signIn(error), offersUpdate: Messages.isAppTooOld(error),
@@ -973,6 +987,11 @@ final class AppModel {
             endAccountChange()
             throw error
         }
+        // The earlier credential the server took the Device back by stopped
+        // working when it did.
+        for kept in earlier where kept.origin?.deviceID == response.deviceId {
+            Keychain.removeCredential(for: kept.accountID)
+        }
         endAccountChange()
         await syncNow()
         return .signedIn
@@ -985,6 +1004,7 @@ final class AppModel {
         if !account.addresses.contains(offer.address) {
             account.addresses.append(offer.address)
             guard accounts.save(account, makeCurrent: false) else { return }
+            if let origin = Self.credentialOrigin(of: account) { Keychain.noteOrigin(origin, for: account.id) }
             accountsChanged += 1
         }
         addingAccount = false
@@ -1005,8 +1025,31 @@ final class AppModel {
         addServerClosings += 1
     }
 
-    /// Ends a sign-in that won't open its account: the server forgets the
-    /// Device it made.
+    /// Where account's credential came from, noted with it in the Keychain
+    /// (`Keychain.CredentialOrigin`), or nil for an account from before the
+    /// app kept its server's instance id.
+    private static func credentialOrigin(of account: Account) -> Keychain.CredentialOrigin? {
+        guard !account.instanceID.isEmpty else { return nil }
+        return Keychain.CredentialOrigin(instanceID: account.instanceID, deviceID: account.deviceID, addresses: account.addresses)
+    }
+
+    /// The credentials an earlier copy of the app kept from the server with
+    /// instanceID (`EarlierCredentials`), when it takes them. Only when
+    /// there are some is the server asked again, in the protocol the
+    /// sign-in speaks, which it lists them for.
+    private func earlierCredentials(from instanceID: String, at address: URL,
+                                    asking client: APIClient) async -> [Keychain.KeptCredential] {
+        let earlier = EarlierCredentials.toSend(Keychain.keptCredentials(), instanceID: instanceID, address: address,
+                                                accountIDs: Set(accounts.accounts.map(\.id)))
+        guard !earlier.isEmpty, let info = try? await client.serverInfo(),
+              info.capabilities.contains(EarlierCredentials.capability)
+        else { return [] }
+        return earlier
+    }
+
+    /// Ends a sign-in that won't open its account by signing its credential
+    /// out. A Device that sign-in made recorded nothing, so the server
+    /// deletes it; one it took back is signed out again.
     private func abandon(_ response: Shishoapp.SignInResponse, at address: ServerAddress, saying message: String) -> SignInError {
         let device = APIClient(baseURL: address.url, credential: response.credential)
         Task { await device.signOut() }
@@ -1078,7 +1121,9 @@ final class AppModel {
             throw abandon(response, at: address, saying: String(localized: "Signing in was canceled."))
         }
         do {
-            try Keychain.setCredential(response.credential, for: account.id)
+            try Keychain.setCredential(response.credential, for: account.id,
+                                       from: Keychain.CredentialOrigin(instanceID: instanceID, deviceID: response.deviceId,
+                                                                       addresses: account.addresses))
         } catch {
             // The Device exists on the server, but this installation couldn't
             // keep its credential, so it signs that Device out again.
@@ -1168,7 +1213,7 @@ final class AppModel {
 
     /// Signs this installation out of the current account: it first sends
     /// what the account hasn't sent, waiting at most signOutSendLimit, then
-    /// the app forgets the credential and the server the Device. The
+    /// the app forgets the credential and the server ends it. The
     /// account's copy of the catalog, and anything not sent, stay for signing
     /// in again. It takes its turn with sign-ins (beginAccountChange).
     func signOut() async {
@@ -1193,6 +1238,16 @@ final class AppModel {
         // server that doesn't answer, the account keeps them.
         await sendBeforeSigningOut(session)
         signingOut.remove(accountID)
+        // Until the server says the credential ended, the Device is still
+        // signed in there, and a sign-in takes back only one that signed
+        // out. So the credential is kept as an earlier one first, which the
+        // next sign-in to that server sends to get the Device back
+        // (EarlierCredentials), even if the app is closed before the server
+        // answers.
+        let earlier = EarlierCredentials.keychainAccount(for: accountID)
+        if let credential = Keychain.credential(for: accountID), let origin = stored(accountID).flatMap(Self.credentialOrigin(of:)) {
+            try? Keychain.setCredential(credential, for: earlier, from: origin)
+        }
         // The account signs out even if another was opened meanwhile.
         Keychain.removeCredential(for: accountID)
         // The account stays in the list, with its data, marked signed out.
@@ -1214,7 +1269,9 @@ final class AppModel {
             }
         }
         endAccountChange()
-        await session.client.signOut()
+        if await session.client.signOut() {
+            Keychain.removeCredential(for: earlier)
+        }
     }
 
     /// Whether a sign-in or sign-out is changing the accounts. Each awaits

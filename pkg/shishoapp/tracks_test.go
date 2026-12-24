@@ -233,10 +233,10 @@ func TestContract_CapabilitiesForEachProtocol(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{1, 2}, []int{contract.Min, contract.Max})
 	assert.Equal(t, []string{CapabilityPageLists, CapabilityJournalOutcomes}, contract.Capabilities(1))
-	assert.Equal(t, []string{}, contract.Capabilities(2))
+	assert.Equal(t, []string{CapabilityEarlierCredentials}, contract.Capabilities(2))
 
 	f := newFixture(t)
-	for protocol, want := range map[string]string{"1": "page_lists,journal_outcomes", "2": ""} {
+	for protocol, want := range map[string]string{"1": "page_lists,journal_outcomes", "2": "earlier_credentials"} {
 		rec := f.do(call{path: "/mobile/server", protocol: protocol})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Equal(t, want, rec.Header().Get(HeaderCapabilities), protocol)

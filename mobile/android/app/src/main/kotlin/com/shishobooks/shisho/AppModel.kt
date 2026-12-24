@@ -1227,8 +1227,9 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     }
 
     /**
-     * Ends a sign-in that won't open its account: the server forgets the
-     * Device it made.
+     * Ends a sign-in that won't open its account by signing its credential
+     * out. A Device that sign-in made recorded nothing, so the server
+     * deletes it; one it took back is signed out again.
      */
     private fun abandon(response: SignInResponse, address: ServerAddress, problem: SignInProblem): SignInProblem {
         val device = ApiClient(address.url, response.credential, installation)
@@ -1402,7 +1403,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
      * Signs this installation out of the current account: it first sends
      * what the account hasn't sent, waiting at most
      * [SignOutRules.sendLimit], then the app forgets the credential and the
-     * server the Device. The account's copy of the catalog, and anything not
+     * server ends it. The account's copy of the catalog, and anything not
      * sent, stay for signing in again. It takes its turn with sign-ins.
      */
     fun signOut() {

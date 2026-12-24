@@ -110,9 +110,17 @@ class PreferenceSettings(private val preferences: SharedPreferences) : Settings 
     override fun set(key: String, value: String?) = preferences.edit { if (value == null) remove(key) else putString(key, value) }
 }
 
-/** What this installation is, with an id made the first time it's asked. */
+/**
+ * What this installation is, with an id made the first time it's asked. An
+ * install from before ids came from the ANDROID_ID keeps the random one it
+ * made.
+ */
+@SuppressLint("HardwareIds") // Hashed with the package name, and only to tell the user's own server this phone signed in before.
 fun installation(context: Context, settings: Settings): Installation {
-    val id = settings.string("installation") ?: UUID.randomUUID().toString().also { settings.set("installation", it) }
+    val id = settings.string("installation") ?: Installation.newId(
+        android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID),
+        context.packageName,
+    ) { UUID.randomUUID().toString() }.also { settings.set("installation", it) }
     // The name in Settings' About phone, which any app may read.
     val given = android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
     val name = Installation.deviceName(given, Build.MANUFACTURER, Build.MODEL)

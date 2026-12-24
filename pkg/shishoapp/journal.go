@@ -516,6 +516,21 @@ type journalSession struct {
 	CreatedAt        time.Time `bun:"created_at,notnull"`
 }
 
+// nameDeviceOnSessions names deviceID on the Reading Sessions installation
+// sent that name no Device, as a deleted Device leaves them. It only tidies
+// history, so a failure is logged rather than failing the sign-in, whose
+// credential is already the Device's.
+func (h *handler) nameDeviceOnSessions(ctx context.Context, userID int, installation, deviceID string) {
+	sent := h.db.NewSelect().Model((*journalSession)(nil)).
+		Column("ajs.reading_session_id").
+		Where("ajs.user_id = ? AND ajs.installation_id = ?", userID, installation)
+	if err := h.reading.NameDevice(ctx, userID, deviceID, sent); err != nil {
+		logger.FromContext(ctx).Warn("shisho app sessions not named for their device", logger.Data{
+			"device_id": deviceID, "error": err.Error(),
+		})
+	}
+}
+
 // applySession records a Reading Session at the time it happened,
 // on the Read-through underway then (ADR 0016).
 //

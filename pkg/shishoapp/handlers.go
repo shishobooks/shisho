@@ -145,8 +145,8 @@ func (h *handler) server(c echo.Context) error {
 	return errors.WithStack(c.JSON(http.StatusOK, h.info(c)))
 }
 
-// signIn checks a username and password and creates a Shisho app Device
-// for the installation. A Demo Mode server refuses it before it runs, as
+// signIn checks a username and password and gives the installation a
+// Shisho app Device's credential (devices.Service.SignInApp says which). A Demo Mode server refuses it before it runs, as
 // it refuses every write. The protocol is checked after the password, so
 // only the account's owner learns the server's version.
 func (h *handler) signIn(c echo.Context) error {
@@ -171,16 +171,22 @@ func (h *handler) signIn(c echo.Context) error {
 	if !user.HasPermission(models.ResourceBooks, models.OperationRead) {
 		return errcodes.PermissionDenied(models.ResourceBooks, models.OperationRead)
 	}
-	device, err := h.devices.CreateAppDevice(ctx, user.ID, devices.AppDeviceOptions{
-		Name:           payload.DeviceName,
-		InstallationID: payload.InstallationID,
-		AppVersion:     payload.AppVersion,
-		AppPlatform:    requestPlatform(c),
-		AppProtocol:    protocol,
+	var earlier []string
+	if payload.EarlierCredentials != nil {
+		earlier = *payload.EarlierCredentials
+	}
+	device, err := h.devices.SignInApp(ctx, user.ID, devices.AppDeviceOptions{
+		Name:               payload.DeviceName,
+		InstallationID:     payload.InstallationID,
+		EarlierCredentials: earlier,
+		AppVersion:         payload.AppVersion,
+		AppPlatform:        requestPlatform(c),
+		AppProtocol:        protocol,
 	})
 	if err != nil {
 		return err
 	}
+	h.nameDeviceOnSessions(ctx, user.ID, payload.InstallationID, device.ID)
 	return errors.WithStack(c.JSON(http.StatusOK, SignInResponse{
 		Credential:    device.Credential,
 		DeviceID:      device.ID,
@@ -191,15 +197,15 @@ func (h *handler) signIn(c echo.Context) error {
 	}))
 }
 
-// signOut deletes the signed-in Device, so its credential stops working.
-// It accepts any protocol, so an app too old for the server can still sign
-// out.
+// signOut ends the signed-in Device's credential; devices.Service.SignOutApp
+// says what becomes of the Device. It accepts any protocol, so an app too
+// old for the server can still sign out.
 func (h *handler) signOut(c echo.Context) error {
 	device, err := devices.RequireDevice(c)
 	if err != nil {
 		return err
 	}
-	if err := h.devices.Delete(c.Request().Context(), device.UserID, device.ID); err != nil && !errors.Is(err, devices.ErrNotFound) {
+	if err := h.devices.SignOutApp(c.Request().Context(), device); err != nil {
 		return err
 	}
 	return errors.WithStack(c.NoContent(http.StatusNoContent))
