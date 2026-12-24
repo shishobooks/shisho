@@ -3,6 +3,7 @@ import { useId } from "react";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import { useConfig } from "@/hooks/queries/config";
+import { useUploadOptions } from "@/hooks/queries/uploads";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import {
   MinJWTSecretLength,
@@ -26,13 +27,15 @@ interface ConfigRowProps {
   description?: string;
   label: string;
   value: string | number | boolean;
+  // A problem with the value, shown under the description.
+  warning?: string | null;
 }
 
 /** Shows a setting where 0 turns the feature off. */
 const orDisabled = (value: number, unit: string): string =>
   value === 0 ? "Disabled" : `${value} ${unit}`;
 
-const ConfigRow = ({ description, label, value }: ConfigRowProps) => {
+const ConfigRow = ({ description, label, value, warning }: ConfigRowProps) => {
   const labelId = useId();
   const displayValue =
     typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
@@ -52,6 +55,7 @@ const ConfigRow = ({ description, label, value }: ConfigRowProps) => {
         {description && (
           <p className="text-xs text-muted-foreground">{description}</p>
         )}
+        {warning && <p className="text-xs text-destructive">{warning}</p>}
       </div>
       <span className="text-xs sm:text-sm text-muted-foreground font-mono break-words sm:text-right min-w-0 sm:max-w-[50%]">
         {displayValue}
@@ -64,6 +68,8 @@ const AdminSettings = () => {
   usePageTitle("Server Settings");
 
   const configQuery = useConfig();
+  // Why uploading is off, when it is: upload_dir is where it goes wrong.
+  const uploadOptions = useUploadOptions();
   const { data: config, isLoading } = configQuery;
 
   if (isLoading) {
@@ -226,6 +232,7 @@ const AdminSettings = () => {
               description="Directory that holds uploaded books until they're added to a library"
               label="Upload Directory"
               value={config.upload_dir}
+              warning={uploadOptions.data?.disabled_reason}
             />
             <ConfigRow
               description="File patterns excluded from supplement discovery. They never cause files to be deleted"

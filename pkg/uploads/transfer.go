@@ -76,10 +76,8 @@ func (s *Service) tus() (*transfers, error) {
 // have to send, is refused before any of it is sent.
 func (s *Service) StartTransfer(ctx context.Context, user *models.User, fileID int) error {
 	s.ensureRecovered(ctx)
-	if reason, err := s.DisabledReason(ctx); err != nil {
+	if err := s.disabledFor(ctx, user); err != nil {
 		return err
-	} else if reason != nil {
-		return &DisabledError{Reason: *reason}
 	}
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {

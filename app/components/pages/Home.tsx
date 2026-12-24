@@ -50,7 +50,7 @@ import { useLibraryScan } from "@/hooks/useLibraryScan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSearchQueryParam } from "@/hooks/useSearchQueryParam";
 import { useUpdateSearchParams } from "@/hooks/useUpdateSearchParams";
-import { useCanUpload } from "@/hooks/useUploadEntry";
+import { useOffersUploads } from "@/hooks/useUploadEntry";
 import {
   isLoadFailure,
   isNotFoundError,
@@ -129,7 +129,7 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
   // An empty library's next step is uploading books or checking its
   // folders in its settings.
   const canConfigureLibrary = useCan(ROUTE_PERMISSIONS.librarySettings);
-  const canUpload = useCanUpload();
+  const canUpload = useOffersUploads();
   const { isSelectionMode, enterSelectionMode, exitSelectionMode } =
     useBulkSelection();
   const seriesIdParam = searchParams.get("series_id");

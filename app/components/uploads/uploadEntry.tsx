@@ -2,7 +2,7 @@
 // drop anywhere on a library page, and the indicator that follows the user
 // while files are sent (ADR 0040).
 import { useQueryClient } from "@tanstack/react-query";
-import { Upload } from "lucide-react";
+import { Upload, WifiOff } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -17,7 +17,7 @@ import {
   lastUploadLibraryId,
   rememberUploadLibrary,
   uploadPath,
-  useCanUpload,
+  useOffersUploads,
   useOpenUpload,
   useSendChosenFiles,
 } from "@/hooks/useUploadEntry";
@@ -31,9 +31,9 @@ import { formatCount, formatFileSize } from "@/utils/format";
 
 /** Add books, or Continue upload while one is open. */
 export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
-  const canUpload = useCanUpload();
+  const offered = useOffersUploads();
   const open = useOpenUpload();
-  if (!canUpload) return null;
+  if (!offered) return null;
   return (
     <Button asChild size="sm" variant="outline">
       <Link
@@ -54,7 +54,7 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
  * continue the open one's files chosen again, and open the upload page.
  */
 export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
-  const canUpload = useCanUpload();
+  const canUpload = useOffersUploads();
   const open = useOpenUpload();
   const send = useSendChosenFiles(libraryId);
   const sendRef = useRef(send);
@@ -189,9 +189,19 @@ export const UploadTracker = () => {
         className="my-2 h-1.5"
         value={total ? (done / total) * 100 : 0}
       />
-      <p className="text-xs text-muted-foreground">
-        {formatFileSize(Math.max(0, total - done))} left. Keep this tab open.
-      </p>
+      {sending.some(
+        (t) =>
+          t.reconnecting && (t.status === "queued" || t.status === "sending"),
+      ) ? (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <WifiOff aria-hidden="true" className="size-3.5" />
+          Can't reach Shisho. Trying again…
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {formatFileSize(Math.max(0, total - done))} left. Keep this tab open.
+        </p>
+      )}
     </div>
   );
 };

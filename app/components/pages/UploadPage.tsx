@@ -1,8 +1,16 @@
 // Uploading books from the browser (ADR 0040): files are listed as soon as
 // they're chosen, grouped into Books as they arrive, and added to a Library
 // when the user says so, while the rest keep arriving.
-import { Check, ChevronRight, Loader2, Trash2, Upload, X } from "lucide-react";
-import { useRef, useState, type ChangeEvent } from "react";
+import {
+  Check,
+  ChevronRight,
+  Loader2,
+  Trash2,
+  Upload,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { memo, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import LibraryLayout from "@/components/library/LibraryLayout";
@@ -38,6 +46,7 @@ import { useCanUpload, useSendChosenFiles } from "@/hooks/useUploadEntry";
 import { toastRequestError } from "@/libraries/api";
 import {
   arrivedBytes,
+  transferOf,
   transfers,
   useTransfers,
   type Transfer,
@@ -51,6 +60,7 @@ import type {
 } from "@/types";
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
 import { fileTypeLabel, formatCount, formatFileSize } from "@/utils/format";
+import { pathTails } from "@/utils/pathTails";
 
 const PROBLEMS: Record<string, string> = {
   drm: "It's DRM-protected, so Shisho can't open it.",
@@ -99,8 +109,24 @@ const DestinationSelect = ({
   className?: string;
   disabled?: boolean;
 }) => {
-  const paths = (id: number) =>
-    destinations.filter((d) => d.library_id === id).length;
+  // A library's folders are told apart by the end of their paths.
+  const tails = useMemo(() => {
+    const byLibrary = new Map<number, string[]>();
+    for (const d of destinations) {
+      byLibrary.set(d.library_id, [
+        ...(byLibrary.get(d.library_id) ?? []),
+        d.path,
+      ]);
+    }
+    const out = new Map<number, string>();
+    for (const d of destinations) {
+      const paths = byLibrary.get(d.library_id) ?? [];
+      if (paths.length > 1) {
+        out.set(d.library_path_id, pathTails(paths).get(d.path) ?? d.path);
+      }
+    }
+    return out;
+  }, [destinations]);
   return (
     <Select
       disabled={disabled}
@@ -118,18 +144,19 @@ const DestinationSelect = ({
       >
         <SelectValue placeholder="Several" />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="max-w-[calc(100vw-2rem)]">
         {destinations.map((d) => (
           <SelectItem
             disabled={d.unavailable_reason !== null}
             key={d.library_path_id}
+            title={tails.has(d.library_path_id) ? d.path : undefined}
             value={destinationKey(d.library_id, d.library_path_id)}
           >
             <span>
               {d.library_name}
-              {paths(d.library_id) > 1 && (
+              {tails.has(d.library_path_id) && (
                 <span className="ml-1.5 font-mono text-muted-foreground">
-                  {d.path}
+                  {tails.get(d.library_path_id)}
                 </span>
               )}
               {d.unavailable_reason && (
@@ -444,7 +471,7 @@ const BookRow = ({
   );
 };
 
-const Books = ({
+const BooksBody = ({
   upload,
   books,
   destinations,
@@ -523,6 +550,9 @@ const Books = ({
   );
 };
 
+// Memoized: transfers re-render the page several times a second.
+const Books = memo(BooksBody);
+
 const Arriving = ({
   files,
   sending,
@@ -536,7 +566,7 @@ const Arriving = ({
       <h2 className="font-semibold">Arriving</h2>
       <ul className="divide-y rounded-md border bg-card text-sm">
         {files.map((f) => {
-          const local = sending.find((t) => t.uploadFileId === f.id);
+          const local = transferOf(f, sending);
           const arrived = arrivedBytes(f, sending);
           const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
           return (
@@ -590,7 +620,7 @@ const Arriving = ({
   );
 };
 
-const Added = ({
+const AddedBody = ({
   books,
   upload,
   destinations,
@@ -650,7 +680,10 @@ const Added = ({
   );
 };
 
-const NameList = ({
+// Memoized: transfers re-render the page several times a second.
+const Added = memo(AddedBody);
+
+const NameListBody = ({
   id,
   title,
   items,
@@ -696,22 +729,50 @@ const Review = ({
   // page comes to show another.
   const [discarding, setDiscarding] = useState<number | null>(null);
 
-  const arriving = upload.files.filter(
-    (f) => f.status === "waiting" || f.status === "checking",
+  // Kept between transfer updates, so the lists given to memoized
+  // sections stay the same.
+  const { arriving, problems, removedFiles, removedBooks, added, pending } =
+    useMemo(() => {
+      const removedBookIds = new Set(
+        upload.books.filter((b) => b.status === "removed").map((b) => b.id),
+      );
+      return {
+        arriving: upload.files.filter(
+          (f) => f.status === "waiting" || f.status === "checking",
+        ),
+        problems: upload.files.filter((f) => f.status === "problem"),
+        removedFiles: upload.files.filter(
+          (f) =>
+            f.status === "removed" &&
+            !(
+              f.upload_book_id !== null && removedBookIds.has(f.upload_book_id)
+            ),
+        ),
+        removedBooks: upload.books.filter((b) => b.status === "removed"),
+        added: upload.books.filter((b) => b.status === "added"),
+        pending: upload.books.filter(
+          (b) =>
+            b.status === "review" ||
+            b.status === "queued" ||
+            b.status === "adding",
+        ),
+      };
+    }, [upload]);
+  const problemItems = useMemo(
+    () =>
+      problems.map((f) => ({
+        key: String(f.id),
+        name: f.name,
+        detail: problemText(f),
+      })),
+    [problems],
   );
-  const problems = upload.files.filter((f) => f.status === "problem");
-  const removedFiles = upload.files.filter(
-    (f) =>
-      f.status === "removed" &&
-      !upload.books.some(
-        (b) => b.id === f.upload_book_id && b.status === "removed",
-      ),
-  );
-  const removedBooks = upload.books.filter((b) => b.status === "removed");
-  const added = upload.books.filter((b) => b.status === "added");
-  const pending = upload.books.filter(
-    (b) =>
-      b.status === "review" || b.status === "queued" || b.status === "adding",
+  const removedItems = useMemo(
+    () => [
+      ...removedBooks.map((b) => ({ key: `book-${b.id}`, name: b.title })),
+      ...removedFiles.map((f) => ({ key: `file-${f.id}`, name: f.name })),
+    ],
+    [removedBooks, removedFiles],
   );
   const ready = pending.filter(
     (b) => b.status === "review" && b.library_path_id !== null,
@@ -720,6 +781,9 @@ const Review = ({
   const done = arriving.length === 0 && pending.length === 0;
   const waiting = arriving.filter((f) => f.status === "waiting");
   const unheld = waiting.filter((f) => !transfers.has(f.id));
+  const reconnecting = sending.some(
+    (t) => t.reconnecting && (t.status === "queued" || t.status === "sending"),
+  );
   const total = waiting.reduce((sum, f) => sum + f.size, 0);
   const arrived = waiting.reduce((sum, f) => sum + arrivedBytes(f, sending), 0);
 
@@ -786,9 +850,16 @@ const Review = ({
                   <p className="text-sm font-medium">
                     Uploading {formatCount(waiting.length, "file")}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatFileSize(Math.max(0, total - arrived))} left
-                  </p>
+                  {reconnecting ? (
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <WifiOff aria-hidden="true" className="size-3.5" />
+                      Can't reach Shisho. Trying again…
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {formatFileSize(Math.max(0, total - arrived))} left
+                    </p>
+                  )}
                 </div>
                 <Progress
                   aria-label="Upload progress"
@@ -865,26 +936,12 @@ const Review = ({
       {problems.length > 0 && (
         <NameList
           id="upload-problems"
-          items={problems.map((f) => ({
-            key: String(f.id),
-            name: f.name,
-            detail: problemText(f),
-          }))}
+          items={problemItems}
           title="Can't be added"
         />
       )}
       {(removedBooks.length > 0 || removedFiles.length > 0) && (
-        <NameList
-          id="upload-removed"
-          items={[
-            ...removedBooks.map((b) => ({
-              key: `book-${b.id}`,
-              name: b.title,
-            })),
-            ...removedFiles.map((f) => ({ key: `file-${f.id}`, name: f.name })),
-          ]}
-          title="Removed"
-        />
+        <NameList id="upload-removed" items={removedItems} title="Removed" />
       )}
 
       <ConfirmDialog
@@ -913,6 +970,9 @@ const Review = ({
     </div>
   );
 };
+
+// Memoized: transfers re-render the page several times a second.
+const NameList = memo(NameListBody);
 
 const UploadPage = () => {
   usePageTitle("Add books");

@@ -56,6 +56,9 @@ export interface Transfer {
   sent: number;
   status: TransferStatus;
   error?: string;
+  // Shisho can't be reached, as while offline or restarting: sending
+  // continues once it can.
+  reconnecting?: boolean;
 }
 
 interface Entry {
@@ -293,6 +296,11 @@ export class Transfers {
 
   // Progress shows a few times a second, not on every event.
   private progress(entry: Entry, sent: number) {
+    if (entry.transfer.reconnecting) {
+      // Bytes are moving again.
+      this.update(entry, { sent, reconnecting: false });
+      return;
+    }
     entry.transfer = { ...entry.transfer, sent };
     this.progressTimer ??= setTimeout(() => {
       this.progressTimer = undefined;
@@ -318,7 +326,7 @@ export class Transfers {
         });
       } else {
         // The server couldn't be reached: try again shortly.
-        this.update(entry, { status: "queued" });
+        this.update(entry, { status: "queued", reconnecting: true });
         entry.timer = setTimeout(() => this.pump(), OFFLINE_RETRY_MS);
         return;
       }
@@ -345,14 +353,24 @@ export class Transfers {
       ...(this.options.fileReader && { fileReader: this.options.fileReader }),
       // A piece too large for a proxy is refused the same way each time,
       // so it's sent again smaller rather than retried.
-      onShouldRetry: (err) => passing(statusOf(err)),
+      onShouldRetry: (err) => {
+        if (!passing(statusOf(err))) return false;
+        if (this.uploadId === uploadId && !entry.transfer.reconnecting) {
+          this.update(entry, { reconnecting: true });
+        }
+        return true;
+      },
       onProgress: (sent) => {
         if (this.uploadId === uploadId) this.progress(entry, sent);
       },
       onSuccess: () => {
         if (this.uploadId !== uploadId) return;
         entry.upload = undefined;
-        this.update(entry, { status: "sent", sent: entry.transfer.size });
+        this.update(entry, {
+          status: "sent",
+          sent: entry.transfer.size,
+          reconnecting: false,
+        });
         this.onSent?.();
         this.pump();
       },
@@ -384,6 +402,9 @@ export class Transfers {
           const dropped = status === 0 && navigator.onLine !== false;
           const shrunk =
             dropped && drops + 1 >= DROPS_BEFORE_SHRINKING && this.shrink();
+          if (!entry.transfer.reconnecting) {
+            this.update(entry, { reconnecting: true });
+          }
           entry.timer = setTimeout(
             () => this.sendPieces(entry, shrunk || !dropped ? 0 : drops + 1),
             OFFLINE_RETRY_MS,
@@ -392,7 +413,11 @@ export class Transfers {
         }
         // The file is no longer waiting to arrive, as when it was taken out
         // or the Upload ended in another tab.
-        this.update(entry, { status: "failed", error: refusalOf(err) });
+        this.update(entry, {
+          status: "failed",
+          error: refusalOf(err),
+          reconnecting: false,
+        });
         this.onSent?.();
         this.pump();
       },
@@ -428,11 +453,16 @@ const sendingById = new WeakMap<Transfer[], Map<number, Transfer>>();
  */
 export const arrivedBytes = (file: UploadFileResponse, sending: Transfer[]) => {
   if (file.status !== "waiting") return file.size;
+  const local = transferOf(file, sending);
+  return Math.max(local?.sent ?? 0, file.received_bytes ?? 0);
+};
+
+/** This tab's transfer of an Upload file, if it's sending it. */
+export const transferOf = (file: UploadFileResponse, sending: Transfer[]) => {
   let byId = sendingById.get(sending);
   if (!byId) {
     byId = new Map(sending.map((t) => [t.uploadFileId, t]));
     sendingById.set(sending, byId);
   }
-  const local = byId.get(file.id);
-  return Math.max(local?.sent ?? 0, file.received_bytes ?? 0);
+  return byId.get(file.id);
 };

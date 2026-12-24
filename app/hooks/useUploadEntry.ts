@@ -2,7 +2,11 @@
 // (ADR 0040).
 import { toast } from "sonner";
 
-import { useCreateUpload, useCurrentUpload } from "@/hooks/queries/uploads";
+import {
+  useCreateUpload,
+  useCurrentUpload,
+  useUploadOptions,
+} from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
@@ -52,6 +56,18 @@ export const uploadIsDone = (upload: UploadResponse) =>
 export const useOpenUpload = () => {
   const current = useCurrentUpload();
   return current.data && !uploadIsDone(current.data) ? current.data : null;
+};
+
+/**
+ * Whether the user can start an Upload, or go back to the open one, from a
+ * library page. While uploading is off on the server only an open Upload
+ * is offered, which can still be finished or discarded.
+ */
+export const useOffersUploads = () => {
+  const canUpload = useCanUpload();
+  const options = useUploadOptions();
+  const open = useOpenUpload();
+  return canUpload && (open !== null || !options.data?.disabled_reason);
 };
 
 /**

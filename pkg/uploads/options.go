@@ -48,11 +48,38 @@ func (s *Service) DisabledReason(ctx context.Context) (*string, error) {
 	return OverlapReason(s.dir(), paths), nil
 }
 
+// DisabledForUsers is why uploading is off, for a user who can't see the
+// server's settings: the reason names its folders.
+const DisabledForUsers = "Uploading is turned off on this server. An admin can see why in Server Settings."
+
+// reasonFor is reason as user may see it.
+func reasonFor(user *models.User, reason string) string {
+	if user.HasPermission(models.ResourceConfig, models.OperationRead) {
+		return reason
+	}
+	return DisabledForUsers
+}
+
+// disabledFor is DisabledReason as user may see it, as a DisabledError.
+func (s *Service) disabledFor(ctx context.Context, user *models.User) error {
+	reason, err := s.DisabledReason(ctx)
+	if err != nil {
+		return err
+	}
+	if reason != nil {
+		return &DisabledError{Reason: reasonFor(user, *reason)}
+	}
+	return nil
+}
+
 // Options is what the upload page needs before an Upload.
 func (s *Service) Options(ctx context.Context, user *models.User) (UploadOptionsResponse, error) {
 	reason, err := s.DisabledReason(ctx)
 	if err != nil {
 		return UploadOptionsResponse{}, err
+	}
+	if reason != nil {
+		reason = ptr(reasonFor(user, *reason))
 	}
 	destinations, err := s.destinations(ctx, user)
 	if err != nil {

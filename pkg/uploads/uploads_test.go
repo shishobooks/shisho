@@ -870,7 +870,8 @@ func TestUpload_OffWhenTheUploadFolderIsACacheShishoClears(t *testing.T) {
 	t.Parallel()
 	for dir, off := range map[string]bool{"uploads": false, "elsewhere": true, filepath.Join("downloads", "uploads"): true} {
 		f := newFixture(t, fixtureOptions{uploadDirInCache: dir})
-		rec := f.do(f.user, http.MethodGet, "/api/uploads/options", nil)
+		admin := f.insertUser("admin", models.RoleAdmin, nil)
+		rec := f.do(admin, http.MethodGet, "/api/uploads/options", nil)
 		require.Equal(t, http.StatusOK, rec.Code)
 		options := decode[uploads.UploadOptionsResponse](t, rec)
 		if !off {
@@ -890,16 +891,24 @@ func TestUpload_OffWhenTheUploadFolderOverlapsALibrary(t *testing.T) {
 	_, err := f.db.NewInsert().Model(path).Exec(f.ctx)
 	require.NoError(t, err)
 
-	rec := f.do(f.user, http.MethodGet, "/api/uploads/options", nil)
+	// Only a user who can see the server's settings is told its folders.
+	admin := f.insertUser("admin", models.RoleAdmin, nil)
+	rec := f.do(admin, http.MethodGet, "/api/uploads/options", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	options := decode[uploads.UploadOptionsResponse](t, rec)
 	require.NotNil(t, options.DisabledReason)
 	assert.Contains(t, *options.DisabledReason, libDir)
+	rec = f.do(f.user, http.MethodGet, "/api/uploads/options", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	options = decode[uploads.UploadOptionsResponse](t, rec)
+	require.NotNil(t, options.DisabledReason)
+	assert.Equal(t, uploads.DisabledForUsers, *options.DisabledReason)
 	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{Files: []uploads.CreateUploadFile{{Name: "Dune.epub", Size: 10}}})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), uploads.DisabledForUsers)
+	assert.NotContains(t, rec.Body.String(), libDir)
 
 	// A Library path can't be added over upload_dir either.
-	admin := f.insertUser("admin", models.RoleAdmin, nil)
 	rec = f.do(admin, http.MethodPost, "/api/libraries", map[string]any{
 		"name": "Incoming", "cover_aspect_ratio": "book", "library_paths": []string{f.cfg.UploadDirectory()},
 	})

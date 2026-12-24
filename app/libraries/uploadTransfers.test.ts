@@ -254,7 +254,7 @@ describe("Transfers", () => {
     });
   });
 
-  it("keeps trying while a proxy answers for a restarting server", async () => {
+  it("keeps trying while a proxy answers for a restarting server, saying it's reconnecting", async () => {
     const file = new File([new Uint8Array(5000)], "book1.epub");
     const server = new FakeServer(16 * MiB, { "s1.epub": file.size });
     let failures = 8;
@@ -265,12 +265,18 @@ describe("Transfers", () => {
       startTransfer: async () => {},
       storage: memoryStorage(),
     });
+    let reconnecting = false;
+    transfers.subscribe(() => {
+      reconnecting ||= transfers.getSnapshot()[0]?.reconnecting === true;
+    });
 
     transfers.send(uploadOf([{ id: 1, size: file.size }]), [
       { file, uploadFileId: 1 },
     ]);
     await waitUntilSent(transfers);
+    expect(reconnecting).toBe(true);
     expect(transfers.getSnapshot()[0].status).toBe("sent");
+    expect(transfers.getSnapshot()[0].reconnecting).toBeFalsy();
     expect(server.pieces).toEqual([5000]);
     expect(transfers.currentPieceSize()).toBe(FIRST_PIECE_SIZE);
   });

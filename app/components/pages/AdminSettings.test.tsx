@@ -122,4 +122,31 @@ describe("AdminSettings", () => {
       screen.queryByRole("group", { name: "JWT Secret" }),
     ).not.toBeInTheDocument();
   });
+
+  it("says why uploading is off beside the Upload Directory", async () => {
+    setAuth({ permissions: ["config:read", "uploads:write"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/uploads/options"
+        ? {
+            disabled_reason:
+              "Uploading is off because the upload folder (/books/in) overlaps the library folder /books.",
+            destinations: [],
+          }
+        : { ...baseConfig, upload_dir: "/books/in" },
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <AdminSettings />
+      </QueryClientProvider>,
+    );
+
+    const row = await rowValue("Upload Directory");
+    expect(
+      await row.findByText(/overlaps the library folder \/books/),
+    ).toBeVisible();
+  });
 });

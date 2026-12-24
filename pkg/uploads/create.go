@@ -28,10 +28,8 @@ var otherAudioExtensions = []string{"aac", "flac", "ogg", "opus", "wav"}
 // sent.
 func (s *Service) Create(ctx context.Context, user *models.User, payload CreateUploadPayload) (UploadResponse, error) {
 	s.ensureRecovered(ctx)
-	if reason, err := s.DisabledReason(ctx); err != nil {
+	if err := s.disabledFor(ctx, user); err != nil {
 		return UploadResponse{}, err
-	} else if reason != nil {
-		return UploadResponse{}, &DisabledError{Reason: *reason}
 	}
 
 	if err := s.endIfDone(ctx, user); err != nil {

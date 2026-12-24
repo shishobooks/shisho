@@ -26,7 +26,7 @@ Shisho doesn't check whether a book is already in the library: an uploaded copy 
 
 ## Add the Books
 
-You can add books as soon as their files arrive, while others are still sending. Each book is placed in its own folder in the library you chose, named the way the library's **Organize file structure during scans** setting names scanned books. In a library without it, the files keep the names they were uploaded with.
+You can add books as soon as their files arrive, while others are still sending. Each book gets a new folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. In a library with **Organize file structure during scans** on, the book's files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
 
 ### Discard an Upload
 
