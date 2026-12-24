@@ -43,13 +43,16 @@ enum Keychain {
         ]
     }
 
-    /// Where a credential came from: its server, by instance id, and the
-    /// Device it signs in as. It's kept with the credential so that once no
-    /// account here holds it, as after the app was deleted and installed
-    /// again, it goes back only to the server that gave it.
+    /// Where a credential came from: its server, by instance id and the
+    /// addresses it was used at, and the Device it signs in as. It's kept
+    /// with the credential so that once no account here holds it, as after
+    /// the app was deleted and installed again, it goes back only to the
+    /// server that gave it. Any server can claim an instance id, so the
+    /// addresses count too.
     struct CredentialOrigin: Codable, Equatable, Sendable {
         var instanceID: String
         var deviceID: String
+        var addresses: [URL]
     }
 
     /// A credential in the Keychain, the account it was saved for, and,

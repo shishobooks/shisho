@@ -198,17 +198,22 @@ func (s *Service) appDeviceToTakeBack(ctx context.Context, userID int, opts AppD
 // as one a sign-in made that the app then abandoned, has nothing to keep
 // together and is deleted.
 func (s *Service) SignOutApp(ctx context.Context, device *Device) error {
-	recorded, err := s.db.NewSelect().Model((*models.ReadingSession)(nil)).
-		Where("source_device_id = ?", device.ID).
-		Exists(ctx)
+	// In one statement, so a session the journal records meanwhile keeps
+	// its Device.
+	sessions := s.db.NewSelect().Model((*models.ReadingSession)(nil)).
+		ColumnExpr("1").
+		Where("source_device_id = ?", device.ID)
+	deleted, err := s.db.NewDelete().Model((*Device)(nil)).
+		Where("id = ? AND credential = ?", device.ID, device.Credential).
+		Where("NOT EXISTS (?)", sessions).
+		Exec(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	if !recorded {
-		_, err := s.db.NewDelete().Model((*Device)(nil)).
-			Where("id = ? AND credential = ?", device.ID, device.Credential).
-			Exec(ctx)
+	if gone, err := deleted.RowsAffected(); err != nil {
 		return errors.WithStack(err)
+	} else if gone > 0 {
+		return nil
 	}
 	credential, err := s.newCredential(ctx, s.db, DeviceTypeShishoApp)
 	if err != nil {

@@ -258,9 +258,8 @@ final class AppModel {
         // before the app can be deleted and installed again.
         _ = Installation.id
         let kept = Dictionary(Keychain.keptCredentials().map { ($0.accountID, $0) }, uniquingKeysWith: { first, _ in first })
-        for account in accounts.accounts where !account.instanceID.isEmpty {
-            let origin = Keychain.CredentialOrigin(instanceID: account.instanceID, deviceID: account.deviceID)
-            if let credential = kept[account.id], credential.origin != origin {
+        for account in accounts.accounts {
+            if let credential = kept[account.id], let origin = Self.credentialOrigin(of: account), credential.origin != origin {
                 Keychain.noteOrigin(origin, for: account.id)
             }
         }
@@ -484,6 +483,7 @@ final class AppModel {
         guard let session, var account = currentAccount, !list.isEmpty, list != account.addresses else { return }
         account.addresses = list
         guard accounts.save(account, makeCurrent: false) else { return }
+        if let origin = Self.credentialOrigin(of: account) { Keychain.noteOrigin(origin, for: account.id) }
         accountsChanged += 1
         session.client.setAddresses(list)
         session.downloads.addressesListed()
@@ -970,7 +970,7 @@ final class AppModel {
             // what's wrong.
             if let info = try? await client.serverInfo() {
                 client.speak(AppProtocol.choose(serverMin: info.protocolMin, serverMax: info.protocolMax))
-                earlier = await earlierCredentials(from: info.instanceId, asking: client)
+                earlier = await earlierCredentials(from: info.instanceId, at: address.url, asking: client)
             }
             response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName,
                                                earlierCredentials: earlier.map(\.credential))
@@ -1004,6 +1004,7 @@ final class AppModel {
         if !account.addresses.contains(offer.address) {
             account.addresses.append(offer.address)
             guard accounts.save(account, makeCurrent: false) else { return }
+            if let origin = Self.credentialOrigin(of: account) { Keychain.noteOrigin(origin, for: account.id) }
             accountsChanged += 1
         }
         addingAccount = false
@@ -1024,12 +1025,21 @@ final class AppModel {
         addServerClosings += 1
     }
 
+    /// Where account's credential came from, noted with it in the Keychain
+    /// (`Keychain.CredentialOrigin`), or nil for an account from before the
+    /// app kept its server's instance id.
+    private static func credentialOrigin(of account: Account) -> Keychain.CredentialOrigin? {
+        guard !account.instanceID.isEmpty else { return nil }
+        return Keychain.CredentialOrigin(instanceID: account.instanceID, deviceID: account.deviceID, addresses: account.addresses)
+    }
+
     /// The credentials an earlier copy of the app kept from the server with
     /// instanceID (`EarlierCredentials`), when it takes them. Only when
     /// there are some is the server asked again, in the protocol the
     /// sign-in speaks, which it lists them for.
-    private func earlierCredentials(from instanceID: String, asking client: APIClient) async -> [Keychain.KeptCredential] {
-        let earlier = EarlierCredentials.toSend(Keychain.keptCredentials(), instanceID: instanceID,
+    private func earlierCredentials(from instanceID: String, at address: URL,
+                                    asking client: APIClient) async -> [Keychain.KeptCredential] {
+        let earlier = EarlierCredentials.toSend(Keychain.keptCredentials(), instanceID: instanceID, address: address,
                                                 accountIDs: Set(accounts.accounts.map(\.id)))
         guard !earlier.isEmpty, let info = try? await client.serverInfo(),
               info.capabilities.contains(EarlierCredentials.capability)
@@ -1112,7 +1122,8 @@ final class AppModel {
         }
         do {
             try Keychain.setCredential(response.credential, for: account.id,
-                                       from: Keychain.CredentialOrigin(instanceID: instanceID, deviceID: response.deviceId))
+                                       from: Keychain.CredentialOrigin(instanceID: instanceID, deviceID: response.deviceId,
+                                                                       addresses: account.addresses))
         } catch {
             // The Device exists on the server, but this installation couldn't
             // keep its credential, so it signs that Device out again.
@@ -1227,6 +1238,8 @@ final class AppModel {
         // server that doesn't answer, the account keeps them.
         await sendBeforeSigningOut(session)
         signingOut.remove(accountID)
+        let credential = Keychain.credential(for: accountID)
+        let origin = stored(accountID).flatMap(Self.credentialOrigin(of:))
         // The account signs out even if another was opened meanwhile.
         Keychain.removeCredential(for: accountID)
         // The account stays in the list, with its data, marked signed out.
@@ -1248,7 +1261,13 @@ final class AppModel {
             }
         }
         endAccountChange()
-        await session.client.signOut()
+        // Not having reached the server, the Device is still signed in there,
+        // and a sign-in takes back only one that signed out. The credential
+        // is kept as an earlier one, so the next sign-in to that server sends
+        // it and gets the Device back (EarlierCredentials).
+        if await !session.client.signOut(), let credential, let origin {
+            try? Keychain.setCredential(credential, for: EarlierCredentials.newKeychainAccount(), from: origin)
+        }
     }
 
     /// Whether a sign-in or sign-out is changing the accounts. Each awaits

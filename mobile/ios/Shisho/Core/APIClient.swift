@@ -538,9 +538,18 @@ final class APIClient: Sendable {
     /// It's best effort: a sign-out offline still forgets the credential.
     /// It's tried whatever was last heard of the server, which may be out of
     /// date, since a credential left valid on a server that's back is worse
-    /// than a request that fails.
-    func signOut() async {
-        _ = try? await data("mobile/device", method: "DELETE", check: true)
+    /// than a request that fails. It says whether the credential stopped
+    /// working, or had already.
+    @discardableResult
+    func signOut() async -> Bool {
+        do {
+            _ = try await data("mobile/device", method: "DELETE", check: true)
+            return true
+        } catch APIError.signedOut {
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// One page of the feed, and what the user can access now, when the

@@ -91,11 +91,14 @@ final class InstallationTests: XCTestCase {
 }
 
 /// Which kept credentials a sign-in sends: only those its own server gave,
-/// that no account here holds.
+/// at the address it signs in at, that no account here holds.
 final class EarlierCredentialsTests: XCTestCase {
-    private func kept(_ account: String, instance: String?) -> Keychain.KeptCredential {
-        Keychain.KeptCredential(accountID: account, credential: "credential-\(account)",
-                                origin: instance.map { Keychain.CredentialOrigin(instanceID: $0, deviceID: "device-\(account)") })
+    private let address = URL(string: "https://books.example.com")!
+
+    private func kept(_ account: String, instance: String?, at address: URL? = nil) -> Keychain.KeptCredential {
+        Keychain.KeptCredential(accountID: account, credential: "credential-\(account)", origin: instance.map {
+            Keychain.CredentialOrigin(instanceID: $0, deviceID: "device-\(account)", addresses: [address ?? self.address])
+        })
     }
 
     func testSendsOnlyThisServersCredentialsNoAccountHolds() {
@@ -103,23 +106,26 @@ final class EarlierCredentialsTests: XCTestCase {
             kept("gone", instance: "server"),
             kept("here", instance: "server"),
             kept("elsewhere", instance: "other"),
+            // A server anywhere can claim the instance id.
+            kept("claimed", instance: "server", at: URL(string: "https://lookalike.example.com")!),
             // Saved before credentials kept their origin, so it may be
             // another server's.
             kept("unknown", instance: nil),
         ]
 
-        let sent = EarlierCredentials.toSend(all, instanceID: "server", accountIDs: ["here"])
+        let sent = EarlierCredentials.toSend(all, instanceID: "server", address: address, accountIDs: ["here"])
 
         XCTAssertEqual(sent.map(\.accountID), ["gone"])
     }
 
     func testSendsNoneToAServerWithoutAnInstanceID() {
-        XCTAssertEqual(EarlierCredentials.toSend([kept("gone", instance: "")], instanceID: "", accountIDs: []), [])
+        XCTAssertEqual(EarlierCredentials.toSend([kept("gone", instance: "")], instanceID: "", address: address, accountIDs: []), [])
     }
 
     func testSendsNoMoreThanTheServerTakes() {
         let all = (0..<20).map { kept("gone-\($0)", instance: "server") }
 
-        XCTAssertEqual(EarlierCredentials.toSend(all, instanceID: "server", accountIDs: []).count, EarlierCredentials.limit)
+        XCTAssertEqual(EarlierCredentials.toSend(all, instanceID: "server", address: address, accountIDs: []).count,
+                       EarlierCredentials.limit)
     }
 }

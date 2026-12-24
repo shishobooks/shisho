@@ -113,11 +113,22 @@ enum EarlierCredentials {
     /// At most as many as the server takes.
     static let limit = 16
 
-    /// The credentials of kept that the server with instanceID gave and no
-    /// account in accountIDs holds. One saved before credentials kept their
-    /// origin is never sent, as it may be another server's.
-    static func toSend(_ kept: [Keychain.KeptCredential], instanceID: String, accountIDs: Set<String>) -> [Keychain.KeptCredential] {
+    /// The credentials of kept that the server with instanceID gave, used
+    /// at address, that no account in accountIDs holds. One saved before
+    /// credentials kept their origin is never sent, as it may be another
+    /// server's.
+    static func toSend(_ kept: [Keychain.KeptCredential], instanceID: String, address: URL,
+                       accountIDs: Set<String>) -> [Keychain.KeptCredential] {
         guard !instanceID.isEmpty else { return [] }
-        return Array(kept.filter { !accountIDs.contains($0.accountID) && $0.origin?.instanceID == instanceID }.prefix(limit))
+        return Array(kept.filter { kept in
+            guard let origin = kept.origin, !accountIDs.contains(kept.accountID) else { return false }
+            return origin.instanceID == instanceID && origin.addresses.contains(address)
+        }.prefix(limit))
+    }
+
+    /// A Keychain account to keep a credential under once its own account
+    /// signed out without reaching the server, so the next sign-in sends it.
+    static func newKeychainAccount() -> String {
+        "earlier-\(UUID().uuidString.lowercased())"
     }
 }

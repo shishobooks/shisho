@@ -18,7 +18,8 @@ final class KeychainTests: XCTestCase {
     func testKeepsWhereACredentialCameFrom() throws {
         let account = "test-\(UUID().uuidString)"
         defer { Keychain.removeCredential(for: account) }
-        let origin = Keychain.CredentialOrigin(instanceID: "server", deviceID: "device")
+        let origin = Keychain.CredentialOrigin(instanceID: "server", deviceID: "device",
+                                               addresses: [URL(string: "https://books.example.com")!])
         try Keychain.setCredential("secret", for: account)
         XCTAssertNil(Keychain.keptCredentials().first { $0.accountID == account }?.origin)
 
