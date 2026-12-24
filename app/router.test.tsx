@@ -17,7 +17,14 @@ vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 // Stand in for the layouts and pages so only the route guards run.
 vi.mock("@/components/pages/Root", () => ({ default: () => <Outlet /> }));
 vi.mock("@/components/pages/AdminLayout", () => ({
-  default: () => <Outlet />,
+  default: () => (
+    <div data-testid="admin-layout">
+      <Outlet />
+    </div>
+  ),
+}));
+vi.mock("@/components/library/TopNav", () => ({
+  default: () => <div>top nav</div>,
 }));
 vi.mock("@/components/pages/AdminSettings", () => ({
   default: () => <div>server settings page</div>,
@@ -27,6 +34,9 @@ vi.mock("@/components/pages/AdminLibraries", () => ({
 }));
 vi.mock("@/components/pages/AdminUsers", () => ({
   default: () => <div>users settings page</div>,
+}));
+vi.mock("@/components/pages/Login", () => ({
+  default: () => <div>login page</div>,
 }));
 vi.mock("@/components/pages/Home", () => ({
   default: () => <div>library home page</div>,
@@ -186,6 +196,54 @@ describe("router permission guards", () => {
         await screen.findByText("library settings page"),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("unknown URLs", () => {
+  beforeEach(() => {
+    setAuth({ permissions: ["books:read"] });
+  });
+
+  it.each(["/stats", "/libraries/1/nope", "/lists/1/nope", "/login/nope"])(
+    "shows Page not found with a way home for %s",
+    async (path) => {
+      renderAt(path);
+
+      expect(
+        await screen.findByRole("heading", {
+          level: 1,
+          name: "Page not found",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Go home" })).toHaveAttribute(
+        "href",
+        "/",
+      );
+      expect(screen.getByText("top nav")).toBeInTheDocument();
+      expect(document.title).toBe("Page not found - Shisho");
+    },
+  );
+
+  it.each(["/admin/nope", "/settings/nope"])(
+    "stays in the administration pages for %s",
+    async (path) => {
+      renderAt(path);
+
+      expect(
+        await screen.findByRole("heading", { name: "Page not found" }),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("admin-layout")).toBeInTheDocument();
+      expect(screen.queryByText("top nav")).not.toBeInTheDocument();
+    },
+  );
+
+  it("asks someone signed out to sign in first", async () => {
+    setAuth({ user: null });
+    const router = renderAt("/stats");
+
+    expect(await screen.findByText("login page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(router.state.location.search).toBe("?redirect=%2Fstats");
   });
 });
 

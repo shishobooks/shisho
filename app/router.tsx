@@ -37,6 +37,7 @@ import LibrarySettings from "@/components/pages/LibrarySettings";
 import ListDetail from "@/components/pages/ListDetail";
 import ListsIndex from "@/components/pages/ListsIndex";
 import Login from "@/components/pages/Login";
+import NotFound, { NotFoundMessage } from "@/components/pages/NotFound";
 import PersonDetail from "@/components/pages/PersonDetail";
 import PersonList from "@/components/pages/PersonList";
 import { PluginDetail } from "@/components/pages/PluginDetail";
@@ -280,6 +281,10 @@ export const routes: RouteObject[] = [
                 <AdminSharing />
               </ProtectedRoute>
             ),
+          },
+          {
+            path: "*",
+            element: <NotFoundMessage />,
           },
         ],
       },
@@ -569,6 +574,15 @@ export const routes: RouteObject[] = [
             requiredPermission={ROUTE_PERMISSIONS.libraryBooks}
           >
             <PublisherDetail />
+          </ProtectedRoute>
+        ),
+      },
+      // Any other URL, in place of the router's own error page.
+      {
+        path: "*",
+        element: (
+          <ProtectedRoute>
+            <NotFound />
           </ProtectedRoute>
         ),
       },
