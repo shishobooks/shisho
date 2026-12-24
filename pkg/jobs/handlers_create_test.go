@@ -269,3 +269,46 @@ func TestCreate_ChecksTheLibraryAndInsertsInOneTransaction(t *testing.T) {
 		assert.NotEqual(t, "ROLLBACK", q, "the insert is in the check's transaction: %v", recorder.queries)
 	}
 }
+
+// A scan for new metadata can name one plugin to enrich with. Naming one
+// without Scan for new metadata, or naming only its scope or its id, is a
+// validation error.
+func TestCreate_ScanNamingAPlugin(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		data string
+		ok   bool
+	}{
+		{`{"scan_for_new_metadata":true,"plugin_scope":"shisho","plugin_id":"goodreads"}`, true},
+		{`{"plugin_scope":"shisho","plugin_id":"goodreads"}`, false},
+		{`{"scan_for_new_metadata":false,"plugin_scope":"shisho","plugin_id":"goodreads"}`, false},
+		{`{"scan_for_new_metadata":true,"plugin_id":"goodreads"}`, false},
+		{`{"scan_for_new_metadata":true,"plugin_scope":"shisho"}`, false},
+		{`{"scan_for_new_metadata":true,"plugin_scope":"  ","plugin_id":"goodreads"}`, false},
+		{`{"scan_for_new_metadata":"yes"}`, false},
+	} {
+		t.Run(tc.data, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.New(t)
+
+			rec, err := createJob(t, db, `{"type":"scan","data":`+tc.data+`}`)
+
+			if tc.ok {
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusOK, rec.Code)
+				var job models.Job
+				require.NoError(t, db.NewSelect().Model(&job).Where("created_by_user_id IS NOT NULL").Scan(context.Background()))
+				require.NoError(t, job.UnmarshalData())
+				assert.Equal(t, &models.JobScanData{ScanForNewMetadata: true, PluginScope: "shisho", PluginID: "goodreads"}, job.DataParsed)
+				return
+			}
+			var codeErr *errcodes.Error
+			require.ErrorAs(t, err, &codeErr, "want an errcodes error, got %T: %v", err, err)
+			assert.Equal(t, http.StatusUnprocessableEntity, codeErr.HTTPCode)
+			count, err := db.NewSelect().Model((*models.Job)(nil)).Where("created_by_user_id IS NOT NULL").Count(context.Background())
+			require.NoError(t, err)
+			assert.Zero(t, count)
+		})
+	}
+}

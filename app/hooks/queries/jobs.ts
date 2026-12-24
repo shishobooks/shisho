@@ -174,3 +174,21 @@ export const scanForNewMetadataPayload = (
   ...(libraryId !== undefined && { library_id: libraryId }),
   data: { scan_for_new_metadata: true },
 });
+
+/**
+ * The payload for Enrich books after installing a metadata enricher: the
+ * Scan for new metadata over every library, where Files already in a library
+ * are searched with that plugin alone. Files the scan finds for the first
+ * time still get every automatic plugin.
+ */
+export const enrichWithPluginPayload = (plugin: {
+  scope: string;
+  id: string;
+}): CreateJobPayload => ({
+  type: "scan",
+  data: {
+    scan_for_new_metadata: true,
+    plugin_scope: plugin.scope,
+    plugin_id: plugin.id,
+  },
+});

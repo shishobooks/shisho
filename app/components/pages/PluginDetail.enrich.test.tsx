@@ -83,7 +83,7 @@ vi.mock("@/hooks/queries/books", () => ({
 }));
 
 vi.mock("@/hooks/queries/jobs", () => ({
-  scanForNewMetadataPayload: () => ({}),
+  enrichWithPluginPayload: () => ({}),
   useCreateJob: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 

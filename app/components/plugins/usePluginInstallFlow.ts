@@ -24,6 +24,8 @@ export interface InstallFollowUpState {
    */
   kind: "scan" | "enrich";
   pluginName: string;
+  pluginScope: string;
+  pluginId: string;
   /** Whether "Delete originals after converting" was turned on with it. */
   deletesOriginals: boolean;
 }
@@ -83,10 +85,16 @@ export const usePluginInstallFlow = () => {
     if (installed.status !== PluginStatusActive) return;
     // Goes by what the installed plugin declares, not the index. A scan
     // brings in the new files, which an enricher then runs on, so it wins.
+    const installedPlugin = {
+      pluginName: name,
+      pluginScope: plugin.scope,
+      pluginId: plugin.id,
+      deletesOriginals,
+    };
     if (addsFileTypes(installed.capabilities)) {
-      setFollowUp({ kind: "scan", pluginName: name, deletesOriginals });
+      setFollowUp({ kind: "scan", ...installedPlugin });
     } else if (isMetadataEnricher(installed.capabilities)) {
-      setFollowUp({ kind: "enrich", pluginName: name, deletesOriginals });
+      setFollowUp({ kind: "enrich", ...installedPlugin });
     }
   };
 

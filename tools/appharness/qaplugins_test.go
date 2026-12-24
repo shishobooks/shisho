@@ -1,0 +1,63 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/testutils/testdb"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The QA metadata plugins load as local plugins, find a seeded Book by the
+// title in its File's path, and give the fixed result for it.
+func TestQAPluginsLoadAndReturnTheirFixedResults(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, writeQAPlugins(dir))
+	manager := plugins.NewManager(plugins.NewService(testdb.New(t)), dir, "")
+
+	search := func(id, query, path string) *plugins.SearchResponse {
+		t.Helper()
+		rt, err := plugins.LoadPlugin(filepath.Join(dir, "local", id), "local", id)
+		require.NoError(t, err)
+		require.NotNil(t, rt.Manifest().Capabilities.MetadataEnricher)
+		require.NoError(t, plugins.InjectHostAPIs(rt, plugins.NewService(testdb.New(t))))
+		resp, err := manager.RunMetadataSearch(t.Context(), rt, map[string]any{
+			"query": query,
+			"file":  map[string]any{"filePath": path},
+		})
+		require.NoError(t, err)
+		return resp
+	}
+
+	// Found by the path, whatever the Book's title is now.
+	resp := search("qa-alpha", "Renamed", "/library/The Harness Novel/book.epub")
+	require.Len(t, resp.Results, 1)
+	result := resp.Results[0]
+	require.NotNil(t, result.Confidence)
+	assert.InDelta(t, 0.95, *result.Confidence, 0.001)
+	assert.Equal(t, "QA Alpha's description of The Harness Novel.", result.Description)
+	assert.Equal(t, "QA Alpha Press", result.Publisher)
+	require.Len(t, result.Identifiers, 1)
+	assert.Equal(t, "qa_alpha", result.Identifiers[0].Type)
+
+	// Only Alpha knows Quiet Lighthouse.
+	assert.Empty(t, search("qa-beta", "Quiet Lighthouse", "/library/Quiet Lighthouse/audiobook.m4b").Results)
+	assert.Empty(t, search("qa-alpha", "Unknown", "/library/Unknown/book.epub").Results)
+}
+
+// Every Book the QA plugins have a result for is one the QA server seeds.
+func TestQAPluginsKnowOnlySeededBooks(t *testing.T) {
+	t.Parallel()
+	seeded := map[string]bool{}
+	for _, f := range append(append([]Fixture{}, fixtures...), qaFixtures...) {
+		seeded[f.Title] = true
+	}
+	for _, p := range qaPlugins() {
+		for title := range p.results {
+			assert.True(t, seeded[title], "%s has a result for %q, which the QA server doesn't seed", p.name, title)
+		}
+	}
+}

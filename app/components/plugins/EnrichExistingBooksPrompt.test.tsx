@@ -145,7 +145,7 @@ describe("Enrich existing books after installing an enricher", () => {
     setAuth({ permissions: ADMIN });
   });
 
-  it("offers to enrich the existing books, with their count, and starts the library-wide scan", async () => {
+  it("offers to enrich the existing books with only the new plugin, and starts the scan naming it", async () => {
     const request = stubServer(plugin(enricher), 1234);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderDiscover();
@@ -154,11 +154,17 @@ describe("Enrich existing books after installing an enricher", () => {
     const prompt = await screen.findByRole("dialog", {
       name: "Enrich your 1,234 existing books?",
     });
-    expect(prompt).toHaveTextContent(/takes a while/i);
-    expect(prompt).toHaveTextContent(/services for every book/i);
     expect(prompt).toHaveTextContent(
-      /manual edits and values you chose in identify are kept/i,
+      /enriching runs only goodreads on every book you already have/i,
     );
+    expect(prompt).toHaveTextContent(
+      /fills in empty details and replaces details that came from the files/i,
+    );
+    expect(prompt).toHaveTextContent(
+      /keeps manual edits and values your other plugins set/i,
+    );
+    expect(prompt).toHaveTextContent(/takes a while/i);
+    expect(prompt).toHaveTextContent(/service for every book/i);
 
     await user.click(
       within(prompt).getByRole("button", { name: "Enrich books" }),
@@ -168,7 +174,14 @@ describe("Enrich existing books after installing an enricher", () => {
     expect(request).toHaveBeenCalledWith(
       "POST",
       "/jobs",
-      { type: "scan", data: { scan_for_new_metadata: true } },
+      {
+        type: "scan",
+        data: {
+          scan_for_new_metadata: true,
+          plugin_scope: "shisho",
+          plugin_id: "goodreads",
+        },
+      },
       null,
     );
     expect(

@@ -30,7 +30,15 @@ export const InstallFollowUp = ({
       />
       <EnrichExistingBooksPrompt
         onClose={onClose}
-        pluginName={followUp?.kind === "enrich" ? followUp.pluginName : null}
+        plugin={
+          followUp?.kind === "enrich"
+            ? {
+                id: followUp.pluginId,
+                name: followUp.pluginName,
+                scope: followUp.pluginScope,
+              }
+            : null
+        }
       />
     </>
   );

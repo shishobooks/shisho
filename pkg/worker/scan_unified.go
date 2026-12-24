@@ -711,9 +711,10 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		}
 	}
 
-	// Run metadata enrichers after parsing
+	// Run metadata enrichers after parsing. The File is already in the
+	// library, so a scan that enriches with one plugin runs only that one.
 	if !opts.SkipPlugins {
-		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, file.LibraryID, opts.JobLog)
+		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, file.LibraryID, opts.JobLog, knownFileEnricher(ctx))
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
@@ -3069,9 +3070,10 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	}
 	_, createFileRules := createState.rules(opts.ForceRefresh)
 
-	// Run metadata enrichers after parsing
+	// Run metadata enrichers after parsing. A new File gets every automatic
+	// enricher, even in a scan that enriches known Files with one plugin.
 	if !opts.SkipPlugins {
-		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog)
+		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog, nil)
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
@@ -3900,12 +3902,19 @@ func isUnparseableFile(err error) bool {
 // Each enricher's search() is called with the book title as query, and the first
 // result is used directly as ParsedMetadata (no conversion needed).
 // Enrichers are called in user-defined order; first non-empty value per field wins.
-func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger) *mediafile.ParsedMetadata {
+// With only set, only that plugin runs, and only if it runs automatically in
+// the library.
+func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger, only *pluginIdentity) *mediafile.ParsedMetadata {
 	if w.pluginManager == nil || metadata == nil {
 		return metadata
 	}
 
 	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if only != nil {
+		runtimes = slices.DeleteFunc(runtimes, func(rt *plugins.Runtime) bool {
+			return rt.Scope() != only.scope || rt.PluginID() != only.id
+		})
+	}
 	if err != nil || len(runtimes) == 0 {
 		return metadata
 	}

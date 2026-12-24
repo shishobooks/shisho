@@ -34,6 +34,8 @@ const qaPort = 3789
 // only on this machine, since whoever runs Setup first becomes its admin. With
 // -plugin-index, the official plugin repository is read from that URL, so a
 // plugin can be installed from a test index the way an admin installs one.
+// Either way, its plugin folder holds two local metadata plugins with fixed
+// results for the seeded Books (qaplugins.go).
 // With -version, the server reports that version, as a release would, so QA
 // can see what an older Shisho is offered.
 func runServe(ctx context.Context, args []string) error {
@@ -101,6 +103,9 @@ func runServe(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if err := writeQAPlugins(filepath.Join(dir, "plugins")); err != nil {
+		return errors.Wrap(err, "write the QA metadata plugins")
+	}
 	srv, err := startServer(ctx, env.CurrentRoot, dir, binary, host, lease.Port(), serverEnv...)
 	if err != nil {
 		return err
@@ -115,6 +120,7 @@ func runServe(ctx context.Context, args []string) error {
 		fmt.Printf("Server:   http://localhost:%s (open it to run Setup; only this machine can reach it)\n", srv.port)
 		printPluginIndex(*pluginIndex)
 		printVersion(*reportedVersion)
+		printQAPlugins()
 		fmt.Printf("Log:      %s\nCtrl-C stops it and deletes its data, but not the folders you add as Libraries.\n",
 			filepath.Join(dir, "server.log"))
 		<-ctx.Done()
@@ -149,6 +155,7 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	printPluginIndex(*pluginIndex)
 	printVersion(*reportedVersion)
+	printQAPlugins()
 	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
 	fmt.Printf("Audible:  %s (a made-up export for History Import)\n          %s (the same, with later listening)\n"+
