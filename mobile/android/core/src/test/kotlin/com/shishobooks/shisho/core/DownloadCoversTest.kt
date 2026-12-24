@@ -41,7 +41,8 @@ class DownloadCoversTest {
     @BeforeTest
     fun start() {
         // The server has every cover but File 10's, and never finishes File
-        // 11's. File 12's is a page from something in front of it.
+        // 11's. File 12's is a page from something in front of it, and File
+        // 13's is in a format it can't name.
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
@@ -60,8 +61,12 @@ class DownloadCoversTest {
                     "/mobile/files/11/cover" -> return MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
                     "/mobile/files/12/cover" -> return MockResponse.Builder().addHeader("Content-Type", "text/html").body("<html>Sign in</html>").build()
                 }
+                if (path == "/mobile/files/13/cover") {
+                    return MockResponse.Builder().addHeader("Content-Type", "application/octet-stream").body("cover").build()
+                }
                 val found = path != "/mobile/files/10/cover"
-                return MockResponse.Builder().code(if (found) 200 else 404).body(if (found) "cover" else "{}").build()
+                return MockResponse.Builder().code(if (found) 200 else 404).addHeader("Content-Type", if (found) "image/jpeg" else "application/json")
+                    .body(if (found) "cover" else "{}").build()
             }
         }
         server.start()
@@ -152,8 +157,9 @@ class DownloadCoversTest {
         val afterOne = dropped.get()
         assertFalse(client.reachability.allowsRequests)
 
+        // Last heard not to answer, it's asked first, so a cover that was
+        // never asked for doesn't count as failing.
         server.dispatcher = working
-        client.checkServer()
         downloadCovers.fetchMissing()
         assertTrue(covers.isKept(file(20), 512))
         assertTrue(covers.isKept(file(30), 512))
@@ -222,14 +228,15 @@ class DownloadCoversTest {
         )
     }
 
-    /** Something in front of the server answering with a page of its own isn't kept as a cover. */
+    /** Something in front of the server answering with a page of its own isn't kept as a cover; one in a format the server can't name is. */
     @Test
-    fun onlyAnImageIsKept() = runTest {
+    fun aPageInPlaceOfACoverIsntKept() = runTest {
         val store = store()
-        store.apply(CatalogFixture.page(listOf(book(1, audiobookCover = "a1", audiobook = 12)), cursor = 5))
-        store.queueDownloads(listOf(12))
+        store.apply(CatalogFixture.page(listOf(book(1, audiobookCover = "a1", audiobook = 12), book(2, audiobookCover = "a1", audiobook = 13)), cursor = 5))
+        store.queueDownloads(listOf(12, 13))
         downloadCovers(store).fetchMissing()
         assertFalse(covers.isKept(file(12, "a1"), 512))
+        assertTrue(covers.isKept(file(13, "a1"), 512))
     }
 
     /** Several asking at once, as each Download queued and the sync do, fetch each cover once. */

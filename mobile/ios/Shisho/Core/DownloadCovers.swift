@@ -17,7 +17,8 @@ actor DownloadCovers {
     private let gridSize: Int
     private let now: @Sendable () -> Date
     private var run: Task<Void, Never>?
-    private var again = false
+    /// Asked during a run, which starts over.
+    private(set) var again = false
     private var stopped = false
     /// The covers a server that could be reached didn't give, and when each
     /// is asked for again.
@@ -63,6 +64,9 @@ actor DownloadCovers {
             guard !covers.isKept(owner, version: version, size: size), failures[cover].map({ $0.retryAt <= now() }) ?? true else { continue }
             // What was just asked for comes before the rest of these.
             guard !stopped, !again else { return }
+            // Last heard not to answer, a request fails without being sent,
+            // which says nothing of the cover, so the server is asked first.
+            if !client.reachability.allowsRequests, await !client.checkServer() { return }
             await covers.keep(owner, version: version, size: size)
             guard !stopped else { return }
             if covers.isKept(owner, version: version, size: size) {

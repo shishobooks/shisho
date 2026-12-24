@@ -1,8 +1,11 @@
 package com.shishobooks.shisho.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import kotlin.test.Test
@@ -18,7 +21,7 @@ class CoverFilesTest {
     private var offline = false
     private val covers = CoverFiles(folder, renderKey = "1") { owner, version, size ->
         if (offline) throw ApiError.Unreachable("offline")
-        fetched += "$owner $version $size"
+        synchronized(fetched) { fetched += "$owner $version $size" }
         "$version $size".encodeToByteArray()
     }
 
@@ -51,6 +54,15 @@ class CoverFilesTest {
         covers.bytes(key("v1"), 512)
         covers.bytes(key("v2"), 128)
         assertEquals(listOf("7-v2-128-r1.jpg"), File(folder, "7").list().orEmpty().toList())
+    }
+
+    /** Two sizes of an edited cover arriving at once, as for a row and to keep with a Download, are both kept. */
+    @Test
+    fun sizesFetchedAtOnceAreBothKept() = runTest {
+        repeat(500) { edit ->
+            coroutineScope { for (size in listOf(128, 512)) launch(Dispatchers.IO) { covers.bytes(key("v$edit"), size) } }
+            assertTrue(covers.isKept(key("v$edit"), 128) && covers.isKept(key("v$edit"), 512), "edit $edit")
+        }
     }
 
     /** A Book and a File with the same id keep their covers apart. */

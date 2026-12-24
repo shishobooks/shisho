@@ -851,9 +851,10 @@ class ApiClient private constructor(
 
     /**
      * With flagsUnsent, a failure before any of the request reached the
-     * server comes as [RequestNotSent]. With image, an answer that says it's
-     * something else fails, as a page from a proxy, which would be kept on the
-     * device as a cover and never fetched again.
+     * server comes as [RequestNotSent]. With image, a page of text fails, as
+     * one from a proxy, which would be kept on the device as a cover and
+     * never fetched again. Any other type may be an image: the server sends
+     * a cover it can't make smaller as it is, in formats it may not name.
      */
     private suspend fun data(
         path: String, method: String = "GET", query: List<Pair<String, String>> = emptyList(), body: String? = null,
@@ -917,7 +918,7 @@ class ApiClient private constructor(
             if (adopted) onInstance?.invoke(served)
         }
         if (response.ok) {
-            if (image && response.headers["Content-Type"]?.startsWith("image/", ignoreCase = true) == false) throw ApiError.BlockedByProxy
+            if (image && response.headers["Content-Type"]?.startsWith("text/", ignoreCase = true) != false) throw ApiError.BlockedByProxy
             return response.body
         }
         throw errorAt(address, errorFor(response.status, response.headers, response.body))

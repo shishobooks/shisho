@@ -57,6 +57,9 @@ class DownloadCovers(
             if (covers.isKept(key, size) || (failure != null && failure.retryAt > now())) continue
             // What was just asked for comes before the rest of these.
             if (again.get()) return
+            // Last heard not to answer, a request fails without being sent,
+            // which says nothing of the cover, so the server is asked first.
+            if (!client.reachability.allowsRequests && !client.checkServer()) return
             covers.bytes(key, size)
             if (covers.isKept(key, size)) {
                 failures.remove(key)

@@ -24,6 +24,7 @@ private final class StubCoverServer: URLProtocol {
     }
 
     static func goDown() { down.withLock { $0 = true } }
+    static func comeBack() { down.withLock { $0 = false } }
     /// Keeps the cover at path waiting for its answer until `release`.
     static func hold(_ path: String) { held.withLock { $0 = path } }
     static func release() { held.withLock { $0 = nil } }
@@ -83,7 +84,10 @@ final class DownloadCoversTests: XCTestCase {
         StubCoverServer.reset()
         store = try temporaryStore()
         let account = UUID().uuidString
-        addTeardownBlock { AccountData(accountID: account).removeFolders() }
+        addTeardownBlock {
+            StubCoverServer.release()
+            AccountData(accountID: account).removeFolders()
+        }
         let client = APIClient(baseURL: URL(string: "https://shisho.test")!, credential: "c", protocolClasses: [StubCoverServer.self])
         covers = CoverCache(client: client, accountID: account, renderKey: "1")
         downloadCovers = DownloadCovers(client: client, store: store, covers: covers, gridSize: 256,
@@ -181,7 +185,20 @@ final class DownloadCoversTests: XCTestCase {
         StubCoverServer.goDown()
         await downloadCovers.fetchMissing()
         XCTAssertEqual(StubCoverServer.requests.count, 1)
-        XCTAssertEqual(StubCoverServer.checks, 1, "the server is asked once whether it's there, not for every cover")
+        // The failed request may have it checked too, apart from the run.
+        XCTAssertLessThanOrEqual(StubCoverServer.checks, 2, "the server is asked once whether it's there, not for every cover")
+    }
+
+    /// The server last heard not to answer may be back: it's asked first,
+    /// so a cover that was never asked for doesn't count as failing.
+    func testAServerFoundBackIsAskedForEveryCover() async throws {
+        try store.queueDownloads([20])
+        StubCoverServer.goDown()
+        await downloadCovers.fetchMissing()
+        StubCoverServer.comeBack()
+        await downloadCovers.fetchMissing()
+        XCTAssertTrue(covers.isKept(.file(20), version: "f1", size: 512))
+        XCTAssertTrue(covers.isKept(.book(2), version: "b1", size: 256))
     }
 
     /// A cover that times out marks the server unreachable, and asking it
@@ -221,8 +238,7 @@ final class DownloadCoversTests: XCTestCase {
         try apply([book(4)], cursor: 5)
         try store.queueDownloads([40])
         let asking = Task { await downloadCovers.fetchMissing() }
-        // Asked before the held cover comes, which it waits for.
-        try await Task.sleep(for: .milliseconds(100))
+        while await !downloadCovers.again { try await Task.sleep(for: .milliseconds(5)) }
         StubCoverServer.release()
         await asking.value
         XCTAssertTrue(covers.isKept(.file(40), version: "f1", size: 512), "asking waits for what it asked for")
