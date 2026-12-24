@@ -168,7 +168,6 @@ describe("Enrich existing books after installing an enricher", () => {
       "Fills in empty details and replaces ones that came from the files.",
       "Keeps manual edits and what your other plugins set, including in Identify.",
       "Skips libraries where it's set to run when manually identifying, or never.",
-      "Takes a while, and calls the plugin's service for each book it works with.",
     ]);
 
     await user.click(

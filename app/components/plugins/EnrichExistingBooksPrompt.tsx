@@ -92,10 +92,6 @@ export const EnrichExistingBooksPrompt = ({
           Skips libraries where it&apos;s set to run when manually identifying,
           or never.
         </li>
-        <li>
-          Takes a while, and calls the plugin&apos;s service for each book it
-          works with.
-        </li>
       </ul>
     </ConfirmDialog>
   );
