@@ -124,7 +124,7 @@ For cache limits, inspection, and clearing, see [Deployment and Maintenance](./d
 
 | Setting | Env Variable | Default | Description |
 |---------|--------------|---------|-------------|
-| `enrichment_confidence_threshold` | `ENRICHMENT_CONFIDENCE_THRESHOLD` | `0.85` | Confidence threshold from 0 to 1 for automatic metadata enrichment during scans. Results below it are skipped, and a scan uses the most confident result that remains; see [Metadata Source Priority](./metadata.md#metadata-source-priority). Per-plugin thresholds take precedence |
+| `enrichment_confidence_threshold` | `ENRICHMENT_CONFIDENCE_THRESHOLD` | `0.85` | Confidence threshold from 0 to 1 for automatic metadata enrichment during scans. Results below it are skipped, and a scan uses the most confident result that remains; see [Metadata Source Priority](./metadata.md#metadata-source-priority). A plugin's own **Confidence threshold** takes precedence |
 
 ### Supplement Discovery
 

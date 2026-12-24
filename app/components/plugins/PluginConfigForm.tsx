@@ -507,11 +507,13 @@ export const PluginConfigForm = ({
           {/* Confidence threshold - only for enricher plugins */}
           <div className="space-y-2">
             <Label htmlFor="plugin-confidence-threshold">
-              Auto-identify confidence threshold
+              Confidence threshold
             </Label>
             <p className="text-xs text-muted-foreground">
-              During automatic scans, results with confidence below this
-              threshold will be skipped. Leave empty to use the global default.
+              Scans skip this plugin&apos;s results below this score, and fill
+              each file from the most confident result that remains across your
+              plugins. Leave empty to use the server&apos;s confidence
+              threshold.
             </p>
             <div className="flex items-center gap-2">
               <Input

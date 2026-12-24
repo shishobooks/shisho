@@ -138,7 +138,7 @@ describe("PluginConfigForm", () => {
     expect(screen.getByRole("switch", { name: "Title" })).toBeChecked();
     expect(
       screen.getByRole("spinbutton", {
-        name: "Auto-identify confidence threshold",
+        name: "Confidence threshold",
       }),
     ).toBeInTheDocument();
   });

@@ -119,6 +119,8 @@ func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
 		// real on-disk install rather than a stub.
 		PageExtractor: books.NewPluginPageExtractor(cbzpages.NewCache(t.TempDir()), pdfpages.NewCache(t.TempDir(), 150, 85)),
 		NameResolver:  aliases.NewService(tc.db),
+		// The server default, as pkg/server passes it from the config.
+		DefaultConfidenceThreshold: 0.85,
 	})
 	return e
 }

@@ -577,6 +577,20 @@ export function IdentifyBookDialog({
                                   </Badge>
                                 </div>
                               </div>
+                              {result.confidence != null &&
+                                result.confidence_threshold != null &&
+                                result.confidence <
+                                  result.confidence_threshold && (
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    Scans skip this result: it's below{" "}
+                                    {pluginLabel(result)}'s{" "}
+                                    {Math.round(
+                                      result.confidence_threshold * 100,
+                                    )}
+                                    % confidence threshold. You can still apply
+                                    it here.
+                                  </p>
+                                )}
 
                               {/* People */}
                               {(() => {

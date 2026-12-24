@@ -148,13 +148,15 @@ func TestSearchMetadata_ResponseWireShape(t *testing.T) {
 	require.Len(t, results, 1)
 
 	// Each result is ParsedMetadata flattened with server-added plugin_scope,
-	// plugin_id, and plugin_name. disabled_fields is omitempty and absent when no fields
+	// plugin_id, plugin_name, and confidence_threshold (the plugin runs automatically
+	// here). disabled_fields is omitempty and absent when no fields
 	// are disabled. Keys are snake_case (this is NOT manifest passthrough).
 	assert.Equal(t, []string{
 		"authors",
 		"bitrate_bps",
 		"chapters",
 		"confidence",
+		"confidence_threshold",
 		"cover_mime_type",
 		"cover_url",
 		"description",

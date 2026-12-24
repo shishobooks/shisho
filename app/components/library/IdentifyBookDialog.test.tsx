@@ -484,6 +484,32 @@ describe("IdentifyBookDialog search sequencing", () => {
     expect(await screen.findByText("Epic Series 1-3")).toBeInTheDocument();
   });
 
+  it("says when scans skip a result below its plugin's confidence threshold", async () => {
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalled());
+    deferredFor("Query A").resolve({
+      results: [
+        ...response("Low result", {
+          confidence: 0.6,
+          confidence_threshold: 0.85,
+        }).results,
+        ...response("High result", {
+          confidence: 0.9,
+          confidence_threshold: 0.85,
+        }).results,
+      ],
+      total_plugins: 1,
+    });
+
+    expect(
+      await screen.findByText(
+        /Scans skip this result: it's below test's 85% confidence threshold/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Scans skip this result/)).toHaveLength(1);
+  });
+
   it("credits an author once with every role they hold in a plugin search result", async () => {
     renderDialog(makeBook({ title: "Query A" }));
 

@@ -438,6 +438,36 @@ function findFile(book: Book, fileId?: number): File | undefined {
 // Sub-components (inline, single-use)
 // ---------------------------------------------------------------------------
 
+// The Changed filter shows a row the review proposed even once it is edited
+// back to the saved value (Keep current, a removed identifier), so a row never
+// disappears from under the pointer, plus any row edited while showing All.
+function isProposedOrEdited(
+  initial: Record<FieldKey, FieldStatus>,
+  live: Record<FieldKey, FieldStatus>,
+  k: FieldKey,
+) {
+  return initial[k] !== "unchanged" || live[k] !== "unchanged";
+}
+
+// Keys that move focus or the caret without changing a value, so pressing
+// one in an unchecked row leaves the row unchecked.
+const NAVIGATION_KEYS = new Set([
+  "Tab",
+  "Escape",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 function FieldRow({
   label,
   controlId,
@@ -449,6 +479,7 @@ function FieldRow({
   hidden,
   currentValue,
   inlineAction,
+  autoApply = true,
   children,
 }: {
   label: string;
@@ -465,10 +496,15 @@ function FieldRow({
   hidden?: boolean;
   currentValue?: React.ReactNode;
   inlineAction?: React.ReactNode;
+  /** When true, using a control in an unchecked row checks it, so editing a
+   * value applies it. A row whose controls include a choice that means "don't
+   * apply" (the cover's Keep current) turns this off and checks itself. */
+  autoApply?: boolean;
   children: React.ReactNode;
 }) {
   if (hidden) return null;
   const effectiveStatus: FieldStatus = disabled ? "unchanged" : status;
+  const applyOnUse = autoApply && !decision && !disabled;
   return (
     <div
       className={cn(
@@ -487,14 +523,14 @@ function FieldRow({
       </div>
       <div className="min-w-0 space-y-2">
         <div className="flex h-6 items-center gap-2">
-          {/* The label names the control, but clicking it must not focus a
-              control in a row that is not applied, which looks locked. */}
+          {/* Clicking the label focuses the row's control, which is using
+              it, so it checks the row like the control does. */}
           <Label
             className="text-sm font-semibold"
             htmlFor={controlId}
             id={labelId}
-            onClick={(e) => {
-              if (!decision) e.preventDefault();
+            onClick={() => {
+              if (applyOnUse) onDecisionChange(true);
             }}
           >
             {label}
@@ -502,13 +538,23 @@ function FieldRow({
           <StatusBadge status={effectiveStatus} />
           <div className="ml-auto shrink-0">{inlineAction}</div>
         </div>
+        {/* An unchecked row's controls stay usable: pressing one or typing
+            into it checks the row, so nobody has to check a row before
+            editing it. Moving through the form with the keyboard doesn't. */}
         <div
-          aria-disabled={!decision || disabled}
+          aria-disabled={disabled}
           className={cn(
             "space-y-2",
-            (!decision || disabled) && "pointer-events-none",
-            disabled && "opacity-50",
+            disabled && "pointer-events-none opacity-50",
           )}
+          onKeyDownCapture={(e) => {
+            if (applyOnUse && !NAVIGATION_KEYS.has(e.key)) {
+              onDecisionChange(true);
+            }
+          }}
+          onPointerDownCapture={() => {
+            if (applyOnUse) onDecisionChange(true);
+          }}
         >
           {children}
         </div>
@@ -1089,15 +1135,19 @@ export function IdentifyReviewForm({
     () =>
       filterMode === "all"
         ? bookApplicableKeys
-        : bookApplicableKeys.filter((k) => fieldStatus[k] !== "unchanged"),
-    [filterMode, bookApplicableKeys, fieldStatus],
+        : bookApplicableKeys.filter((k) =>
+            isProposedOrEdited(initialFieldStatus, fieldStatus, k),
+          ),
+    [filterMode, bookApplicableKeys, fieldStatus, initialFieldStatus],
   );
   const fileVisibleKeys = useMemo(
     () =>
       filterMode === "all"
         ? fileApplicableKeys
-        : fileApplicableKeys.filter((k) => fieldStatus[k] !== "unchanged"),
-    [filterMode, fileApplicableKeys, fieldStatus],
+        : fileApplicableKeys.filter((k) =>
+            isProposedOrEdited(initialFieldStatus, fieldStatus, k),
+          ),
+    [filterMode, fileApplicableKeys, fieldStatus, initialFieldStatus],
   );
   const allVisibleKeys: FieldKey[] = useMemo(
     () => [...bookVisibleKeys, ...fileVisibleKeys],
@@ -1400,7 +1450,7 @@ export function IdentifyReviewForm({
   const isRowVisible = (k: FieldKey) => {
     if (filterMode === "all") return true;
     if (isDisabled(k)) return false;
-    return fieldStatus[k] !== "unchanged";
+    return isProposedOrEdited(initialFieldStatus, fieldStatus, k);
   };
 
   return (
@@ -1922,6 +1972,7 @@ export function IdentifyReviewForm({
                 {/* Cover */}
                 {hasCoverChoice && (
                   <FieldRow
+                    autoApply={false}
                     decision={decisions.cover}
                     disabled={isDisabled("cover")}
                     hidden={!isRowVisible("cover")}
@@ -2331,6 +2382,27 @@ export function IdentifyReviewForm({
               </div>
             )}
           </>
+        )}
+
+        {allVisibleKeys.length === 0 && filterMode === "changed" && (
+          <div className="flex flex-col items-center gap-2 px-5 py-12 text-center">
+            <p className="text-sm font-medium">Nothing to change</p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              {pluginDisplayName}'s result matches what this book already has.
+            </p>
+            {/* Nothing starts selected, so both sections start collapsed. */}
+            <Button
+              onClick={() => {
+                setFilterMode("all");
+                setBookCollapsed(false);
+                setFileCollapsed(false);
+              }}
+              size="sm"
+              variant="outline"
+            >
+              Show all fields
+            </Button>
+          </div>
         )}
       </div>
 

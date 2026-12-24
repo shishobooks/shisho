@@ -196,8 +196,8 @@ func TestScanSingleResult_HigherScoreWinsWhateverTheOrder(t *testing.T) {
 		"isbn_13|9780316769488": models.PluginDataSource("test", "onewin-parser"),
 	}, identifierSources(file))
 
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "applying the best enricher result", `"confidence":"95%"`, `"book":"Book"`), 1)
-	assert.Empty(t, logsWith(logs, "", oneWinAlpha, "applying the best enricher result"))
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "using the best enricher result; it fills empty fields", `"confidence":"95%"`, `"book":"Book"`), 1)
+	assert.Empty(t, logsWith(logs, "", oneWinAlpha, "using the best enricher result; it fills empty fields"))
 }
 
 // A tie goes to the plugin order.
@@ -250,7 +250,7 @@ func TestScanSingleResult_ThresholdDropsTopScore(t *testing.T) {
 	require.NotNil(t, book.DescriptionSource)
 	assert.Equal(t, oneWinAlphaSource, *book.DescriptionSource)
 	assert.Len(t, logsWith(logs, "", oneWinBeta, "below confidence threshold"), 1)
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinAlpha, "applying the best enricher result", `"confidence":"90%"`), 1)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinAlpha, "using the best enricher result; it fills empty fields", `"confidence":"90%"`), 1)
 }
 
 // An unscored result loses to a scored one that passes, even from a plugin
@@ -278,7 +278,7 @@ func TestScanSingleResult_UnscoredWinsWhenNoScorePasses(t *testing.T) {
 
 	book, _ := env.only(t)
 	assert.Equal(t, "Alpha Title", book.Title)
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinAlpha, "applying the best enricher result", `"confidence":"unscored"`), 1)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinAlpha, "using the best enricher result; it fills empty fields", `"confidence":"unscored"`), 1)
 }
 
 // When results came back but none passed, the File keeps its own metadata
@@ -298,7 +298,7 @@ func TestScanSingleResult_NonePassed(t *testing.T) {
 	assert.Equal(t, "File description", *book.Description)
 	assert.Nil(t, file.Publisher)
 	assert.Len(t, logsWith(logs, models.LogLevelWarn, "", "no enricher result passed its confidence threshold", `"book":"Book"`), 1)
-	assert.Empty(t, logsWith(logs, "", "", "applying the best enricher result"))
+	assert.Empty(t, logsWith(logs, "", "", "using the best enricher result; it fills empty fields"))
 }
 
 // A plugin that fails is logged, and the others still count.
@@ -403,4 +403,62 @@ func TestScanSingleResult_IdentifyListsTheWinnerFirst(t *testing.T) {
 	assert.Equal(t, models.PluginDataSource(top.PluginScope, top.PluginID), *book.DescriptionSource)
 	require.NotNil(t, book.Description)
 	assert.Equal(t, top.Description, *book.Description)
+}
+
+// The job log says what the scan may change with the winner: Scan for new
+// metadata keeps what a plugin or a person set, and a refresh replaces it.
+func TestScanSingleResult_LogSaysWhatTheScanMayChange(t *testing.T) {
+	t.Parallel()
+	env := newOneWinEnv(t, withConfidence(oneWinAlphaResult, "0.9"), withConfidence(oneWinBetaResult, "0.95"))
+	env.addBook(t)
+	require.NoError(t, env.tc.runScan())
+	_, file := env.only(t)
+
+	logs := env.scan(t, &models.JobScanData{ScanForNewMetadata: true})
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "but not ones a plugin or a person set"), 1)
+
+	tc := env.tc
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, LibraryID: &env.libraryID, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: file.ID, ForceRefresh: true, JobLog: jobLog}, nil)
+	require.NoError(t, err)
+	logs, err = tc.jobLogService.ListJobLogs(tc.ctx, joblogs.ListJobLogsOptions{JobID: job.ID})
+	require.NoError(t, err)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "refreshing replaces every field it has"), 1)
+}
+
+// Identify's search gives each result the confidence threshold scans apply
+// to its plugin, so the review can say why a Scan skipped a result listed
+// first. A plugin scans don't run in the library has none.
+func TestScanSingleResult_IdentifyGivesEachResultItsScanThreshold(t *testing.T) {
+	t.Parallel()
+	env := newOneWinEnv(t, withConfidence(oneWinAlphaResult, "0.9"), withConfidence(oneWinBetaResult, "0.95"))
+	env.setThreshold(t, oneWinBeta, 0.99)
+	env.addBook(t)
+	require.NoError(t, env.tc.runScan())
+	book, file := env.only(t)
+	server := newIdentifyServer(t, env.tc)
+	search := func() map[string]*float64 {
+		resp := postIdentifySearch(t, server, plugins.PluginSearchPayload{BookID: book.ID, FileID: &file.ID, Query: book.Title})
+		out := map[string]*float64{}
+		for _, r := range resp.Results {
+			out[r.PluginID] = r.ConfidenceThreshold
+		}
+		return out
+	}
+
+	thresholds := search()
+	require.NotNil(t, thresholds[oneWinBeta])
+	assert.InDelta(t, 0.99, *thresholds[oneWinBeta], 0.001)
+	require.NotNil(t, thresholds[oneWinAlpha])
+	assert.InDelta(t, 0.85, *thresholds[oneWinAlpha], 0.001, "the server default applies")
+
+	require.NoError(t, plugins.NewService(env.tc.db).SetLibraryOrder(env.tc.ctx, env.libraryID, models.PluginHookMetadataEnricher, []models.LibraryPluginHookConfig{
+		{Scope: "test", PluginID: oneWinAlpha, Mode: models.PluginModeManualOnly},
+		{Scope: "test", PluginID: oneWinBeta, Mode: models.PluginModeEnabled},
+	}))
+	thresholds = search()
+	assert.Contains(t, thresholds, oneWinAlpha)
+	assert.Nil(t, thresholds[oneWinAlpha], "scans don't run a manual-only plugin")
 }

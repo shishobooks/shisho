@@ -47,7 +47,7 @@ Select an installed plugin to open its detail page. The page can show:
 
 - **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
 - **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch. Turning a field off doesn't let another enricher fill it: when this enricher's result is the one a scan uses, that field keeps the file's own value.
-- **Auto-identify confidence threshold**, which overrides the server default for that enricher
+- **Confidence threshold**, which overrides the server's confidence threshold for that enricher
 - **Delete originals after converting**, for a converter whose copies can replace the files they are made from (see below)
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).

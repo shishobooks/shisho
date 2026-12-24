@@ -118,11 +118,47 @@ func (h *handler) searchMetadata(c echo.Context) error {
 
 	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
 	canonicalizeSearchResultIdentifiers(response.Results)
+	if err := h.setScanThresholds(ctx, book.LibraryID, response.Results); err != nil {
+		return err
+	}
 	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
 		return err
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+// setScanThresholds gives each result the confidence threshold scans apply to
+// its plugin in the library, the plugin's own or the server's, leaving it out
+// for plugins scans don't run there.
+func (h *handler) setScanThresholds(ctx context.Context, libraryID int, results []EnrichSearchResult) error {
+	automatic, err := h.manager.GetOrderedRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	thresholds := make(map[string]float64, len(automatic))
+	for _, rt := range automatic {
+		plugin, pErr := h.service.GetPlugin(ctx, rt.Scope(), rt.PluginID())
+		if pErr != nil {
+			return errors.WithStack(pErr)
+		}
+		thresholds[rt.Scope()+"/"+rt.PluginID()] = EffectiveConfidenceThreshold(plugin.ConfidenceThreshold, h.enrich.defaultConfidenceThreshold)
+	}
+	for i := range results {
+		if t, ok := thresholds[results[i].PluginScope+"/"+results[i].PluginID]; ok {
+			results[i].ConfidenceThreshold = &t
+		}
+	}
+	return nil
+}
+
+// EffectiveConfidenceThreshold is the threshold a Scan applies to a plugin's
+// results: the plugin's own when it has one, otherwise the server's.
+func EffectiveConfidenceThreshold(pluginThreshold *float64, serverDefault float64) float64 {
+	if pluginThreshold != nil {
+		return *pluginThreshold
+	}
+	return serverDefault
 }
 
 // enricherRuntime is the subset of *Runtime that aggregateEnricherSearches

@@ -20,6 +20,9 @@ type EnrichDeps struct {
 	SearchIndexer   searchIndexer
 	PageExtractor   pageExtractor
 	NameResolver    nameResolver
+	// DefaultConfidenceThreshold is the server's
+	// enrichment_confidence_threshold, for plugins without their own.
+	DefaultConfidenceThreshold float64
 }
 
 func newEnrichDeps(ed *EnrichDeps) *enrichDeps {
@@ -37,6 +40,8 @@ func newEnrichDeps(ed *EnrichDeps) *enrichDeps {
 		searchIndexer:   ed.SearchIndexer,
 		pageExtractor:   ed.PageExtractor,
 		nameResolver:    ed.NameResolver,
+
+		defaultConfidenceThreshold: ed.DefaultConfidenceThreshold,
 	}
 }
 

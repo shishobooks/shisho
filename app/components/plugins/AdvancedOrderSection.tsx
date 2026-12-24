@@ -4,6 +4,8 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import { pluginModeLabel } from "@/components/plugins/pluginModes";
+import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -26,30 +28,6 @@ import {
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
-
-// Each option's description shows only in the open list. The trigger shows
-// the label alone, or the description would set its width.
-const MODE_OPTIONS: {
-  description: string;
-  label: string;
-  value: PluginMode;
-}[] = [
-  {
-    description: "Also available for manual identification",
-    label: "For every new file",
-    value: "enabled",
-  },
-  {
-    description: "Skipped when new files are added",
-    label: "Only when manually identifying",
-    value: "manual_only",
-  },
-  {
-    description: "Plugin is inactive for this hook",
-    label: "Never",
-    value: "disabled",
-  },
-];
 
 const HOOK_TYPES: { label: string; value: PluginHookType }[] = [
   { label: "Metadata Enricher", value: "metadataEnricher" },
@@ -217,44 +195,12 @@ export const AdvancedOrderSection = () => {
                 // On phones the controls take the line below the name, and the
                 // select's label wraps rather than being cut off.
                 <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
-                  <Select
-                    onValueChange={(value) =>
-                      handleModeChange(index, value as PluginMode)
-                    }
+                  <PluginModeSelect
+                    allowManualOnly={selectedHookType === "metadataEnricher"}
+                    ariaLabel="When this plugin runs"
+                    onChange={(mode) => handleModeChange(index, mode)}
                     value={item.mode}
-                  >
-                    <SelectTrigger
-                      aria-label="When this plugin runs"
-                      className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-2 whitespace-normal text-left text-xs sm:h-8 sm:w-auto sm:flex-none sm:whitespace-nowrap [&>span]:line-clamp-none sm:[&>span]:line-clamp-1 [&>svg]:ml-auto"
-                    >
-                      <span className="shrink-0 text-muted-foreground">
-                        Runs:
-                      </span>
-                      <SelectValue>
-                        {
-                          MODE_OPTIONS.find(
-                            (option) => option.value === item.mode,
-                          )?.label
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MODE_OPTIONS.filter(
-                        (option) =>
-                          option.value !== "manual_only" ||
-                          selectedHookType === "metadataEnricher",
-                      ).map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          <div>
-                            <div>{option.label}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {option.description}
-                            </div>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  />
                   <Button
                     aria-label="Move plugin up"
                     disabled={index === 0}
@@ -278,10 +224,7 @@ export const AdvancedOrderSection = () => {
               {!canWrite && (
                 <div className="ml-auto text-xs">
                   <span className="text-muted-foreground">Runs: </span>
-                  {
-                    MODE_OPTIONS.find((option) => option.value === item.mode)
-                      ?.label
-                  }
+                  {pluginModeLabel(item.mode)}
                 </div>
               )}
             </div>

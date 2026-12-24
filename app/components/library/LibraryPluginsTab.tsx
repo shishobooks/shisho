@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -203,29 +204,12 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
               </div>
               {(isCustomized || localPlugins) && (
                 <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-                  <Select
-                    onValueChange={(value) =>
-                      handleModeChange(
-                        index,
-                        value as LibraryPluginOrderPlugin["mode"],
-                      )
-                    }
+                  <PluginModeSelect
+                    allowManualOnly={selectedHookType === "metadataEnricher"}
+                    ariaLabel={`When ${plugin.name} runs`}
+                    onChange={(mode) => handleModeChange(index, mode)}
                     value={plugin.mode}
-                  >
-                    <SelectTrigger
-                      aria-label={`Mode for ${plugin.name}`}
-                      className="w-[140px] h-8 text-xs"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="enabled">Enabled</SelectItem>
-                      {selectedHookType === "metadataEnricher" && (
-                        <SelectItem value="manual_only">Manual Only</SelectItem>
-                      )}
-                      <SelectItem value="disabled">Disabled</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  />
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
                       aria-label="Move plugin up"

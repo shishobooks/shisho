@@ -718,7 +718,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// Run metadata enrichers after parsing. The File is already in the
 	// library, so a scan that enriches with one plugin runs only that one.
 	if !opts.SkipPlugins {
-		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, file.LibraryID, opts.JobLog, knownFileEnricher(ctx))
+		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, file.LibraryID, opts.JobLog, knownFileEnricher(ctx), opts.ForceRefresh)
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
@@ -3061,7 +3061,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 		if opts.Reimport {
 			only = knownFileEnricher(ctx)
 		}
-		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog, only)
+		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog, only, opts.ForceRefresh)
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
@@ -3895,7 +3895,12 @@ func isUnparseableFile(err error) bool {
 // candidate only when no scored one passes. Only the winner's fields are used,
 // and the file's own metadata fills the rest. With only set, only that plugin
 // runs, and only if it runs automatically in the library.
-func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger, only *pluginIdentity) *mediafile.ParsedMetadata {
+//
+// The job log names the winner before the scan's overwrite rules (ADR 0027)
+// decide which of its fields are stored, so its message says what those rules
+// let it change: with refresh, every field it has; otherwise empty fields and
+// values from the file, but not ones a plugin or a person set.
+func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger, only *pluginIdentity, refresh bool) *mediafile.ParsedMetadata {
 	if w.pluginManager == nil || metadata == nil {
 		return metadata
 	}
@@ -4041,7 +4046,11 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 	if len(candidates) > 0 {
 		winner := candidates[0]
 		rt := winner.rt
-		logInfo("applying the best enricher result", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
+		msg := "using the best enricher result; it fills empty fields and replaces values from the file, but not ones a plugin or a person set"
+		if refresh {
+			msg = "using the best enricher result; refreshing replaces every field it has"
+		}
+		logInfo(msg, plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 			"confidence": formatConfidence(winner.metadata.Confidence),
 			"book":       book.Title,
 			"file":       file.Filepath,
@@ -4919,13 +4928,11 @@ func formatConfidence(confidence *float64) string {
 // getConfidenceThresholdFromCache returns the effective confidence threshold
 // using a pre-loaded plugin threshold value, falling back to global config or default.
 func (w *Worker) getConfidenceThresholdFromCache(pluginThreshold *float64) float64 {
-	if pluginThreshold != nil {
-		return *pluginThreshold
-	}
+	serverDefault := 0.85
 	if w.config != nil {
-		return w.config.EnrichmentConfidenceThreshold
+		serverDefault = w.config.EnrichmentConfidenceThreshold
 	}
-	return 0.85
+	return plugins.EffectiveConfidenceThreshold(pluginThreshold, serverDefault)
 }
 
 // bookRelationsSnapshot captures the entity IDs already attached to a book
