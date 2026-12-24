@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Clock,
   Loader2,
   Trash2,
   Undo2,
@@ -404,7 +405,12 @@ const BookRow = ({
   const setDestination = useSetUploadBookDestination();
   const removeBook = useRemoveUploadBook();
   const removeFile = useRemoveUploadFile();
-  const busy = book.status === "queued" || book.status === "adding";
+  const canReadBooks = useCan("books:read");
+  // Only a Book in the review can change; the rest show how far they've
+  // got in the same place.
+  const inReview = book.status === "review";
+  const added = book.status === "added";
+  const library = destinations.find((d) => d.library_id === book.library_id);
   const types = [...new Set(files.map((f) => f.file_type))];
   const total = files.reduce((sum, f) => sum + f.size, 0);
   return (
@@ -416,35 +422,42 @@ const BookRow = ({
           open && "bg-muted/40",
         )}
       >
-        <div className="col-span-1 min-w-0">
+        <div className="col-span-1 flex min-w-0 items-center gap-2">
+          {/* Negative margin widens the target without moving the title. */}
           <Button
             aria-expanded={open}
             aria-label={`Files of ${book.title}`}
-            className="flex w-full items-center gap-2 text-left hover:text-primary"
+            className="-m-1.5 shrink-0 rounded p-1.5 text-muted-foreground hover:text-primary"
             onClick={() => setOpen(!open)}
             variant="unstyled"
           >
             <ChevronRight
               aria-hidden="true"
-              className={cn(
-                "size-4 shrink-0 text-muted-foreground",
-                open && "rotate-90",
-              )}
+              className={cn("size-4", open && "rotate-90")}
             />
-            <span className="min-w-0">
+          </Button>
+          <span className="min-w-0">
+            {added && canReadBooks && book.book_id && book.library_id ? (
+              <Link
+                className="block font-medium wrap-anywhere hover:underline"
+                to={`/libraries/${book.library_id}/books/${book.book_id}`}
+              >
+                {book.title}
+              </Link>
+            ) : (
               <span className="block font-medium wrap-anywhere">
                 {book.title}
               </span>
-              {book.authors.length > 0 && (
-                <span
-                  className="block truncate text-xs text-muted-foreground"
-                  title={book.authors.join(", ")}
-                >
-                  {book.authors.join(", ")}
-                </span>
-              )}
-            </span>
-          </Button>
+            )}
+            {book.authors.length > 0 && (
+              <span
+                className="block truncate text-xs text-muted-foreground"
+                title={book.authors.join(", ")}
+              >
+                {book.authors.join(", ")}
+              </span>
+            )}
+          </span>
         </div>
         <div className="col-span-2 flex flex-wrap items-center gap-1 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
           {types.map((type) => (
@@ -452,10 +465,25 @@ const BookRow = ({
           ))}
         </div>
         <div className="col-span-2 flex min-w-0 items-center gap-1 pl-6 text-xs @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-          {busy ? (
-            <span className="flex items-center gap-2 py-2 text-muted-foreground">
+          {added ? (
+            <span className="flex h-8 min-w-0 items-center gap-2">
+              <Check
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-green-700 dark:text-green-400"
+              />
+              <span className="truncate">
+                Added{library && ` to ${library.library_name}`}
+              </span>
+            </span>
+          ) : book.status === "adding" ? (
+            <span className="flex h-8 items-center gap-2 text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-              {book.status === "adding" ? "Adding…" : "Waiting to be added"}
+              Adding…
+            </span>
+          ) : !inReview ? (
+            <span className="flex h-8 items-center gap-2 text-muted-foreground">
+              <Clock aria-hidden="true" className="size-3.5" />
+              Waiting to be added
             </span>
           ) : (
             <DestinationSelect
@@ -489,7 +517,7 @@ const BookRow = ({
           {formatFileSize(total)}
         </div>
         <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
-          {!busy && (
+          {inReview && (
             <Button
               aria-label={`Remove ${book.title} from the upload`}
               onClick={() =>
@@ -526,7 +554,7 @@ const BookRow = ({
                     toastRequestError(err, "Failed to remove the file"),
                 })
               }
-              removable={!busy}
+              removable={inReview}
             />
           ))}
         </div>
@@ -546,24 +574,33 @@ const BooksBody = ({
 }) => {
   const setAll = useSetUploadDestination();
   const review = books.filter((b) => b.status === "review");
+  // Once none is in the review, the row stays and says where they went,
+  // so the table doesn't move as Books are added.
+  const shown = review.length > 0 ? review : books;
   const keys = new Set(
-    review.map((b) => destinationKey(b.library_id, b.library_path_id)),
+    shown.map((b) => destinationKey(b.library_id, b.library_path_id)),
   );
-  const common = keys.size === 1 ? review[0] : undefined;
+  const common = keys.size === 1 ? shown[0] : undefined;
+  const allAdded = books.every((b) => b.status === "added");
   return (
     <section className="@container space-y-3" id="upload-books">
       <h2 className="text-xl font-semibold">
-        {formatCount(books.length, "book")} to add
+        {formatCount(books.length, "book")}
       </h2>
       <div className="divide-y rounded-md border bg-card">
-        {review.length > 0 && (
+        {books.length > 0 && (
           <div className={cn(grid, "grid-cols-1 gap-y-2 py-3 text-sm")}>
             <span className="font-medium @min-[40rem]:col-span-2 @min-[40rem]:pl-6">
-              Set for all
+              {review.length > 0
+                ? "Set for all"
+                : allAdded
+                  ? "Added to"
+                  : "Adding to"}
             </span>
             <DestinationSelect
               className="w-full min-w-0 bg-background px-2"
               destinations={destinations}
+              disabled={review.length === 0}
               label="Library for every book"
               libraryId={common?.library_id ?? null}
               libraryPathId={common?.library_path_id ?? null}
@@ -585,7 +622,7 @@ const BooksBody = ({
             />
           </div>
         )}
-        <div aria-label="Books to add" className="divide-y" role="list">
+        <div aria-label="Books" className="divide-y" role="list">
           <div
             className={cn(
               grid,
@@ -603,7 +640,9 @@ const BooksBody = ({
                 book={b}
                 destinations={destinations}
                 files={upload.files.filter(
-                  (f) => f.upload_book_id === b.id && f.status === "ready",
+                  (f) =>
+                    f.upload_book_id === b.id &&
+                    (f.status === "ready" || f.status === "added"),
                 )}
               />
             </div>
@@ -683,69 +722,6 @@ const Arriving = ({
     </section>
   );
 };
-
-const AddedBody = ({
-  books,
-  upload,
-  destinations,
-}: {
-  books: UploadBook[];
-  upload: UploadResponse;
-  destinations: UploadDestination[];
-}) => {
-  const canReadBooks = useCan("books:read");
-  return (
-    <section className="space-y-3" id="upload-added">
-      <h2 className="text-lg font-semibold">In your library</h2>
-      <ul className="divide-y rounded-md border bg-card text-sm">
-        {books.map((b) => {
-          const library = destinations.find(
-            (d) => d.library_id === b.library_id,
-          );
-          const files = upload.files.filter(
-            (f) => f.upload_book_id === b.id && f.status === "added",
-          );
-          return (
-            <li
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4"
-              key={b.id}
-            >
-              <Check
-                aria-hidden="true"
-                className="size-4 text-green-700 dark:text-green-400"
-              />
-              <div className="min-w-0 flex-1">
-                {canReadBooks && b.book_id && b.library_id ? (
-                  <Link
-                    className="font-medium hover:underline"
-                    to={`/libraries/${b.library_id}/books/${b.book_id}`}
-                  >
-                    {b.title}
-                  </Link>
-                ) : (
-                  <span className="font-medium">{b.title}</span>
-                )}
-                {library && (
-                  <p className="text-xs text-muted-foreground">
-                    {library.library_name}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {files.map((f) => (
-                  <TypeBadge key={f.id} type={f.file_type} />
-                ))}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-};
-
-// Memoized: transfers re-render the page several times a second.
-const Added = memo(AddedBody);
 
 type ListedFile = {
   id: number;
@@ -836,7 +812,7 @@ const Review = ({
 
   // Kept between transfer updates, so the lists given to memoized
   // sections stay the same.
-  const { arriving, problems, removed, added, pending } = useMemo(() => {
+  const { arriving, problems, removed, books, added, pending } = useMemo(() => {
     const titles = new Map(upload.books.map((b) => [b.id, b.title]));
     return {
       arriving: upload.files.filter(
@@ -863,6 +839,8 @@ const Review = ({
               ? titles.get(f.upload_book_id)
               : undefined,
         })),
+      // Every Book not taken out, each keeping its place as it's added.
+      books: upload.books.filter((b) => b.status !== "removed"),
       added: upload.books.filter((b) => b.status === "added"),
       pending: upload.books.filter(
         (b) =>
@@ -891,21 +869,107 @@ const Review = ({
           <h1 className="text-2xl font-semibold">
             {done ? "Upload complete" : "Add books"}
           </h1>
-          {done && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <span>{formatCount(added.length, "book")} added</span>
-              {problems.length > 0 && (
-                <Button
-                  onClick={() => scrollToSection("upload-problems")}
-                  variant="link"
-                >
-                  {formatCount(problems.length, "file")} couldn't be added
-                </Button>
+        </div>
+        {!done && adding === 0 && (
+          <Button
+            className="shrink-0"
+            onClick={() => setDiscarding(upload.id)}
+            size="sm"
+            variant="outline"
+          >
+            Discard upload
+          </Button>
+        )}
+      </div>
+
+      {disabledReason && (
+        <Alert>
+          <AlertDescription>{disabledReason}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+        {/* As tall as the button beside it, so the card keeps its height
+            when the button goes. */}
+        <div className="flex min-h-9 min-w-0 grow flex-col justify-center space-y-2">
+          {waiting.length > 0 ? (
+            <>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <p className="text-sm font-medium">
+                  {unheld.length < waiting.length
+                    ? `Uploading ${formatCount(waiting.length, "file")}`
+                    : "Upload paused"}
+                </p>
+                {reconnecting ? (
+                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <WifiOff aria-hidden="true" className="size-3.5" />
+                    Can't reach Shisho. Trying again…
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {formatFileSize(Math.max(0, total - arrived))} left
+                  </p>
+                )}
+              </div>
+              <Progress
+                aria-label="Upload progress"
+                className="h-1.5"
+                value={total ? (arrived / total) * 100 : 0}
+              />
+              {unheld.length > 0 && (
+                <ChooseAgain
+                  files={unheld}
+                  onChoose={(list) => void send(filesFromInput(list))}
+                  sending={sending}
+                />
+              )}
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+              {adding > 0 ? (
+                <>
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                  Adding books
+                  <span className="font-normal text-muted-foreground">
+                    {added.length.toLocaleString()} of{" "}
+                    {books.length.toLocaleString()} added
+                  </span>
+                </>
+              ) : arriving.length > 0 ? (
+                <>
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                  Checking {formatCount(arriving.length, "file")}
+                </>
+              ) : done ? (
+                <>
+                  <Check
+                    aria-hidden="true"
+                    className="size-4 text-green-700 dark:text-green-400"
+                  />
+                  {formatCount(added.length, "book")} added
+                  {problems.length > 0 && (
+                    <Button
+                      className="font-normal"
+                      onClick={() => scrollToSection("upload-problems")}
+                      variant="link"
+                    >
+                      {formatCount(problems.length, "file")} couldn't be added
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Check
+                    aria-hidden="true"
+                    className="size-4 text-green-700 dark:text-green-400"
+                  />
+                  All files uploaded
+                </>
               )}
             </div>
           )}
         </div>
-        {done ? (
+        {done && (
           <Button
             className="shrink-0"
             disabled={finish.isPending}
@@ -918,115 +982,27 @@ const Review = ({
           >
             Done
           </Button>
-        ) : (
-          adding === 0 && (
-            <Button
-              className="shrink-0"
-              onClick={() => setDiscarding(upload.id)}
-              size="sm"
-              variant="outline"
-            >
-              Discard upload
-            </Button>
-          )
+        )}
+        {ready.length > 0 && (
+          <Button
+            className="shrink-0"
+            disabled={add.isPending}
+            onClick={() =>
+              add.mutate(undefined, {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to add the books"),
+              })
+            }
+          >
+            Add {formatCount(ready.length, "book")}
+          </Button>
         )}
       </div>
 
-      {disabledReason && (
-        <Alert>
-          <AlertDescription>{disabledReason}</AlertDescription>
-        </Alert>
-      )}
-
-      {!done && (
-        <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
-          <div className="min-w-0 grow space-y-2">
-            {waiting.length > 0 ? (
-              <>
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <p className="text-sm font-medium">
-                    {unheld.length < waiting.length
-                      ? `Uploading ${formatCount(waiting.length, "file")}`
-                      : "Upload paused"}
-                  </p>
-                  {reconnecting ? (
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <WifiOff aria-hidden="true" className="size-3.5" />
-                      Can't reach Shisho. Trying again…
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {formatFileSize(Math.max(0, total - arrived))} left
-                    </p>
-                  )}
-                </div>
-                <Progress
-                  aria-label="Upload progress"
-                  className="h-1.5"
-                  value={total ? (arrived / total) * 100 : 0}
-                />
-                {unheld.length > 0 && (
-                  <ChooseAgain
-                    files={unheld}
-                    onChoose={(list) => void send(filesFromInput(list))}
-                    sending={sending}
-                  />
-                )}
-              </>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                {adding > 0 ? (
-                  <>
-                    <Loader2
-                      aria-hidden="true"
-                      className="size-4 animate-spin"
-                    />
-                    Adding {formatCount(adding, "book")}
-                  </>
-                ) : arriving.length > 0 ? (
-                  <>
-                    <Loader2
-                      aria-hidden="true"
-                      className="size-4 animate-spin"
-                    />
-                    Checking {formatCount(arriving.length, "file")}
-                  </>
-                ) : (
-                  <>
-                    <Check
-                      aria-hidden="true"
-                      className="size-4 text-green-700 dark:text-green-400"
-                    />
-                    All files uploaded
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-          {ready.length > 0 && (
-            <Button
-              className="shrink-0"
-              disabled={add.isPending}
-              onClick={() =>
-                add.mutate(undefined, {
-                  onError: (err) =>
-                    toastRequestError(err, "Failed to add the books"),
-                })
-              }
-            >
-              Add {formatCount(ready.length, "book")}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {pending.length > 0 && (
-        <Books books={pending} destinations={destinations} upload={upload} />
+      {books.length > 0 && (
+        <Books books={books} destinations={destinations} upload={upload} />
       )}
       {arriving.length > 0 && <Arriving files={arriving} sending={sending} />}
-      {added.length > 0 && (
-        <Added books={added} destinations={destinations} upload={upload} />
-      )}
       {problems.length > 0 && (
         <NameList
           id="upload-problems"

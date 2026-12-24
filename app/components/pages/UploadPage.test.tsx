@@ -221,7 +221,7 @@ describe("UploadPage", () => {
     const { request, user } = renderPage({ upload });
     await flush();
 
-    const books = screen.getByRole("list", { name: "Books to add" });
+    const books = screen.getByRole("list", { name: "Books" });
     expect(within(books).getAllByRole("listitem")).toHaveLength(2);
     expect(within(books).getByText("Book 1")).toBeInTheDocument();
     expect(
@@ -320,7 +320,7 @@ describe("UploadPage", () => {
     );
     expect(removed.getByText("file1.epub")).toBeInTheDocument();
     expect(removed.getByText("Book 1")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Books to add" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Books" })).toBeNull();
   });
 
   it("puts back a file taken out of the Upload", async () => {
@@ -343,6 +343,38 @@ describe("UploadPage", () => {
         { upload_id: 3, revision: 5 },
       ],
     ]);
+  });
+
+  it("keeps each Book in its row as it's added, so the page doesn't move", async () => {
+    const upload = uploadOf(
+      [
+        book(1, { status: "added", book_id: 42 }),
+        book(2, { status: "adding" }),
+        book(3, { status: "queued" }),
+      ],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { upload_book_id: 2 }),
+        file(3, { upload_book_id: 3 }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+
+    const rows = within(
+      screen.getByRole("list", { name: "Books" }),
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(
+      within(rows[0]).getByRole("link", { name: "Book 1" }),
+    ).toHaveAttribute("href", "/libraries/1/books/42");
+    expect(within(rows[1]).getByText("Adding…")).toBeInTheDocument();
+    expect(
+      within(rows[2]).getByText("Waiting to be added"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "In your library" }),
+    ).toBeNull();
   });
 
   it("links each added Book once everything is done, and finishes the Upload", async () => {
