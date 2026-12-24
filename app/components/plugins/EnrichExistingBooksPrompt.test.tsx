@@ -164,7 +164,7 @@ describe("Enrich existing books after installing an enricher", () => {
       /keeps manual edits and values your other plugins set/i,
     );
     expect(prompt).toHaveTextContent(/takes a while/i);
-    expect(prompt).toHaveTextContent(/service for every book/i);
+    expect(prompt).toHaveTextContent(/service for every book it works with/i);
 
     await user.click(
       within(prompt).getByRole("button", { name: "Enrich books" }),

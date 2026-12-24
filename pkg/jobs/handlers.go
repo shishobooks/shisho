@@ -245,19 +245,22 @@ func (h *handler) download(c echo.Context) error {
 // validScanData reads a scan job's data. A plugin may be named only with
 // Scan for new metadata, and only by its whole identity, its scope and id.
 func validScanData(data interface{}) (*models.JobScanData, error) {
+	invalid := errcodes.ValidationError("The scan data isn't valid.")
 	dataBytes, err := json.Marshal(data)
 	if err != nil {
-		return nil, errcodes.ValidationError("Invalid scan data")
+		return nil, invalid
 	}
 	var scanData models.JobScanData
 	if err := json.Unmarshal(dataBytes, &scanData); err != nil {
-		return nil, errcodes.ValidationError("Invalid scan data")
+		return nil, invalid
 	}
-	scanData.PluginScope = strings.TrimSpace(scanData.PluginScope)
-	scanData.PluginID = strings.TrimSpace(scanData.PluginID)
 	if scanData.PluginScope == "" && scanData.PluginID == "" {
 		return &scanData, nil
 	}
+	// A field sent blank is part of an identity, so it isn't taken as no
+	// plugin, which would run every plugin.
+	scanData.PluginScope = strings.TrimSpace(scanData.PluginScope)
+	scanData.PluginID = strings.TrimSpace(scanData.PluginID)
 	if scanData.PluginScope == "" || scanData.PluginID == "" {
 		return nil, errcodes.ValidationError("Name a plugin by both its scope and its id.")
 	}

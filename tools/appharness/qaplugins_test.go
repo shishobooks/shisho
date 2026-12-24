@@ -16,14 +16,15 @@ func TestQAPluginsLoadAndReturnTheirFixedResults(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, writeQAPlugins(dir))
-	manager := plugins.NewManager(plugins.NewService(testdb.New(t)), dir, "")
+	service := plugins.NewService(testdb.New(t))
+	manager := plugins.NewManager(service, dir, "")
 
 	search := func(id, query, path string) *plugins.SearchResponse {
 		t.Helper()
 		rt, err := plugins.LoadPlugin(filepath.Join(dir, "local", id), "local", id)
 		require.NoError(t, err)
 		require.NotNil(t, rt.Manifest().Capabilities.MetadataEnricher)
-		require.NoError(t, plugins.InjectHostAPIs(rt, plugins.NewService(testdb.New(t))))
+		require.NoError(t, plugins.InjectHostAPIs(rt, service))
 		resp, err := manager.RunMetadataSearch(t.Context(), rt, map[string]any{
 			"query": query,
 			"file":  map[string]any{"filePath": path},
@@ -42,6 +43,12 @@ func TestQAPluginsLoadAndReturnTheirFixedResults(t *testing.T) {
 	assert.Equal(t, "QA Alpha Press", result.Publisher)
 	require.Len(t, result.Identifiers, 1)
 	assert.Equal(t, "qa_alpha", result.Identifiers[0].Type)
+
+	// The path wins over a title the Book was given since.
+	resp = search("qa-alpha", "Harness Comic", "/library/Orchard Ledger/novel.epub")
+	require.Len(t, resp.Results, 1)
+	require.NotNil(t, resp.Results[0].Confidence)
+	assert.InDelta(t, 0.97, *resp.Results[0].Confidence, 0.001)
 
 	// Only Alpha knows Quiet Lighthouse.
 	assert.Empty(t, search("qa-beta", "Quiet Lighthouse", "/library/Quiet Lighthouse/audiobook.m4b").Results)

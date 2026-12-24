@@ -788,6 +788,27 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 		{
+			name:   "scan naming a plugin without Scan for new metadata",
+			method: http.MethodPost, path: "/api/jobs",
+			body:   `{"type":"scan","data":{"plugin_scope":"shisho","plugin_id":"goodreads"}}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "A plugin can be named only with Scan for new metadata.",
+		},
+		{
+			name:   "scan naming only a plugin's id",
+			method: http.MethodPost, path: "/api/jobs",
+			body:   `{"type":"scan","data":{"scan_for_new_metadata":true,"plugin_id":"goodreads"}}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "Name a plugin by both its scope and its id.",
+		},
+		{
+			name:   "scan data that isn't valid",
+			method: http.MethodPost, path: "/api/jobs",
+			body:   `{"type":"scan","data":{"scan_for_new_metadata":"yes"}}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "The scan data isn't valid.",
+		},
+		{
 			name:   "scan of a library that does not exist",
 			method: http.MethodPost, path: "/api/jobs",
 			body:   `{"type":"scan","library_id":999999,"data":{}}`,

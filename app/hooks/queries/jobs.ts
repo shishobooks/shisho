@@ -12,6 +12,7 @@ import type {
   ListJobLogsResponse,
   ListJobsQuery,
   ListJobsResponse,
+  Plugin,
 } from "@/types";
 
 import { QueryKey as LibrariesQueryKey } from "./libraries";
@@ -181,10 +182,9 @@ export const scanForNewMetadataPayload = (
  * are searched with that plugin alone. Files the scan finds for the first
  * time still get every automatic plugin.
  */
-export const enrichWithPluginPayload = (plugin: {
-  scope: string;
-  id: string;
-}): CreateJobPayload => ({
+export const enrichWithPluginPayload = (
+  plugin: Pick<Plugin, "scope" | "id">,
+): CreateJobPayload => ({
   type: "scan",
   data: {
     scan_for_new_metadata: true,

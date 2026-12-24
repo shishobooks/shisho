@@ -138,6 +138,10 @@ type ScanOptions struct {
 	// the library-wide Scan for new metadata does. Without it, a batch scan
 	// skips such a File. A cache is required, as ProcessScanJob passes.
 	ScanUnchanged bool
+	// Reimport marks a File already in the library imported again as new,
+	// because its Book went missing (scanOrphanedFile), so a scan that
+	// enriches known Files with one plugin limits it the same way.
+	Reimport bool
 	// DeferOrganize stops scanFileByID from moving the File or its Book
 	// (FileID mode), for a caller that organizes once its whole batch is
 	// done, so Files still queued at their old paths stay where they are.
@@ -964,6 +968,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 		LibraryID:    file.LibraryID,
 		ForceRefresh: opts.ForceRefresh,
 		SkipPlugins:  opts.SkipPlugins,
+		Reimport:     true,
 		JobLog:       opts.JobLog,
 	}, cache)
 	if err == nil && result == nil {
@@ -3071,9 +3076,14 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	_, createFileRules := createState.rules(opts.ForceRefresh)
 
 	// Run metadata enrichers after parsing. A new File gets every automatic
-	// enricher, even in a scan that enriches known Files with one plugin.
+	// enricher, even in a scan that enriches known Files with one plugin;
+	// a File imported again because its Book went missing doesn't.
 	if !opts.SkipPlugins {
-		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog, nil)
+		var only *pluginIdentity
+		if opts.Reimport {
+			only = knownFileEnricher(ctx)
+		}
+		metadata = w.runMetadataEnrichers(ctx, metadata, file, book, opts.LibraryID, opts.JobLog, only)
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
@@ -3910,12 +3920,13 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 	}
 
 	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
-	if only != nil {
-		runtimes = slices.DeleteFunc(runtimes, func(rt *plugins.Runtime) bool {
-			return rt.Scope() != only.scope || rt.PluginID() != only.id
-		})
+	if err != nil {
+		return metadata
 	}
-	if err != nil || len(runtimes) == 0 {
+	if only != nil {
+		runtimes = slices.DeleteFunc(runtimes, only.excludes)
+	}
+	if len(runtimes) == 0 {
 		return metadata
 	}
 

@@ -89,7 +89,7 @@ type JobScanData struct {
 // EnrichesWithOnePlugin reports whether the scan names one plugin to run on
 // the Files already in the library.
 func (d *JobScanData) EnrichesWithOnePlugin() bool {
-	return d != nil && d.PluginID != ""
+	return d != nil && d.ScanForNewMetadata && d.PluginScope != "" && d.PluginID != ""
 }
 
 // JobScanProgress is the payload of a scan.progress event: how far a scan

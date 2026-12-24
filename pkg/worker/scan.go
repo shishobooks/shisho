@@ -422,11 +422,19 @@ func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *jo
 		// Enrich books after an install: the plugin runs on every File
 		// already in the library, even though it's last in the order, and
 		// the plugins that already had their turn don't run again.
-		ctx = withKnownFileEnricher(ctx, *enrichWith)
-		jobLog.Info("only this plugin runs on files already in the library; new files get every plugin", plugins.LogData(enrichWith.scope, enrichWith.id))
-		if !w.enricherLoaded(enrichWith) {
-			jobLog.Warn("the plugin isn't installed and enabled, so no plugin runs on files already in the library", plugins.LogData(enrichWith.scope, enrichWith.id))
+		// Decided once, so a plugin turned on while the job runs doesn't
+		// start partway through it.
+		name, loaded := w.loadedEnricherName(enrichWith)
+		data := plugins.LogData(enrichWith.scope, enrichWith.id)
+		if loaded {
+			data["plugin_name"] = name
 		}
+		jobLog.Info("enriching books: only this plugin runs on the books you already have; new files get every plugin", data)
+		if !loaded {
+			enrichWith.none = true
+			jobLog.Warn("the plugin isn't installed and enabled, so no plugin runs on the books you already have", data)
+		}
+		ctx = withKnownFileEnricher(ctx, *enrichWith)
 	}
 
 	// Filter to specific library if set
@@ -917,8 +925,18 @@ func scanWorkerCount() int {
 	return max(runtime.NumCPU(), 4)
 }
 
-// pluginIdentity names an installed plugin.
-type pluginIdentity struct{ scope, id string }
+// pluginIdentity names a plugin, which may no longer be installed.
+type pluginIdentity struct {
+	scope, id string
+	// none is set when the plugin wasn't installed and enabled as the scan
+	// started, so no plugin runs where only it would.
+	none bool
+}
+
+// excludes reports whether rt is left out of a scan limited to p.
+func (p *pluginIdentity) excludes(rt *plugins.Runtime) bool {
+	return p.none || rt.Scope() != p.scope || rt.PluginID() != p.id
+}
 
 // knownFileEnricherKey marks a scan that enriches the Files already in the
 // library with one plugin.
@@ -941,14 +959,17 @@ func knownFileEnricher(ctx context.Context) *pluginIdentity {
 	return &plugin
 }
 
-// enricherLoaded reports whether plugin is loaded, which it is only while
-// installed and enabled, and is a metadata enricher.
-func (w *Worker) enricherLoaded(plugin *pluginIdentity) bool {
+// loadedEnricherName returns the name of plugin, and whether it is loaded,
+// which it is only while installed and enabled, and is a metadata enricher.
+func (w *Worker) loadedEnricherName(plugin *pluginIdentity) (string, bool) {
 	if w.pluginManager == nil {
-		return false
+		return "", false
 	}
 	rt := w.pluginManager.GetRuntime(plugin.scope, plugin.id)
-	return rt != nil && rt.Manifest().Capabilities.MetadataEnricher != nil
+	if rt == nil || rt.Manifest().Capabilities.MetadataEnricher == nil {
+		return "", false
+	}
+	return rt.Manifest().Name, true
 }
 
 // searchRebuildPendingKey marks a context as belonging to a full scan.

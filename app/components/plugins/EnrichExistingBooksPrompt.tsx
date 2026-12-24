@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useBooks } from "@/hooks/queries/books";
 import { enrichWithPluginPayload, useCreateJob } from "@/hooks/queries/jobs";
 import { toastRequestError } from "@/libraries/api";
+import type { Plugin } from "@/types";
 import { formatCount } from "@/utils/format";
 
 interface EnrichExistingBooksPromptProps {
@@ -12,7 +13,7 @@ interface EnrichExistingBooksPromptProps {
    * The metadata enricher just installed, or null when there is nothing to
    * offer.
    */
-  plugin: { scope: string; id: string; name: string } | null;
+  plugin: Pick<Plugin, "scope" | "id" | "name"> | null;
   onClose: () => void;
 }
 
@@ -65,7 +66,7 @@ export const EnrichExistingBooksPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Enrich books"
-      description={`${pluginName ?? "The plugin"} only runs on books as they're scanned, and scans skip books whose files haven't changed. Enriching runs only ${pluginName ?? "this plugin"} on every book you already have. It fills in empty details and replaces details that came from the files themselves, and keeps manual edits and values your other plugins set, including ones you chose in Identify. It takes a while and calls the plugin's service for every book.`}
+      description={`${pluginName ?? "The plugin"} only runs on books as they're scanned, and scans skip books whose files haven't changed. Enriching runs only ${pluginName ?? "this plugin"} on every book you already have. It fills in empty details and replaces details that came from the files themselves, and keeps manual edits and values your other plugins set, including ones you chose in Identify. It takes a while and calls the plugin's service for every book it works with.`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {

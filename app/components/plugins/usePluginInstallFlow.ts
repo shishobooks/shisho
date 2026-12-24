@@ -14,7 +14,7 @@ import {
   type AvailablePlugin,
 } from "@/hooks/queries/plugins";
 import { toastRequestError } from "@/libraries/api";
-import { PluginStatusActive } from "@/types";
+import { PluginStatusActive, type Plugin } from "@/types";
 
 /** What to offer once a plugin is installed. */
 export interface InstallFollowUpState {
@@ -23,9 +23,7 @@ export interface InstallFollowUpState {
    * enricher.
    */
   kind: "scan" | "enrich";
-  pluginName: string;
-  pluginScope: string;
-  pluginId: string;
+  plugin: Pick<Plugin, "scope" | "id" | "name">;
   /** Whether "Delete originals after converting" was turned on with it. */
   deletesOriginals: boolean;
 }
@@ -85,16 +83,15 @@ export const usePluginInstallFlow = () => {
     if (installed.status !== PluginStatusActive) return;
     // Goes by what the installed plugin declares, not the index. A scan
     // brings in the new files, which an enricher then runs on, so it wins.
-    const installedPlugin = {
-      pluginName: name,
-      pluginScope: plugin.scope,
-      pluginId: plugin.id,
-      deletesOriginals,
-    };
+    const installedPlugin = { scope: plugin.scope, id: plugin.id, name };
     if (addsFileTypes(installed.capabilities)) {
-      setFollowUp({ kind: "scan", ...installedPlugin });
+      setFollowUp({ kind: "scan", plugin: installedPlugin, deletesOriginals });
     } else if (isMetadataEnricher(installed.capabilities)) {
-      setFollowUp({ kind: "enrich", ...installedPlugin });
+      setFollowUp({
+        kind: "enrich",
+        plugin: installedPlugin,
+        deletesOriginals,
+      });
     }
   };
 

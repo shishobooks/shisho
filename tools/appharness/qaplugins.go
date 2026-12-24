@@ -98,26 +98,34 @@ func qaPlugins() []qaPlugin {
 	return []qaPlugin{alpha, beta}
 }
 
-// qaPluginMainJS finds a seeded Book by its title in the File's path or the
-// search query, since a plugin or a person may have changed the Book's
-// title, and returns its fixed result.
+// qaPluginMainJS finds a seeded Book by its title in the File's path, then
+// in the search query, since a plugin or a person may have changed the
+// Book's title, and returns its fixed result. Each search is logged with the
+// File's path, so the job log shows which File each plugin ran on.
 const qaPluginMainJS = `var RESULTS = %s;
+
+function seededTitle(text) {
+  var titles = Object.keys(RESULTS);
+  for (var i = 0; i < titles.length; i++) {
+    if (text.indexOf(titles[i]) !== -1) return titles[i];
+  }
+  return null;
+}
 
 var plugin = (function () {
   return {
     metadataEnricher: {
       search: function (ctx) {
-        var where = ((ctx.file && ctx.file.filePath) || "") + "\n" + (ctx.query || "");
-        var titles = Object.keys(RESULTS);
-        for (var i = 0; i < titles.length; i++) {
-          if (where.indexOf(titles[i]) !== -1) {
-            var result = RESULTS[titles[i]];
-            shisho.log.info("searched for " + ctx.query + ": found " + titles[i] + " at " + Math.round(result.confidence * 100) + "%%");
-            return { results: [result] };
-          }
+        var path = (ctx.file && ctx.file.filePath) || "";
+        var title = seededTitle(path) || seededTitle(ctx.query || "");
+        var searched = "searched for " + ctx.query + " (" + path + ")";
+        if (title === null) {
+          shisho.log.info(searched + ": found nothing");
+          return { results: [] };
         }
-        shisho.log.info("searched for " + ctx.query + ": found nothing");
-        return { results: [] };
+        var result = RESULTS[title];
+        shisho.log.info(searched + ": found " + title + " at " + Math.round(result.confidence * 100) + "%%");
+        return { results: [result] };
       },
     },
   };

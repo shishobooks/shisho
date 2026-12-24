@@ -159,7 +159,7 @@ func TestScanForNewMetadataWithPlugin_RunsOnlyThatPluginOnKnownFiles(t *testing.
 
 	logs := env.scan(t, enrichWithBeta())
 
-	assert.NotEmpty(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "only this plugin runs on files already in the library"),
+	assert.NotEmpty(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "only this plugin runs on the books you already have"),
 		"the job log must say at the start that the scan is limited to the plugin")
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "searched for Manual Title"), 1)
 	assert.Empty(t, logsWith(logs, "", "enrich-alpha", "searched for"), "the other plugin must not run on a known File")
@@ -194,16 +194,21 @@ func TestScanForNewMetadataWithPlugin_RunsEveryPluginOnNewFiles(t *testing.T) {
 }
 
 // A plugin removed before the job runs leaves the known Files alone: the
-// scan finishes and warns, and doesn't fall back to the other plugins.
+// scan finishes and warns, and doesn't fall back to the other plugins. It
+// stays left out when it's turned back on while the job runs.
 func TestScanForNewMetadataWithPlugin_PluginGoneRunsNoPlugin(t *testing.T) {
 	t.Parallel()
 	env := newEnrichEnv(t)
 	env.tc.worker.pluginManager.UnloadPlugin("test", "enrich-beta")
+	env.tc.worker.beforeScanFile = func(string) {
+		require.NoError(t, env.tc.worker.pluginManager.LoadPlugin(env.tc.ctx, "test", "enrich-beta"))
+	}
 
 	logs := env.scan(t, enrichWithBeta())
 
 	assert.NotEmpty(t, logsWith(logs, models.LogLevelWarn, "enrich-beta", "isn't installed and enabled"))
 	assert.Empty(t, logsWith(logs, "", "enrich-alpha", "searched for"))
+	assert.Empty(t, logsWith(logs, "", "enrich-beta", "searched for"))
 	book := env.bookTitled(t, "First")
 	require.Len(t, book.Authors, 1)
 	assert.Equal(t, "File Author", book.Authors[0].Person.Name)
@@ -233,5 +238,19 @@ func TestScanForNewMetadataWithoutPlugin_RunsEveryPlugin(t *testing.T) {
 
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, "enrich-alpha", "searched for First"), 1)
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "searched for First"), 1)
-	assert.Empty(t, logsWith(logs, "", "", "only this plugin runs"))
+	assert.Empty(t, logsWith(logs, "", "", "only this plugin runs on"))
+}
+
+// A File already in the library whose Book went missing is imported again
+// as a new Book, and is still searched with the named plugin alone.
+func TestScanForNewMetadataWithPlugin_LimitsAFileImportedAgain(t *testing.T) {
+	t.Parallel()
+	env := newEnrichEnv(t)
+	env.tc.orphanBook(env.bookTitled(t, "First").ID)
+
+	logs := env.scan(t, enrichWithBeta())
+
+	assert.NotEmpty(t, logsWith(logs, "", "", "importing file of a missing book as a new book"))
+	assert.Empty(t, logsWith(logs, "", "enrich-alpha", "searched for"))
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "searched for First"), 1)
 }

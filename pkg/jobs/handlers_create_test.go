@@ -286,6 +286,8 @@ func TestCreate_ScanNamingAPlugin(t *testing.T) {
 		{`{"scan_for_new_metadata":true,"plugin_id":"goodreads"}`, false},
 		{`{"scan_for_new_metadata":true,"plugin_scope":"shisho"}`, false},
 		{`{"scan_for_new_metadata":true,"plugin_scope":"  ","plugin_id":"goodreads"}`, false},
+		{`{"scan_for_new_metadata":true,"plugin_id":" "}`, false},
+		{`{"scan_for_new_metadata":true,"plugin_scope":" ","plugin_id":" "}`, false},
 		{`{"scan_for_new_metadata":"yes"}`, false},
 	} {
 		t.Run(tc.data, func(t *testing.T) {
@@ -306,6 +308,7 @@ func TestCreate_ScanNamingAPlugin(t *testing.T) {
 			var codeErr *errcodes.Error
 			require.ErrorAs(t, err, &codeErr, "want an errcodes error, got %T: %v", err, err)
 			assert.Equal(t, http.StatusUnprocessableEntity, codeErr.HTTPCode)
+			assert.Equal(t, "validation_error", codeErr.Code)
 			count, err := db.NewSelect().Model((*models.Job)(nil)).Where("created_by_user_id IS NOT NULL").Count(context.Background())
 			require.NoError(t, err)
 			assert.Zero(t, count)
