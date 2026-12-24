@@ -103,7 +103,7 @@ test.describe("Uploading books", () => {
     await main.dispatchEvent("dragenter", { dataTransfer: dropped });
     await main.dispatchEvent("dragover", { dataTransfer: dropped });
     await main.dispatchEvent("drop", { dataTransfer: dropped });
-    await expect(page).toHaveURL(`/libraries/${libraryId}/upload`);
+    await expect(page).toHaveURL(`/upload?library=${libraryId}`);
     await sending;
     // Leaving while the file is on its way asks first.
     const asked = new Promise<string>((resolve) => {

@@ -187,6 +187,11 @@ export const useRemoveUploadFile = () =>
     API.request("POST", `/uploads/current/files/${fileId}/remove`, at),
   );
 
+export const useRestoreUploadFile = () =>
+  useUploadChange<number>((fileId, at) =>
+    API.request("POST", `/uploads/current/files/${fileId}/restore`, at),
+  );
+
 export const useAddUploadBooks = () =>
   useUploadChange<void>((_, at) =>
     API.request("POST", "/uploads/current/add", at),

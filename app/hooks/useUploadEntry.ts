@@ -18,26 +18,18 @@ import {
   type ChosenFile,
 } from "@/utils/chosenFiles";
 
-/** The upload page, which any library's path reaches. */
-export const uploadPath = (libraryId: number | string) =>
-  `/libraries/${libraryId}/upload`;
+/**
+ * The upload page. An Upload isn't any one library's, so the page is
+ * outside them; the library it's opened from is where new Books start.
+ */
+export const uploadPath = (libraryId?: number) =>
+  libraryId === undefined ? "/upload" : `/upload?library=${libraryId}`;
 
 /**
  * What a link to the upload page can say: the done Upload it's finishing,
  * which the page shows as already ended.
  */
 export type UploadPageState = { finishing?: number } | null;
-
-// The library the user last uploaded from, where the indicator leads back.
-let lastLibraryId: number | string | undefined;
-
-/** The library the user last uploaded from, if any this session. */
-export const lastUploadLibraryId = () => lastLibraryId;
-
-/** Remembers the library the user uploads from. */
-export const rememberUploadLibrary = (libraryId: number | string) => {
-  lastLibraryId = libraryId;
-};
 
 /** Whether the signed-in user can upload here: never in Demo Mode. */
 export const useCanUpload = () => {
@@ -86,7 +78,6 @@ export const useSendChosenFiles = (libraryId?: number) => {
   const create = useCreateUpload();
   return async (chosen: ChosenFile[]) => {
     if (chosen.length === 0) return false;
-    if (libraryId !== undefined) lastLibraryId = libraryId;
     if (open) {
       const { paired, unpaired } = pairWithUpload(open, chosen, (id) =>
         transfers.has(id),

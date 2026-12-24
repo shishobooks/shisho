@@ -53,6 +53,7 @@ var (
 	ErrNotEnoughSpace  = errors.New("not enough free space")
 	ErrNoneUploadable  = errors.New("none of the files can be uploaded")
 	ErrTransferDone    = errors.New("the file isn't waiting to arrive")
+	ErrNotRemoved      = errors.New("the file isn't out of the upload")
 )
 
 // DisabledError is uploading turned off, with why.

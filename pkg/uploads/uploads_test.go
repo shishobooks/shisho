@@ -799,7 +799,7 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 13)
+	require.Len(t, routes, 14)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
@@ -973,4 +973,66 @@ func TestUpload_NewFilesJoinTheirBookInTheReview(t *testing.T) {
 	assert.Equal(t, []string{"Dune", "Dune Messiah"}, titles)
 	// The PDF had no author, so the Book takes the EPUB's.
 	assert.Equal(t, []string{"Frank Herbert"}, []string(dune.Authors))
+}
+
+func TestUpload_PutsBackWhatWasTakenOut(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.create(sources...)
+	// Neuromancer is taken out halfway through arriving.
+	neuromancer := file(t, resp, "Neuromancer.epub")
+	data, err := os.ReadFile(sources[2].path)
+	require.NoError(t, err)
+	half := int64(len(data) / 2)
+	require.Equal(t, http.StatusNoContent, f.startTransfer(neuromancer.ID).Code)
+	require.Equal(t, http.StatusNoContent, f.sendPiece(neuromancer.StorageID, 0, data[:half]).Code)
+	resp = f.sendAll(resp, sources[0], sources[1])
+	change := func(path string) uploads.UploadResponse {
+		t.Helper()
+		rec := f.do(f.user, http.MethodPost, path, at(f.current()))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decode[uploads.UploadResponse](t, rec)
+	}
+	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", neuromancer.ID))
+	dune := book(t, resp, "Dune")
+	change(fmt.Sprintf("/api/uploads/current/books/%d/remove", dune.ID))
+	held := f.heldFiles()
+
+	// Putting back a file of a Book taken out brings the Book back too.
+	resp = change(fmt.Sprintf("/api/uploads/current/files/%d/restore", file(t, resp, "Dune.pdf").ID))
+	assert.Equal(t, models.UploadFileStatusReady, file(t, resp, "Dune.pdf").Status)
+	assert.Equal(t, models.UploadFileStatusRemoved, file(t, resp, "Dune.epub").Status)
+	assert.Equal(t, models.UploadBookStatusReview, book(t, resp, "Dune").Status)
+	resp = change(fmt.Sprintf("/api/uploads/current/files/%d/restore", file(t, resp, "Dune.epub").ID))
+	assert.Equal(t, dune.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	// A file put back partway through arriving carries on where it stopped.
+	resp = change(fmt.Sprintf("/api/uploads/current/files/%d/restore", neuromancer.ID))
+	assert.Equal(t, models.UploadFileStatusWaiting, file(t, resp, "Neuromancer.epub").Status)
+	assert.Equal(t, half, f.offset(neuromancer.StorageID))
+	// Nothing was deleted while it was out of the Upload.
+	assert.ElementsMatch(t, held, f.heldFiles())
+	// Only what's out of the Upload can be put back.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", neuromancer.ID), at(f.current()))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+
+	f.sendAll(f.current(), sources[2])
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 2)
+	files := 0
+	for _, b := range books {
+		files += len(b.Files)
+	}
+	assert.Equal(t, 3, files)
+
+	// Ending the Upload deletes what it held.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Empty(t, f.heldFiles())
 }

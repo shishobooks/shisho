@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,9 +19,7 @@ import UploadPage from "./UploadPage";
 
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
-vi.mock("@/components/library/LibraryLayout", () => ({
-  default: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
+vi.mock("@/components/library/TopNav", () => ({ default: () => null }));
 
 const options: UploadOptionsResponse = {
   disabled_reason: null,
@@ -129,10 +126,10 @@ const renderPage = ({
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter
-        initialEntries={[{ pathname: "/libraries/1/upload", state }]}
+        initialEntries={[{ pathname: "/upload", search: "?library=1", state }]}
       >
         <Routes>
-          <Route element={<UploadPage />} path="/libraries/:libraryId/upload" />
+          <Route element={<UploadPage />} path="/upload" />
         </Routes>
       </MemoryRouter>
       <Toaster />
@@ -172,6 +169,15 @@ describe("UploadPage", () => {
       screen.getByText("Uploading isn't available here."),
     ).toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it("leads back to the library it was opened from", async () => {
+    renderPage({ upload: null });
+    await flush();
+    expect(screen.getByRole("link", { name: "Books" })).toHaveAttribute(
+      "href",
+      "/libraries/1",
+    );
   });
 
   it("says why uploading is off before an Upload starts", async () => {
@@ -286,6 +292,28 @@ describe("UploadPage", () => {
     expect(removed.getByText("file1.epub")).toBeInTheDocument();
     expect(removed.getByText("Book 1")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Books to add" })).toBeNull();
+  });
+
+  it("puts back a file taken out of the Upload", async () => {
+    const upload = uploadOf(
+      [book(1)],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { name: "map.pdf", upload_book_id: 1, status: "removed" }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Put map.pdf back" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/files/2/restore",
+        { upload_id: 3, revision: 5 },
+      ],
+    ]);
   });
 
   it("links each added Book once everything is done, and finishes the Upload", async () => {

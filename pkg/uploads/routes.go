@@ -21,6 +21,7 @@ func RegisterRoutes(g *echo.Group, service *Service) {
 	g.PATCH("/current/books/:bookId", h.setBookDestination)
 	g.POST("/current/books/:bookId/remove", h.removeBook)
 	g.POST("/current/files/:fileId/remove", h.removeFile)
+	g.POST("/current/files/:fileId/restore", h.restoreFile)
 	g.POST("/current/files/:fileId/transfer", h.startTransfer)
 	g.HEAD("/transfers/:storageId", h.transfer)
 	g.PATCH("/transfers/:storageId", h.transfer)

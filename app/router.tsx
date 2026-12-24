@@ -338,6 +338,14 @@ export const routes: RouteObject[] = [
         ),
       },
       {
+        path: "upload",
+        element: (
+          <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.upload}>
+            <UploadPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
         path: "reading-history/import",
         element: (
           <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.historyImport}>
@@ -420,17 +428,6 @@ export const routes: RouteObject[] = [
             requiredPermission={ROUTE_PERMISSIONS.libraryCurrentlyReading}
           >
             <Home currentlyReading key="currently-reading" />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: "libraries/:libraryId/upload",
-        element: (
-          <ProtectedRoute
-            checkLibraryAccess
-            requiredPermission={ROUTE_PERMISSIONS.upload}
-          >
-            <UploadPage />
           </ProtectedRoute>
         ),
       },

@@ -95,22 +95,16 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 }
 
 // RemoveBook takes a Book in the review out of the Upload, with its files.
+// Shisho keeps what they hold until the Upload ends, so they can be put
+// back.
 func (s *Service) RemoveBook(ctx context.Context, user *models.User, bookID int, payload ChangePayload) (UploadResponse, error) {
-	var removed []*models.UploadFile
-	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		book, err := reviewBook(ctx, tx, upload, bookID)
 		if err != nil {
 			return err
 		}
 		book.Status, book.UpdatedAt = models.UploadBookStatusRemoved, s.now()
 		if _, err := tx.NewUpdate().Model(book).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
-			return errors.WithStack(err)
-		}
-		err = tx.NewSelect().Model(&removed).
-			Where("uf.upload_book_id = ?", book.ID).
-			Where("uf.status = ?", models.UploadFileStatusReady).
-			Scan(ctx)
-		if err != nil {
 			return errors.WithStack(err)
 		}
 		_, err = tx.NewUpdate().Model((*models.UploadFile)(nil)).
@@ -121,21 +115,14 @@ func (s *Service) RemoveBook(ctx context.Context, user *models.User, bookID int,
 			Exec(ctx)
 		return errors.WithStack(err)
 	})
-	if err != nil {
-		return resp, err
-	}
-	for _, f := range removed {
-		s.removeHeld(f)
-	}
-	return resp, nil
 }
 
 // RemoveFile takes a file out of the Upload: one still arriving, one that
 // can't be added, or one of a Book in the review. A Book left with no files
-// is taken out too.
+// is taken out too. Shisho keeps what the file holds until the Upload ends,
+// so it can be put back.
 func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int, payload ChangePayload) (UploadResponse, error) {
-	var removed *models.UploadFile
-	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		file := &models.UploadFile{}
 		err := tx.NewSelect().Model(file).Where("uf.id = ?", fileID).Where("uf.upload_id = ?", upload.ID).Scan(ctx)
 		if isNoRows(err) {
@@ -158,7 +145,6 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 		if _, err := tx.NewUpdate().Model(file).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
-		removed = file
 		if file.UploadBookID == nil {
 			return nil
 		}
@@ -179,9 +165,73 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 			Exec(ctx)
 		return errors.WithStack(err)
 	})
-	if err != nil {
+}
+
+// RestoreFile puts back a file taken out of the Upload. One that had been
+// checked goes back to its Book, which comes back with it, or joins
+// another when its Book has been added since. One taken out before it had
+// fully arrived carries on from what had arrived.
+func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int, payload ChangePayload) (UploadResponse, error) {
+	var arrived *models.UploadFile
+	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		file := &models.UploadFile{}
+		err := tx.NewSelect().Model(file).Where("uf.id = ?", fileID).Where("uf.upload_id = ?", upload.ID).Scan(ctx)
+		if isNoRows(err) {
+			return ErrFileNotFound
+		}
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if file.Status != models.UploadFileStatusRemoved {
+			return ErrNotRemoved
+		}
+		switch {
+		case file.Problem != nil:
+			file.Status = models.UploadFileStatusProblem
+		case file.Sha256 != nil:
+			file.Status = models.UploadFileStatusReady
+		default:
+			file.Status = models.UploadFileStatusWaiting
+			received, started, err := s.received(file)
+			if err != nil {
+				return err
+			}
+			if started && received == file.Size {
+				arrived = file
+			}
+		}
+		if file.Status == models.UploadFileStatusReady && file.UploadBookID != nil {
+			book := &models.UploadBook{}
+			if err := tx.NewSelect().Model(book).Where("ub.id = ?", *file.UploadBookID).Scan(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+			switch book.Status {
+			case models.UploadBookStatusRemoved:
+				book.Status, book.UpdatedAt = models.UploadBookStatusReview, s.now()
+				if _, err := tx.NewUpdate().Model(book).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+			case models.UploadBookStatusReview:
+			default:
+				// Added, or being added, since: the file is grouped again.
+				file.UploadBookID = nil
+			}
+		}
+		file.UpdatedAt = s.now()
+		if _, err := tx.NewUpdate().Model(file).Column("status", "upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if file.Status == models.UploadFileStatusReady {
+			return s.regroup(ctx, tx, upload)
+		}
+		return nil
+	})
+	if err != nil || arrived == nil {
 		return resp, err
 	}
-	s.removeHeld(removed)
-	return resp, nil
+	// It had all arrived, but not been checked, when it was taken out.
+	if err := s.markArrived(ctx, arrived); err != nil {
+		return resp, err
+	}
+	return s.Current(ctx, user)
 }

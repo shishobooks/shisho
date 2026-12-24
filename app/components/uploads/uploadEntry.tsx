@@ -15,8 +15,6 @@ import {
   useFinishUpload,
 } from "@/hooks/queries/uploads";
 import {
-  lastUploadLibraryId,
-  rememberUploadLibrary,
   uploadPath,
   useOffersUploads,
   useOpenUpload,
@@ -57,7 +55,6 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
     >
       <Link
         onClick={() => {
-          rememberUploadLibrary(libraryId);
           // The button is gone by the time this settles, so the promise,
           // not mutate's callbacks, reports a failure.
           if (done !== undefined) {
@@ -86,7 +83,7 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
  * Files or folders dropped anywhere on a library page start an Upload, or
  * continue the open one's files chosen again, and open the upload page.
  */
-export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
+export const UploadDropTarget = ({ libraryId }: { libraryId?: number }) => {
   const canUpload = useOffersUploads();
   const open = useOpenUpload();
   const send = useSendChosenFiles(libraryId);
@@ -193,13 +190,12 @@ export const UploadTracker = () => {
     return () => window.removeEventListener("beforeunload", warn);
   }, [active]);
 
-  if (!active || !upload || pathname.endsWith("/upload")) return null;
+  if (!active || !upload || pathname === uploadPath()) return null;
   const files = upload.files.filter(
     (f) => f.status === "waiting" && transfers.has(f.id),
   );
   const total = files.reduce((sum, f) => sum + f.size, 0);
   const done = files.reduce((sum, f) => sum + arrivedBytes(f, sending), 0);
-  const libraryId = lastUploadLibraryId() ?? upload.library_id;
   return (
     <div
       aria-live="polite"
@@ -211,11 +207,9 @@ export const UploadTracker = () => {
         <span className="flex-1">
           Uploading {formatCount(files.length, "file")}
         </span>
-        {libraryId != null && (
-          <Button asChild variant="link">
-            <Link to={uploadPath(libraryId)}>Open</Link>
-          </Button>
-        )}
+        <Button asChild variant="link">
+          <Link to={uploadPath()}>Open</Link>
+        </Button>
       </div>
       <Progress
         aria-label="Upload progress"

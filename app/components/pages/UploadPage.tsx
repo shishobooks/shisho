@@ -2,20 +2,29 @@
 // they're chosen, grouped into Books as they arrive, and added to a Library
 // when the user says so, while the rest keep arriving.
 import {
+  ArrowLeft,
   Check,
   ChevronRight,
   Loader2,
   Trash2,
+  Undo2,
   Upload,
   WifiOff,
   X,
 } from "lucide-react";
-import { memo, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import {
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
-import LibraryLayout from "@/components/library/LibraryLayout";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import TopNav from "@/components/library/TopNav";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +45,7 @@ import {
   useFinishUpload,
   useRemoveUploadBook,
   useRemoveUploadFile,
+  useRestoreUploadFile,
   useSetUploadBookDestination,
   useSetUploadDestination,
   useUploadOptions,
@@ -237,7 +247,7 @@ const Start = ({
   libraryId,
   disabledReason,
 }: {
-  libraryId: number;
+  libraryId?: number;
   disabledReason: string | null;
 }) => {
   const send = useSendChosenFiles(libraryId);
@@ -688,27 +698,31 @@ const AddedBody = ({
 // Memoized: transfers re-render the page several times a second.
 const Added = memo(AddedBody);
 
+type ListedFile = {
+  id: number;
+  name: string;
+  type: string | null;
+  detail?: string;
+};
+
 const NameListBody = ({
   id,
   title,
   items,
+  action,
 }: {
   id: string;
   title: string;
-  items: {
-    key: string;
-    name: string;
-    type: string | null;
-    detail?: string;
-  }[];
+  items: ListedFile[];
+  action?: (item: ListedFile) => ReactNode;
 }) => (
   <section className="scroll-mt-44 space-y-3" id={id}>
     <h2 className="font-semibold">{title}</h2>
     <ul className="divide-y rounded-md border bg-card text-sm">
       {items.map((item) => (
-        <li className="flex items-center gap-3 p-3 md:px-4" key={item.key}>
+        <li className="flex items-center gap-3 p-3 md:px-4" key={item.id}>
           <TypeBadge type={item.type} />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="font-medium wrap-anywhere">{item.name}</p>
             {item.detail && (
               <p className="mt-0.5 text-xs text-muted-foreground">
@@ -716,11 +730,40 @@ const NameListBody = ({
               </p>
             )}
           </div>
+          {action?.(item)}
         </li>
       ))}
     </ul>
   </section>
 );
+
+// Files taken out of the Upload, which Shisho keeps until it ends.
+const RemovedBody = ({ items }: { items: ListedFile[] }) => {
+  const restore = useRestoreUploadFile();
+  return (
+    <NameList
+      action={(item) => (
+        <Button
+          aria-label={`Put ${item.name} back`}
+          onClick={() =>
+            restore.mutate(item.id, {
+              onError: (err) =>
+                toastRequestError(err, "Failed to put the file back"),
+            })
+          }
+          size="sm"
+          variant="ghost"
+        >
+          <Undo2 aria-hidden="true" />
+          Put back
+        </Button>
+      )}
+      id="upload-removed"
+      items={items}
+      title="Removed"
+    />
+  );
+};
 
 const Review = ({
   upload,
@@ -729,7 +772,7 @@ const Review = ({
   disabledReason,
 }: {
   upload: UploadResponse;
-  libraryId: number;
+  libraryId?: number;
   destinations: UploadDestination[];
   disabledReason: string | null;
 }) => {
@@ -753,7 +796,7 @@ const Review = ({
       problems: upload.files
         .filter((f) => f.status === "problem")
         .map((f) => ({
-          key: String(f.id),
+          id: f.id,
           name: f.name,
           type: f.file_type,
           detail: problemText(f),
@@ -763,7 +806,7 @@ const Review = ({
       removed: upload.files
         .filter((f) => f.status === "removed")
         .map((f) => ({
-          key: String(f.id),
+          id: f.id,
           name: f.name,
           type: f.file_type,
           detail:
@@ -946,9 +989,7 @@ const Review = ({
           title="Can't be added"
         />
       )}
-      {removed.length > 0 && (
-        <NameList id="upload-removed" items={removed} title="Removed" />
-      )}
+      {removed.length > 0 && <Removed items={removed} />}
 
       <ConfirmDialog
         confirmLabel="Discard upload"
@@ -979,11 +1020,13 @@ const Review = ({
 
 // Memoized: transfers re-render the page several times a second.
 const NameList = memo(NameListBody);
+const Removed = memo(RemovedBody);
 
 const UploadPage = () => {
   usePageTitle("Add books");
-  const { libraryId } = useParams();
-  const id = Number(libraryId);
+  // The library the page was opened from, where new Books start.
+  const [params] = useSearchParams();
+  const id = params.get("library") ? Number(params.get("library")) : undefined;
   const canUpload = useCanUpload();
   const options = useUploadOptions();
   const current = useCurrentUpload();
@@ -1020,11 +1063,23 @@ const UploadPage = () => {
     );
   }
 
+  const from = options.data?.destinations.find((d) => d.library_id === id);
   return (
-    <LibraryLayout>
-      <div className="mx-auto max-w-5xl wrap-anywhere">{body}</div>
+    <div>
+      <TopNav />
+      <div className="mx-auto max-w-5xl px-4 py-4 wrap-anywhere md:px-6 md:py-8">
+        {from && (
+          <Button asChild className="mb-2 -ml-2" size="sm" variant="ghost">
+            <Link to={`/libraries/${from.library_id}`}>
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+              {from.library_name}
+            </Link>
+          </Button>
+        )}
+        {body}
+      </div>
       {canUpload && <UploadDropTarget libraryId={id} />}
-    </LibraryLayout>
+    </div>
   );
 };
 

@@ -48,6 +48,8 @@ func refused(err error) error {
 		return errcodes.ValidationError("None of these files can be uploaded.")
 	case errors.Is(err, ErrTransferDone):
 		return errcodes.InvalidState("This file isn't waiting to be sent.")
+	case errors.Is(err, ErrNotRemoved):
+		return errcodes.InvalidState("This file is already in the upload.")
 	}
 	return err
 }
@@ -191,6 +193,25 @@ func (h *handler) removeFile(c echo.Context) error {
 	}
 	return h.respond(c, func() (UploadResponse, error) {
 		return h.service.RemoveFile(c.Request().Context(), user, fileID, params)
+	})
+}
+
+// restoreFile puts back a file taken out of the Upload.
+func (h *handler) restoreFile(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := ChangePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.RestoreFile(c.Request().Context(), user, fileID, params)
 	})
 }
 
