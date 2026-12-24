@@ -429,6 +429,22 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 		}
 	}
 
+	// A file the cache doesn't know may have been imported since the cache
+	// was loaded, as an Upload adds Books while a Scan runs. It's known now,
+	// so it isn't imported again.
+	if cache != nil {
+		known, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{
+			Filepath:  &opts.FilePath,
+			LibraryID: &opts.LibraryID,
+		})
+		if err != nil && !errors.Is(err, errcodes.NotFound("File")) {
+			return nil, errors.Wrap(err, "failed to check if file exists")
+		}
+		if known != nil {
+			return &ScanResult{File: known, Book: known.Book}, nil
+		}
+	}
+
 	// File doesn't exist in DB - check if it exists on disk
 	_, err := os.Stat(opts.FilePath)
 	if os.IsNotExist(err) {

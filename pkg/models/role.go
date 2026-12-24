@@ -16,6 +16,9 @@ const (
 	ResourceJobs      = "jobs"
 	ResourceConfig    = "config"
 	ResourceShares    = "shares"
+	// ResourceUploads is uploading files from the web app (ADR 0040). It
+	// has only write.
+	ResourceUploads = "uploads"
 )
 
 // Permission operations.
@@ -26,9 +29,10 @@ const (
 
 // Predefined role names.
 const (
-	RoleAdmin  = "admin"
-	RoleEditor = "editor"
-	RoleViewer = "viewer"
+	RoleAdmin     = "admin"
+	RoleEditor    = "editor"
+	RoleLibrarian = "librarian"
+	RoleViewer    = "viewer"
 )
 
 type Role struct {

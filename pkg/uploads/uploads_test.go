@@ -1,0 +1,740 @@
+package uploads_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/robinjoseph08/golib/logger"
+	"github.com/segmentio/encoding/json"
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/auth"
+	"github.com/shishobooks/shisho/pkg/config"
+	"github.com/shishobooks/shisho/pkg/joblogs"
+	"github.com/shishobooks/shisho/pkg/jobs"
+	"github.com/shishobooks/shisho/pkg/libraries"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/server"
+	"github.com/shishobooks/shisho/pkg/testutils/testdb"
+	"github.com/shishobooks/shisho/pkg/uploads"
+	"github.com/shishobooks/shisho/pkg/worker"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
+)
+
+// These tests drive Uploads through the server's real routes, with real
+// files sent over tus, a real worker reading and importing them, and the
+// files checked on disk.
+
+type fixture struct {
+	t       *testing.T
+	ctx     context.Context
+	db      *bun.DB
+	cfg     *config.Config
+	w       *worker.Worker
+	handler http.Handler
+	authSvc *auth.Service
+	lib     *models.Library
+	libDir  string
+	user    *models.User
+}
+
+type fixtureOptions struct {
+	notOrganized bool
+	uploadDir    string
+}
+
+func newFixture(t *testing.T, opts fixtureOptions) *fixture {
+	t.Helper()
+	ctx := logger.New().WithContext(context.Background())
+	db := testdb.NewShared(t)
+	cfg := config.NewForTest()
+	cfg.TestMode = false
+	cfg.CacheDir = t.TempDir()
+	cfg.UploadDir = opts.uploadDir
+	f := &fixture{t: t, ctx: ctx, db: db, cfg: cfg, libDir: t.TempDir()}
+	f.lib = &models.Library{
+		Name:                  "Books",
+		CoverAspectRatio:      "book",
+		OrganizeFileStructure: !opts.notOrganized,
+		LibraryPaths:          []*models.LibraryPath{{Filepath: f.libDir}},
+	}
+	require.NoError(t, libraries.NewService(db).CreateLibrary(ctx, f.lib))
+	f.user = f.insertUser("librarian", models.RoleLibrarian, nil)
+	f.start()
+	return f
+}
+
+// start builds a server and worker on the fixture's database, as Shisho
+// starting does.
+func (f *fixture) start() {
+	f.t.Helper()
+	f.w = worker.New(f.cfg, f.db, nil, nil, nil, nil, nil, nil)
+	srv, err := server.New(f.cfg, f.db, f.w, nil, nil, nil, nil, nil, nil, nil)
+	require.NoError(f.t, err)
+	f.handler = srv.Handler
+	f.authSvc = auth.NewService(f.db, f.cfg.JWTSecret, f.cfg.SessionDuration())
+	service := f.w.Uploads()
+	f.t.Cleanup(service.Close)
+}
+
+func (f *fixture) service() *uploads.Service { return f.w.Uploads() }
+
+func (f *fixture) insertUser(name, role string, libraryID *int) *models.User {
+	f.t.Helper()
+	var roleID int
+	require.NoError(f.t, f.db.NewRaw("SELECT id FROM roles WHERE name = ?", role).Scan(f.ctx, &roleID))
+	user := &models.User{Username: name, PasswordHash: "unused", RoleID: roleID, IsActive: true}
+	_, err := f.db.NewInsert().Model(user).Exec(f.ctx)
+	require.NoError(f.t, err)
+	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: user.ID, LibraryID: libraryID}).Exec(f.ctx)
+	require.NoError(f.t, err)
+	return user
+}
+
+func (f *fixture) request(user *models.User, method, path string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if body != nil && headers[echo.HeaderContentType] == "" {
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	token, err := f.authSvc.GenerateToken(user)
+	require.NoError(f.t, err)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *fixture) do(user *models.User, method, path string, body any) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		require.NoError(f.t, err)
+	}
+	return f.request(user, method, path, raw, nil)
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &v), rec.Body.String())
+	return v
+}
+
+// source is a file on the user's computer, chosen in folder.
+type source struct {
+	path   string
+	folder string
+}
+
+// create starts an Upload of sources as the fixture's user.
+func (f *fixture) create(sources ...source) uploads.UploadResponse {
+	f.t.Helper()
+	payload := uploads.CreateUploadPayload{LibraryID: &f.lib.ID}
+	for _, s := range sources {
+		info, err := os.Stat(s.path)
+		require.NoError(f.t, err)
+		payload.Files = append(payload.Files, uploads.CreateUploadFile{Name: filepath.Base(s.path), Folder: s.folder, Size: info.Size()})
+	}
+	rec := f.do(f.user, http.MethodPost, "/api/uploads", payload)
+	require.Equal(f.t, http.StatusCreated, rec.Code, rec.Body.String())
+	return decode[uploads.UploadResponse](f.t, rec)
+}
+
+func (f *fixture) current() uploads.UploadResponse {
+	f.t.Helper()
+	rec := f.do(f.user, http.MethodGet, "/api/uploads/current", nil)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	return decode[uploads.UploadResponse](f.t, rec)
+}
+
+// file is the Upload's file named name.
+func file(t *testing.T, resp uploads.UploadResponse, name string) uploads.UploadFileResponse {
+	t.Helper()
+	for _, f := range resp.Files {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("no file %q in the upload", name)
+	return uploads.UploadFileResponse{}
+}
+
+// book is the Upload's Book titled title.
+func book(t *testing.T, resp uploads.UploadResponse, title string) *models.UploadBook {
+	t.Helper()
+	for _, b := range resp.Books {
+		if b.Title == title {
+			return b
+		}
+	}
+	t.Fatalf("no book %q in the upload", title)
+	return nil
+}
+
+func (f *fixture) startTransfer(fileID int) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/transfer", fileID), nil)
+}
+
+// offset asks the server how much of a file has arrived, as tus does.
+func (f *fixture) offset(storageID string) int64 {
+	f.t.Helper()
+	rec := f.request(f.user, http.MethodHead, uploads.TransferBasePath+storageID, nil, map[string]string{"Tus-Resumable": "1.0.0"})
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	n, err := strconv.ParseInt(rec.Header().Get("Upload-Offset"), 10, 64)
+	require.NoError(f.t, err)
+	return n
+}
+
+// sendPiece sends data at offset, as tus does.
+func (f *fixture) sendPiece(storageID string, offset int64, data []byte) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.request(f.user, http.MethodPatch, uploads.TransferBasePath+storageID, data, map[string]string{
+		"Tus-Resumable":        "1.0.0",
+		"Upload-Offset":        strconv.FormatInt(offset, 10),
+		echo.HeaderContentType: "application/offset+octet-stream",
+	})
+}
+
+// send sends what's left of a file from path in pieces of size piece.
+func (f *fixture) send(fileResp uploads.UploadFileResponse, path string, piece int) {
+	f.t.Helper()
+	rec := f.startTransfer(fileResp.ID)
+	require.Equal(f.t, http.StatusNoContent, rec.Code, rec.Body.String())
+	data, err := os.ReadFile(path)
+	require.NoError(f.t, err)
+	for offset := f.offset(fileResp.StorageID); offset < int64(len(data)); {
+		end := min(offset+int64(piece), int64(len(data)))
+		rec := f.sendPiece(fileResp.StorageID, offset, data[offset:end])
+		require.Equal(f.t, http.StatusNoContent, rec.Code, rec.Body.String())
+		offset = end
+	}
+}
+
+// sendAll sends every file waiting to arrive and waits for them to be
+// checked.
+func (f *fixture) sendAll(resp uploads.UploadResponse, sources ...source) uploads.UploadResponse {
+	f.t.Helper()
+	for _, s := range sources {
+		fr := file(f.t, resp, filepath.Base(s.path))
+		if fr.Status == models.UploadFileStatusWaiting {
+			f.send(fr, s.path, 4096)
+		}
+	}
+	f.service().Wait()
+	return f.current()
+}
+
+// add adds every Book ready and waits for them.
+func (f *fixture) add() uploads.UploadResponse {
+	f.t.Helper()
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.ChangePayload{Revision: f.current().Revision})
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	f.service().Wait()
+	return f.current()
+}
+
+func (f *fixture) libraryBooks() []*models.Book {
+	f.t.Helper()
+	var books []*models.Book
+	require.NoError(f.t, f.db.NewSelect().Model(&books).Relation("Files").Order("b.id").Scan(f.ctx))
+	return books
+}
+
+// heldFiles are the names in upload_dir.
+func (f *fixture) heldFiles() []string {
+	f.t.Helper()
+	entries, err := os.ReadDir(f.cfg.UploadDirectory())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(f.t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// treeOf lists every file under dir, relative to it, except sidecars.
+func treeOf(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// Shisho writes a sidecar beside every Book and File it imports.
+		if !d.IsDir() && !strings.HasSuffix(path, ".metadata.json") {
+			rel, _ := filepath.Rel(dir, path)
+			out = append(out, rel)
+		}
+		return nil
+	}))
+	return out
+}
+
+const drmEncryption = `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+    <enc:CipherData><enc:CipherReference URI="OEBPS/chapter1.xhtml"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>`
+
+func writeFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	return path
+}
+
+func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	// Something of the operator's in upload_dir, which Shisho never deletes.
+	require.NoError(t, os.MkdirAll(f.cfg.UploadDirectory(), 0o755))
+	writeFile(t, f.cfg.UploadDirectory(), "keep.txt", "not Shisho's")
+
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}}), folder: "Sci-fi/Herbert"},
+		// The same title in another format, in another folder: grouped by
+		// title and author, not by folder.
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{}), folder: "Downloads"},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}}), folder: "Sci-fi/Herbert"},
+		{path: testgen.GenerateCBZ(t, src, "Saga v01.cbz", testgen.CBZOptions{Title: "Saga", Writer: "Brian K. Vaughan", HasComicInfo: true})},
+		{path: testgen.GenerateEPUB(t, src, "Locked.epub", testgen.EPUBOptions{Title: "Locked", ExtraEntries: map[string]string{"META-INF/encryption.xml": drmEncryption}})},
+		{path: writeFile(t, src, "Broken.epub", "this is not a zip")},
+		{path: writeFile(t, src, "Old.lit", "a LIT file")},
+		{path: writeFile(t, src, "Chapter 1.mp3", "audio")},
+		{path: writeFile(t, src, ".DS_Store", "hidden")},
+		{path: writeFile(t, src, "Dune.epub.metadata.json", "{}")},
+	}
+	resp := f.create(sources...)
+	names := []string{}
+	for _, fr := range resp.Files {
+		names = append(names, fr.Name)
+	}
+	assert.NotContains(t, names, ".DS_Store")
+	assert.NotContains(t, names, "Dune.epub.metadata.json")
+	assert.Equal(t, models.UploadFileProblemUnsupported, *file(t, resp, "Old.lit").Problem)
+	assert.Equal(t, models.UploadFileProblemAudio, *file(t, resp, "Chapter 1.mp3").Problem)
+
+	resp = f.sendAll(resp, sources[:6]...)
+	assert.Equal(t, models.UploadFileProblemDRM, *file(t, resp, "Locked.epub").Problem)
+	assert.Equal(t, models.UploadFileProblemDamaged, *file(t, resp, "Broken.epub").Problem)
+	require.Len(t, resp.Books, 3)
+	dune := book(t, resp, "Dune")
+	assert.Equal(t, []string{"Frank Herbert"}, []string(dune.Authors))
+	assert.Equal(t, dune.ID, *file(t, resp, "Dune.pdf").UploadBookID)
+	assert.Equal(t, dune.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	assert.Equal(t, f.lib.ID, *dune.LibraryID)
+
+	resp = f.add()
+	for _, b := range resp.Books {
+		assert.Equal(t, models.UploadBookStatusAdded, b.Status, b.Title)
+		assert.NotNil(t, b.BookID)
+	}
+	books := f.libraryBooks()
+	require.Len(t, books, 3)
+	byTitle := map[string]*models.Book{}
+	for _, b := range books {
+		byTitle[b.Title] = b
+	}
+	require.Contains(t, byTitle, "Dune")
+	assert.Len(t, byTitle["Dune"].Files, 2)
+	tree := treeOf(t, f.libDir)
+	assert.Contains(t, tree, filepath.Join("[Frank Herbert] Dune", "Dune.epub"))
+	assert.Contains(t, tree, filepath.Join("[Frank Herbert] Dune", "Dune.pdf"))
+	assert.Contains(t, tree, filepath.Join("[William Gibson] Neuromancer", "Neuromancer.epub"))
+	for _, path := range tree {
+		assert.NotContains(t, path, ".shisho-upload")
+	}
+
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodGet, "/api/uploads/current", nil)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	// The record of what was added stays.
+	var records []*models.Upload
+	require.NoError(t, f.db.NewSelect().Model(&records).Scan(f.ctx))
+	require.Len(t, records, 1)
+	assert.Equal(t, models.UploadStatusFinished, records[0].Status)
+	count, err := f.db.NewSelect().Model((*models.UploadFile)(nil)).Count(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 4, int(count))
+	assert.Equal(t, []string{"keep.txt"}, f.heldFiles())
+}
+
+func TestUpload_ContinuesAfterRestartAndInOtherPieceSizes(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	path := testgen.GenerateCBZ(t, src, "Saga v01.cbz", testgen.CBZOptions{Title: "Saga", Writer: "Brian K. Vaughan", HasComicInfo: true, PageCount: 8})
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	resp := f.create(source{path: path})
+	fr := file(t, resp, "Saga v01.cbz")
+	require.Equal(t, http.StatusNoContent, f.startTransfer(fr.ID).Code)
+	half := int64(len(data) / 2)
+	require.Equal(t, http.StatusNoContent, f.sendPiece(fr.StorageID, 0, data[:half]).Code)
+
+	// Shisho restarts partway.
+	f.service().Close()
+	f.start()
+	assert.Equal(t, half, *file(t, f.current(), "Saga v01.cbz").ReceivedBytes)
+	assert.Equal(t, half, f.offset(fr.StorageID))
+	// Starting again keeps what arrived.
+	require.Equal(t, http.StatusNoContent, f.startTransfer(fr.ID).Code)
+	assert.Equal(t, half, f.offset(fr.StorageID))
+	// A piece that doesn't continue from what arrived is refused.
+	assert.Equal(t, http.StatusConflict, f.sendPiece(fr.StorageID, 10, data[10:20]).Code)
+
+	f.send(fr, path, 1000)
+	f.service().Wait()
+	resp = f.current()
+	assert.Equal(t, models.UploadFileStatusReady, file(t, resp, "Saga v01.cbz").Status)
+	f.add()
+	require.Len(t, f.libraryBooks(), 1)
+	got := f.libraryBooks()[0].Files[0]
+	placed, err := os.ReadFile(got.Filepath)
+	require.NoError(t, err)
+	assert.Equal(t, data, placed)
+}
+
+func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "gibson - neuromancer (retail).epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	// A folder of the name the Book would get is taken, with someone's file.
+	taken := filepath.Join(f.libDir, "[William Gibson] Neuromancer")
+	require.NoError(t, os.Mkdir(taken, 0o755))
+	writeFile(t, taken, "notes.txt", "mine")
+
+	f.sendAll(f.create(sources...), sources...)
+	f.add()
+	tree := treeOf(t, f.libDir)
+	assert.ElementsMatch(t, []string{
+		filepath.Join("[William Gibson] Neuromancer", "notes.txt"),
+		filepath.Join("[William Gibson] Neuromancer (2)", "gibson - neuromancer (retail).epub"),
+	}, tree)
+}
+
+func TestUpload_ScanWhileAddingNeverImportsTwice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+	}
+	f.sendAll(f.create(sources...), sources...)
+	scans := 0
+	f.service().SetBeforeImport(func(string) {
+		scans++
+		f.scan()
+	})
+	f.add()
+	assert.Equal(t, 2, scans)
+	f.scan()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Len(t, books[0].Files, 2)
+}
+
+// scan runs a full Scan, as a scheduled one does.
+func (f *fixture) scan() {
+	f.t.Helper()
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(f.t, jobs.NewService(f.db).CreateJob(f.ctx, job))
+	jobLog := joblogs.NewService(f.db).NewJobLogger(f.ctx, job.ID, logger.New())
+	require.NoError(f.t, f.w.ProcessScanJob(f.ctx, job, jobLog))
+}
+
+func TestUpload_StoppingWhileAddingReturnsTheBookToTheReview(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	held := slices.DeleteFunc(f.heldFiles(), func(name string) bool {
+		// tus's record of a transfer goes once the file is placed.
+		return strings.HasSuffix(name, ".info")
+	})
+	imports := 0
+	service := f.service()
+	service.SetBeforeImport(func(string) {
+		// Shisho stops once the first file is imported.
+		if imports++; imports == 2 {
+			service.Stop()
+		}
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.ChangePayload{Revision: resp.Revision})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	service.Wait()
+	require.Len(t, f.libraryBooks(), 1, "the first file was imported before Shisho stopped")
+
+	f.start()
+	resp = f.current()
+	dune := book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, dune.Status)
+	require.NotNil(t, dune.Error)
+	assert.Contains(t, *dune.Error, "Shisho stopped")
+	assert.Empty(t, f.libraryBooks())
+	assert.Empty(t, treeOf(t, f.libDir))
+	assert.ElementsMatch(t, held, f.heldFiles())
+
+	// Adding it again works.
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	require.Len(t, f.libraryBooks(), 1)
+	assert.Len(t, f.libraryBooks()[0].Files, 2)
+}
+
+func TestUpload_ABookThatCantBeAddedStaysWithWhy(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	gone := t.TempDir()
+	second := &models.LibraryPath{LibraryID: f.lib.ID, Filepath: gone}
+	_, err := f.db.NewInsert().Model(second).Exec(f.ctx)
+	require.NoError(t, err)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	neuromancer := book(t, resp, "Neuromancer")
+	rec := f.do(f.user, http.MethodPatch, fmt.Sprintf("/api/uploads/current/books/%d", neuromancer.ID), uploads.SetDestinationPayload{Revision: resp.Revision, LibraryID: f.lib.ID, LibraryPathID: second.ID})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, os.Remove(gone))
+
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	failed := book(t, resp, "Neuromancer")
+	assert.Equal(t, models.UploadBookStatusReview, failed.Status)
+	require.NotNil(t, failed.Error)
+	assert.Equal(t, "Shisho can't find this folder.", *failed.Error)
+	require.Len(t, f.libraryBooks(), 1)
+
+	// Finishing waits for it; discarding drops it and keeps Dune.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", nil)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	rec = f.do(f.user, http.MethodDelete, "/api/uploads/current", nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Len(t, f.libraryBooks(), 1)
+	assert.Empty(t, f.heldFiles())
+}
+
+func TestUpload_ChangesAgainstAnOutdatedCopyAreRefused(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	dune := book(t, resp, "Dune")
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", dune.ID), uploads.ChangePayload{Revision: resp.Revision})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	after := decode[uploads.UploadResponse](t, rec)
+	assert.Equal(t, models.UploadBookStatusRemoved, book(t, after, "Dune").Status)
+	assert.Equal(t, models.UploadFileStatusRemoved, file(t, after, "Dune.epub").Status)
+
+	neuromancer := book(t, resp, "Neuromancer")
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", neuromancer.ID), uploads.ChangePayload{Revision: resp.Revision})
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Neuromancer").Status)
+}
+
+func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	resp := f.create(source{path: path})
+	fr := file(t, resp, "Dune.epub")
+	require.Equal(t, http.StatusNoContent, f.startTransfer(fr.ID).Code)
+
+	admin := f.insertUser("admin", models.RoleAdmin, nil)
+	assert.Equal(t, http.StatusNoContent, f.do(admin, http.MethodGet, "/api/uploads/current", nil).Code)
+	rec := f.request(admin, http.MethodPatch, uploads.TransferBasePath+fr.StorageID, []byte("x"), map[string]string{
+		"Tus-Resumable": "1.0.0", "Upload-Offset": "0", echo.HeaderContentType: "application/offset+octet-stream",
+	})
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	rec = f.do(admin, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", fr.ID), uploads.ChangePayload{})
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
+		user := f.insertUser(role, role, nil)
+		assert.Equal(t, http.StatusForbidden, f.do(user, http.MethodGet, "/api/uploads/current", nil).Code, role)
+		assert.Equal(t, http.StatusForbidden, f.do(user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{}).Code, role)
+	}
+
+	// A second Upload waits for the first.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{Files: []uploads.CreateUploadFile{{Name: "Other.epub", Size: 10}}})
+	assert.Equal(t, http.StatusConflict, rec.Code)
+}
+
+func TestUpload_DestinationsNeedLibraryAccess(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	other := &models.Library{Name: "Private", CoverAspectRatio: "book", LibraryPaths: []*models.LibraryPath{{Filepath: t.TempDir()}}}
+	require.NoError(t, libraries.NewService(f.db).CreateLibrary(f.ctx, other))
+	limited := f.insertUser("limited", models.RoleLibrarian, &f.lib.ID)
+	f.user = limited
+
+	rec := f.do(limited, http.MethodGet, "/api/uploads/options", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	options := decode[uploads.UploadOptionsResponse](t, rec)
+	require.Len(t, options.Destinations, 1)
+	assert.Equal(t, f.lib.ID, options.Destinations[0].LibraryID)
+
+	src := t.TempDir()
+	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	rec = f.do(limited, http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{Revision: resp.Revision, LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Access lost before adding: the Book stays in the review with why.
+	_, err := f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", limited.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: limited.ID, LibraryID: &other.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.add()
+	dune := book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, dune.Status)
+	require.NotNil(t, dune.Error)
+	assert.Equal(t, "You can no longer add books to this library.", *dune.Error)
+	assert.Empty(t, f.libraryBooks())
+}
+
+func TestUpload_RefusesAFileThatWouldFillTheDisk(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	paths := []string{
+		testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune"}),
+		testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer"}),
+	}
+	resp := f.create(source{path: paths[0]}, source{path: paths[1]})
+	dune, neuromancer := file(t, resp, "Dune.epub"), file(t, resp, "Neuromancer.epub")
+	// Room for one file and the reserve, not two.
+	f.service().SetFreeSpace(func(string) (int64, error) {
+		return uploads.FreeSpaceReserve + dune.Size + neuromancer.Size - 1, nil
+	})
+	require.Equal(t, http.StatusNoContent, f.startTransfer(dune.ID).Code)
+	rec := f.startTransfer(neuromancer.ID)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), "free space")
+}
+
+func TestUpload_OffWhenTheUploadFolderOverlapsALibrary(t *testing.T) {
+	t.Parallel()
+	libDir := t.TempDir()
+	f := newFixture(t, fixtureOptions{uploadDir: filepath.Join(libDir, "incoming")})
+	path := &models.LibraryPath{LibraryID: f.lib.ID, Filepath: libDir}
+	_, err := f.db.NewInsert().Model(path).Exec(f.ctx)
+	require.NoError(t, err)
+
+	rec := f.do(f.user, http.MethodGet, "/api/uploads/options", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	options := decode[uploads.UploadOptionsResponse](t, rec)
+	require.NotNil(t, options.DisabledReason)
+	assert.Contains(t, *options.DisabledReason, libDir)
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{Files: []uploads.CreateUploadFile{{Name: "Dune.epub", Size: 10}}})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+
+	// A Library path can't be added over upload_dir either.
+	admin := f.insertUser("admin", models.RoleAdmin, nil)
+	rec = f.do(admin, http.MethodPost, "/api/libraries", map[string]any{
+		"name": "Incoming", "cover_aspect_ratio": "book", "library_paths": []string{f.cfg.UploadDirectory()},
+	})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "upload folder")
+}
+
+func TestUpload_EndsAfterAWeekIdle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", book(t, resp, "Neuromancer").ID), uploads.ChangePayload{Revision: resp.Revision})
+	require.Equal(t, http.StatusOK, rec.Code)
+	f.add()
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{Files: []uploads.CreateUploadFile{{Name: "Hyperion.epub", Size: 10}}})
+	assert.Equal(t, http.StatusCreated, rec.Code, "an Upload with nothing left to add is finished by the next")
+
+	service := f.service()
+	require.NoError(t, service.Expire(f.ctx))
+	assert.Equal(t, http.StatusOK, f.do(f.user, http.MethodGet, "/api/uploads/current", nil).Code, "not idle yet")
+	service.SetNow(func() time.Time { return time.Now().Add(uploads.IdleLimit + time.Hour) })
+	require.NoError(t, service.Expire(f.ctx))
+	assert.Equal(t, http.StatusNoContent, f.do(f.user, http.MethodGet, "/api/uploads/current", nil).Code)
+	var records []*models.Upload
+	require.NoError(t, f.db.NewSelect().Model(&records).Order("u.id").Scan(f.ctx))
+	require.Len(t, records, 1, "the Upload that added nothing leaves no record")
+	assert.Equal(t, models.UploadStatusFinished, records[0].Status)
+	assert.Len(t, f.libraryBooks(), 1)
+	assert.Empty(t, f.heldFiles())
+}
+
+func TestUpload_NewFilesJoinTheirBookInTheReview(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+		{path: testgen.GenerateEPUB(t, src, "Dune Messiah.epub", testgen.EPUBOptions{Title: "Dune Messiah", Authors: []string{"Frank Herbert"}})},
+	}
+	resp := f.create(sources...)
+	// The PDF arrives first, alone, then the rest.
+	f.send(file(t, resp, "Dune.pdf"), sources[1].path, 1<<20)
+	f.service().Wait()
+	first := f.current()
+	require.Len(t, first.Books, 1)
+	resp = f.sendAll(first, sources[0], sources[2])
+	require.Len(t, resp.Books, 2)
+	dune := book(t, resp, "Dune")
+	assert.Equal(t, first.Books[0].ID, dune.ID)
+	assert.Equal(t, dune.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	titles := []string{}
+	for _, b := range resp.Books {
+		titles = append(titles, b.Title)
+	}
+	slices.Sort(titles)
+	assert.Equal(t, []string{"Dune", "Dune Messiah"}, titles)
+	// The PDF had no author, so the Book takes the EPUB's.
+	assert.Equal(t, []string{"Frank Herbert"}, []string(dune.Authors))
+}

@@ -217,3 +217,25 @@ func TestServiceUpdate_EmptyDescriptionClearsIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, untouched.Description)
 }
+
+// Uploading has nothing to read, so a role can only be given its write.
+func TestServiceCreate_UploadsTakesOnlyWrite(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	_, err := svc.Create(ctx, CreateOptions{Name: "Reader", Permissions: []PermissionInput{
+		{Resource: models.ResourceUploads, Operation: models.OperationRead},
+	}})
+	var codeErr *errcodes.Error
+	require.ErrorAs(t, err, &codeErr)
+	assert.Equal(t, http.StatusUnprocessableEntity, codeErr.HTTPCode)
+
+	role, err := svc.Create(ctx, CreateOptions{Name: "Uploader", Permissions: []PermissionInput{
+		{Resource: models.ResourceUploads, Operation: models.OperationWrite},
+	}})
+	require.NoError(t, err)
+	assert.True(t, role.HasPermission(models.ResourceUploads, models.OperationWrite))
+}

@@ -21,6 +21,13 @@ var ValidResources = []string{
 	models.ResourceJobs,
 	models.ResourceConfig,
 	models.ResourceShares,
+	models.ResourceUploads,
+}
+
+// writeOnlyResources are resources with nothing to read, which take only
+// write.
+var writeOnlyResources = map[string]bool{
+	models.ResourceUploads: true,
 }
 
 // ValidOperations contains all valid operation names.
@@ -61,6 +68,9 @@ func validatePermission(resource, operation string) error {
 	}
 	if !validOperation {
 		return errcodes.ValidationError("Invalid operation: " + operation)
+	}
+	if writeOnlyResources[resource] && operation != models.OperationWrite {
+		return errcodes.ValidationError("Invalid operation for " + resource + ": " + operation)
 	}
 
 	return nil

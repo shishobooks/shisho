@@ -1,0 +1,23 @@
+package uploads
+
+import (
+	"context"
+	"time"
+)
+
+// SetBeforeImport sets the hook called before each file of a Book is
+// imported, for tests that act partway through adding.
+func (s *Service) SetBeforeImport(fn func(path string)) { s.beforeImport = fn }
+
+// SetNow replaces the clock.
+func (s *Service) SetNow(now func() time.Time) { s.now = now }
+
+// SetFreeSpace replaces how free space is measured.
+func (s *Service) SetFreeSpace(fn func(path string) (int64, error)) { s.freeSpace = fn }
+
+// Stop cancels the Service's background work without waiting for it, as
+// Shisho stopping partway through does.
+func (s *Service) Stop() { s.cancel() }
+
+// Ctx is the Service's background context.
+func (s *Service) Ctx() context.Context { return s.ctx }

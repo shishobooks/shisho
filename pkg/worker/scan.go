@@ -590,6 +590,8 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 	type unopenedKey struct{ extension, mimeType string }
 	unopened := map[unopenedKey]int{}
 	takesMislabeled := w.mislabeledTaker(ctx, library.ID, jobConversionLog(jobLog))
+	// claimedPaths are files in folders Uploads are adding Books to.
+	var claimedPaths []string
 
 	// Go through all the library paths to find all the .cbz files.
 	for _, libraryPath := range library.LibraryPaths {
@@ -606,6 +608,12 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 			}
 			if info.IsDir() {
 				// We don't do anything explicitly to directories.
+				return nil
+			}
+			// A file an Upload is adding is the Upload's to import. It's
+			// there, so orphan cleanup must not take its File for missing.
+			if w.claimedByUpload(path) {
+				claimedPaths = append(claimedPaths, path)
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(path))
@@ -871,8 +879,8 @@ dispatchLoop:
 	// Cleanup orphaned files (in DB but not on disk) using batch operations.
 	// Uses the pre-loaded files from before the scan to avoid a second DB query.
 	// The cache is passed so that files already reconciled as moves are skipped.
-	scannedPaths := make(map[string]struct{}, len(filesToScan))
-	for _, path := range filesToScan {
+	scannedPaths := make(map[string]struct{}, len(filesToScan)+len(claimedPaths))
+	for _, path := range slices.Concat(filesToScan, claimedPaths) {
 		scannedPaths[path] = struct{}{}
 	}
 	if existingFiles != nil {

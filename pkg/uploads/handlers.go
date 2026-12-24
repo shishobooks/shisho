@@ -1,0 +1,240 @@
+package uploads
+
+import (
+	"net/http"
+
+	"github.com/labstack/echo/v4"
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/auth"
+	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/httputil"
+)
+
+type handler struct {
+	service *Service
+}
+
+// refused maps the service's refusals to what the handlers answer.
+func refused(err error) error {
+	var disabled *DisabledError
+	switch {
+	case errors.As(err, &disabled):
+		return errcodes.InvalidState(disabled.Reason)
+	case errors.Is(err, ErrNoUpload):
+		return errcodes.NotFound("Upload")
+	case errors.Is(err, ErrUploadOpen):
+		return errcodes.Conflict("Finish your current upload first.")
+	case errors.Is(err, ErrStale):
+		return errcodes.Conflict("This upload changed since the page loaded, so your change wasn't saved. Check it and try again.")
+	case errors.Is(err, ErrBookNotFound):
+		return errcodes.NotFound("Upload book")
+	case errors.Is(err, ErrFileNotFound):
+		return errcodes.NotFound("Upload file")
+	case errors.Is(err, ErrNotInReview):
+		return errcodes.InvalidState("This is no longer in the review.")
+	case errors.Is(err, ErrNothingReady):
+		return errcodes.InvalidState("No book is ready to add yet. Books can be added once their files have arrived and they have somewhere to go.")
+	case errors.Is(err, ErrAdding):
+		return errcodes.InvalidState("Books are being added. Wait for them to finish first.")
+	case errors.Is(err, ErrPending):
+		return errcodes.InvalidState("Some books haven't been added yet. Add them or discard the upload.")
+	case errors.Is(err, ErrDestination):
+		return errcodes.ValidationError("Choose one of the library's folders.")
+	case errors.Is(err, ErrNoLibraryAccess):
+		return errcodes.LibraryAccessDenied()
+	case errors.Is(err, ErrNotEnoughSpace):
+		return errcodes.InvalidState("There isn't enough free space on the server for this file.")
+	case errors.Is(err, ErrNoneUploadable):
+		return errcodes.ValidationError("None of these files can be uploaded.")
+	case errors.Is(err, ErrTransferDone):
+		return errcodes.InvalidState("This file isn't waiting to be sent.")
+	}
+	return err
+}
+
+func (h *handler) options(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Options(c.Request().Context(), user)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// current returns the caller's open Upload, or no content when there is
+// none, which is the usual state rather than a failure.
+func (h *handler) current(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Current(c.Request().Context(), user)
+	if errors.Is(err, ErrNoUpload) {
+		return errors.WithStack(c.NoContent(http.StatusNoContent))
+	}
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+func (h *handler) create(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := CreateUploadPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	resp, err := h.service.Create(c.Request().Context(), user, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusCreated, resp))
+}
+
+// startTransfer makes the server ready for one file's pieces, refusing it
+// when the disk would be left too full.
+func (h *handler) startTransfer(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	if err := h.service.StartTransfer(c.Request().Context(), user, fileID); err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.NoContent(http.StatusNoContent))
+}
+
+// transfer answers tus's HEAD and PATCH for one of the caller's files.
+func (h *handler) transfer(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	if err := h.service.ServeTransfer(c.Response(), c.Request(), user, c.Param("storageId")); err != nil {
+		return refused(err)
+	}
+	return nil
+}
+
+func (h *handler) setDestination(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SetDestinationPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetDestination(c.Request().Context(), user, params)
+	})
+}
+
+func (h *handler) setBookDestination(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := SetDestinationPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetBookDestination(c.Request().Context(), user, bookID, params)
+	})
+}
+
+func (h *handler) removeBook(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := ChangePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.RemoveBook(c.Request().Context(), user, bookID, params)
+	})
+}
+
+func (h *handler) removeFile(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := ChangePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.RemoveFile(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) add(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := ChangePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.Add(c.Request().Context(), user, params)
+	})
+}
+
+// finish ends an Upload with nothing left to add, keeping the record of
+// what it added.
+func (h *handler) finish(c echo.Context) error {
+	return h.end(c, false)
+}
+
+// discard ends an Upload, dropping what's still in the review. Added Books
+// stay.
+func (h *handler) discard(c echo.Context) error {
+	return h.end(c, true)
+}
+
+func (h *handler) end(c echo.Context, discard bool) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	if err := h.service.End(c.Request().Context(), user, discard); err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.NoContent(http.StatusNoContent))
+}
+
+func (h *handler) respond(c echo.Context, fn func() (UploadResponse, error)) error {
+	resp, err := fn()
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}

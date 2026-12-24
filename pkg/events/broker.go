@@ -21,6 +21,11 @@ const EventTypeScanProgress = "scan.progress"
 // Shisho for the first time. Only the Device's owner receives them.
 const EventTypeDeviceConnected = "device.connected"
 
+// EventTypeUploadChanged is the type of events saying an Upload changed on
+// the server, as a file was checked or a Book added. Only the Upload's user
+// receives it.
+const EventTypeUploadChanged = "upload.changed"
+
 // Event represents a server-sent event with a named type and JSON data.
 type Event struct {
 	Type string
@@ -132,6 +137,12 @@ func NewJobEvent(eventType string, jobID int, status, jobType string, libraryID 
 		data = fmt.Sprintf(`{"job_id":%d,"status":"%s","type":"%s","library_id":%d}`, jobID, status, jobType, *libraryID)
 	}
 	return Event{Type: eventType, Data: data}
+}
+
+// NewUploadChangedEvent builds the event that tells userID their Upload
+// uploadID changed on the server.
+func NewUploadChangedEvent(uploadID, userID int) Event {
+	return Event{Type: EventTypeUploadChanged, Data: fmt.Sprintf(`{"upload_id":%d}`, uploadID), UserID: userID}
 }
 
 // NewDeviceConnectedEvent builds the event that tells userID that their

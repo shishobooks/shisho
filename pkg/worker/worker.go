@@ -27,6 +27,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/series"
 	"github.com/shishobooks/shisho/pkg/tags"
+	"github.com/shishobooks/shisho/pkg/uploads"
 
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
@@ -77,6 +78,12 @@ type Worker struct {
 	pdfPageCache *pdfpages.Cache
 
 	monitor *Monitor
+
+	// uploads runs Uploads, which read and add their files through the
+	// worker. uploadClaims are the folders Uploads are adding Books to,
+	// which Scans and the monitor leave alone (see ClaimUploadFolder).
+	uploads      *uploads.Service
+	uploadClaims uploadClaims
 
 	// conversionMu runs one input conversion pass at a time (see
 	// runInputConverters), so a scan and the monitor never convert the same
@@ -217,10 +224,24 @@ func New(cfg *config.Config, db *bun.DB, pluginService *plugins.Service, pm *plu
 		}
 	}
 
+	w.uploads = uploads.NewService(db, cfg, broker, w)
+
 	return w
 }
 
+// Uploads is the service that runs Uploads, which the routes share.
+// It's nil on a nil Worker, as route tests that need no worker pass.
+func (w *Worker) Uploads() *uploads.Service {
+	if w == nil {
+		return nil
+	}
+	return w.uploads
+}
+
 func (w *Worker) Start() {
+	// Before Scans and the monitor start, so neither imports a file a Book
+	// was being added with when Shisho stopped.
+	w.startUploads()
 	go w.fetchJobs()
 	for i := 0; i < w.config.WorkerProcesses; i++ {
 		go w.processJobs()
@@ -562,6 +583,9 @@ func (w *Worker) Shutdown() {
 	// wouldn't observe w.shutdown until their driver-level timeouts fired.
 	if w.cancel != nil {
 		w.cancel()
+	}
+	if w.uploads != nil {
+		w.uploads.Close()
 	}
 
 	close(w.shutdown)

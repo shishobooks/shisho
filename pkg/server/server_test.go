@@ -172,7 +172,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 			for _, route := range e.Routes() {
 				routes[route.Method+" "+route.Path] = true
 				if demo {
-					for _, prefix := range []string{"/opds", "/ereader", "/e/", "/kobo", "/koreader", "/api/plugins", "/api/test", "/api/share/"} {
+					for _, prefix := range []string{"/opds", "/ereader", "/e/", "/kobo", "/koreader", "/api/plugins", "/api/test", "/api/share/", "/api/uploads"} {
 						// The KOReader plugin's routes are all POSTs, which
 						// the middleware refuses.
 						if strings.HasPrefix(route.Path, "/koreader/plugin/") && route.Method == http.MethodPost {
@@ -209,6 +209,9 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"GET /api/share/:token/files/:fileId/download",
 				"HEAD /api/share/:token/files/:fileId/download",
 				"GET /api/users/directory",
+				// Demo Mode adds no books, so uploading isn't there at all.
+				"GET /api/uploads/current", "POST /api/uploads",
+				"PATCH /api/uploads/transfers/:storageId", "HEAD /api/uploads/transfers/:storageId",
 			} {
 				assert.Equal(t, !demo, routes[route], route)
 			}

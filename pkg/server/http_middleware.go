@@ -72,9 +72,11 @@ func requestLoggerMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 		// "/*" is the frontend fallback pattern server.New registers. The log
 		// viewer refetches /api/logs whenever a line is logged, so logging
-		// that request would feed itself and fill the ring buffer.
+		// that request would feed itself and fill the ring buffer. An
+		// upload's file arrives in many pieces, one request each, so only a
+		// piece refused is logged.
 		switch c.Path() {
-		case "/*", "/", "/api/logs":
+		case "/*", "/", "/api/logs", "/api/uploads/transfers/:storageId":
 			if c.Response().Status < 400 {
 				return nil
 			}

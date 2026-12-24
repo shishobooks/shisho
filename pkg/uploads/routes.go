@@ -1,0 +1,27 @@
+package uploads
+
+import (
+	"github.com/labstack/echo/v4"
+)
+
+// RegisterRoutes registers the Upload routes on a group the server has
+// configured with authentication and Uploads Write. Every route acts only
+// on the signed-in user's own Upload, so another user's is not found, for
+// admins too. Demo Mode doesn't register them.
+func RegisterRoutes(g *echo.Group, service *Service) {
+	h := &handler{service: service}
+
+	g.GET("/options", h.options)
+	g.GET("/current", h.current)
+	g.POST("", h.create)
+	g.DELETE("/current", h.discard)
+	g.POST("/current/finish", h.finish)
+	g.POST("/current/add", h.add)
+	g.POST("/current/destination", h.setDestination)
+	g.PATCH("/current/books/:bookId", h.setBookDestination)
+	g.POST("/current/books/:bookId/remove", h.removeBook)
+	g.POST("/current/files/:fileId/remove", h.removeFile)
+	g.POST("/current/files/:fileId/transfer", h.startTransfer)
+	g.HEAD("/transfers/:storageId", h.transfer)
+	g.PATCH("/transfers/:storageId", h.transfer)
+}

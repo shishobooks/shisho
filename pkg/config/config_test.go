@@ -101,6 +101,24 @@ func TestNew_Defaults(t *testing.T) {
 	assert.Equal(t, 85, cfg.PDFRenderQuality)
 }
 
+// Uploads are held in the cache directory unless upload_dir says where,
+// following a cache_dir that was moved.
+func TestNew_UploadDir(t *testing.T) {
+	t.Setenv("DATABASE_FILE_PATH", "/tmp/test.db")
+	t.Setenv("JWT_SECRET", testJWTSecret)
+	t.Setenv("CONFIG_FILE", "/nonexistent/config.yaml")
+	t.Setenv("CACHE_DIR", "/srv/cache")
+
+	cfg, err := New()
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/cache/uploads", cfg.UploadDir)
+
+	t.Setenv("UPLOAD_DIR", "/mnt/big/uploads")
+	cfg, err = New()
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/big/uploads", cfg.UploadDir)
+}
+
 func TestNew_PDFRenderDPI_Validation(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.yaml")

@@ -68,6 +68,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/tags"
 	"github.com/shishobooks/shisho/pkg/testutils"
 	"github.com/shishobooks/shisho/pkg/updatecheck"
+	"github.com/shishobooks/shisho/pkg/uploads"
 	"github.com/shishobooks/shisho/pkg/users"
 	"github.com/shishobooks/shisho/pkg/version"
 	"github.com/shishobooks/shisho/pkg/worker"
@@ -410,6 +411,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	libraries.RegisterRoutes(librariesGroup, db, authMiddleware, libraries.RegisterRoutesOptions{
 		OnLibraryChanged: w.RefreshMonitorWatches,
 		OnLibraryDeleted: w.StopLibraryJobs,
+		UploadDir:        cfg.UploadDirectory(),
 	})
 	if !cfg.DemoMode {
 		plugins.RegisterLibraryRoutes(librariesGroup, svcs.plugins, pm, authMiddleware)
@@ -435,6 +437,16 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 		libraryUnopenedFilesGroup := e.Group("/libraries")
 		libraryUnopenedFilesGroup.Use(authMiddleware.Authenticate)
 		libraries.RegisterUnopenedFileRoutes(libraryUnopenedFilesGroup, db, authMiddleware)
+	}
+
+	// Uploads are each user's own, so every route needs only Uploads Write
+	// and acts on the caller's Upload. Demo Mode adds no books, so it
+	// leaves them out.
+	if !cfg.DemoMode {
+		uploadsGroup := e.Group("/uploads")
+		uploadsGroup.Use(authMiddleware.Authenticate)
+		uploadsGroup.Use(authMiddleware.RequirePermission(models.ResourceUploads, models.OperationWrite))
+		uploads.RegisterRoutes(uploadsGroup, w.Uploads())
 	}
 
 	// Jobs routes

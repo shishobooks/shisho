@@ -21,6 +21,7 @@ var notShifted = map[string]string{
 	"file_tracks.file_modified_at":            "the Track's modification time on disk, which a scan compares against",
 	"files.release_date":                      "the work's publication date",
 	"kobo_sync_point_books.cover_modified_at": "the cover file's modification time on disk, which Kobo sync compares against",
+	"upload_files.modified_at":                "the uploaded file's modification time on the user's computer",
 }
 
 type activityColumn struct {
