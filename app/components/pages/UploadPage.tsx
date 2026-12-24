@@ -62,6 +62,7 @@ import {
   arrivedBytes,
   transferOf,
   transfers,
+  uploadProgress,
   useTransfers,
   type Transfer,
 } from "@/libraries/uploadTransfers";
@@ -833,8 +834,7 @@ const Review = ({
   const reconnecting = sending.some(
     (t) => t.reconnecting && (t.status === "queued" || t.status === "sending"),
   );
-  const total = waiting.reduce((sum, f) => sum + f.size, 0);
-  const arrived = waiting.reduce((sum, f) => sum + arrivedBytes(f, sending), 0);
+  const { arrived, total } = uploadProgress(upload, sending);
 
   return (
     <div className="space-y-6">

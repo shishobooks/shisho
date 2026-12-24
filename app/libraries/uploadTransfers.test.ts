@@ -6,6 +6,7 @@ import {
   smallerPieceSize,
   SMALLEST_PIECE_SIZE,
   Transfers,
+  uploadProgress,
 } from "@/libraries/uploadTransfers";
 import type { UploadResponse } from "@/types";
 
@@ -350,6 +351,45 @@ describe("Transfers", () => {
     expect(server.offsets.get("s3.epub")).toBe(100);
   });
 
+  it("sends the rest of a file taken out partway and then put back", async () => {
+    const file = new File([new Uint8Array(5000)], "book1.epub");
+    const server = new FakeServer(16 * MiB, { "s1.epub": 5000 });
+    let release = () => {};
+    server.held.set(
+      "s1.epub",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: async () => {},
+      storage: memoryStorage(),
+    });
+    const upload = uploadOf([{ id: 1, size: 5000 }]);
+    transfers.send(upload, [{ file, uploadFileId: 1 }]);
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Taken out while it's being sent: it stops, and isn't counted as sent.
+    const removed = {
+      ...upload,
+      files: [{ ...upload.files[0], status: "removed" as const }],
+    };
+    transfers.sync(removed);
+    expect(transfers.isSending()).toBe(false);
+    expect(transfers.getSnapshot()[0].status).not.toBe("sent");
+
+    // Put back, it carries on with the file this tab still holds.
+    server.held.delete("s1.epub");
+    release();
+    transfers.sync(upload);
+    expect(transfers.isSending()).toBe(true);
+    await waitUntilSent(transfers);
+    expect(server.offsets.get("s1.epub")).toBe(5000);
+    expect(transfers.getSnapshot()[0].status).toBe("sent");
+  });
+
   it("tries the size that works after a late refusal of a larger piece", async () => {
     const first = new File([new Uint8Array(2 * MiB)], "book1.epub");
     const second = new File([new Uint8Array(2 * MiB)], "book2.epub");
@@ -396,5 +436,23 @@ describe("Transfers", () => {
     await waitUntilSent(transfers);
     expect(transfers.getSnapshot()[1].status).toBe("sent");
     expect(server.offsets.get("s2.epub")).toBe(second.size);
+  });
+});
+
+describe("uploadProgress", () => {
+  it("measures the whole Upload, so a file that arrives stays counted", () => {
+    const upload = uploadOf([
+      { id: 1, size: 100 },
+      { id: 2, size: 300 },
+      { id: 3, size: 50 },
+      { id: 4, size: 70 },
+    ]);
+    upload.files[0].status = "ready";
+    upload.files[1].received_bytes = 100;
+    // Taken out, and a type that was never sent, don't count.
+    upload.files[2].status = "removed";
+    upload.files[3].status = "problem";
+    upload.files[3].problem = "unsupported";
+    expect(uploadProgress(upload, [])).toEqual({ arrived: 200, total: 400 });
   });
 });

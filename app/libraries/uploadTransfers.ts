@@ -48,7 +48,10 @@ export type TransferStatus =
   // Sent in full; the server checks it next.
   | "sent"
   // Refused for good, as for too little free space.
-  | "failed";
+  | "failed"
+  // Taken out of the Upload partway: sent on from where it stopped if it's
+  // put back.
+  | "out";
 
 export interface Transfer {
   uploadFileId: number;
@@ -189,7 +192,8 @@ export class Transfers {
 
   /**
    * Follows the Upload as the server has it: transfers of files it no
-   * longer waits for stop, and a different or no Upload drops them all.
+   * longer waits for stop, a file put back carries on, and a different or
+   * no Upload drops them all.
    */
   sync(upload: UploadResponse | null) {
     if (!upload) {
@@ -200,8 +204,33 @@ export class Transfers {
     let changed = false;
     for (const remote of upload.files) {
       const entry = this.entries.get(remote.id);
-      if (!entry || remote.status === "waiting") continue;
-      if (entry.transfer.status !== "sent") {
+      if (!entry) continue;
+      const { status } = entry.transfer;
+      if (remote.status === "removed") {
+        if (status !== "sent" && status !== "out") {
+          this.stop(entry);
+          entry.transfer = {
+            ...entry.transfer,
+            status: "out",
+            error: undefined,
+            reconnecting: false,
+          };
+          changed = true;
+        }
+        continue;
+      }
+      if (remote.status === "waiting") {
+        if (status === "out") {
+          entry.transfer = {
+            ...entry.transfer,
+            status: "queued",
+            sent: remote.received_bytes ?? entry.transfer.sent,
+          };
+          changed = true;
+        }
+        continue;
+      }
+      if (status !== "sent") {
         this.stop(entry);
         entry.transfer = {
           ...entry.transfer,
@@ -465,4 +494,20 @@ export const transferOf = (file: UploadFileResponse, sending: Transfer[]) => {
     sendingById.set(sending, byId);
   }
   return byId.get(file.id);
+};
+
+/**
+ * How much of the whole Upload has arrived, so a file that arrives stays
+ * counted. Files taken out, and types that are never sent, aren't counted.
+ */
+export const uploadProgress = (upload: UploadResponse, sending: Transfer[]) => {
+  let arrived = 0;
+  let total = 0;
+  for (const f of upload.files) {
+    if (f.status === "removed") continue;
+    if (f.problem === "unsupported" || f.problem === "audio") continue;
+    total += f.size;
+    arrived += arrivedBytes(f, sending);
+  }
+  return { arrived, total };
 };

@@ -23,8 +23,8 @@ import {
 } from "@/hooks/useUploadEntry";
 import { toastRequestError } from "@/libraries/api";
 import {
-  arrivedBytes,
   transfers,
+  uploadProgress,
   useTransfers,
 } from "@/libraries/uploadTransfers";
 import { cn } from "@/libraries/utils";
@@ -194,8 +194,7 @@ export const UploadTracker = () => {
   const files = upload.files.filter(
     (f) => f.status === "waiting" && transfers.has(f.id),
   );
-  const total = files.reduce((sum, f) => sum + f.size, 0);
-  const done = files.reduce((sum, f) => sum + arrivedBytes(f, sending), 0);
+  const { arrived: done, total } = uploadProgress(upload, sending);
   return (
     <div
       aria-live="polite"
