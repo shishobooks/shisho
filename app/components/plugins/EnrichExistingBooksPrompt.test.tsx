@@ -155,19 +155,21 @@ describe("Enrich existing books after installing an enricher", () => {
       name: "Enrich your 1,234 existing books?",
     });
     expect(prompt).toHaveTextContent(
-      /goodreads runs on books as they're scanned/i,
+      "Scans skip books whose files haven't changed, so Goodreads hasn't run on the books you already have. Enriching runs only this plugin on them.",
     );
-    expect(prompt).toHaveTextContent(
-      /enriching runs only goodreads on the books you already have, skipping libraries where it's set to run when manually identifying or never/i,
-    );
-    expect(prompt).toHaveTextContent(
-      /fills in empty details and replaces details that came from the files/i,
-    );
-    expect(prompt).toHaveTextContent(
-      /keeps manual edits and values your other plugins set/i,
-    );
-    expect(prompt).toHaveTextContent(/takes a while/i);
-    expect(prompt).toHaveTextContent(/service for every book it works with/i);
+    const details = within(prompt).getByRole("list", {
+      name: "What enriching does",
+    });
+    expect(
+      within(details)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Fills in empty details and replaces ones that came from the files.",
+      "Keeps manual edits and what your other plugins set, including in Identify.",
+      "Skips libraries where it's set to run when manually identifying, or never.",
+      "Takes a while, and calls the plugin's service for each book it works with.",
+    ]);
 
     await user.click(
       within(prompt).getByRole("button", { name: "Enrich books" }),

@@ -31,6 +31,7 @@ export const EnrichExistingBooksPrompt = ({
   onClose,
 }: EnrichExistingBooksPromptProps) => {
   const pluginName = plugin?.name ?? null;
+  const name = pluginName ?? "the plugin";
   // Counted afresh for each install, so the number is current.
   const countQuery = useBooks(
     { limit: 1 },
@@ -66,7 +67,7 @@ export const EnrichExistingBooksPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Enrich books"
-      description={`${pluginName ?? "The plugin"} runs on books as they're scanned, and scans skip books whose files haven't changed. Enriching runs only ${pluginName ?? "this plugin"} on the books you already have, skipping libraries where it's set to run when manually identifying or never. It fills in empty details and replaces details that came from the files themselves, and keeps manual edits and values your other plugins set, including ones you chose in Identify. It takes a while and calls the plugin's service for every book it works with.`}
+      description={`Scans skip books whose files haven't changed, so ${name} hasn't run on the books you already have. Enriching runs only this plugin on them.`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {
@@ -75,6 +76,27 @@ export const EnrichExistingBooksPrompt = ({
       open={open}
       title={`Enrich your ${formatCount(bookCount, "existing book")}?`}
       variant="default"
-    />
+    >
+      <ul
+        aria-label="What enriching does"
+        className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground"
+      >
+        <li>
+          Fills in empty details and replaces ones that came from the files.
+        </li>
+        <li>
+          Keeps manual edits and what your other plugins set, including in
+          Identify.
+        </li>
+        <li>
+          Skips libraries where it&apos;s set to run when manually identifying,
+          or never.
+        </li>
+        <li>
+          Takes a while, and calls the plugin&apos;s service for each book it
+          works with.
+        </li>
+      </ul>
+    </ConfirmDialog>
   );
 };
