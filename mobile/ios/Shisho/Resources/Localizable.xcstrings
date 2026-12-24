@@ -2139,7 +2139,7 @@
     "Signing in was canceled." : {
 
     },
-    "Signing out removes this device from your account on the server. The library on it stays until you sign in again." : {
+    "Signing out stops this device syncing with your account. The library stays on it, and signing in again brings it up to date." : {
 
     },
     "Signs in to this account again" : {

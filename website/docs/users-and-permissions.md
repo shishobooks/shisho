@@ -190,7 +190,7 @@ Set a device up from Shisho opened at the address your devices use, not `localho
 | **OPDS app** | OPDS, for other reading apps such as Thorium, Panels, etc. | Any file type | Your default Delivery Rules |
 | **Browser** | eReader browser, for any other e-reader's web browser | Any file type | Your default Delivery Rules |
 
-A **Shisho app** Device isn't added here: the [Shisho app](./shisho-app.md#sign-in) adds one when it signs in. It reaches every library you can access, receives each file as it is with no Delivery Rules, and has no password to show or regenerate.
+A **Shisho app** Device isn't added here: the [Shisho app](./shisho-app.md#sign-in) adds one the first time it signs in. It reaches every library you can access, receives each file as it is with no Delivery Rules, and has no password to show or regenerate.
 
 A Device's password works only in the ways its type connects; a Browser Device's password in a Kobo sync URL, for example, is refused. The Device's page shows setup steps for each way it connects under **Setup**.
 

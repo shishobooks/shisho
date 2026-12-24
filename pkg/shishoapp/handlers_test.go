@@ -322,15 +322,14 @@ func TestSignIn_RecordsTheAppsPlatform(t *testing.T) {
 
 	// An app that signed in before the header names its platform on its
 	// next sync.
-	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword)})
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	credential := f.signInAs("install-old-app")
+	deviceID := deviceIDFor(t, f, credential)
+	device, err = f.h.devices.Retrieve(f.ctx, userID, deviceID)
 	require.NoError(t, err)
 	assert.Nil(t, device.AppPlatform)
-	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential, platform: "ios"})
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: credential, platform: "ios"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	device, err = f.h.devices.Retrieve(f.ctx, userID, deviceID)
 	require.NoError(t, err)
 	require.NotNil(t, device.AppPlatform)
 	assert.Equal(t, devices.AppPlatformIOS, *device.AppPlatform)
@@ -396,6 +395,101 @@ func TestSignOut_EndsTheCredential(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: credential})
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// Signing out keeps the Device, marked signed out, so its Reading Sessions
+// keep naming it. Signing in again from the same installation takes the
+// Device back, with a new credential and the name its owner gave it.
+func TestSignOut_KeepsTheDeviceForTheInstallationsNextSignIn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.audiobook()
+	userID := f.addUser()
+	now := time.Now()
+	f.accountSince(userID, now.Add(-time.Hour))
+	credential := f.signIn()
+	deviceID := deviceIDFor(t, f, credential)
+	f.journal(credential, now, event("s1", JournalEventReadingSession, now, session(now.Add(-20*time.Minute), now.Add(-10*time.Minute))))
+	renamed := "Robin's iPhone"
+	_, err := f.h.devices.Update(f.ctx, userID, deviceID, devices.UpdateDeviceOptions{Name: &renamed})
+	require.NoError(t, err)
+
+	rec := f.do(call{method: http.MethodDelete, path: "/mobile/device", credential: credential})
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	device, err := f.h.devices.Retrieve(f.ctx, userID, deviceID)
+	require.NoError(t, err)
+	assert.NotNil(t, device.SignedOutAt)
+	assert.NotEqual(t, credential, device.Credential)
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE source_device_id = ?`, deviceID))
+
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp SignInResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, deviceID, resp.DeviceID)
+	assert.Equal(t, renamed, resp.DeviceName)
+	assert.NotEqual(t, credential, resp.Credential)
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM devices`))
+	device, err = f.h.devices.Retrieve(f.ctx, userID, deviceID)
+	require.NoError(t, err)
+	assert.Nil(t, device.SignedOutAt)
+	assert.Equal(t, "1.0.0 (1)", *device.AppVersion)
+
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential})
+	assert.Equal(t, http.StatusOK, rec.Code)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: credential})
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// Only the same user's same installation takes a Device back.
+func TestSignIn_AnotherInstallationOrUserGetsItsOwnDevice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	userID := f.addUser()
+	first := deviceIDFor(t, f, f.signIn())
+
+	assert.NotEqual(t, first, deviceIDFor(t, f, f.signInAs("install-2")))
+
+	var otherID int
+	require.NoError(t, f.db.QueryRowContext(f.ctx,
+		`INSERT INTO users (username, password_hash, role_id, is_active) VALUES ('other', ?, 1, TRUE) RETURNING id`,
+		f.password).Scan(&otherID))
+	f.exec(`INSERT INTO user_library_access (user_id, library_id) VALUES (?, NULL)`, otherID)
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("other", testPassword)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp SignInResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.NotEqual(t, first, resp.DeviceID)
+
+	listed, err := f.h.devices.List(f.ctx, userID)
+	require.NoError(t, err)
+	assert.Len(t, listed, 2)
+}
+
+// A Device deleted on the web, or by a sign-out before signing out kept
+// Devices, left its Reading Sessions naming none. The installation's next
+// sign-in names its Device on them again, and leaves others' alone.
+func TestSignIn_NamesTheDeviceOnSessionsADeleteLeftUnnamed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.audiobook()
+	userID := f.addUser()
+	now := time.Now()
+	f.accountSince(userID, now.Add(-time.Hour))
+	credential := f.signIn()
+	// The apps send every session under its sitting's id, which is how the
+	// server knows the installation it came from.
+	f.journal(credential, now, event("s1", JournalEventReadingSession, now, sessionSoFar("sit-1", now.Add(-30*time.Minute), now.Add(-25*time.Minute), 300)))
+	other := f.signInAs("install-2")
+	f.journal(other, now, event("s2", JournalEventReadingSession, now, sessionSoFar("sit-2", now.Add(-20*time.Minute), now.Add(-15*time.Minute), 300)))
+	require.NoError(t, f.h.devices.Revoke(f.ctx, deviceIDFor(t, f, credential)))
+	require.NoError(t, f.h.devices.Revoke(f.ctx, deviceIDFor(t, f, other)))
+	assert.Equal(t, 2, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE source_device_id IS NULL`))
+
+	again := deviceIDFor(t, f, f.signIn())
+
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE source_device_id = ?`, again))
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE source_device_id IS NULL`))
 }
 
 func deviceIDFor(t *testing.T, f *fixture, credential string) string {

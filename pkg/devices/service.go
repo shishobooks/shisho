@@ -108,11 +108,69 @@ type AppDeviceOptions struct {
 	AppProtocol int
 }
 
-// CreateAppDevice adds a Shisho app Device for userID, made when an
-// installation signs in. Each sign-in makes a new Device, even from an
-// installation that signed in before, since that one's credential is gone
-// with its sign-out or revoke.
-func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDeviceOptions) (*Device, error) {
+// SignInApp returns the Shisho app Device of userID's installation signing
+// in, with a new credential. An installation that signed in before takes
+// its Device back, signed out or not, keeping the name its owner may have
+// given it, so its Reading Sessions stay together; one that never did, or
+// whose Device was deleted, gets a new Device.
+func (s *Service) SignInApp(ctx context.Context, userID int, opts AppDeviceOptions) (*Device, error) {
+	device := new(Device)
+	err := s.selectDevices(device).
+		Where("d.user_id = ? AND d.device_type = ? AND d.installation_id = ?", userID, DeviceTypeShishoApp, opts.InstallationID).
+		OrderExpr("d.created_at DESC, d.id DESC").
+		Limit(1).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.createAppDevice(ctx, userID, opts)
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	credential, err := s.newCredential(ctx, s.db, DeviceTypeShishoApp)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	_, err = s.db.NewUpdate().Model((*Device)(nil)).
+		Set("credential = ?", credential).
+		Set("signed_out_at = NULL").
+		Set("updated_at = ?", now).
+		Where("id = ?", device.ID).
+		Exec(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	device.Credential = credential
+	device.SignedOutAt = nil
+	device.UpdatedAt = now
+	if err := s.RecordApp(ctx, device, opts.AppVersion, opts.AppPlatform, opts.AppProtocol); err != nil {
+		return nil, err
+	}
+	return device, nil
+}
+
+// SignOutApp signs a Shisho app Device out: it keeps the Device, so its
+// Reading Sessions keep naming it, and gives it a credential nobody holds,
+// so the one the app had stops working.
+func (s *Service) SignOutApp(ctx context.Context, device *Device) error {
+	credential, err := s.newCredential(ctx, s.db, DeviceTypeShishoApp)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	_, err = s.db.NewUpdate().Model((*Device)(nil)).
+		Set("credential = ?", credential).
+		Set("signed_out_at = ?", now).
+		Set("updated_at = ?", now).
+		Where("id = ?", device.ID).
+		Exec(ctx)
+	return errors.WithStack(err)
+}
+
+// createAppDevice adds a Shisho app Device for an installation signing in
+// for the first time.
+func (s *Service) createAppDevice(ctx context.Context, userID int, opts AppDeviceOptions) (*Device, error) {
 	now := time.Now()
 	device := &Device{
 		ID:                uuid.New().String(),

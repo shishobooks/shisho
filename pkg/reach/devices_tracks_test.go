@@ -165,11 +165,11 @@ func TestBookDevices_AppDeviceGetsEveryFileAsItIs(t *testing.T) {
 		{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3},
 	})
 	require.NoError(t, err)
-	app, err := f.devices.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+	app, err := f.devices.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
 		Name: "Pixel", InstallationID: "install-1", AppVersion: "0.2.0 (1)", AppPlatform: devices.AppPlatformAndroid, AppProtocol: 2,
 	})
 	require.NoError(t, err)
-	older, err := f.devices.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+	older, err := f.devices.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
 		Name: "iPhone", InstallationID: "install-2", AppVersion: "0.1.0 (1)", AppPlatform: devices.AppPlatformIOS, AppProtocol: 1,
 	})
 	require.NoError(t, err)

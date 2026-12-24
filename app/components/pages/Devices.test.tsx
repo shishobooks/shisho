@@ -287,6 +287,14 @@ describe("Devices", () => {
     expect(link).toHaveTextContent("Shisho Android app");
   });
 
+  it("marks a Shisho app Device that signed out", async () => {
+    stubAPI(shishoApp({ signed_out_at: "2026-03-05T09:00:00Z" }));
+    renderAt("/user/devices");
+
+    const link = await screen.findByRole("link", { name: /iPhone/ });
+    expect(within(link).getByText("Signed out")).toBeInTheDocument();
+  });
+
   it("says nothing of books to link when none are waiting", async () => {
     stubAPI(koreader());
     renderAt("/user/devices");
@@ -373,6 +381,47 @@ describe("DeviceDetail", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       /signs this installation of the Shisho app out/,
     );
+  });
+
+  it("says a Shisho app Device signed out, and that its history stays when it's deleted", async () => {
+    stubAPI(shishoApp({ signed_out_at: "2026-03-05T09:00:00Z" }));
+    const user = setupUser();
+    renderAt("/user/devices/app-1");
+
+    expect(await screen.findByTestId("device-status")).toHaveTextContent(
+      /^Signed out .*2026.*\. Signing in from the Shisho app on this device again picks this Device back up\.$/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/already signed out/);
+    expect(dialog).toHaveTextContent(
+      /reading history stays, and moves to a new Device if the app on it signs in again/,
+    );
+  });
+
+  it("doesn't fetch a Device again once it's deleted", async () => {
+    const request = stubAPI(kobo());
+    const user = setupUser();
+    renderAt("/user/devices/kobo-1");
+
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "No devices yet" }),
+    ).toBeInTheDocument();
+
+    const deletedAt = request.mock.calls.findIndex(
+      (call) => call[0] === "DELETE",
+    );
+    const after = request.mock.calls
+      .slice(deletedAt + 1)
+      .map((call) => `${call[0]} ${call[1]}`);
+    expect(after).not.toContain("GET /user/devices/kobo-1");
   });
 
   it("says when a connected Device was last used", async () => {

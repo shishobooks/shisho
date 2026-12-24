@@ -1,11 +1,47 @@
 import Foundation
 import Security
 
-/// Keeps each account's Device credential in the Keychain, readable after
-/// the device is first unlocked so syncing in the background works, and
-/// never backed up to another device.
+/// Keeps each account's Device credential in the Keychain, and the
+/// installation's id, readable after the device is first unlocked so
+/// syncing in the background works, and never backed up to another device.
+/// iOS keeps both when the app is deleted.
 enum Keychain {
     private static let service = "com.shishobooks.shisho.credential"
+    private static let installationService = "com.shishobooks.shisho.installation"
+    private static let installationAccount = "installation"
+
+    static func installationID() -> KeptInstallationID {
+        var query = installationQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let data = item as? Data, let id = String(data: data, encoding: .utf8), !id.isEmpty else { return .missing }
+            return .found(id)
+        case errSecItemNotFound:
+            return .missing
+        default:
+            return .unavailable
+        }
+    }
+
+    /// Saves the installation's id, and says whether the Keychain took it.
+    static func setInstallationID(_ id: String) -> Bool {
+        SecItemDelete(installationQuery as CFDictionary)
+        var query = installationQuery
+        query[kSecValueData as String] = Data(id.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static var installationQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: installationService,
+            kSecAttrAccount as String: installationAccount,
+        ]
+    }
 
     static func credential(for accountID: String) -> String? {
         var query = baseQuery(accountID)

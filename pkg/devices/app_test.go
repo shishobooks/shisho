@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateAppDevice_RecordsTheInstallation(t *testing.T) {
+func TestSignInApp_RecordsTheInstallation(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
 
-	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{
+	device, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{
 		Name: "iPhone", InstallationID: "install-1", AppVersion: "1.0.0 (3)", AppProtocol: 2,
 	})
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestRecordApp_UpdatesOnlyWhatChanged(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
-	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
+	device, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 
 	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", "", 0))
@@ -74,7 +74,7 @@ func TestRecordApp_KeepsTheProtocolTheAppLastSpoke(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
-	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0", AppProtocol: 1})
+	device, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0", AppProtocol: 1})
 	require.NoError(t, err)
 
 	for _, step := range []struct{ sent, kept int }{{2, 2}, {0, 2}, {1, 1}} {
@@ -94,7 +94,7 @@ func TestRecordApp_WritesOnceForBothAndNotAtAllForARepeat(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
-	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "Pixel", InstallationID: "i", AppVersion: "1.0.0"})
+	device, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "Pixel", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 	counter := &queryCounter{}
 	testdb.AddQueryHook(t, db, counter)
@@ -112,7 +112,7 @@ func TestHandler_AppDevice_RefusesChangesTheAppOwns(t *testing.T) {
 	t.Parallel()
 	f := newHandlerFixture(t)
 	insertTestUser(t, f.db, 1, "reader")
-	device, err := f.h.service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
+	device, err := f.h.service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 	user := libraryUser(1)
 
@@ -182,7 +182,7 @@ func TestBearerAuth(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
-	app, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
+	app, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 	kobo, err := service.Create(context.Background(), 1, "Kobo", DeviceTypeKobo)
 	require.NoError(t, err)
@@ -212,7 +212,7 @@ func TestBearerAuth_DeactivatedOwnerIsRefused(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
 	insertTestUser(t, db, 1, "reader")
-	app, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
+	app, err := service.SignInApp(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 
 	_, err = db.ExecContext(context.Background(), `UPDATE users SET is_active = FALSE WHERE id = 1`)

@@ -298,6 +298,7 @@ var columnsNotCompared = map[string]string{
 	"devices.app_version":              reasonDeviceOnlyName,
 	"devices.app_platform":             reasonDeviceOnlyName,
 	"devices.app_protocol":             reasonDeviceOnlyName,
+	"devices.signed_out_at":            reasonDeviceOnlyName,
 }
 
 const (

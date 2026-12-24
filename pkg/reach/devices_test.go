@@ -94,7 +94,7 @@ func TestBookDevices_AppDeviceNamesItsPlatform(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	b := f.book(f.library("Novels"), "Novel", models.FileTypeEPUB, "", "")
-	app, err := f.svc.deviceService.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+	app, err := f.svc.deviceService.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
 		Name: "Galaxy S23+", InstallationID: "install-1", AppVersion: "0.1.0 (1)", AppPlatform: devices.AppPlatformAndroid,
 	})
 	require.NoError(t, err)
@@ -104,6 +104,26 @@ func TestBookDevices_AppDeviceNamesItsPlatform(t *testing.T) {
 	line := lineFor(t, lines, app.ID)
 	require.NotNil(t, line.AppPlatform)
 	assert.Equal(t, devices.AppPlatformAndroid, *line.AppPlatform)
+}
+
+// A signed-out Shisho app Device gets nothing until it signs in again, so
+// the book page leaves it out.
+func TestBookDevices_LeavesOutASignedOutAppDevice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.book(f.library("Novels"), "Novel", models.FileTypeEPUB, "", "")
+	app, err := f.svc.deviceService.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
+		Name: "iPhone", InstallationID: "install-1", AppVersion: "0.1.0 (1)",
+	})
+	require.NoError(t, err)
+	require.NoError(t, f.svc.deviceService.SignOutApp(ctx, app))
+
+	lines, err := f.svc.BookDevices(ctx, f.user, f.loadBook(b))
+	require.NoError(t, err)
+	for _, line := range lines {
+		assert.NotEqual(t, app.ID, line.DeviceID)
+	}
 }
 
 // Files tied on the winning rule each get their own delivery.

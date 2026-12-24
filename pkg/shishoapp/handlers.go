@@ -171,7 +171,7 @@ func (h *handler) signIn(c echo.Context) error {
 	if !user.HasPermission(models.ResourceBooks, models.OperationRead) {
 		return errcodes.PermissionDenied(models.ResourceBooks, models.OperationRead)
 	}
-	device, err := h.devices.CreateAppDevice(ctx, user.ID, devices.AppDeviceOptions{
+	device, err := h.devices.SignInApp(ctx, user.ID, devices.AppDeviceOptions{
 		Name:           payload.DeviceName,
 		InstallationID: payload.InstallationID,
 		AppVersion:     payload.AppVersion,
@@ -179,6 +179,9 @@ func (h *handler) signIn(c echo.Context) error {
 		AppProtocol:    protocol,
 	})
 	if err != nil {
+		return err
+	}
+	if err := h.nameDeviceOnSessions(ctx, user.ID, payload.InstallationID, device.ID); err != nil {
 		return err
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, SignInResponse{
@@ -191,15 +194,16 @@ func (h *handler) signIn(c echo.Context) error {
 	}))
 }
 
-// signOut deletes the signed-in Device, so its credential stops working.
-// It accepts any protocol, so an app too old for the server can still sign
-// out.
+// signOut ends the signed-in Device's credential and keeps the Device, so
+// its Reading Sessions keep naming it and the installation's next sign-in
+// takes it back. It accepts any protocol, so an app too old for the server
+// can still sign out.
 func (h *handler) signOut(c echo.Context) error {
 	device, err := devices.RequireDevice(c)
 	if err != nil {
 		return err
 	}
-	if err := h.devices.Delete(c.Request().Context(), device.UserID, device.ID); err != nil && !errors.Is(err, devices.ErrNotFound) {
+	if err := h.devices.SignOutApp(c.Request().Context(), device); err != nil {
 		return err
 	}
 	return errors.WithStack(c.NoContent(http.StatusNoContent))

@@ -3,6 +3,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type Query,
   type QueryClient,
   type UseQueryOptions,
 } from "@tanstack/react-query";
@@ -108,13 +109,25 @@ export const invalidateConnectedDevice = (
   queryClient.invalidateQueries({ queryKey: [QueryKey.ListAllDevices] });
 };
 
+// useInvalidateDevices refreshes everything that shows Devices. Given a
+// deleted Device's id, it leaves that Device's own queries alone: its page
+// is still open until it navigates away, and fetching it again would only
+// get a 404.
 const useInvalidateDevices = () => {
   const queryClient = useQueryClient();
-  return () => {
+  return (deletedId?: string) => {
+    const notDeleted = (query: Query) =>
+      deletedId === undefined || query.queryKey[1] !== deletedId;
     queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
-    queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
+    queryClient.invalidateQueries({
+      queryKey: [QueryKey.RetrieveDevice],
+      predicate: notDeleted,
+    });
     queryClient.invalidateQueries({ queryKey: [QueryKey.ListAllDevices] });
-    queryClient.invalidateQueries({ queryKey: [QueryKey.DeliveryPreview] });
+    queryClient.invalidateQueries({
+      queryKey: [QueryKey.DeliveryPreview],
+      predicate: notDeleted,
+    });
     queryClient.invalidateQueries({ queryKey: [QueryKey.BookDevices] });
     // Reading Stats names each Device the user read on.
     queryClient.invalidateQueries({ queryKey: [ReadingQueryKey.ReadingStats] });
@@ -158,7 +171,7 @@ export const useRegenerateDeviceCredential = () => {
   const invalidate = useInvalidateDevices();
   return useMutation<DeviceResponse, ShishoAPIError, string>({
     mutationFn: (id) => API.request("POST", `/user/devices/${id}/credential`),
-    onSuccess: invalidate,
+    onSuccess: () => invalidate(),
   });
 };
 
@@ -166,7 +179,7 @@ export const useDeleteDevice = () => {
   const invalidate = useInvalidateDevices();
   return useMutation<void, ShishoAPIError, string>({
     mutationFn: (id) => API.request("DELETE", `/user/devices/${id}`),
-    onSuccess: invalidate,
+    onSuccess: (_data, id) => invalidate(id),
   });
 };
 
@@ -174,7 +187,7 @@ export const useRevokeDevice = () => {
   const invalidate = useInvalidateDevices();
   return useMutation<void, ShishoAPIError, string>({
     mutationFn: (id) => API.request("DELETE", `/devices/${id}`),
-    onSuccess: invalidate,
+    onSuccess: (_data, id) => invalidate(id),
   });
 };
 

@@ -29,6 +29,7 @@ const DeviceRow = ({ device }: { device: DeviceResponse }) => {
             {device.name}
           </span>
           <Badge variant="secondary">{deviceTypeLabel(device)}</Badge>
+          {device.signed_out_at && <Badge variant="outline">Signed out</Badge>}
           {device.unlinked_books > 0 && (
             <Badge>{formatCount(device.unlinked_books, "book")} to link</Badge>
           )}

@@ -156,7 +156,7 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 		ID string `json:"id"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/user/devices", `{"name":"Kindle","device_type":"kindle"}`, http.StatusCreated)), &kindle))
-	appDevice, err := devices.NewService(f.db).CreateAppDevice(f.ctx, f.admin.ID, devices.AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
+	appDevice, err := devices.NewService(f.db).SignInApp(f.ctx, f.admin.ID, devices.AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 	// The headers the Shisho app sends on every /mobile request.
 	appHeaders := map[string]string{
