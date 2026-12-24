@@ -40,9 +40,9 @@ func TestServiceCreate_SetsTimestamps(t *testing.T) {
 	db := testdb.New(t)
 	svc := NewService(db)
 
-	role, err := svc.Create(context.Background(), "Custom", []PermissionInput{
+	role, err := svc.Create(context.Background(), CreateOptions{Name: "Custom", Permissions: []PermissionInput{
 		{Resource: models.ResourceBooks, Operation: models.OperationRead},
-	})
+	}})
 	require.NoError(t, err)
 
 	assert.WithinDuration(t, time.Now(), role.CreatedAt, time.Minute)
@@ -56,12 +56,12 @@ func TestServiceUpdate_Rename_BumpsUpdatedAt(t *testing.T) {
 	svc := NewService(db)
 	ctx := context.Background()
 
-	role, err := svc.Create(ctx, "Custom", nil)
+	role, err := svc.Create(ctx, CreateOptions{Name: "Custom"})
 	require.NoError(t, err)
 	old := backdateRole(ctx, t, db, role.ID)
 
 	name := "Renamed"
-	updated, err := svc.Update(ctx, role.ID, &name, nil)
+	updated, err := svc.Update(ctx, role.ID, UpdateOptions{Name: &name})
 	require.NoError(t, err)
 
 	assert.Equal(t, "Renamed", updated.Name)
@@ -76,12 +76,12 @@ func TestServiceUpdate_PermissionsOnly_BumpsUpdatedAt(t *testing.T) {
 	svc := NewService(db)
 	ctx := context.Background()
 
-	role, err := svc.Create(ctx, "Custom", nil)
+	role, err := svc.Create(ctx, CreateOptions{Name: "Custom"})
 	require.NoError(t, err)
 	old := backdateRole(ctx, t, db, role.ID)
 
 	perms := []PermissionInput{{Resource: models.ResourceBooks, Operation: models.OperationRead}}
-	updated, err := svc.Update(ctx, role.ID, nil, &perms)
+	updated, err := svc.Update(ctx, role.ID, UpdateOptions{Permissions: &perms})
 	require.NoError(t, err)
 
 	assert.Len(t, updated.Permissions, 1)
@@ -99,9 +99,9 @@ func TestServiceDelete_RoleAssignedToUsers(t *testing.T) {
 	svc := NewService(db)
 	ctx := context.Background()
 
-	role, err := svc.Create(ctx, "Custom", []PermissionInput{
+	role, err := svc.Create(ctx, CreateOptions{Name: "Custom", Permissions: []PermissionInput{
 		{Resource: models.ResourceBooks, Operation: models.OperationRead},
-	})
+	}})
 	require.NoError(t, err)
 	_, err = db.NewInsert().Model(&models.User{
 		Username:     "holder",
@@ -149,4 +149,71 @@ func TestServiceRetrieve_OnlyMissingRowIsNotFound(t *testing.T) {
 	_, err = svc.Retrieve(ctx, roleID)
 	require.Error(t, err)
 	assert.NotErrorAs(t, err, &codeErr, "a database fault must not render as a client error")
+}
+
+func TestServiceCreate_StoresDescription(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	described, err := svc.Create(ctx, CreateOptions{Name: "Archivist", Description: "Tidies the shelves."})
+	require.NoError(t, err)
+	require.NotNil(t, described.Description)
+	assert.Equal(t, "Tidies the shelves.", *described.Description)
+
+	bare, err := svc.Create(ctx, CreateOptions{Name: "Bare"})
+	require.NoError(t, err)
+	assert.Nil(t, bare.Description, "a role without a description stores none")
+}
+
+// A built-in role's name is fixed, but its description is the admin's to
+// change, and changing only that is still a change to the role.
+func TestServiceUpdate_DescriptionOnSystemRole(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	var viewerID int
+	require.NoError(t, db.NewRaw("SELECT id FROM roles WHERE name = ?", models.RoleViewer).Scan(ctx, &viewerID))
+	old := backdateRole(ctx, t, db, viewerID)
+
+	description := "Only browses."
+	updated, err := svc.Update(ctx, viewerID, UpdateOptions{Description: &description})
+	require.NoError(t, err)
+	require.NotNil(t, updated.Description)
+	assert.Equal(t, "Only browses.", *updated.Description)
+	assert.Equal(t, models.RoleViewer, updated.Name)
+	assert.NotEmpty(t, updated.Permissions, "permissions are left alone")
+	assert.WithinDuration(t, time.Now(), updated.UpdatedAt, time.Minute)
+	assert.WithinDuration(t, old, updated.CreatedAt, time.Second)
+
+	name := "Reader"
+	_, err = svc.Update(ctx, viewerID, UpdateOptions{Name: &name})
+	var codeErr *errcodes.Error
+	require.ErrorAs(t, err, &codeErr)
+	assert.Equal(t, http.StatusForbidden, codeErr.HTTPCode, "its name still can't change")
+}
+
+func TestServiceUpdate_EmptyDescriptionClearsIt(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	role, err := svc.Create(ctx, CreateOptions{Name: "Archivist", Description: "Tidies the shelves."})
+	require.NoError(t, err)
+
+	empty := ""
+	updated, err := svc.Update(ctx, role.ID, UpdateOptions{Description: &empty})
+	require.NoError(t, err)
+	assert.Nil(t, updated.Description)
+
+	untouched, err := svc.Update(ctx, role.ID, UpdateOptions{})
+	require.NoError(t, err)
+	assert.Nil(t, untouched.Description)
 }

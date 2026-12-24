@@ -42,6 +42,7 @@ describe("RoleDialog", () => {
   const mockRole: Role = {
     id: 1,
     name: "Admin",
+    description: null,
     is_system: false,
     permissions: [
       { id: 1, role_id: 1, resource: "library", operation: "read" },
@@ -387,6 +388,180 @@ describe("RoleDialog", () => {
 
       // onOpenChange should be called with false (dialog closes)
       expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe("description", () => {
+    const renderDialog = (role: Role | null) =>
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <RoleDialog onOpenChange={vi.fn()} open={true} role={role} />
+        </QueryClientProvider>,
+      );
+
+    it("edits a system role's description while its name stays fixed", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({
+        ...mockRole,
+        name: "viewer",
+        is_system: true,
+        description: "Browse, read, and listen, without changing the library.",
+      });
+
+      expect(screen.getByLabelText("Name")).toBeDisabled();
+      const description = screen.getByLabelText("Description");
+      expect(description).toHaveValue(
+        "Browse, read, and listen, without changing the library.",
+      );
+      await user.clear(description);
+      await user.type(description, "Only browses.");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: {
+            name: undefined,
+            description: "Only browses.",
+            permissions: undefined,
+          },
+        }),
+      );
+    });
+
+    it("clears a description by sending it empty", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({ ...mockRole, description: "Tidies the shelves." });
+
+      await user.clear(screen.getByLabelText("Description"));
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.objectContaining({ description: "" }),
+        }),
+      );
+    });
+
+    it("keeps a description on one line", async () => {
+      const user = createUser();
+      renderDialog(null);
+
+      const description = screen.getByLabelText("Description");
+      await user.type(description, "Edits books.{Enter}Can't delete.");
+      expect(description).toHaveValue("Edits books. Can't delete.");
+    });
+
+    it("leaves the description out of an update that doesn't change it", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog(mockRole);
+
+      await user.type(screen.getByLabelText("Name"), " Two");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.not.objectContaining({
+            description: expect.anything(),
+          }),
+        }),
+      );
+    });
+
+    it("leaves permissions out when they're ticked back to how they were", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({
+        ...mockRole,
+        permissions: [
+          { id: 1, role_id: 1, resource: "books", operation: "read" },
+          { id: 2, role_id: 1, resource: "books", operation: "write" },
+        ],
+      });
+
+      const booksRead = screen.getByRole("checkbox", { name: "Read Books" });
+      await user.click(booksRead);
+      await user.click(booksRead);
+      await user.type(screen.getByLabelText("Description"), "Edits books.");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.objectContaining({ permissions: undefined }),
+        }),
+      );
+    });
+
+    it("compares the next role it opens with that role, even if an earlier save finishes later", async () => {
+      let finishSave: (value: unknown) => void = () => {};
+      mockUpdateRole
+        .mockReset()
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (finishSave = resolve)),
+        )
+        .mockResolvedValue({});
+      const user = createUser();
+      const queryClient = createQueryClient();
+      const roleA = { ...mockRole, id: 1, name: "A", description: "Old" };
+      const roleB = { ...mockRole, id: 2, name: "B", description: "Kept" };
+      const dialog = (role: Role, open: boolean) => (
+        <QueryClientProvider client={queryClient}>
+          <RoleDialog onOpenChange={vi.fn()} open={open} role={role} />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(dialog(roleA, true));
+
+      const description = screen.getByLabelText("Description");
+      await user.clear(description);
+      await user.type(description, "New");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      rerender(dialog(roleA, false));
+      rerender(dialog(roleB, true));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Description")).toHaveValue("Kept"),
+      );
+      finishSave({});
+      await waitFor(() => expect(mockUpdateRole).toHaveBeenCalledTimes(1));
+
+      const descriptionB = screen.getByLabelText("Description");
+      await user.clear(descriptionB);
+      await user.type(descriptionB, "New");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenLastCalledWith({
+          id: 2,
+          payload: expect.objectContaining({ description: "New" }),
+        }),
+      );
+    });
+
+    it("creates a role with a description", async () => {
+      mockCreateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog(null);
+
+      await user.type(screen.getByLabelText("Name"), "Archivist");
+      await user.type(
+        screen.getByLabelText("Description"),
+        "Tidies the shelves.",
+      );
+      await user.click(screen.getByRole("button", { name: "Create Role" }));
+
+      await waitFor(() =>
+        expect(mockCreateRole).toHaveBeenCalledWith({
+          name: "Archivist",
+          description: "Tidies the shelves.",
+          permissions: [],
+        }),
+      );
     });
   });
 });

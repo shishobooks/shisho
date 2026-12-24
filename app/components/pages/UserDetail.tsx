@@ -21,9 +21,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog";
+import RoleRadioGroup from "@/components/users/RoleRadioGroup";
 import { useShowGettingStarted } from "@/hooks/queries/gettingStarted";
 import { useLibraries } from "@/hooks/queries/libraries";
 import {
@@ -38,7 +38,6 @@ import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { isLoadFailure, toastRequestError } from "@/libraries/api";
-import { sortRoles } from "@/utils/roles";
 import { USERNAME_HINT, usernameProblem } from "@/utils/username";
 
 const UserDetail = () => {
@@ -286,7 +285,6 @@ const UserDetail = () => {
     );
   }
 
-  const roles = sortRoles(rolesData?.items ?? []);
   const libraries = librariesData?.items ?? [];
 
   return (
@@ -345,35 +343,13 @@ const UserDetail = () => {
         {/* Role */}
         <div className="space-y-4">
           <h2 className="text-lg font-medium">Role</h2>
-          <div className="space-y-2">
-            <Label id="select-role-label">Select Role</Label>
-            <RadioGroup
-              aria-labelledby="select-role-label"
-              disabled={!canWrite}
-              onValueChange={(value) => setRoleId(Number(value))}
-              value={roleId === null ? "" : String(roleId)}
-            >
-              {roles.map((role) => (
-                <div className="flex items-center space-x-2" key={role.id}>
-                  <RadioGroupItem
-                    id={`role-${role.id}`}
-                    value={String(role.id)}
-                  />
-                  <Label
-                    className="text-sm font-normal cursor-pointer"
-                    htmlFor={`role-${role.id}`}
-                  >
-                    {role.name}
-                    {role.is_system && (
-                      <span className="text-muted-foreground ml-1">
-                        (system)
-                      </span>
-                    )}
-                  </Label>
-                </div>
-              ))}
-            </RadioGroup>
-          </div>
+          <RoleRadioGroup
+            disabled={!canWrite}
+            idPrefix="user"
+            onChange={setRoleId}
+            roles={rolesData?.items ?? []}
+            value={roleId}
+          />
         </div>
 
         <Separator />

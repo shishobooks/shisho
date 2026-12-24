@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Role } from "@/types";
 
-import { sortRoles } from "./roles";
+import { samePermissions, sortRoles } from "./roles";
 
 const makeRole = (id: number, name: string, is_system = false): Role => ({
   id,
   name,
+  description: null,
   is_system,
   created_at: "2024-01-01T00:00:00Z",
   updated_at: "2024-01-01T00:00:00Z",
@@ -100,5 +101,16 @@ describe("sortRoles", () => {
     sortRoles(roles);
 
     expect(roles).toEqual(original);
+  });
+});
+
+describe("samePermissions", () => {
+  it("ignores order, since the matrix appends a permission ticked again", () => {
+    const read = { resource: "books", operation: "read" };
+    const write = { resource: "books", operation: "write" };
+    expect(samePermissions([read, write], [write, read])).toBe(true);
+    expect(samePermissions([read], [read, write])).toBe(false);
+    expect(samePermissions([read, read], [read, write])).toBe(false);
+    expect(samePermissions([], [])).toBe(true);
   });
 });

@@ -57,8 +57,20 @@ const USERS = [
 ];
 
 const ROLES = [
-  { id: 1, name: "admin", is_system: true, permissions: [{}, {}] },
-  { id: 3, name: "viewer", is_system: true, permissions: [{}] },
+  {
+    id: 1,
+    name: "admin",
+    description: "Everything, including users, plugins, and server settings.",
+    is_system: true,
+    permissions: [{}, {}],
+  },
+  {
+    id: 3,
+    name: "viewer",
+    description: null,
+    is_system: true,
+    permissions: [{}],
+  },
 ];
 
 const mockApi = (invites: unknown[], users: unknown[] = USERS) =>
@@ -325,6 +337,13 @@ describe("AdminUsers", () => {
     const roles = await screen.findByRole("list", { name: "Roles" });
     expect(within(roles).getAllByRole("listitem")).toHaveLength(2);
     expect(within(roles).getByText("2 permissions")).toBeVisible();
+    const [admin, viewer] = within(roles).getAllByRole("button");
+    expect(admin).toHaveAccessibleName("admin System 2 permissions");
+    expect(admin).toHaveAccessibleDescription(
+      "Everything, including users, plugins, and server settings.",
+    );
+    expect(viewer).toHaveAccessibleName("viewer System 1 permission");
+    expect(viewer).not.toHaveAttribute("aria-describedby");
     expect(
       screen.queryByRole("link", { name: "Add User" }),
     ).not.toBeInTheDocument();
@@ -333,6 +352,20 @@ describe("AdminUsers", () => {
     expect(
       await screen.findByRole("dialog", { name: "Create Role" }),
     ).toBeVisible();
+  });
+
+  it("shows roles to a role that can't edit them, without opening the editor", async () => {
+    setAuth({ permissions: ["users:read"] });
+    mockApi([]);
+    renderPage("/admin/users/roles");
+
+    const roles = await screen.findByRole("list", { name: "Roles" });
+    expect(
+      within(roles).getByText(
+        "Everything, including users, plugins, and server settings.",
+      ),
+    ).toBeVisible();
+    expect(within(roles).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("switches tabs through the URL", async () => {

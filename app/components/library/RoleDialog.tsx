@@ -1,4 +1,3 @@
-import equal from "fast-deep-equal";
 import { Loader2, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -18,6 +17,7 @@ import {
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useCreateRole,
   useDeleteRole,
@@ -25,7 +25,12 @@ import {
 } from "@/hooks/queries/users";
 import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { toastRequestError } from "@/libraries/api";
-import type { PermissionInput, Role } from "@/types";
+import {
+  MaxRoleDescriptionLength,
+  type PermissionInput,
+  type Role,
+} from "@/types";
+import { samePermissions } from "@/utils/roles";
 
 interface RoleDialogProps {
   open: boolean;
@@ -38,6 +43,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
   const isSystem = role?.is_system ?? false;
 
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [permissions, setPermissions] = useState<PermissionInput[]>([]);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
@@ -48,8 +54,13 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
   // Store initial values for change detection
   const [initialValues, setInitialValues] = useState<{
     name: string;
+    description: string;
     permissions: PermissionInput[];
   } | null>(null);
+
+  // Counts each opening, so a save that finishes after the dialog was
+  // closed and opened again leaves the new opening's snapshot alone.
+  const openingRef = useRef(0);
 
   // Track previous open state to detect open transitions.
   // Start with false so that if dialog starts open, we detect it as "just opened".
@@ -63,9 +74,11 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
 
     // Only initialize when dialog just opened, not on every prop change
     if (!justOpened) return;
+    openingRef.current += 1;
 
     if (role) {
       const initialName = role.name;
+      const initialDescription = role.description ?? "";
       const initialPermissions =
         role.permissions?.map((p) => ({
           resource: p.resource,
@@ -73,18 +86,22 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
         })) ?? [];
 
       setName(initialName);
+      setDescription(initialDescription);
       setPermissions(initialPermissions);
 
       // Store initial values for comparison
       setInitialValues({
         name: initialName,
+        description: initialDescription,
         permissions: initialPermissions,
       });
     } else {
       setName("");
+      setDescription("");
       setPermissions([]);
       setInitialValues({
         name: "",
+        description: "",
         permissions: [],
       });
     }
@@ -97,9 +114,10 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
     if (!initialValues) return false;
     return (
       name !== initialValues.name ||
-      !equal(permissions, initialValues.permissions)
+      description !== initialValues.description ||
+      !samePermissions(permissions, initialValues.permissions)
     );
-  }, [name, permissions, initialValues]);
+  }, [name, description, permissions, initialValues]);
 
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
@@ -109,26 +127,40 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
       return;
     }
 
+    const opening = openingRef.current;
     try {
       if (isEditMode && role) {
         await updateRoleMutation.mutateAsync({
           id: role.id,
           payload: {
             name: name !== role.name ? name : undefined,
-            permissions,
+            // Only what changed since the dialog opened, so saving one
+            // field never writes back another admin's newer edit.
+            description:
+              description !== initialValues?.description
+                ? description
+                : undefined,
+            permissions:
+              initialValues &&
+              samePermissions(permissions, initialValues.permissions)
+                ? undefined
+                : permissions,
           },
         });
         toast.success("Role updated successfully");
       } else {
         await createRoleMutation.mutateAsync({
           name,
+          description,
           permissions,
         });
         toast.success("Role created successfully");
       }
+      if (opening !== openingRef.current) return;
       // Reset initial values so hasChanges becomes false, then close via effect
       setInitialValues({
         name,
+        description,
         permissions: [...permissions],
       });
       requestClose();
@@ -149,8 +181,9 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
       setDeleteConfirmOpen(false);
       // Reset form state and initial values so hasChanges becomes false, then close
       setName("");
+      setDescription("");
       setPermissions([]);
-      setInitialValues({ name: "", permissions: [] });
+      setInitialValues({ name: "", description: "", permissions: [] });
       requestClose();
     } catch (error) {
       toastRequestError(error, "Failed to delete role");
@@ -177,10 +210,10 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
             </DialogTitle>
             <DialogDescription>
               {isSystem
-                ? "System roles cannot be renamed or deleted, but you can modify their permissions."
+                ? "System roles cannot be renamed or deleted, but you can change their description and permissions."
                 : isEditMode
-                  ? "Update the role name and permissions."
-                  : "Create a new role with custom permissions."}
+                  ? "Update the role name, description, and permissions."
+                  : "Create a new role with a description and custom permissions."}
             </DialogDescription>
           </DialogHeader>
 
@@ -195,6 +228,28 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
                 placeholder="Enter role name"
                 value={name}
               />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="role-description">Description</Label>
+              {/* Grows to fit, so a long description shows whole; browsers
+                  without field-sizing keep three rows. */}
+              <Textarea
+                className="field-sizing-content"
+                id="role-description"
+                maxLength={MaxRoleDescriptionLength}
+                // One line wherever it's shown, so Enter adds a space.
+                onChange={(e) =>
+                  setDescription(e.target.value.replace(/\s*\n\s*/g, " "))
+                }
+                placeholder="What this role allows (optional)"
+                rows={3}
+                value={description}
+              />
+              <p className="text-xs text-muted-foreground">
+                Shown wherever someone chooses a role, so they know which to
+                pick.
+              </p>
             </div>
 
             {/* Permissions Matrix */}

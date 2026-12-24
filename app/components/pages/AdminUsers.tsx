@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import RoleDescription from "@/components/users/RoleDescription";
 import { useInviteLinks, useRevokeInviteLink } from "@/hooks/queries/invites";
 import { useLibraries } from "@/hooks/queries/libraries";
 import { useRoles, useUsers } from "@/hooks/queries/users";
@@ -267,7 +268,13 @@ const UsersTab = ({ canWriteUsers }: { canWriteUsers: boolean }) => {
   );
 };
 
-const RolesTab = ({ onOpenRole }: { onOpenRole: (role: Role) => void }) => {
+// Each role with what it allows and how many permissions it has. Only a
+// role that can edit roles gets rows that open the editor.
+const RolesTab = ({
+  onOpenRole,
+}: {
+  onOpenRole: ((role: Role) => void) | null;
+}) => {
   const rolesQuery = useRoles();
 
   if (rolesQuery.error && !rolesQuery.data) {
@@ -281,29 +288,71 @@ const RolesTab = ({ onOpenRole }: { onOpenRole: (role: Role) => void }) => {
       aria-label="Roles"
       className="border border-border rounded-md divide-y divide-border"
     >
-      {roles.map((role) => (
-        <li key={role.id}>
-          <Button
-            className={cn(
-              ROW_CLASS,
-              "w-full justify-between text-left hover:bg-muted/50 transition-colors",
-            )}
-            onClick={() => onOpenRole(role)}
-            variant="unstyled"
-          >
-            <span className="flex flex-wrap items-center gap-2 md:gap-3">
-              <Shield className="h-4 w-4 text-muted-foreground shrink-0" />
-              <span className="font-medium text-foreground text-sm md:text-base">
-                {role.name}
+      {roles.map((role) => {
+        const id = `role-${role.id}`;
+        const content = (
+          <>
+            <span className="flex min-w-0 items-start gap-2 md:gap-3">
+              <Shield className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0 md:mt-1" />
+              <span className="min-w-0 space-y-0.5">
+                <span className="flex flex-wrap items-center gap-2 md:gap-3">
+                  <span
+                    className="min-w-0 wrap-anywhere font-medium text-foreground text-sm md:text-base"
+                    id={`${id}-name`}
+                  >
+                    {role.name}
+                  </span>
+                  {role.is_system && (
+                    <Badge id={`${id}-system`} variant="outline">
+                      System
+                    </Badge>
+                  )}
+                </span>
+                <RoleDescription
+                  description={role.description}
+                  id={`${id}-description`}
+                />
               </span>
-              {role.is_system && <Badge variant="outline">System</Badge>}
             </span>
-            <span className="text-xs md:text-sm text-muted-foreground shrink-0">
+            <span
+              className="text-xs md:text-sm text-muted-foreground shrink-0"
+              id={`${id}-count`}
+            >
               {formatCount(role.permissions?.length ?? 0, "permission")}
             </span>
-          </Button>
-        </li>
-      ))}
+          </>
+        );
+        return (
+          <li key={role.id}>
+            {onOpenRole ? (
+              // Named by its parts so they're announced apart, with what the
+              // role allows as its description.
+              <Button
+                aria-describedby={
+                  role.description ? `${id}-description` : undefined
+                }
+                aria-labelledby={[
+                  `${id}-name`,
+                  role.is_system && `${id}-system`,
+                  `${id}-count`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                className={cn(
+                  ROW_CLASS,
+                  "w-full justify-between text-left hover:bg-muted/50 transition-colors",
+                )}
+                onClick={() => onOpenRole(role)}
+                variant="unstyled"
+              >
+                {content}
+              </Button>
+            ) : (
+              <div className={cn(ROW_CLASS, "justify-between")}>{content}</div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 };
@@ -408,15 +457,17 @@ const AdminUsers = () => {
           <UsersTab canWriteUsers={canWriteUsers} />
         </TabsContent>
         <TabsContent value="roles">
-          <RolesTab onOpenRole={openRoleDialog} />
+          <RolesTab onOpenRole={canWriteUsers ? openRoleDialog : null} />
         </TabsContent>
       </Tabs>
 
-      <RoleDialog
-        onOpenChange={handleRoleDialogChange}
-        open={roleDialogOpen}
-        role={selectedRole}
-      />
+      {canWriteUsers && (
+        <RoleDialog
+          onOpenChange={handleRoleDialogChange}
+          open={roleDialogOpen}
+          role={selectedRole}
+        />
+      )}
     </div>
   );
 };
