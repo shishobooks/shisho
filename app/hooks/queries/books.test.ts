@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API, ShishoAPIError } from "@/libraries/api";
 
 import {
+  useDeleteFile,
   useSetFileCoverFromURL,
   useUpdateFile,
   useUploadFileCover,
 } from "./books";
 import { QueryKey as GenresQueryKey } from "./genres";
+import { QueryKey as ReadingQueryKey } from "./reading";
 import { QueryKey as SeriesQueryKey } from "./series";
 import { QueryKey as TagsQueryKey } from "./tags";
 
@@ -135,11 +137,38 @@ describe("useUpdateFile", () => {
     );
   });
 
+  // Making it a supplement drops its word count, which its sessions' pace
+  // comes from.
+  it("refreshes the book's reading record", async () => {
+    const keys = await invalidatedKeys({ file_role: "supplement" });
+    expect(keys).toContain(ReadingQueryKey.BookReading);
+  });
+
   it("leaves series, genres, and tags alone for other edits", async () => {
     const keys = await invalidatedKeys({ name: "Edition" });
     expect(keys).not.toContain(SeriesQueryKey.ListSeries);
     expect(keys).not.toContain(GenresQueryKey.ListGenres);
     expect(keys).not.toContain(TagsQueryKey.ListTags);
+  });
+});
+
+describe("useDeleteFile", () => {
+  // Its sessions lose the length their pace comes from.
+  it("refreshes the book's reading record", async () => {
+    const requestSpy = vi.spyOn(API, "request").mockResolvedValue({});
+    const client = new QueryClient();
+    client.setQueryData([ReadingQueryKey.BookReading, 3], { book_id: 3 });
+    const { result } = renderHook(() => useDeleteFile(), {
+      wrapper: ({ children }) =>
+        React.createElement(QueryClientProvider, { client }, children),
+    });
+
+    await result.current.mutateAsync(7);
+
+    expect(
+      client.getQueryState([ReadingQueryKey.BookReading, 3])?.isInvalidated,
+    ).toBe(true);
+    requestSpy.mockRestore();
   });
 });
 

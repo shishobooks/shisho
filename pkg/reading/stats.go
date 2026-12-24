@@ -18,6 +18,34 @@ import (
 // nil. Read-throughs count by the day they ended, as stored; Session time is
 // grouped into days in the user's time zone.
 func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*ReadingStatsResponse, error) {
+	sessions, err := svc.statsSessions(ctx, user.ID, yearRange(nil))
+	if err != nil {
+		return nil, err
+	}
+	return svc.statsOf(ctx, user, year, sessions, newPaceNorms(sessions))
+}
+
+// StatsWithPaces returns user's Reading Stats for all time, and the pace of
+// each of their Read-throughs that has one, by its id. Both come from one
+// look at their Sessions, so the two agree.
+func (svc *Service) StatsWithPaces(ctx context.Context, user *models.User) (*ReadingStatsResponse, map[int]ReadingPace, error) {
+	sessions, err := svc.statsSessions(ctx, user.ID, yearRange(nil))
+	if err != nil {
+		return nil, nil, err
+	}
+	norms := newPaceNorms(sessions)
+	resp, err := svc.statsOf(ctx, user, nil, sessions, norms)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resp, pacesOf(sessions, norms).readThroughs, nil
+}
+
+// statsOf works out Stats from sessions, all of the user's: what pace is
+// normal for them (norms) comes from all of them, so a year with few still
+// judges skips well, and reading time and pace keep only the range's share
+// of each.
+func (svc *Service) statsOf(ctx context.Context, user *models.User, year *int, sessions []statsSession, norms paceNorms) (*ReadingStatsResponse, error) {
 	loc, zoneSet, err := userZone(ctx, svc.db, user.ID)
 	if err != nil {
 		return nil, err
@@ -32,13 +60,6 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 		Scan(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
-	}
-	// All the user's Sessions: what pace is normal for them comes from all
-	// of them, so a year with few still judges skips well, and reading time
-	// and pace keep only the range's share of each.
-	sessions, err := svc.statsSessions(ctx, user.ID, yearRange(nil))
-	if err != nil {
-		return nil, err
 	}
 	years, err := svc.activityYears(ctx, user.ID, loc, readThroughs)
 	if err != nil {
@@ -61,7 +82,7 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 		return nil, err
 	}
 
-	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, paceNorms(sessions), rng, loc)
+	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, norms, rng, loc)
 
 	rereads := rereadIDs(readThroughs)
 	var finished []*models.ReadThrough
@@ -102,8 +123,10 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 
 // statsSession is what Reading Stats needs from one Reading Session.
 type statsSession struct {
-	StartedAt time.Time `bun:"started_at"`
-	EndedAt   time.Time `bun:"ended_at"`
+	ID            int       `bun:"id"`
+	ReadThroughID *int      `bun:"read_through_id"`
+	StartedAt     time.Time `bun:"started_at"`
+	EndedAt       time.Time `bun:"ended_at"`
 	// Day is the day of a Session that knows only its day, nil for one
 	// whose times are real.
 	Day            *string `bun:"session_day"`
@@ -128,7 +151,7 @@ func (svc *Service) statsSessions(ctx context.Context, userID int, rng dayRange)
 	var sessions []statsSession
 	q := svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
-		ColumnExpr("rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
+		ColumnExpr("rs.id, rs.read_through_id, rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage").
 		ColumnExpr("f.file_type, f.word_count, f.page_count, f.audiobook_duration_seconds").
 		Join("LEFT JOIN files AS f ON f.id = rs.file_id").

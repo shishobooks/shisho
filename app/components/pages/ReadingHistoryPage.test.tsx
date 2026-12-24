@@ -52,6 +52,12 @@ const attached: ReadingHistoryEntry = {
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
+  pace: {
+    words_per_minute: 250,
+    comic_pages_per_hour: null,
+    pdf_pages_per_hour: null,
+    listening_speed: 1.35,
+  },
   rating_units: 18,
   suggestions: [],
 };
@@ -71,6 +77,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  pace: null,
   rating_units: 14,
   suggestions: [],
 };
@@ -83,6 +90,7 @@ const unreachable: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  pace: null,
   rating_units: null,
   suggestions: [],
 };
@@ -169,6 +177,7 @@ const renderPage = ({
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
             },
             {
               id: 12,
@@ -182,6 +191,7 @@ const renderPage = ({
               measured: false,
               device_id: null,
               device_name: null,
+              pace: null,
             },
           ],
         });
@@ -252,6 +262,16 @@ describe("ReadingHistoryPage", () => {
       within(row("Dune")).queryByText("No access to this library"),
     ).toBeNull();
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
+  });
+
+  it("shows the pace of a Read-through that has one", async () => {
+    renderPage();
+
+    await screen.findByText("Dune");
+    expect(
+      within(row("Dune")).getByText("250 words per minute · 1.35×"),
+    ).toBeVisible();
+    expect(within(row("Gone")).queryByText(/×/)).toBeNull();
   });
 
   it("shows the Rating of every row that has one", async () => {

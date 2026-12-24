@@ -36,7 +36,9 @@ Time is split into days in your time zone, under **Preferences > Reading > Time 
 - **PDFs**: pages per hour, kept apart from comics since pages of text take far longer.
 - **Audiobooks**: how fast you get through the recording, where **1.5× real time** means 90 minutes of audio in an hour.
 
-Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it, and ten minutes of them in the range.
+Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it that moved forward in a book.
+
+Your reading history shows the pace of each Read-through and reading session by the same rules, so a session without a pace doesn't count toward Pace, and a Read-through without one has no session that does.
 
 ## Charts and Breakdowns
 
@@ -50,7 +52,7 @@ Select a row in **Genres**, **Tags**, **Authors**, **Kind**, or **Ratings** to l
 
 ## Finished
 
-Every book you finished in the range, latest first, with the date you finished it, how many days it took, the time recorded for that Read-through, and your rating. A book you finished twice is listed twice.
+Every book you finished in the range, latest first, with the date you finished it, how many days it took, the time recorded for that Read-through, its pace, and your rating. A book you finished twice is listed twice.
 
 A book that was deleted from Shisho, or that you [imported](./importing-reading-history.md) and Shisho doesn't have, shows as **Unlinked**, and one in a library you no longer have access to shows as **No access to this library**. Both still count toward your totals and time, but an unlinked book has no genres, tags, authors, or rating to count in the breakdowns. To count one in them, link its Read-through to a book with **Change book** on [Reading History](./reading-tracking.md#reading-history-page).
 
@@ -62,6 +64,6 @@ The **Calendar** tab isn't tied to the range picker.
 
 The calendar shows one month, with a bar for every book you read each day and a check on the day you finished a book. A Read-through you logged by hand, with no recorded time, shows only its check. A book deleted from Shisho still shows, by the title it had. So does a book you [dismissed](./koreader.md#books-shisho-doesnt-recognize) on a KOReader Device's page, by the title KOReader knows it by, until you link it.
 
-Select a day to see each session: when it started and ended in your time zone, how far through the book it took you, and where you read it. Sessions imported from Audible show no time of day.
+Select a day to see each session: when it started and ended in your time zone, how far through the book it took you, your pace, and where you read it. Sessions imported from Audible show no time of day.
 
 You can delete a session that wasn't really reading, such as a book left open overnight. Deleting a session can't be undone: its time leaves your totals, the heatmap, the calendar, and the time shown under [Finished](#finished). Only a session [imported from Audible](./importing-reading-history.md#from-audible) comes back, the next time you import your Audible history. To delete one, select the trash can beside it in a day's list and confirm. A Read-through's sessions can also be deleted from [Reading History](./reading-tracking.md#reading-history-page).

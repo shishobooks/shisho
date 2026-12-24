@@ -1210,23 +1210,53 @@ enum StatsText {
         return percent > 0 && percent < 1 ? "<1%" : "\(Int(percent.rounded()))%"
     }
 
-    /// Each kind's pace, only those with enough timed reading to say.
+    /// Each kind's pace, only those with one.
     static func pace(_ pace: Shishoapp.StatsPace) -> [(kind: String, value: String)] {
         var rows: [(kind: String, value: String)] = []
-        if let wpm = pace.wordsPerMinute {
-            rows.append((String(localized: "Ebooks"), String(localized: "\(Int(wpm.rounded()).formatted()) words per minute")))
-        }
-        if let pages = pace.comicPagesPerHour {
-            rows.append((String(localized: "Comics"), String(localized: "\(Int(pages.rounded()).formatted()) pages per hour")))
-        }
-        if let pages = pace.pdfPagesPerHour {
-            rows.append((String(localized: "PDFs"), String(localized: "\(Int(pages.rounded()).formatted()) pages per hour")))
-        }
-        if let speed = pace.listeningSpeed {
-            rows.append((String(localized: "Audiobooks"),
-                         String(localized: "\(speed.formatted(.number.precision(.fractionLength(0...1))))× real time")))
+        if let words = pace.wordsPerMinute { rows.append((String(localized: "Ebooks"), wordsPerMinute(words))) }
+        if let pages = pace.comicPagesPerHour { rows.append((String(localized: "Comics"), pagesPerHour(pages))) }
+        if let pages = pace.pdfPagesPerHour { rows.append((String(localized: "PDFs"), pagesPerHour(pages))) }
+        if let times = pace.listeningSpeed {
+            rows.append((String(localized: "Audiobooks"), String(localized: "\(speed(times)) real time")))
         }
         return rows
+    }
+
+    /// The pace of one Session or Read-through on a line of its details, such
+    /// as "1.35×", or nil without one. A Book both read and listened to has
+    /// two: "250 words per minute · 1.35×". The web's `formatPace`.
+    static func paceLine(_ pace: Shishoapp.StatsPace?) -> String? {
+        guard let pace else { return nil }
+        let parts = [pace.wordsPerMinute.map(wordsPerMinute), pace.comicPagesPerHour.map(pagesPerHour),
+                     pace.pdfPagesPerHour.map(pagesPerHour), pace.listeningSpeed.map(speed)].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    // A pace that rounds to 0 isn't none, so it says it's under the smallest
+    // shown.
+
+    private static func wordsPerMinute(_ words: Double) -> String {
+        switch Int(words.rounded()) {
+        case 0: String(localized: "Under 1 word per minute")
+        case 1: String(localized: "1 word per minute")
+        case let count: String(localized: "\(count.formatted()) words per minute")
+        }
+    }
+
+    private static func pagesPerHour(_ pages: Double) -> String {
+        switch Int(pages.rounded()) {
+        case 0: String(localized: "Under 1 page per hour")
+        case 1: String(localized: "1 page per hour")
+        case let count: String(localized: "\(count.formatted()) pages per hour")
+        }
+    }
+
+    /// Times real time, to the hundredth, halves up as the web's.
+    private static func speed(_ speed: Double) -> String {
+        let smallest = 0.01
+        return speed < smallest / 2
+            ? String(localized: "Under \(smallest.formatted())×")
+            : String(localized: "\(speed.formatted(.number.precision(.fractionLength(0...2)).rounded(rule: .toNearestOrAwayFromZero)))×")
     }
 
     static func kind(_ kind: String) -> String {

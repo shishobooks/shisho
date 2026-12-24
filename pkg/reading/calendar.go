@@ -259,6 +259,13 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 		return nil, err
 	}
 
+	paces := userPaces{}
+	if len(touched) > 0 {
+		if paces, err = svc.paces(ctx, user.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	resp := &ReadingStatsDayResponse{
 		Day:      day,
 		TimeZone: loc.String(),
@@ -280,6 +287,7 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 			Kind:            s.Kind,
 			Source:          s.Source,
 			Measured:        s.Measured,
+			Pace:            paces.session(s.ID),
 		}
 		session.DeviceID, session.DeviceName = sessionDevice(names, s.SourceDeviceID)
 		resp.Sessions = append(resp.Sessions, session)
@@ -503,8 +511,8 @@ func (svc *Service) otherSessionCount(ctx context.Context, userID, bookID int) (
 	return int(n), errors.WithStack(err)
 }
 
-// sessionsResponse lists sessions, with their Devices' names, in the
-// user's zone loc.
+// sessionsResponse lists sessions, with their Devices' names and paces, in
+// the user's zone loc.
 func (svc *Service) sessionsResponse(ctx context.Context, userID int, sessions []*models.ReadingSession, loc *time.Location) (*ReadThroughSessionsResponse, error) {
 	ids := make([]*string, 0, len(sessions))
 	for _, s := range sessions {
@@ -513,6 +521,12 @@ func (svc *Service) sessionsResponse(ctx context.Context, userID int, sessions [
 	names, err := deviceNames(ctx, svc.db, userID, presentIDs(ids))
 	if err != nil {
 		return nil, err
+	}
+	paces := userPaces{}
+	if len(sessions) > 0 {
+		if paces, err = svc.paces(ctx, userID); err != nil {
+			return nil, err
+		}
 	}
 	resp := &ReadThroughSessionsResponse{TimeZone: loc.String(), Items: make([]ReadThroughSession, 0, len(sessions))}
 	for _, s := range sessions {
@@ -528,6 +542,7 @@ func (svc *Service) sessionsResponse(ctx context.Context, userID int, sessions [
 			Kind:            s.Kind,
 			Source:          s.Source,
 			Measured:        s.Measured,
+			Pace:            paces.session(s.ID),
 		}
 		item.DeviceID, item.DeviceName = sessionDevice(names, s.SourceDeviceID)
 		resp.Items = append(resp.Items, item)

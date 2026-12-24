@@ -15,6 +15,7 @@ import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 import type { ReadThrough } from "@/types";
 import { formatCount } from "@/utils/format";
+import { formatPace } from "@/utils/readingStats";
 import {
   readingSummary,
   readThroughDatesLabel,
@@ -111,6 +112,7 @@ const ReadingHistoryBody = ({ bookId, title }: ReadingHistoryProps) => {
       <ul className="divide-y divide-border rounded-md border border-border">
         {readThroughs.map((rt) => {
           const sessionCount = readingQuery.data?.session_counts[rt.id] ?? 0;
+          const pace = formatPace(readingQuery.data?.paces[rt.id]);
           const open = showingSessions === rt.id;
           const sessionsId = `book-read-through-${rt.id}-sessions`;
           return (
@@ -121,7 +123,8 @@ const ReadingHistoryBody = ({ bookId, title }: ReadingHistoryProps) => {
                     {readThroughOutcomeLabel(rt)}
                   </p>
                   <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                    {readThroughDatesLabel(rt)}
+                    <span>{readThroughDatesLabel(rt)}</span>
+                    {pace && <span>{pace}</span>}
                     {sessionCount > 0 && (
                       <SessionsToggle
                         controls={sessionsId}

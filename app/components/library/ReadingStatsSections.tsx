@@ -16,8 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/libraries/utils";
 import type {
+  ReadingPace,
   ReadingStatsFinishedBook,
-  ReadingStatsPace,
   ReadingStatsPeriod,
   ReadingStatsPlace,
 } from "@/types";
@@ -29,7 +29,13 @@ import {
   formatMonthName,
   formatRating,
 } from "@/utils/format";
-import { placeRows, type CountRow, type PlaceRow } from "@/utils/readingStats";
+import {
+  paceList,
+  paceTexts,
+  placeRows,
+  type CountRow,
+  type PlaceRow,
+} from "@/utils/readingStats";
 
 // The Shisho app draws these sections too, in
 // mobile/ios/Shisho/UI/ReadingStatsView.swift, with the same titles, notes,
@@ -525,45 +531,24 @@ const placeTime = (place: PlaceRow) => {
   return parts.join(", ") || formatDuration(0);
 };
 
-// Each kind's pace as a sentence ends it: "245 words per minute".
-const paceRows = (pace: ReadingStatsPace): { kind: string; value: string }[] =>
-  [
-    pace.words_per_minute === null
-      ? null
-      : {
-          kind: "Ebooks",
-          value: `${Math.round(pace.words_per_minute).toLocaleString()} words per minute`,
-        },
-    pace.comic_pages_per_hour === null
-      ? null
-      : {
-          kind: "Comics",
-          value: `${Math.round(pace.comic_pages_per_hour).toLocaleString()} pages per hour`,
-        },
-    pace.pdf_pages_per_hour === null
-      ? null
-      : {
-          kind: "PDFs",
-          value: `${Math.round(pace.pdf_pages_per_hour).toLocaleString()} pages per hour`,
-        },
-    pace.listening_speed === null
-      ? null
-      : {
-          kind: "Audiobooks",
-          // A speed that rounds to 0 isn't none, so it says it's under the
-          // smallest it shows.
-          value:
-            pace.listening_speed < 0.05
-              ? `Under ${(0.1).toLocaleString()}× real time`
-              : `${pace.listening_speed.toLocaleString(undefined, { maximumFractionDigits: 1 })}× real time`,
-        },
-  ].filter((row) => row !== null);
+// The kinds of pace as Reading Stats names them, each with its pace.
+const paceRows = (pace: ReadingPace): { kind: string; value: string }[] => {
+  const texts = paceTexts(pace);
+  return [
+    { kind: "Ebooks", value: texts.words },
+    { kind: "Comics", value: texts.comicPages },
+    { kind: "PDFs", value: texts.pdfPages },
+    {
+      kind: "Audiobooks",
+      value: texts.speed === null ? null : `${texts.speed} real time`,
+    },
+  ].filter((row): row is { kind: string; value: string } => row.value !== null);
+};
 
 /**
- * How fast the user read and listened, for each kind with enough timed
- * reading to say.
+ * How fast the user read and listened, for each kind with a pace.
  */
-export const PaceList = ({ pace }: { pace: ReadingStatsPace }) => {
+export const PaceList = ({ pace }: { pace: ReadingPace }) => {
   const rows = paceRows(pace);
   if (rows.length === 0) {
     return <EmptyNote>Not enough timed reading yet.</EmptyNote>;
@@ -645,7 +630,7 @@ export const PlaceList = ({ places }: { places: ReadingStatsPlace[] }) => {
 // Wide screens put a finished book's figures in columns at the end of its
 // row, under one header; narrow ones keep them on a line under its title.
 const FINISHED_COLUMNS =
-  "md:grid md:grid-cols-[7rem_4.5rem_5rem_4.5rem] md:gap-4 md:text-right";
+  "md:grid md:grid-cols-[7rem_4.5rem_5rem_5.5rem_4.5rem] md:gap-4 md:text-right lg:grid-cols-[7rem_4.5rem_5rem_10.5rem_4.5rem]";
 
 // A Read-through's recorded time, reading or listening, or nothing when it
 // recorded none.
@@ -658,10 +643,12 @@ const FinishedRow = ({ row }: { row: ReadingStatsFinishedBook }) => {
   const days =
     row.days_taken !== null ? formatCount(row.days_taken, "day") : null;
   const time = readTime(row.seconds);
+  const paces = paceList(row.pace);
   const details = [
     finished ? `Finished ${finished}` : "Finish date unknown",
     days,
     time,
+    ...paces,
   ].filter((detail): detail is string => detail !== null);
   return (
     <li className="flex items-center gap-3 px-3 py-2">
@@ -695,6 +682,14 @@ const FinishedRow = ({ row }: { row: ReadingStatsFinishedBook }) => {
           {time && <span className="sr-only">Time spent </span>}
           {time}
         </span>
+        <span>
+          {paces.length > 0 && <span className="sr-only">Pace </span>}
+          {paces.map((pace, index) => (
+            <span className="block" key={index}>
+              {pace}
+            </span>
+          ))}
+        </span>
         <span>{row.rating !== null && <RatingValue stars={row.rating} />}</span>
       </div>
     </li>
@@ -721,6 +716,7 @@ export const FinishedList = ({
           <span>Finished</span>
           <span>Days</span>
           <span>Time</span>
+          <span>Pace</span>
           <span>Rating</span>
         </div>
       </div>

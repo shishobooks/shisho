@@ -20,6 +20,8 @@ type BookReadingResponse struct {
 	// SessionCounts is how many Reading Sessions each Read-through has, by
 	// its id.
 	SessionCounts map[int]int `json:"session_counts"`
+	// Paces is the pace of each Read-through that has one, by its id.
+	Paces map[int]ReadingPace `json:"paces" tstype:"{ [id: number]: ReadingPace | undefined }"`
 	// OtherSessionCount is how many of the user's Reading Sessions of the
 	// Book's Files are on no Read-through, such as listening again after
 	// finishing it.
@@ -365,6 +367,9 @@ type ReadThroughSession struct {
 	// the web reader or a Device since deleted.
 	DeviceID   *string `json:"device_id" tstype:"string | null,required"`
 	DeviceName *string `json:"device_name" tstype:"string | null,required"`
+	// Pace is how fast it went, by its File's kind; null when it doesn't
+	// count toward pace.
+	Pace *ReadingPace `json:"pace" tstype:"ReadingPace | null,required"`
 }
 
 // ReadThroughEntry is one of the user's Read-throughs with what it takes to
@@ -380,6 +385,9 @@ type ReadThroughEntry struct {
 	// Book is the Book when the user can still reach it: null when it's
 	// unlinked or sits in a library they no longer have access to.
 	Book *ReadingHistoryBook `json:"book" tstype:"ReadingHistoryBook | null,required"`
+	// Pace is how fast it went; null when none of its Sessions count toward
+	// pace.
+	Pace *ReadingPace `json:"pace" tstype:"ReadingPace | null,required"`
 }
 
 // ReadingHistoryBook is what a Reading History row needs to link to its
@@ -426,7 +434,7 @@ type ReadingStatsResponse struct {
 	// Years are the years with any reading activity, newest first.
 	Years  []int              `json:"years"`
 	Totals ReadingStatsTotals `json:"totals"`
-	Pace   ReadingStatsPace   `json:"pace"`
+	Pace   ReadingPace        `json:"pace"`
 	// Periods are the months of Year, or for all time each year from the
 	// first with activity to the last.
 	Periods []ReadingStatsPeriod `json:"periods"`
@@ -478,18 +486,15 @@ type ReadingStatsTotals struct {
 	AverageRating *float64 `json:"average_rating" tstype:"number | null,required"`
 }
 
-// ReadingStatsPace is how fast the user read and listened in the range, for
-// each kind of File: what timed Sessions covered of their Files' lengths
-// over the time they took, added up, so long Sessions weigh most. Timed
-// Sessions are measured ones, and a Kobo's, whose time is its own count of
-// reading minutes. A Session far faster or slower than is normal for the
-// user, a skip ahead or a book left open, is left out (see paceNorms).
-// Each is null with fewer than five timed Sessions of its kind across all
-// time, too few to tell a skip apart, or less than ten minutes of them in
-// the range.
+// ReadingPace is how fast the user read and listened, over one Reading
+// Session, one Read-through, or a range on Reading Stats: for each kind of
+// File, what the Sessions that count covered of their Files' lengths over
+// the time they took, added up, so long Sessions weigh most. Which Sessions
+// count is one rule everywhere (see stats_pace.go). Each kind is null with no
+// Session of it that counts.
 //
-//nolint:revive // named for the Reading Stats page, as generated TS types are global
-type ReadingStatsPace struct {
+//nolint:revive // named for the reading it measures, as generated TS types are global
+type ReadingPace struct {
 	// WordsPerMinute is for Reflowable Files with a word count.
 	WordsPerMinute *float64 `json:"words_per_minute" tstype:"number | null,required"`
 	// ComicPagesPerHour and PDFPagesPerHour are for Page-based Files, each
@@ -737,4 +742,7 @@ type ReadingStatsDaySession struct {
 	// the web reader or a Device since deleted.
 	DeviceID   *string `json:"device_id" tstype:"string | null,required"`
 	DeviceName *string `json:"device_name" tstype:"string | null,required"`
+	// Pace is how fast it went, by its File's kind; null when it doesn't
+	// count toward pace.
+	Pace *ReadingPace `json:"pace" tstype:"ReadingPace | null,required"`
 }

@@ -66,6 +66,7 @@ import android.content.res.Resources
 import android.icu.text.RelativeDateTimeFormatter
 import android.text.format.DateUtils
 import com.shishobooks.shisho.R
+import com.shishobooks.shisho.api.shishoapp.StatsPace
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import com.shishobooks.shisho.api.shishoapp.StatsTotals
 import com.shishobooks.shisho.core.BreakdownTotal
@@ -80,7 +81,6 @@ import com.shishobooks.shisho.core.StatsFinishedFilter
 import com.shishobooks.shisho.core.StatsLayout
 import com.shishobooks.shisho.core.StatsRules
 import com.shishobooks.shisho.core.stats
-import java.text.NumberFormat
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -655,16 +655,42 @@ private fun Resources.kindName(kind: String): String = getString(
     },
 )
 
-/** A pace row's kind and its pace, as "Ebooks" and "250 words per minute". */
+/** A pace row's kind and its pace, as "Ebooks" and "250 words per minute", or "Audiobooks" and "1.35× real time". */
 private fun Resources.pace(row: PaceRow): Pair<String, String> = when (row) {
-    is PaceRow.WordsPerMinute -> getString(R.string.stats_ebooks) to getString(R.string.stats_words_per_minute, grouped(row.words))
-    is PaceRow.ComicPagesPerHour -> getString(R.string.stats_comics) to getString(R.string.stats_pages_per_hour, grouped(row.pages))
-    is PaceRow.PdfPagesPerHour -> getString(R.string.stats_pdfs) to getString(R.string.stats_pages_per_hour, grouped(row.pages))
-    is PaceRow.ListeningSpeed -> getString(R.string.stats_audiobooks) to getString(
-        R.string.stats_real_time,
-        NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(row.speed),
-    )
+    is PaceRow.WordsPerMinute -> getString(R.string.stats_ebooks) to paceText(row)
+    is PaceRow.ComicPagesPerHour -> getString(R.string.stats_comics) to paceText(row)
+    is PaceRow.PdfPagesPerHour -> getString(R.string.stats_pdfs) to paceText(row)
+    is PaceRow.ListeningSpeed -> getString(R.string.stats_audiobooks) to getString(R.string.stats_real_time, paceText(row))
 }
+
+/** A pace alone. One that rounds to 0 isn't none, so it says it's under the smallest shown. */
+private fun Resources.paceText(row: PaceRow): String = when (row) {
+    is PaceRow.WordsPerMinute ->
+        if (row.words == 0L) {
+            getString(R.string.pace_words_under)
+        } else {
+            getQuantityString(R.plurals.stats_words_per_minute, row.words.toInt(), grouped(row.words))
+        }
+    is PaceRow.ComicPagesPerHour -> pagesPerHour(row.pages)
+    is PaceRow.PdfPagesPerHour -> pagesPerHour(row.pages)
+    is PaceRow.ListeningSpeed ->
+        if (row.underSmallest) {
+            getString(R.string.pace_speed_under, Format.number(PaceRow.SMALLEST_SPEED))
+        } else {
+            getString(R.string.pace_speed, Format.number(row.speed))
+        }
+}
+
+private fun Resources.pagesPerHour(pages: Long): String =
+    if (pages == 0L) getString(R.string.pace_pages_under) else getQuantityString(R.plurals.stats_pages_per_hour, pages.toInt(), grouped(pages))
+
+/**
+ * The pace of one Session or Read-through on a line of its details, such as
+ * "1.35×", or null without one. A Book both read and listened to has two:
+ * "250 words per minute · 1.35×". The web's `formatPace`.
+ */
+fun Resources.paceLine(pace: StatsPace?): String? =
+    pace?.let(StatsRules::pace)?.takeIf { it.isNotEmpty() }?.joinToString(" · ") { paceText(it) }
 
 private fun Resources.placeName(name: PlaceName): String = when (name) {
     is PlaceName.Device -> if (name.thisDevice) getString(R.string.stats_this_device_named, name.name) else name.name

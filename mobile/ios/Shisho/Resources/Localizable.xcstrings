@@ -158,6 +158,9 @@
     "%@ reading" : {
 
     },
+    "%@ real time" : {
+
+    },
     "%@ rereads" : {
 
     },
@@ -267,7 +270,7 @@
         }
       }
     },
-    "%@× real time" : {
+    "%@×" : {
 
     },
     "%lld" : {
@@ -326,10 +329,16 @@
     "1 Book" : {
 
     },
+    "1 page per hour" : {
+
+    },
     "1 reread" : {
 
     },
     "1 star" : {
+
+    },
+    "1 word per minute" : {
 
     },
     "A change made on this device couldn't be saved on the server: %@" : {
@@ -2487,6 +2496,15 @@
 
     },
     "URL" : {
+
+    },
+    "Under %@×" : {
+
+    },
+    "Under 1 page per hour" : {
+
+    },
+    "Under 1 word per minute" : {
 
     },
     "Unknown" : {

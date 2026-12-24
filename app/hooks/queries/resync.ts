@@ -11,7 +11,10 @@ import {
 
 import { QueryKey } from "./books";
 import { QueryKey as ChaptersQueryKey } from "./chapters";
-import { invalidateReadingRecords } from "./reading";
+import {
+  invalidateReadingRecords,
+  QueryKey as ReadingQueryKey,
+} from "./reading";
 import { QueryKey as ReflowableQueryKey } from "./reflowable";
 
 export const useResyncFile = () => {
@@ -48,8 +51,12 @@ export const useResyncFile = () => {
       });
       // A resync can change a Book's title, authors, or identifiers, which
       // decide what Reading History suggests, or remove the Book, unlinking
-      // its Read-throughs.
+      // its Read-throughs. It can also change a File's length, which its
+      // sessions' pace comes from, on the book page too.
       invalidateReadingRecords(queryClient);
+      queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.BookReading],
+      });
     },
   });
 };
@@ -84,6 +91,9 @@ export const useResyncBook = () => {
       });
       // As for a File's resync.
       invalidateReadingRecords(queryClient);
+      queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.BookReading],
+      });
     },
   });
 };

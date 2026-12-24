@@ -171,6 +171,7 @@ vi.mock("@/hooks/queries/reading", () => ({
       on_to_read: false,
       positions: readingPositions.current,
       session_counts: {},
+      paces: {},
       read_throughs: [
         {
           id: 1,

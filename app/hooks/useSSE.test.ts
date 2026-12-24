@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "@/components/contexts/Auth/context";
 import { QueryKey as BooksQueryKey } from "@/hooks/queries/books";
 import { QueryKey as JobsQueryKey } from "@/hooks/queries/jobs";
+import { QueryKey as ReadingQueryKey } from "@/hooks/queries/reading";
 import { authValue, setAuth } from "@/testing/auth";
 
 import { useSSE } from "./useSSE";
@@ -219,6 +220,36 @@ describe("useSSE", () => {
     expect(invalidateSpy).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: [BooksQueryKey.ListBooks] }),
     );
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: [ReadingQueryKey.BookReading] }),
+    );
+  });
+
+  // It fails at the end when it couldn't read one library's folder, with the
+  // other libraries scanned.
+  it("refreshes reading records when a scan fails", () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useSSE(), {
+      wrapper: createWrapper(true, queryClient),
+    });
+
+    act(() => {
+      MockEventSource.instances[0].simulateEvent(
+        "job.status_changed",
+        '{"job_id":1,"status":"failed","type":"scan"}',
+      );
+    });
+
+    for (const key of [
+      ReadingQueryKey.BookReading,
+      ReadingQueryKey.ReadingHistory,
+      ReadingQueryKey.ReadingStats,
+    ]) {
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [key] }),
+      );
+    }
   });
 
   it("does not invalidate book queries for non-scan job completion", () => {

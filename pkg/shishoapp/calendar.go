@@ -124,7 +124,7 @@ func (h *handler) statsDay(c echo.Context) error {
 		out.Sessions = append(out.Sessions, StatsDaySession{
 			ID: s.ID, Book: bookRef(s.Book), StartedAt: s.StartedAt, EndedAt: s.EndedAt, DayOnly: s.DayOnly, Seconds: s.Seconds,
 			StartPercentage: s.StartPercentage, EndPercentage: s.EndPercentage, Kind: s.Kind, Source: s.Source,
-			Measured: s.Measured, DeviceID: s.DeviceID, DeviceName: s.DeviceName,
+			Measured: s.Measured, DeviceID: s.DeviceID, DeviceName: s.DeviceName, Pace: optionalPace(s.Pace),
 		})
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, out))

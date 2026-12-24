@@ -180,6 +180,11 @@ export const useUpdateFile = () => {
       });
       // A File's identifiers decide which Books Reading History suggests.
       invalidateReadingRecords(queryClient);
+      // Its length, which a change of role can set or clear, decides the pace
+      // of its sessions, on the book page too.
+      queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.BookReading],
+      });
     },
   });
 };
@@ -413,8 +418,13 @@ export const useDeleteFile = () => {
       return API.request("DELETE", `/books/files/${fileId}`, null, null);
     },
     onSuccess: () => {
-      // A File's type is the kind Reading Stats counts a finished book as.
+      // A File's type is the kind Reading Stats counts a finished book as,
+      // and its length is what its sessions' pace comes from, on the book page
+      // too.
       invalidateReadingRecords(queryClient);
+      queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.BookReading],
+      });
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListBooks] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
       queryClient.invalidateQueries({

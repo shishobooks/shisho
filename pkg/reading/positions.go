@@ -727,16 +727,18 @@ func revertAutoFinish(ctx context.Context, tx bun.Tx, u PositionUpdate, occurred
 	if finish.ReadThroughID == nil || occurredAt.Sub(finish.OccurredAt) > RevertWindow {
 		return nil, nil
 	}
-	return reopenAutoFinished(ctx, tx, *finish.ReadThroughID, now)
+	return reopenAutoFinished(ctx, tx, *finish.ReadThroughID, occurredAt, now)
 }
 
-// reopenAutoFinished makes the finished Read-through rtID underway again
-// and clears its update's automatic finish, so it's undone only once. A Book
-// added to To Read since leaves it, as a Book underway can't be on To Read.
-// It returns nil when rtID is no longer finished, or its Book is Reference,
-// which never has a Read-through underway (ADR 0028), whichever Book the
-// File that finished it is in now.
-func reopenAutoFinished(ctx context.Context, tx bun.Tx, rtID int, now time.Time) (*models.ReadThrough, error) {
+// reopenAutoFinished makes the finished Read-through rtID underway again and
+// clears its update's automatic finish, so it's undone only once. at is when
+// the reader went back or chose Undo, which is before now for an update sent
+// late, so an end they reached after it still finishes the Read-through. A
+// Book added to To Read since leaves it, as a Book underway can't be on To
+// Read. It returns nil when rtID is no longer finished, or its Book is
+// Reference, which never has a Read-through underway (ADR 0028), whichever
+// Book the File that finished it is in now.
+func reopenAutoFinished(ctx context.Context, tx bun.Tx, rtID int, at, now time.Time) (*models.ReadThrough, error) {
 	rt := &models.ReadThrough{}
 	err := tx.NewSelect().Model(rt).Where("rt.id = ? AND rt.outcome = ?", rtID, models.ReadThroughOutcomeFinished).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -754,7 +756,7 @@ func reopenAutoFinished(ctx context.Context, tx bun.Tx, rtID int, now time.Time)
 	rt.Outcome = models.ReadThroughOutcomeUnderway
 	rt.EndDay = nil
 	rt.UpdatedAt = now
-	rt.StateChangedAt = &now
+	rt.StateChangedAt = &at
 	if _, err := tx.NewUpdate().Model(rt).Column("outcome", "end_day", "updated_at", "state_changed_at").WherePK().Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -769,7 +771,7 @@ func reopenAutoFinished(ctx context.Context, tx bun.Tx, rtID int, now time.Time)
 	if rt.BookID == nil {
 		return rt, nil
 	}
-	return rt, leaveToRead(ctx, tx, rt.UserID, *rt.BookID, now)
+	return rt, leaveToRead(ctx, tx, rt.UserID, *rt.BookID, at)
 }
 
 // UndoAutoFinish undoes the automatic finish of rt, for Undo on the finish
@@ -814,7 +816,8 @@ func (svc *Service) UndoAutoFinish(ctx context.Context, rt *models.ReadThrough) 
 		if underway != nil {
 			return ErrAlreadyUnderway
 		}
-		_, err = reopenAutoFinished(ctx, tx, rt.ID, svc.now())
+		now := svc.now()
+		_, err = reopenAutoFinished(ctx, tx, rt.ID, now, now)
 		return err
 	})
 }

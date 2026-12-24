@@ -24,6 +24,7 @@ const reading = (
   on_to_read: true,
   read_throughs: [],
   session_counts: {},
+  paces: {},
   other_session_count: 0,
   positions: [],
   ...overrides,

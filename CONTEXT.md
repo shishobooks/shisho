@@ -243,6 +243,10 @@ _Avoid_: clip, marker, highlight (a highlight marks text, not a moment)
 One stretch of time a user spent reading or listening to a **File**, from when it started to when it ended, and how far through the File it began and finished. Its time is how long the user actually spent, which can be less than the span when they paused within it or when the reader caps the time counted on one page. One from a **History Import** may know only the day it happened, not the time of day, and one whose book has no File in Shisho has no File. It belongs to at most one **Read-through**, normally the one underway at the time; time spent in a Book with none underway, such as looking something up in a finished one or a **Reference** one, still counts toward reading time.
 _Avoid_: reading time, sitting, activity
 
+**Pace**:
+How fast one user got through a **File**: words per minute in an ebook, pages per hour in a comic or a PDF, or times real time in an audiobook. One rule decides which timed **Reading Sessions** count: once the user has five of a kind that moved forward, each of those counts unless it's far off their usual Pace, as a skip ahead or a File left open is. Every Session that counts shows its Pace, however short, and one that doesn't shows none. A **Read-through** and **Reading Stats** have the Pace of the Sessions in them that count.
+_Avoid_: speed (alone, which is the player's setting), rate
+
 **History Import**:
 One user bringing their reading history from another service's export (Goodreads, StoryGraph, or Audible) into Shisho: **Read-throughs**, **Ratings**, **To Read**, and shelves as **Lists**, or from Audible, Read-throughs and the **Reading Sessions** spent listening. The user reviews every row and the **Book** it matched before anything is applied, and Shisho keeps a record of each applied import. Rows that match no Book become **Unlinked Read-throughs**. Importing the same history again adds only what isn't already there, including anything the user deleted since.
 _Avoid_: sync, migration, onboarding import

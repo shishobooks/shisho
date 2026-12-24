@@ -4,6 +4,7 @@ import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.shishoapp.JournalListBookPayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
+import com.shishobooks.shisho.api.shishoapp.StatsPace
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
 import java.time.Instant
@@ -77,6 +78,29 @@ class ReadingRecordTest {
         val confirmed = store.history()
         assertEquals(listOf(7L), confirmed.map { it.id })
         assertFalse(confirmed[0].pending)
+    }
+
+    @Test
+    fun historyShowsThePacesReadingStatsLastSaid() = runTest {
+        val store = store()
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":7,"read_through":{"id":7,"book_id":1,"begin_day":"2027-01-01","end_day":"2027-01-09","outcome":"finished","paused":false}}""",
+                    """{"kind":"read_through","id":8,"read_through":{"id":8,"book_id":2,"begin_day":"2027-01-10","outcome":"underway","paused":false}}""",
+                ),
+                cursor = 3,
+            ),
+        )
+        suspend fun paces() = store.history().associate { it.id to it.pace }
+        // A server too old to send paces leaves them out.
+        store.cache("""{"time_zone":"UTC"}""", now)
+        assertEquals(mapOf(7L to null, 8L to null), paces())
+
+        store.cache("""{"time_zone":"UTC","read_through_paces":[{"read_through_id":7,"pace":{"listening_speed":1.35}}]}""", now)
+        // A year's copy has none, and hides none.
+        store.saveStats(ShishoJson.decodeFromString(StatsResponse.serializer(), """{"time_zone":"UTC","read_through_paces":null}"""), 2027, now)
+        assertEquals(mapOf(7L to StatsPace(listeningSpeed = 1.35), 8L to null), paces())
     }
 
     @Test

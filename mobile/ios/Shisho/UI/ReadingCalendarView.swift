@@ -1207,14 +1207,15 @@ private struct DayDetail: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
     }
 
-    /// A Session's times, time on the day, progress, and where it was
+    /// A Session's times, time on the day, progress, pace, and where it was
     /// read, marked when it's this device's and not synced yet. One that
     /// knows only its day shows no times.
     private func sessionRow(_ session: Shishoapp.StatsDaySession, zone: TimeZone, pending: Bool) -> some View {
         let text = CalendarLayout.sessionLine(
             session,
             times: String(localized: "\(CalendarText.time(session.startedAt, day: day, zone: zone)) to \(CalendarText.time(session.endedAt, day: day, zone: zone))"),
-            rest: [FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), CalendarText.source(session)]
+            rest: [FileFacts.duration(Double(session.seconds)), CalendarText.progress(session), StatsText.paceLine(session.pace),
+                   CalendarText.source(session)].compactMap(\.self)
         )
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(text)

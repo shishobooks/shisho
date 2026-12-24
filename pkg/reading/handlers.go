@@ -138,6 +138,19 @@ func (h *handler) buildBookReadingResponse(c echo.Context, user *models.User, bo
 	for _, rt := range reading.ReadThroughs {
 		sessionCounts[rt.ID] = counts[rt.ID]
 	}
+	// A Read-through with no Sessions has no pace.
+	paces := userPaces{}
+	if len(counts) > 0 {
+		if paces, err = h.readingService.paces(ctx, user.ID); err != nil {
+			return BookReadingResponse{}, err
+		}
+	}
+	readThroughPaces := map[int]ReadingPace{}
+	for _, rt := range reading.ReadThroughs {
+		if pace := paces.readThrough(rt.ID); pace != nil {
+			readThroughPaces[rt.ID] = *pace
+		}
+	}
 	others, err := h.readingService.otherSessionCount(ctx, user.ID, bookID)
 	if err != nil {
 		return BookReadingResponse{}, err
@@ -145,6 +158,7 @@ func (h *handler) buildBookReadingResponse(c echo.Context, user *models.User, bo
 	resp := BookReadingResponse{
 		BookID:            bookID,
 		SessionCounts:     sessionCounts,
+		Paces:             readThroughPaces,
 		OtherSessionCount: others,
 		Status:            reading.Status,
 		OnToRead:          reading.OnToRead,

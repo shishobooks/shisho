@@ -77,6 +77,7 @@ import {
   titleWithSubtitle,
 } from "@/utils/format";
 import { importCounts, SERVICE_NAMES } from "@/utils/historyImport";
+import { formatPace } from "@/utils/readingStats";
 import {
   readThroughDatesLabel,
   readThroughDeleteDescription,
@@ -235,6 +236,7 @@ const HistoryRow = ({
   const underway = rt.outcome === "underway";
   const [showSessions, setShowSessions] = useState(false);
   const sessionsId = `read-through-${rt.id}-sessions`;
+  const pace = formatPace(entry.pace);
 
   const handleEnd = async (outcome: "finish" | "abandon") => {
     try {
@@ -271,6 +273,7 @@ const HistoryRow = ({
           <span className="text-muted-foreground">
             {readThroughDatesLabel(rt)}
           </span>
+          {pace && <span className="text-muted-foreground">{pace}</span>}
           {entry.session_count > 0 && (
             <Button
               aria-controls={showSessions ? sessionsId : undefined}

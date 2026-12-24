@@ -130,7 +130,7 @@ private fun LaneCard(
 }
 
 /**
- * A Session's times, time on the day, progress, and where it was read,
+ * A Session's times, time on the day, progress, pace, and where it was read,
  * marked when it's this device's and not synced yet. One that knows only its
  * day shows no times.
  */
@@ -139,7 +139,7 @@ private fun SessionRow(session: StatsDaySession, day: String, zone: ZoneId, pend
     val fromTo = text(R.string.from_to, words.time(session.startedAt, day, zone), words.time(session.endedAt, day, zone))
     val shown = CalendarLayout.sessionLine(
         session, fromTo,
-        listOf(Format.duration(session.seconds.toDouble()), words.progress(session), words.source(session)),
+        listOfNotNull(Format.duration(session.seconds.toDouble()), words.progress(session), words.pace(session), words.source(session)),
     )
     val notSynced = text(R.string.not_synced_yet)
     Row(

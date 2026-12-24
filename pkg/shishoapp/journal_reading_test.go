@@ -3,6 +3,7 @@ package shishoapp
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -629,9 +630,54 @@ func TestStats_SendsTheUsersReadingStats(t *testing.T) {
 	require.NotNil(t, resp.Places[0].DeviceID)
 	assert.Equal(t, deviceIDFor(t, f.fixture, f.credential), *resp.Places[0].DeviceID)
 
+	assert.NotNil(t, resp.ReadThroughPaces, "an older server sends none")
+	assert.Empty(t, resp.ReadThroughPaces, "too few Sessions to say")
+
 	year := f.now.Year()
 	rec = f.do(call{path: "/mobile/stats?year=" + strconv.Itoa(year), credential: f.credential})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// The figures for all time, which every sync fetches, carry each
+// Read-through's pace for Reading History, and a day's Sessions each carry
+// their own.
+func TestStats_SendsThePaceOfReadThroughsAndSessions(t *testing.T) {
+	t.Parallel()
+	f := newReadingFixture(t)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, audiobook_duration_seconds)
+		VALUES (5, 1, 1, '/dune.m4b', 'm4b', 1, 36000)`)
+	f.exec(`INSERT INTO read_throughs (id, user_id, book_id, outcome, paused) VALUES (3, ?, 1, 'finished', FALSE), (4, ?, 2, 'finished', FALSE)`, f.userID, f.userID)
+	// Five hours at 1.5 times the recording's speed, then a skip.
+	insert := `INSERT INTO reading_sessions (user_id, file_id, read_through_id, source, started_at, ended_at, start_percentage, end_percentage, measured, kind, duration)
+		VALUES (?, 5, 3, 'shisho_app', ?, ?, ?, ?, TRUE, 'listening', ?)`
+	for i := range 5 {
+		f.exec(insert, f.userID, fmt.Sprintf("2026-05-04 1%d:00:00", i), fmt.Sprintf("2026-05-04 1%d:59:00", i), float64(i)*0.15, float64(i+1)*0.15, 3600)
+	}
+	f.exec(insert, f.userID, "2026-05-04 16:00:00", "2026-05-04 16:01:00", 0.75, 1, 60)
+
+	stats := func(query string) StatsResponse {
+		rec := f.do(call{path: "/mobile/stats" + query, credential: f.credential})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp StatsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+	paces := stats("").ReadThroughPaces
+	require.Len(t, paces, 1, "only a Read-through with a pace")
+	assert.Equal(t, 3, paces[0].ReadThroughID)
+	require.NotNil(t, paces[0].Pace.ListeningSpeed)
+	assert.InDelta(t, 1.5, *paces[0].Pace.ListeningSpeed, 0.001)
+	assert.Nil(t, stats("?year=2026").ReadThroughPaces)
+
+	rec := f.do(call{path: "/mobile/stats/day?day=2026-05-04", credential: f.credential})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var day StatsDayResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &day))
+	require.Len(t, day.Sessions, 6)
+	require.NotNil(t, day.Sessions[0].Pace)
+	require.NotNil(t, day.Sessions[0].Pace.ListeningSpeed)
+	assert.InDelta(t, 1.5, *day.Sessions[0].Pace.ListeningSpeed, 0.001)
+	assert.Nil(t, day.Sessions[5].Pace, "a skip")
 }
 
 // A reorder that names the Book dragged marks that Book, even where the

@@ -7,6 +7,7 @@ import { cn } from "@/libraries/utils";
 import type { ReadingStatsDaySession, ReadThroughSession } from "@/types";
 import { formatDuration } from "@/utils/format";
 import {
+  formatPace,
   sessionName,
   sessionProgressLine,
   sessionSourceLabel,
@@ -22,7 +23,8 @@ type SessionFields =
   | "measured"
   | "device_id"
   | "device_name"
-  | "day_only";
+  | "day_only"
+  | "pace";
 
 /** What a session's line shows, from either of the APIs that list them. */
 export type SessionLine = Pick<ReadThroughSession, SessionFields> &
@@ -49,9 +51,9 @@ const SessionSource = ({ session }: { session: SessionLine }) => {
 
 /**
  * One Reading Session as a line of a list: `when` it ran, how long, how far
- * it took the reader, and where, with a delete. `when` may be empty where
- * the list already says it, as a day's list does for a session that knows
- * only its day. `title` names its Book for the delete's accessible name,
+ * it took the reader, how fast, and where, with a delete. `when` may be empty
+ * where the list already says it, as a day's list does for a session that
+ * knows only its day. `title` names its Book for the delete's accessible name,
  * which `sessionName` keeps apart from the Book's other sessions. Demo Mode
  * disables the delete, as it does the other reading controls.
  */
@@ -73,7 +75,12 @@ const SessionRow = ({
   return (
     <li className={cn("flex items-center gap-2 py-1 pr-1.5", className)}>
       <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-        {[when, formatDuration(session.seconds), progress]
+        {[
+          when,
+          formatDuration(session.seconds),
+          progress,
+          formatPace(session.pace),
+        ]
           .filter(Boolean)
           .join(" · ")}
         {" · "}

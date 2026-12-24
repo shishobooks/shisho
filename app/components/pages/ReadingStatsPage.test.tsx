@@ -73,6 +73,7 @@ const finishedRow = (
   book: { id, library_id: 7, cover_cache_key: "" },
   days_taken: 9,
   seconds: 5400,
+  pace: null,
   rating: null,
   ...overrides,
 });
@@ -164,7 +165,15 @@ const busyStats = (year: number | null): ReadingStatsResponse => ({
 });
 
 const finishedRows = [
-  finishedRow(1, "Dune", { rating: 4.5 }),
+  finishedRow(1, "Dune", {
+    rating: 4.5,
+    pace: {
+      words_per_minute: null,
+      comic_pages_per_hour: null,
+      pdf_pages_per_hour: null,
+      listening_speed: 1.35,
+    },
+  }),
   finishedRow(2, "Gone", {
     read_through: readThrough(2, { book_id: null, book_title: "Gone" }),
     unlinked: true,
@@ -364,7 +373,7 @@ describe("ReadingStatsPage", () => {
     expect(pace).toHaveTextContent("Ebooks245 words per minute");
     expect(pace).toHaveTextContent("Comics85 pages per hour");
     expect(pace).toHaveTextContent("PDFs30 pages per hour");
-    expect(pace).toHaveTextContent("Audiobooks1.4× real time");
+    expect(pace).toHaveTextContent("Audiobooks1.42× real time");
     expect(screen.getByText("Bedside Kobo")).toBeInTheDocument();
     expect(screen.getByText("KOReader")).toBeInTheDocument();
     expect(screen.getByText(/time from them is estimated/)).toBeInTheDocument();
@@ -473,6 +482,8 @@ describe("ReadingStatsPage", () => {
     expect(rows[0]).toHaveTextContent("1h 30m");
     // The time counts listening too, so it isn't called reading.
     expect(rows[0]).toHaveTextContent("Time spent 1h 30m");
+    expect(rows[0]).toHaveTextContent("Pace 1.35×");
+    expect(rows[1]).not.toHaveTextContent("Pace");
 
     expect(within(rows[1]).queryByRole("link")).not.toBeInTheDocument();
     expect(within(rows[1]).getByText("Gone")).toBeInTheDocument();
@@ -1198,6 +1209,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1240,6 +1252,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1300,6 +1313,7 @@ describe("ReadingStatsPage", () => {
               measured: false,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
             {
@@ -1315,6 +1329,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: "kobo-1",
               device_name: "Bedside Kobo",
+              pace: null,
               day_only: false,
             },
             {
@@ -1330,6 +1345,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1415,6 +1431,7 @@ describe("ReadingStatsPage", () => {
         measured: true,
         device_id: null,
         device_name: null,
+        pace: null,
       });
       const { user } = renderPage({
         calendar: june,
@@ -1511,6 +1528,7 @@ describe("ReadingStatsPage", () => {
       measured: true,
       device_id: null,
       device_name: null,
+      pace: null,
     });
 
     it("lists a day's Audible sessions under the day, off the strip", async () => {

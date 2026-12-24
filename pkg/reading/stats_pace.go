@@ -2,6 +2,7 @@ package reading
 
 import (
 	"cmp"
+	"context"
 	"math"
 	"slices"
 	"time"
@@ -9,7 +10,12 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
-// What counts toward ReadingStatsPace and ReadingStatsTotals.WordsRead.
+// The one rule for pace, wherever it shows (a Session, a Read-through,
+// Reading Stats, on the web and in the apps): once the user has
+// minNormSessions timed Sessions of a kind that moved forward, every one of
+// them that isn't an outlier counts, and whatever counts shows a pace. One
+// that didn't move forward has no pace to judge or show. Nothing hides a pace
+// that counts, such as a minimum length, and nothing shows one that doesn't.
 //
 // A skip ahead, such as a jump through the contents, counts a stretch of a
 // book as read in seconds, and a book left open while away counts time with
@@ -17,18 +23,15 @@ import (
 // Sessions say what's normal for them: Tukey's outer fences on the log of
 // their paces, the quartiles widened by fenceSpreads times the distance
 // between them, with each Session weighted by its time. A Session outside
-// the fences is left out of Pace. In Words read, a skip's time counts at
-// the user's average pace over the Sessions inside the fences, and a slow
-// Session counts what it covered, which was real progress.
+// the fences is an outlier. In ReadingStatsTotals.WordsRead, a skip's time
+// counts at the user's average pace over the Sessions inside the fences, and
+// a slow Session counts what it covered, which was real progress.
 const (
 	fenceSpreads = 3
 	// minNormSessions is how many timed Sessions of a kind it takes to
 	// judge what's normal. With fewer, every Session counts in full toward
 	// Words read, and the kind shows no pace, since a skip would skew it.
 	minNormSessions = 5
-	// minPaceSeconds is how much timed time a kind needs in the range
-	// before its pace means anything.
-	minPaceSeconds = 10 * 60
 )
 
 // minLogSpread floors the distance between quartiles at 10%, so a user
@@ -124,9 +127,12 @@ type paceNorm struct {
 // known reports whether there were enough timed Sessions to say.
 func (n paceNorm) known() bool { return n.upper > 0 }
 
-// paceNorms are what's normal for the user in each kind, from sessions,
-// which should be all of theirs.
-func paceNorms(sessions []statsSession) [paceKinds]paceNorm {
+// paceNorms are what's normal for the user in each kind.
+type paceNorms [paceKinds]paceNorm
+
+// newPaceNorms works out paceNorms from sessions, which should be all of the
+// user's.
+func newPaceNorms(sessions []statsSession) paceNorms {
 	var points [paceKinds][]pacePoint
 	for _, s := range sessions {
 		sample, ok := sampleOf(s)
@@ -139,11 +145,42 @@ func paceNorms(sessions []statsSession) [paceKinds]paceNorm {
 			covered: sample.covered,
 		})
 	}
-	var norms [paceKinds]paceNorm
+	var norms paceNorms
 	for kind := range norms {
 		norms[kind] = fenceNorm(points[kind])
 	}
 	return norms
+}
+
+// paceVerdict is what a Session's pace says of it.
+type paceVerdict int
+
+const (
+	// paceUnjudged is for a Session with no time to trust, or of a kind with
+	// too few timed Sessions to say what's normal. An untimed one isn't
+	// judged because KOReader without the plugin times it from a pull Shisho
+	// stamps to a push the device stamps, so a device clock running behind
+	// could make real reading look like a skip.
+	paceUnjudged paceVerdict = iota
+	paceCounts
+	// paceSkip is far faster than normal, or moved in no time at all.
+	paceSkip
+	// paceIdle is far slower than normal.
+	paceIdle
+)
+
+// judge says whether sample counts toward pace.
+func (n paceNorms) judge(sample paceSample) paceVerdict {
+	norm := n[sample.kind]
+	switch {
+	case !norm.known() || !sample.timed:
+		return paceUnjudged
+	case sample.seconds == 0 || sample.covered/sample.seconds > norm.upper:
+		return paceSkip
+	case sample.covered/sample.seconds < norm.lower:
+		return paceIdle
+	}
+	return paceCounts
 }
 
 // fenceNorm is Tukey's outer fences on points, one kind's Sessions, and the
@@ -166,28 +203,40 @@ func fenceNorm(points []pacePoint) paceNorm {
 	return paceNorm{lower: math.Exp(lower), upper: math.Exp(upper), average: covered / seconds}
 }
 
-// paceTally sums one kind's length covered and the time it took.
-type paceTally struct {
+// paceTally sums the length covered in each kind and the time it took, over
+// the Sessions that count toward pace.
+type paceTally [paceKinds]struct {
 	covered, seconds float64
 }
 
-// rate is the tally's pace over each span of the given seconds, or nil
-// without enough to trust: too little time in the range, or too few Sessions
-// overall for a skip to be told apart (norm unknown). Splitting time by day
-// can leave a whole ten minutes a hair short, which still counts.
-func (t paceTally) rate(norm paceNorm, per float64) *float64 {
-	if !norm.known() || t.seconds < minPaceSeconds-1e-6 {
-		return nil
+// add adds share of sample, which counts.
+func (t *paceTally) add(sample paceSample, share float64) {
+	t[sample.kind].covered += sample.covered * share
+	t[sample.kind].seconds += sample.seconds * share
+}
+
+// pace is the tally's pace in each kind it has any time in.
+func (t *paceTally) pace() ReadingPace {
+	rate := func(kind paceKind, per float64) *float64 {
+		if t[kind].seconds == 0 {
+			return nil
+		}
+		r := t[kind].covered / t[kind].seconds * per
+		return &r
 	}
-	r := t.covered / t.seconds * per
-	return &r
+	return ReadingPace{
+		WordsPerMinute:    rate(paceWords, 60),
+		ComicPagesPerHour: rate(paceComicPages, 3600),
+		PDFPagesPerHour:   rate(pacePDFPages, 3600),
+		ListeningSpeed:    rate(paceAudio, 1),
+	}
 }
 
 // paceOf works out the range's pace and words read from sessions, judging
 // each against what's normal for the user, and counting the share of each
 // Session's time that falls in rng.
-func paceOf(sessions []statsSession, norms [paceKinds]paceNorm, rng dayRange, loc *time.Location) (ReadingStatsPace, int) {
-	var tallies [paceKinds]paceTally
+func paceOf(sessions []statsSession, norms paceNorms, rng dayRange, loc *time.Location) (ReadingPace, int) {
+	var tally paceTally
 	wordsRead := 0.0
 	for _, s := range sessions {
 		sample, ok := sampleOf(s)
@@ -198,32 +247,80 @@ func paceOf(sessions []statsSession, norms [paceKinds]paceNorm, rng dayRange, lo
 		if share == 0 {
 			continue
 		}
-		norm := norms[sample.kind]
-		// A timed Session with no time that still moved jumped there. An
-		// untimed one isn't judged: KOReader without the plugin times it
-		// from a pull Shisho stamps to a push the device stamps, so a device
-		// clock running behind could make real reading look like a skip.
-		judged := norm.known() && sample.timed
-		fast := judged && (sample.seconds == 0 || sample.covered/sample.seconds > norm.upper)
-		slow := judged && sample.seconds > 0 && sample.covered/sample.seconds < norm.lower
-		credited := sample.covered
-		if fast {
-			credited = sample.seconds * norm.average
-		}
+		verdict := norms.judge(sample)
 		if sample.kind == paceWords {
+			credited := sample.covered
+			if verdict == paceSkip {
+				credited = sample.seconds * norms[paceWords].average
+			}
 			wordsRead += credited * share
 		}
-		if sample.timed && sample.seconds > 0 && !fast && !slow {
-			tallies[sample.kind].covered += sample.covered * share
-			tallies[sample.kind].seconds += sample.seconds * share
+		if verdict == paceCounts {
+			tally.add(sample, share)
 		}
 	}
-	return ReadingStatsPace{
-		WordsPerMinute:    tallies[paceWords].rate(norms[paceWords], 60),
-		ComicPagesPerHour: tallies[paceComicPages].rate(norms[paceComicPages], 3600),
-		PDFPagesPerHour:   tallies[pacePDFPages].rate(norms[pacePDFPages], 3600),
-		ListeningSpeed:    tallies[paceAudio].rate(norms[paceAudio], 1),
-	}, int(math.Round(wordsRead))
+	return tally.pace(), int(math.Round(wordsRead))
+}
+
+// userPaces are the paces of one user's Sessions and Read-throughs, by id,
+// each only when it has one.
+type userPaces struct {
+	sessions     map[int]ReadingPace
+	readThroughs map[int]ReadingPace
+}
+
+// session is the pace of the Session with id, or nil when it doesn't count.
+func (p userPaces) session(id int) *ReadingPace { return paceIn(p.sessions, id) }
+
+// readThrough is the pace of the Read-through with id, or nil when none of
+// its Sessions count.
+func (p userPaces) readThrough(id int) *ReadingPace { return paceIn(p.readThroughs, id) }
+
+func paceIn(paces map[int]ReadingPace, id int) *ReadingPace {
+	pace, ok := paces[id]
+	if !ok {
+		return nil
+	}
+	return &pace
+}
+
+// paces works out the pace of every Session and Read-through of userID's. It
+// reads all their Sessions, as what's normal comes from all of them.
+func (svc *Service) paces(ctx context.Context, userID int) (userPaces, error) {
+	sessions, err := svc.statsSessions(ctx, userID, yearRange(nil))
+	if err != nil {
+		return userPaces{}, err
+	}
+	return pacesOf(sessions, newPaceNorms(sessions)), nil
+}
+
+// pacesOf works out paces from sessions, all of the user's, and norms, what's
+// normal for them.
+func pacesOf(sessions []statsSession, norms paceNorms) userPaces {
+	paces := userPaces{sessions: map[int]ReadingPace{}, readThroughs: map[int]ReadingPace{}}
+	tallies := map[int]*paceTally{}
+	for _, s := range sessions {
+		sample, ok := sampleOf(s)
+		if !ok || norms.judge(sample) != paceCounts {
+			continue
+		}
+		var own paceTally
+		own.add(sample, 1)
+		paces.sessions[s.ID] = own.pace()
+		if s.ReadThroughID == nil {
+			continue
+		}
+		tally := tallies[*s.ReadThroughID]
+		if tally == nil {
+			tally = &paceTally{}
+			tallies[*s.ReadThroughID] = tally
+		}
+		tally.add(sample, 1)
+	}
+	for id, tally := range tallies {
+		paces.readThroughs[id] = tally.pace()
+	}
+	return paces
 }
 
 // shareInRange is the fraction of s's time that falls on days in rng, as

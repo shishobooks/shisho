@@ -217,6 +217,13 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 	if err != nil {
 		return nil, err
 	}
+	// A Read-through with no Sessions has no pace.
+	paces := userPaces{}
+	if len(sessionCounts) > 0 {
+		if paces, err = svc.paces(ctx, user.ID); err != nil {
+			return nil, err
+		}
+	}
 	authors, err := authorNames(ctx, svc.db, bookIDs)
 	if err != nil {
 		return nil, err
@@ -228,7 +235,7 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 
 	for _, rt := range readThroughs {
 		entry := &ReadingHistoryEntry{
-			ReadThroughEntry: ReadThroughEntry{ReadThrough: rt, Authors: []string{}},
+			ReadThroughEntry: ReadThroughEntry{ReadThrough: rt, Authors: []string{}, Pace: paces.readThrough(rt.ID)},
 			SessionCount:     sessionCounts[rt.ID],
 			Suggestions:      suggestions[rt.ID],
 		}

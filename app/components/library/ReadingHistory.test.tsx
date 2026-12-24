@@ -42,6 +42,14 @@ const reading: BookReadingResponse = {
   on_to_read: false,
   read_throughs: [readThrough(2, "2026-05-02"), readThrough(1, "2026-03-09")],
   session_counts: { 1: 2, 2: 0 },
+  paces: {
+    1: {
+      words_per_minute: null,
+      comic_pages_per_hour: null,
+      pdf_pages_per_hour: null,
+      listening_speed: 1.35,
+    },
+  },
   other_session_count: 0,
   positions: [],
 };
@@ -57,6 +65,12 @@ const sessions: ReadThroughSessionsResponse = {
       day_only: false,
       start_percentage: 0,
       end_percentage: 0.4,
+      pace: {
+        words_per_minute: null,
+        comic_pages_per_hour: null,
+        pdf_pages_per_hour: null,
+        listening_speed: 1.2,
+      },
       kind: "listening",
       source: "web_reader",
       measured: true,
@@ -77,6 +91,7 @@ const sessions: ReadThroughSessionsResponse = {
       measured: true,
       device_id: null,
       device_name: null,
+      pace: null,
     },
   ],
 };
@@ -115,12 +130,15 @@ describe("ReadingHistory on a book's page", () => {
     );
 
     const toggle = await screen.findByRole("button", { name: "2 sessions" });
+    // Only a Read-through with a pace shows one.
+    expect(screen.getAllByText(/×/)).toHaveLength(1);
+    expect(screen.getByText("1.35×")).toBeVisible();
     // Only the read with sessions offers them.
     expect(screen.getAllByRole("button", { name: /session/ })).toHaveLength(1);
     await user.click(toggle);
     const list = await screen.findByRole("list", { name: "Sessions of Dune" });
     expect(list).toHaveTextContent(
-      "Mar 2, 7:00 PM to 8:00 PM · 1h 0m · 0% to 40% · Shisho web player",
+      "Mar 2, 7:00 PM to 8:00 PM · 1h 0m · 0% to 40% · 1.2× · Shisho web player",
     );
     // A session that knows only its day says its day alone.
     expect(list).toHaveTextContent("Mar 5 · 21m · 40% to 47% · Audible");

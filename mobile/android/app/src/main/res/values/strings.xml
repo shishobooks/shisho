@@ -920,9 +920,19 @@
     <string name="stats_comics">Comics</string>
     <string name="stats_pdfs">PDFs</string>
     <string name="stats_audiobooks">Audiobooks</string>
-    <string name="stats_words_per_minute">%1$s words per minute</string>
-    <string name="stats_pages_per_hour">%1$s pages per hour</string>
-    <string name="stats_real_time">%1$s× real time</string>
+    <plurals name="stats_words_per_minute">
+        <item quantity="one">%1$s word per minute</item>
+        <item quantity="other">%1$s words per minute</item>
+    </plurals>
+    <plurals name="stats_pages_per_hour">
+        <item quantity="one">%1$s page per hour</item>
+        <item quantity="other">%1$s pages per hour</item>
+    </plurals>
+    <string name="pace_words_under">Under 1 word per minute</string>
+    <string name="pace_pages_under">Under 1 page per hour</string>
+    <string name="stats_real_time">%1$s real time</string>
+    <string name="pace_speed">%1$s×</string>
+    <string name="pace_speed_under">Under %1$s×</string>
     <string name="stats_reading">Reading</string>
     <string name="stats_this_device_named">%1$s (this device)</string>
     <string name="stats_this_device">This device</string>

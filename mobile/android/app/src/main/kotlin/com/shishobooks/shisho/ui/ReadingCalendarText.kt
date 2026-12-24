@@ -76,6 +76,9 @@ class CalendarText(private val resources: Resources, private val locale: Locale,
         return if (from == to) resources.getString(R.string.calendar_at, from) else resources.getString(R.string.from_to, from, to)
     }
 
+    /** How fast a Session went, or null without a pace. */
+    fun pace(session: StatsDaySession): String? = resources.paceLine(session.pace)
+
     /**
      * Where a Session happened: its Device by name, or the reader or player
      * it came from, marked when its time was estimated.

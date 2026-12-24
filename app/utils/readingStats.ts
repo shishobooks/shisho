@@ -1,5 +1,6 @@
 import type {
   ReadingKind,
+  ReadingPace,
   ReadingSource,
   ReadingStatsCount,
   ReadingStatsKind,
@@ -118,6 +119,56 @@ export const sessionName = (
 /** A session's place, marked when its time was estimated. */
 export const withEstimate = (place: string, measured: boolean): string =>
   measured ? place : `${place} (estimated)`;
+
+// The smallest listening speed shown apart from none.
+const MIN_SPEED = 0.01;
+
+/** A pace in words for each kind of file, null for a kind without one. */
+export const paceTexts = (pace: ReadingPace) => {
+  // A pace that rounds to 0 isn't none, so it says it's under the smallest
+  // shown.
+  const rate = (value: number | null, singular: string, plural: string) => {
+    if (value === null) return null;
+    const rounded = Math.round(value);
+    return rounded === 0
+      ? `Under 1 ${singular}`
+      : formatCount(rounded, singular, plural);
+  };
+  const speed = pace.listening_speed;
+  return {
+    words: rate(pace.words_per_minute, "word per minute", "words per minute"),
+    comicPages: rate(
+      pace.comic_pages_per_hour,
+      "page per hour",
+      "pages per hour",
+    ),
+    pdfPages: rate(pace.pdf_pages_per_hour, "page per hour", "pages per hour"),
+    speed:
+      speed === null
+        ? null
+        : speed < MIN_SPEED / 2
+          ? `Under ${MIN_SPEED.toLocaleString()}×`
+          : `${speed.toLocaleString(undefined, { maximumFractionDigits: 2 })}×`,
+  };
+};
+
+/**
+ * The paces of one session or Read-through, empty without one. A book both
+ * read and listened to has two: "250 words per minute" and "1.35×".
+ */
+export const paceList = (pace: ReadingPace | null | undefined): string[] => {
+  if (!pace) return [];
+  const { words, comicPages, pdfPages, speed } = paceTexts(pace);
+  return [words, comicPages, pdfPages, speed].filter((text) => text !== null);
+};
+
+/**
+ * `paceList` on a line of details, such as "250 words per minute · 1.35×", or
+ * null without a pace.
+ */
+export const formatPace = (
+  pace: ReadingPace | null | undefined,
+): string | null => paceList(pace).join(" · ") || null;
 
 /** One row of "Where you read". */
 export interface PlaceRow {

@@ -827,6 +827,17 @@ type StatsResponse struct {
 	// Null when the user's records changed while they were counted, and from
 	// a server before it was sent.
 	FeedCursor *int64 `json:"feed_cursor"`
+	// ReadThroughPaces are the paces of the user's Read-throughs, whatever
+	// their outcome, leaving out those without one. Every sync fetches the
+	// figures for all time, so they come with those and are null in a year's.
+	// Null too from a server before they were sent.
+	ReadThroughPaces []StatsReadThroughPace `json:"read_through_paces" tstype:"StatsReadThroughPace[] | null"`
+}
+
+// StatsReadThroughPace is one Read-through's pace.
+type StatsReadThroughPace struct {
+	ReadThroughID int       `json:"read_through_id"`
+	Pace          StatsPace `json:"pace"`
 }
 
 // StatsTotals are the range's summary figures.
@@ -851,8 +862,9 @@ type StatsTotals struct {
 	AverageRating *float64 `json:"average_rating"`
 }
 
-// StatsPace is how fast the user reads and listens, per kind of File, each
-// null without enough timed reading.
+// StatsPace is how fast the user read and listened, per kind of File, over
+// the range, a Session, or a Read-through, each null with no Session that
+// counts toward pace.
 type StatsPace struct {
 	WordsPerMinute    *float64 `json:"words_per_minute"`
 	ComicPagesPerHour *float64 `json:"comic_pages_per_hour"`
@@ -1028,6 +1040,9 @@ type StatsDaySession struct {
 	// the web reader or a Device since deleted.
 	DeviceID   *string `json:"device_id"`
 	DeviceName *string `json:"device_name"`
+	// Pace is how fast the whole Session went, null when it doesn't count
+	// toward pace, and from a server before it was sent.
+	Pace *StatsPace `json:"pace"`
 }
 
 // What the server did with each event.
