@@ -540,6 +540,28 @@ func TestUpdatePosition_PlaybackEndingBeforeAPauseSentLateDoesNotFinish(t *testi
 	assert.Equal(t, models.ReadingStatusPaused, f.status())
 }
 
+// Going back right after an automatic finish and playing to the end again
+// finishes it again, even when a phone that was offline sends both late: it
+// was reopened when they went back, not when that arrived.
+func TestUpdatePosition_ReplayToTheEndSentLateFinishesAgain(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(3600)
+	f.listen(audio, 1800, 0.5, false)
+	f.clock.advance(30 * time.Minute)
+	require.NotNil(t, f.listen(audio, 3600, 1, true).FinishedReadThroughID)
+	wentBack := f.clock.now.Add(time.Minute)
+	ended := wentBack.Add(30 * time.Minute)
+	f.clock.advance(2 * time.Hour)
+
+	require.True(t, f.listenAt(audio, 1800, 0.5, false, wentBack).Reverted)
+	result := f.listenAt(audio, 3600, 1, true, ended)
+
+	require.NotNil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusRead, f.status())
+	assert.Len(t, f.readThroughs(), 1)
+}
+
 // Playback that ended in an earlier read, sent late, doesn't finish a reread
 // started since, even on the same day.
 func TestUpdatePosition_PlaybackEndingBeforeARereadSentLateDoesNotFinishIt(t *testing.T) {
