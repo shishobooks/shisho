@@ -76,6 +76,28 @@ describe("CombineFilesDialog", () => {
     expect(row("Part Two")).toMatch(/2Part Two.*1:00:00/);
   });
 
+  it("shows a length of 0:00, and none for a File without one", () => {
+    render(
+      <CombineFilesDialog
+        book={{
+          ...book,
+          files: [
+            { ...makeFile(1, "Part One"), audiobook_duration_seconds: 0 },
+            makeFile(2, "Part Two"),
+          ] as File[],
+        }}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    const row = (name: string) =>
+      screen.getByRole("button", { name: `Drag ${name}` }).parentElement
+        ?.textContent;
+    expect(row("Part One")).toMatch(/0:00/);
+    expect(row("Part Two")).not.toMatch(/\d:\d\d/);
+  });
+
   it("numbers only the Files it will combine", async () => {
     const user = createUser();
     render(<CombineFilesDialog book={book} onOpenChange={vi.fn()} open />);
@@ -90,6 +112,32 @@ describe("CombineFilesDialog", () => {
     expect(row("Part One")).toMatch(/^Part One/);
     expect(row("Part Three")).toMatch(/^1Part Three/);
     expect(row("Part Two")).toMatch(/^2Part Two/);
+  });
+
+  it("tells screen readers a dragged File's place among those it will combine", async () => {
+    const user = createUser();
+    render(<CombineFilesDialog book={book} onOpenChange={vi.fn()} open />);
+    const live = () =>
+      [...document.querySelectorAll("[aria-live]")]
+        .map((e) => e.textContent)
+        .join(" ");
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Include Part One" }),
+    );
+    screen.getByRole("button", { name: "Drag Part Two" }).focus();
+    await user.keyboard(" ");
+    await vi.waitFor(() =>
+      expect(live()).toMatch(/Part Two .*position \d of 2 to combine/),
+    );
+    await user.keyboard("{Escape}");
+
+    screen.getByRole("button", { name: "Drag Part One" }).focus();
+    await user.keyboard(" ");
+    await vi.waitFor(() =>
+      expect(live()).toMatch(/Part One .*left out of the Combine/),
+    );
+    await user.keyboard("{Escape}");
   });
 
   it("holds still and stays open while it combines", () => {

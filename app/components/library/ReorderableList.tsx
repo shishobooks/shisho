@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +19,9 @@ interface ReorderableListProps<T> {
    *  take if the drag underway dropped now, or their order when there's
    *  none, and index is the item's place in it. */
   renderContent: (item: T, index: number, order: T[]) => ReactNode;
+  /** Where screen readers hear a dragged item is, for rows numbered
+   *  other than by their place in the list. */
+  describePlace?: (item: T, order: T[]) => string;
   /** A control before the content, such as a checkbox. */
   renderLeading?: (item: T) => ReactNode;
   /** Holds the order still, as while it's being saved. */
@@ -41,6 +44,7 @@ export function ReorderableList<T>({
   onReorder,
   renderContent,
   renderLeading,
+  describePlace,
   disabled = false,
 }: ReorderableListProps<T>) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -49,18 +53,6 @@ export function ReorderableList<T>({
   const pendingFocus = useRef<{ id: string; direction: Direction } | null>(
     null,
   );
-  // The ids in the order a drag underway would drop into, kept as ids so
-  // the rows show the items as they are now if they refresh mid-drag.
-  const [previewIds, setPreviewIds] = useState<string[] | null>(null);
-  const byId = new Map(items.map((item) => [getItemId(item), item]));
-  const previewed = previewIds?.flatMap((id) => byId.get(id) ?? []);
-  const order =
-    previewed && previewed.length === items.length ? previewed : items;
-  const placeOf = (id: string, index: number) => {
-    const at = order.findIndex((o) => getItemId(o) === id);
-    return at < 0 ? index : at;
-  };
-
   useLayoutEffect(() => {
     const pending = pendingFocus.current;
     if (!pending) return;
@@ -89,17 +81,15 @@ export function ReorderableList<T>({
 
   return (
     <SortableList<T>
+      describePlace={describePlace}
       getItemId={(item) => getItemId(item)}
       getItemLabel={getLabel}
       items={items}
       modifiers={MODIFIERS}
-      onPreviewChange={(next) =>
-        setPreviewIds(next && next.map((item) => getItemId(item)))
-      }
       onReorder={(next) => {
         if (!disabled) onReorder(next);
       }}
-      renderItem={(item, index, drag: DragHandleProps) => {
+      renderItem={(item, index, drag: DragHandleProps, order) => {
         const id = getItemId(item);
         const label = getLabel(item);
         return (
@@ -117,7 +107,7 @@ export function ReorderableList<T>({
             </Button>
             {renderLeading?.(item)}
             <div className="min-w-0 flex-1 text-sm">
-              {renderContent(item, placeOf(id, index), order)}
+              {renderContent(item, order.indexOf(item), order)}
             </div>
             <Button
               aria-label={`Move ${label} up`}

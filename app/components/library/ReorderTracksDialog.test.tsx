@@ -171,6 +171,30 @@ describe("ReorderTracksDialog", () => {
     await user.keyboard("{Escape}");
   });
 
+  it("numbers the rows from the order they're in now when it changes mid-drag", async () => {
+    const user = createUser();
+    render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    screen.getByRole("button", { name: "Drag 02.mp3" }).focus();
+    await user.keyboard(" ");
+    await vi.waitFor(() => expect(live()).toMatch(/02\.mp3/));
+    // The drag is over the first row, so 02 would go first, and then 04
+    // moves up past 03.
+    await user.click(screen.getByRole("button", { name: "Move 04.mp3 up" }));
+
+    const rowText = (name: string) =>
+      screen.getByRole("button", { name: `Drag ${name}` }).parentElement
+        ?.textContent;
+    expect(rowText("04.mp3")).toMatch(/^304\.mp3/);
+    expect(rowText("03.mp3")).toMatch(/^403\.mp3/);
+  });
+
   it("cancels the drag on Escape rather than closing, and closes on the next one", async () => {
     const user = createUser();
     const onOpenChange = vi.fn();

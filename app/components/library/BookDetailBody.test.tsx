@@ -1452,6 +1452,39 @@ describe("BookDetailBody file rows", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("gives focus to Book actions after combining away the File whose menu it came from", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const part = (id: number, name: string) =>
+      ({
+        ...m4b,
+        id,
+        display_name: name,
+        filepath: `/books/Test Book/${name}.m4b`,
+        tracks: [{ id: id * 10, relative_path: `${name}.m4b` }],
+      }) as File;
+    renderBody({
+      book: { ...book, files: [part(1, "One"), part(2, "Two")] },
+    });
+
+    const menus = screen.getAllByRole("button", { name: "File actions" });
+    await user.click(menus[1]);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Combine with other Files" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Combine Files" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Combine 2 files" }),
+    );
+
+    // The Book hasn't reloaded yet, so Two's row is still there, but it
+    // goes when it does.
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Book actions" }),
+      ).toHaveFocus(),
+    );
+  });
+
   it("offers Reorder Tracks beside Split on an audiobook File of several Tracks", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const tracked = {

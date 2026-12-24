@@ -210,7 +210,13 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // its dialog to give focus back to.
   const regroupMenuButtonRef = useRef<HTMLElement | null>(null);
   const bookMenuButtonRef = useRef<HTMLButtonElement>(null);
-  const [combineFromBookMenu, setCombineFromBookMenu] = useState(false);
+  // The File whose menu Combine was chosen from, or null for the Book's.
+  const [combineFromFileId, setCombineFromFileId] = useState<number | null>(
+    null,
+  );
+  // Whether the Combine just made merged that File into another, so its row
+  // and menu are about to go.
+  const [combineMergedOpener, setCombineMergedOpener] = useState(false);
   // The File Type a File's own Combine starts with; the Book menu's starts
   // with the first.
   const [combineFileType, setCombineFileType] = useState<string>();
@@ -348,7 +354,8 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         icon: Combine,
         visible: canWriteBooks && combinableGroups.length > 0,
         onSelect: () => {
-          setCombineFromBookMenu(true);
+          setCombineFromFileId(null);
+          setCombineMergedOpener(false);
           setCombineFileType(undefined);
           setShowCombineDialog(true);
         },
@@ -481,7 +488,8 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
           combinableGroups.some((g) => g.files.includes(file))
             ? (menuButton) => {
                 regroupMenuButtonRef.current = menuButton;
-                setCombineFromBookMenu(false);
+                setCombineFromFileId(file.id);
+                setCombineMergedOpener(false);
                 setCombineFileType(file.file_type);
                 setShowCombineDialog(true);
               }
@@ -674,12 +682,19 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
           <CombineFilesDialog
             book={book}
             fileType={combineFileType}
+            onCombined={(fileIds) =>
+              setCombineMergedOpener(
+                combineFromFileId != null &&
+                  fileIds.indexOf(combineFromFileId) > 0,
+              )
+            }
             onOpenChange={setShowCombineDialog}
             open={showCombineDialog}
-            // From a File's menu, focus falls back to Book actions when
-            // that File's row is gone once they're combined.
+            // Focus goes back to the File's menu unless the Combine merged
+            // that File away, when its row goes once the Book reloads. The
+            // fallback covers a row already gone.
             returnFocusRef={
-              combineFromBookMenu
+              combineFromFileId == null || combineMergedOpener
                 ? bookMenuButtonRef
                 : [regroupMenuButtonRef, bookMenuButtonRef]
             }

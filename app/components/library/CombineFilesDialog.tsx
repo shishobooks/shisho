@@ -32,6 +32,9 @@ interface CombineFilesDialogProps {
   fileType?: string;
   /** Where focus goes on closing, such as the menu it was opened from. */
   returnFocusRef?: ReturnFocusRef;
+  /** Called with the ids combined, in order, before the dialog closes. The
+   *  first File keeps its id, and the others are gone. */
+  onCombined?: (fileIds: number[]) => void;
 }
 
 /**
@@ -44,6 +47,7 @@ export function CombineFilesDialog({
   book,
   fileType,
   returnFocusRef,
+  onCombined,
 }: CombineFilesDialogProps) {
   const combineMutation = useCombineFiles();
   return (
@@ -59,6 +63,7 @@ export function CombineFilesDialog({
           book={book}
           combineMutation={combineMutation}
           initialFileType={fileType}
+          onCombined={onCombined}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -70,11 +75,13 @@ const CombineFilesForm = ({
   book,
   combineMutation,
   initialFileType,
+  onCombined,
   onDone,
 }: {
   book: Book;
   combineMutation: ReturnType<typeof useCombineFiles>;
   initialFileType?: string;
+  onCombined?: (fileIds: number[]) => void;
   onDone: () => void;
 }) => {
   const groups = combinableFileGroups(book.files);
@@ -116,13 +123,30 @@ const CombineFilesForm = ({
       ? `${fileLabel(file)} (${diskFilename(file)})`
       : fileLabel(file);
 
+  // Only the Files picked are numbered, in the order they'll play.
+  const placeAmongPicked = (file: File, order: File[]) => {
+    if (excluded.has(file.id)) return null;
+    return order
+      .filter((f) => !excluded.has(f.id))
+      .findIndex((f) => f.id === file.id);
+  };
+  const describePlace = (file: File, order: File[]) => {
+    const at = placeAmongPicked(file, order);
+    const picked = order.filter((f) => !excluded.has(f.id)).length;
+    return at == null
+      ? "a place left out of the Combine"
+      : `position ${at + 1} of ${picked} to combine`;
+  };
+
   const handleCombine = async () => {
+    const fileIds = selected.map((f) => f.id);
     try {
       await combineMutation.mutateAsync({
         bookId: book.id,
-        payload: { file_ids: selected.map((f) => f.id) },
+        payload: { file_ids: fileIds },
       });
       toast.success(`Combined ${formatCount(selected.length, "file")}`);
+      onCombined?.(fileIds);
       onDone();
     } catch (error) {
       toastRequestError(error, "Failed to combine files");
@@ -160,6 +184,7 @@ const CombineFilesForm = ({
           </div>
         )}
         <ReorderableList<File>
+          describePlace={describePlace}
           disabled={saving}
           getItemId={(file) => String(file.id)}
           getLabel={label}
@@ -167,17 +192,10 @@ const CombineFilesForm = ({
           onReorder={setOrdered}
           renderContent={(file, _index, order) => (
             // Parts often share a title, so the first Track's name, after
-            // its disc folder when it has one, tells them apart. Only the
-            // Files picked are numbered, in the order they'll play.
+            // its disc folder when it has one, tells them apart.
             <OrderedRowContent
               durationSeconds={file.audiobook_duration_seconds}
-              index={
-                excluded.has(file.id)
-                  ? null
-                  : order
-                      .filter((f) => !excluded.has(f.id))
-                      .findIndex((f) => f.id === file.id)
-              }
+              index={placeAmongPicked(file, order)}
               primary={fileLabel(file)}
               secondary={diskFilename(file)}
               secondaryTooltip={file.filepath}
