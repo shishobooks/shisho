@@ -22,6 +22,7 @@ import {
   type MergeBooksResponse,
   type MoveFilesPayload,
   type MoveFilesResponse,
+  type ReorderTracksPayload,
   type SidecarImpactKind,
   type SidecarImpactResponse,
   type UpdateBookPayload,
@@ -296,8 +297,8 @@ export const useMoveFiles = () => {
   });
 };
 
-// A Split or Combine changes a Book's audiobook Files and moves their
-// Bookmarks, positions, Reading Sessions and chapters between them.
+// A Split, Combine, or Reorder of Tracks changes a Book's audiobook Files
+// and moves their Bookmarks, positions, Reading Sessions and chapters.
 const invalidateRegroupedFiles = (
   queryClient: ReturnType<typeof useQueryClient>,
 ) => {
@@ -351,6 +352,38 @@ export const useCombineFiles = () => {
       );
     },
     onSuccess: () => invalidateRegroupedFiles(queryClient),
+  });
+};
+
+interface ReorderTracksMutationVariables {
+  fileId: number;
+  payload: ReorderTracksPayload;
+}
+
+// Plays an audiobook File's Tracks in the order given. A refusal because
+// the File changed since its Tracks were listed loads the Book again, for
+// the list to show them as they are.
+export const useReorderTracks = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, ShishoAPIError, ReorderTracksMutationVariables>({
+    mutationFn: ({ fileId, payload }) => {
+      return API.request(
+        "POST",
+        `/books/files/${fileId}/reorder-tracks`,
+        payload,
+        null,
+      );
+    },
+    onSuccess: () => invalidateRegroupedFiles(queryClient),
+    onError: (error) => {
+      // Stale (409), gone (404), or no longer reorderable, as after another
+      // user's Split (422): the Book is reloaded so the dialog can start
+      // over or close.
+      if ([404, 409, 422].includes(error.status)) {
+        queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
+      }
+    },
   });
 };
 

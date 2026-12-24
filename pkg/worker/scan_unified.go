@@ -2219,29 +2219,7 @@ func (w *Worker) scanFileCore(
 		if err != nil {
 			logWarn("failed to retrieve library for file organization", logger.Data{"error": err.Error()})
 		} else if library.OrganizeFileStructure {
-			// Don't include author names in filenames - all files are inside the book folder
-			// which already has the author prefix (e.g., "[Author] Book Title/").
-			// Including author in the filename would be redundant.
-
-			// Get narrator names for an audiobook
-			narratorNames := make([]string, 0)
-			if models.IsAudiobookFileType(file.FileType) {
-				for _, n := range file.Narrators {
-					if n.Person != nil {
-						narratorNames = append(narratorNames, n.Person.Name)
-					}
-				}
-			}
-
-			title := file.ResolveTitle(book.Title)
-
-			// Generate organized name options (no AuthorNames - see comment above)
-			organizeOpts := fileutils.OrganizedNameOptions{
-				NarratorNames: narratorNames,
-				Title:         title,
-				FileType:      file.FileType,
-				Claimed:       w.bookService.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID),
-			}
+			organizeOpts := w.fileOrganizeOptions(ctx, file, book)
 
 			if file.IsMultiTrack() {
 				// Disk and database agree whatever fails inside.
@@ -5096,4 +5074,25 @@ func bookHasMainCBZ(book *models.Book, file *models.File) bool {
 		}
 	}
 	return false
+}
+
+// fileOrganizeOptions is how organizing names a File of book: its title
+// and, for an audiobook, its narrators. Author names are left out, since
+// the File is inside its Book's folder, which already has them (e.g.
+// "[Author] Book Title/").
+func (w *Worker) fileOrganizeOptions(ctx context.Context, file *models.File, book *models.Book) fileutils.OrganizedNameOptions {
+	narratorNames := make([]string, 0)
+	if models.IsAudiobookFileType(file.FileType) {
+		for _, n := range file.Narrators {
+			if n.Person != nil {
+				narratorNames = append(narratorNames, n.Person.Name)
+			}
+		}
+	}
+	return fileutils.OrganizedNameOptions{
+		NarratorNames: narratorNames,
+		Title:         file.ResolveTitle(book.Title),
+		FileType:      file.FileType,
+		Claimed:       w.bookService.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID),
+	}
 }

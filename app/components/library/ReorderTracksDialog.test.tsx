@@ -1,0 +1,279 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ShishoAPIError } from "@/libraries/api";
+import { FileRoleMain, FileTypeMP3, type File, type FileTrack } from "@/types";
+
+import { ReorderTracksDialog } from "./ReorderTracksDialog";
+
+const mutateAsync = vi.fn();
+let isPending = false;
+
+vi.mock("@/hooks/queries/books", () => ({
+  useReorderTracks: () => ({ mutateAsync, isPending }),
+}));
+
+const toastSuccess = vi.fn();
+vi.mock("sonner", () => ({
+  toast: {
+    success: (...args: unknown[]) => toastSuccess(...args),
+    error: vi.fn(),
+  },
+}));
+
+const track = (id: number, name: string, sortOrder: number) =>
+  ({
+    id,
+    file_id: 5,
+    sort_order: sortOrder,
+    relative_path: name,
+    duration_seconds: 60 * id,
+    title: null,
+  }) as unknown as FileTrack;
+
+const makeFile = (tracks: FileTrack[]) =>
+  ({
+    id: 5,
+    file_type: FileTypeMP3,
+    file_role: FileRoleMain,
+    tracks,
+  }) as unknown as File;
+
+const fourTracks = [
+  track(1, "01.mp3", 1),
+  track(2, "02.mp3", 2),
+  track(3, "03.mp3", 3),
+  track(4, "04.mp3", 4),
+];
+
+const createUser = () =>
+  userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+const listed = () =>
+  within(screen.getByRole("dialog"))
+    .getAllByRole("button", { name: /^Drag / })
+    .map((b) => b.getAttribute("aria-label")?.replace("Drag ", ""));
+
+describe("ReorderTracksDialog", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue(undefined);
+    toastSuccess.mockReset();
+    isPending = false;
+  });
+
+  it("lists the Tracks in play order, whatever order the File has them in", () => {
+    render(
+      <ReorderTracksDialog
+        file={makeFile([
+          fourTracks[2],
+          fourTracks[0],
+          fourTracks[3],
+          fourTracks[1],
+        ])}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    expect(listed()).toEqual(["01.mp3", "02.mp3", "03.mp3", "04.mp3"]);
+    expect(screen.getByRole("button", { name: "Save order" })).toBeDisabled();
+  });
+
+  it("saves the order set with the buttons", async () => {
+    const user = createUser();
+    const onOpenChange = vi.fn();
+    render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+
+    // The second Track to the end, from the keyboard: focus stays on the
+    // button that moved it, so Enter can be pressed again.
+    screen.getByRole("button", { name: "Move 02.mp3 down" }).focus();
+    await user.keyboard("{Enter}");
+    expect(
+      screen.getByRole("button", { name: "Move 02.mp3 down" }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(listed()).toEqual(["01.mp3", "03.mp3", "04.mp3", "02.mp3"]);
+    // At the end Move down is off, so focus goes to Move up.
+    expect(
+      screen.getByRole("button", { name: "Move 02.mp3 down" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Move 02.mp3 up" }),
+    ).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Save order" }));
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      fileId: 5,
+      payload: { listed_track_ids: [1, 2, 3, 4], track_ids: [1, 3, 4, 2] },
+    });
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(toastSuccess).toHaveBeenCalledWith("Reordered 4 tracks");
+  });
+
+  it("holds the order still while it's being saved", () => {
+    isPending = true;
+    render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    for (const name of [/^Drag /, /^Move .* up$/, /^Move .* down$/]) {
+      for (const button of dialog.getAllByRole("button", { name })) {
+        expect(button).toBeDisabled();
+      }
+    }
+  });
+
+  it("closes when the File can't be reordered any more", () => {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // A Split elsewhere leaves it one Track.
+    rerender(
+      <ReorderTracksDialog
+        file={makeFile([fourTracks[0]])}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("starts over from the File's Tracks after a save refused as stale", async () => {
+    const user = createUser();
+    mutateAsync.mockRejectedValue(
+      new ShishoAPIError("The File's Tracks changed.", "conflict", 409),
+    );
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Move 04.mp3 up" }));
+    await user.click(screen.getByRole("button", { name: "Save order" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(listed()).toEqual(["01.mp3", "02.mp3", "04.mp3", "03.mp3"]);
+
+    // The Book reloads with a Track another change added.
+    rerender(
+      <ReorderTracksDialog
+        file={makeFile([...fourTracks, track(9, "05.mp3", 5)])}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+
+    expect(listed()).toEqual([
+      "01.mp3",
+      "02.mp3",
+      "03.mp3",
+      "04.mp3",
+      "05.mp3",
+    ]);
+    expect(screen.getByRole("button", { name: "Save order" })).toBeDisabled();
+  });
+
+  it("keeps the order set when the Book reloads with the same Tracks", async () => {
+    const user = createUser();
+    const file = makeFile(fourTracks);
+    const { rerender } = render(
+      <ReorderTracksDialog file={file} onOpenChange={vi.fn()} open />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Move 04.mp3 up" }));
+    rerender(
+      <ReorderTracksDialog file={{ ...file }} onOpenChange={vi.fn()} open />,
+    );
+
+    expect(listed()).toEqual(["01.mp3", "02.mp3", "04.mp3", "03.mp3"]);
+  });
+
+  it("keeps the order set when the Tracks change before it's saved", async () => {
+    const user = createUser();
+    const { rerender } = render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Move 04.mp3 up" }));
+    // A Scan adds a Track. The save still names the order loaded, so the
+    // server refuses it rather than the list dropping the user's work.
+    rerender(
+      <ReorderTracksDialog
+        file={makeFile([...fourTracks, track(9, "05.mp3", 5)])}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+    expect(listed()).toEqual(["01.mp3", "02.mp3", "04.mp3", "03.mp3"]);
+
+    await user.click(screen.getByRole("button", { name: "Save order" }));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      fileId: 5,
+      payload: { listed_track_ids: [1, 2, 3, 4], track_ids: [1, 2, 4, 3] },
+    });
+  });
+
+  it("starts over at once when the Tracks that made the save stale are already loaded", async () => {
+    const user = createUser();
+    mutateAsync.mockRejectedValue(
+      new ShishoAPIError("The File's Tracks changed.", "conflict", 409),
+    );
+    const { rerender } = render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Move 04.mp3 up" }));
+    // A Scan adds a Track, and the Book reloads before the user saves; the
+    // reload after the refusal finds nothing new.
+    rerender(
+      <ReorderTracksDialog
+        file={makeFile([...fourTracks, track(9, "05.mp3", 5)])}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Save order" }));
+
+    await vi.waitFor(() =>
+      expect(listed()).toEqual([
+        "01.mp3",
+        "02.mp3",
+        "03.mp3",
+        "04.mp3",
+        "05.mp3",
+      ]),
+    );
+    expect(screen.getByRole("button", { name: "Save order" })).toBeDisabled();
+  });
+});

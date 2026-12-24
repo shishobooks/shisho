@@ -33,6 +33,7 @@ import { IdentifyBookDialog } from "@/components/library/IdentifyBookDialog";
 import { MergeIntoDialog } from "@/components/library/MergeIntoDialog";
 import { MoveFilesDialog } from "@/components/library/MoveFilesDialog";
 import ReadingHistory from "@/components/library/ReadingHistory";
+import { ReorderTracksDialog } from "@/components/library/ReorderTracksDialog";
 import { RescanDialog } from "@/components/library/RescanDialog";
 import { ShareLinkDialog } from "@/components/library/ShareLinkDialog";
 import { SplitFileDialog } from "@/components/library/SplitFileDialog";
@@ -68,7 +69,11 @@ import type {
   LibrarySummary,
   ResyncMode,
 } from "@/types";
-import { canSplitFile, combinableFileGroups } from "@/utils/audioGrouping";
+import {
+  canReorderTracks,
+  canSplitFile,
+  combinableFileGroups,
+} from "@/utils/audioGrouping";
 import { getOwnCoverShape } from "@/utils/coverSelection";
 import { bookCoverUrl } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
@@ -198,6 +203,8 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   const [fileToClear, setFileToClear] = useState<File | null>(null);
   const [showIdentifyDialog, setShowIdentifyDialog] = useState(false);
   const [fileToSplit, setFileToSplit] = useState<File | null>(null);
+  // An id, not the File, so the dialog follows the Book as it reloads.
+  const [reorderFileId, setReorderFileId] = useState<number | null>(null);
   const [showCombineDialog, setShowCombineDialog] = useState(false);
   // The File Type a File's own Combine starts with; the Book menu's starts
   // with the first.
@@ -475,6 +482,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onDownloadOriginal={() => downloads.downloadOriginal(file)}
         onEdit={() => setEditingFile(file)}
         onMoveFile={isSupplement ? undefined : () => setMoveFileId(file.id)}
+        onReorderTracks={
+          canReorderTracks(file) ? () => setReorderFileId(file.id) : undefined
+        }
         onRescan={() => setRescanFileId(file.id)}
         onSplitFile={
           canSplitFile(file) ? () => setFileToSplit(file) : undefined
@@ -626,6 +636,14 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
           <SplitFileDialog
             file={fileToSplit}
             onClose={() => setFileToSplit(null)}
+          />
+
+          <ReorderTracksDialog
+            file={book.files?.find((f) => f.id === reorderFileId)}
+            onOpenChange={(open) => {
+              if (!open) setReorderFileId(null);
+            }}
+            open={reorderFileId !== null}
           />
 
           <CombineFilesDialog

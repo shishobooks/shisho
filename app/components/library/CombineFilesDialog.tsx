@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, GripVertical, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ReorderableList } from "@/components/library/ReorderableList";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -13,10 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  SortableList,
-  type DragHandleProps,
-} from "@/components/ui/SortableList";
 import { useCombineFiles } from "@/hooks/queries/books";
 import { toastRequestError } from "@/libraries/api";
 import type { Book, File } from "@/types";
@@ -83,13 +80,6 @@ const CombineFilesForm = ({
     setExcluded(new Set());
   };
 
-  const move = (index: number, offset: number) => {
-    const next = [...ordered];
-    const [entry] = next.splice(index, 1);
-    next.splice(index + offset, 0, entry);
-    setOrdered(next);
-  };
-
   const toggle = (fileId: number, included: boolean) => {
     const next = new Set(excluded);
     if (included) {
@@ -144,64 +134,36 @@ const CombineFilesForm = ({
             ))}
           </div>
         )}
-        <SortableList<File>
+        <ReorderableList<File>
           getItemId={(file) => String(file.id)}
+          getLabel={fileLabel}
           items={ordered}
           onReorder={setOrdered}
-          renderItem={(file, index, drag: DragHandleProps) => {
+          renderContent={(file) => {
             const label = fileLabel(file);
+            // Parts often share a title, so the first Track's name, after
+            // its disc folder when it has one, tells them apart.
             return (
-              <div className="flex items-center gap-2 rounded-md border px-2 py-1">
-                <Button
-                  aria-label={`Drag ${label}`}
-                  className="cursor-grab touch-none text-muted-foreground hover:text-foreground"
-                  variant="unstyled"
-                  {...drag.attributes}
-                  {...drag.listeners}
-                >
-                  <GripVertical className="h-4 w-4" />
-                </Button>
-                <Checkbox
-                  aria-label={`Include ${label}`}
-                  checked={!excluded.has(file.id)}
-                  onCheckedChange={(checked) =>
-                    toggle(file.id, checked === true)
-                  }
-                />
-                {/* Parts often share a title, so the first Track's name,
-                    after its disc folder when it has one, tells them apart. */}
-                <span className="min-w-0 flex-1 text-sm">
-                  <span className="block truncate" title={label}>
-                    {label}
-                  </span>
-                  <span
-                    className="block truncate text-xs text-muted-foreground"
-                    title={file.filepath}
-                  >
-                    {diskFilename(file)}
-                  </span>
+              <>
+                <span className="block truncate" title={label}>
+                  {label}
                 </span>
-                <Button
-                  aria-label={`Move ${label} up`}
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
-                  size="icon-sm"
-                  variant="ghost"
+                <span
+                  className="block truncate text-xs text-muted-foreground"
+                  title={file.filepath}
                 >
-                  <ArrowUp className="h-4 w-4" />
-                </Button>
-                <Button
-                  aria-label={`Move ${label} down`}
-                  disabled={index === ordered.length - 1}
-                  onClick={() => move(index, 1)}
-                  size="icon-sm"
-                  variant="ghost"
-                >
-                  <ArrowDown className="h-4 w-4" />
-                </Button>
-              </div>
+                  {diskFilename(file)}
+                </span>
+              </>
             );
           }}
+          renderLeading={(file) => (
+            <Checkbox
+              aria-label={`Include ${fileLabel(file)}`}
+              checked={!excluded.has(file.id)}
+              onCheckedChange={(checked) => toggle(file.id, checked === true)}
+            />
+          )}
         />
       </DialogBody>
       <DialogFooter>

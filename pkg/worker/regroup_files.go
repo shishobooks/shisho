@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,8 +20,10 @@ import (
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/chapters"
 	"github.com/shishobooks/shisho/pkg/fileutils"
+	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sidecar"
 	"golang.org/x/text/unicode/norm"
@@ -152,6 +155,234 @@ func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []in
 	}
 	w.rescanRegroupedFiles(ctx, []int{target.ID})
 	return nil
+}
+
+// ReorderAudioTracks plays the Tracks of a main audiobook File of several
+// Tracks in the order of trackIDs (ADR 0035). listedTrackIDs are its
+// Tracks in the order the user's list showed them, and trackIDs gives each
+// of them a place, which the handler checks. A File whose Tracks are no
+// longer those, in that order, was changed since the list was made, as by
+// another reorder, a Split, or a Scan, so the list is stale and nothing
+// changes. See applyTrackOrder for what a new order changes.
+func (w *Worker) ReorderAudioTracks(ctx context.Context, fileID int, listedTrackIDs, trackIDs []int) error {
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	if !isMainAudioFile(file) {
+		return books.ErrReorderNeedsTracks
+	}
+	before, err := w.combineTrackRows(ctx, file)
+	if err != nil {
+		return err
+	}
+	current := make([]int, len(before))
+	byID := make(map[int]*models.FileTrack, len(before))
+	for i, t := range before {
+		current[i] = t.ID
+		byID[t.ID] = t
+	}
+	if !slices.Equal(current, listedTrackIDs) {
+		return books.ErrStaleAudioRegroup
+	}
+	if len(before) < 2 {
+		return books.ErrReorderNeedsTracks
+	}
+	for _, t := range before {
+		if t.DurationSeconds <= 0 {
+			return books.ErrReorderUnknownLength
+		}
+	}
+	if slices.Equal(listedTrackIDs, trackIDs) {
+		return nil
+	}
+	after := make([]*models.FileTrack, len(trackIDs))
+	for i, id := range trackIDs {
+		t, ok := byID[id]
+		if !ok {
+			return books.ErrStaleAudioRegroup
+		}
+		row := *t
+		after[i] = &row
+	}
+	if err := w.applyTrackOrder(ctx, file, before, after); err != nil {
+		return err
+	}
+	logger.FromContext(ctx).Info("reordered audiobook Tracks", logger.Data{"file_id": file.ID, "tracks": trackIDs})
+	return nil
+}
+
+// applyTrackOrder gives a main audiobook File a new order of Tracks.
+// before are its Tracks as stored, in play order with their lengths, and
+// after the Tracks it is to have, in play order: before's, and any new one
+// without an id. Everything the File stores as a time moves with the Track
+// it falls in: its Bookmarks, Reading Sessions (by where each started),
+// every user's Reading Position, and its edited chapters. The File is
+// pinned, as a Combine pins it, so Scans keep the order. Its cover and
+// Sidecar follow a new first Track, a library that organizes renames the
+// Tracks so their numbers follow the order, and the File is scanned again,
+// which rebuilds its default chapters.
+func (w *Worker) applyTrackOrder(ctx context.Context, file *models.File, before, after []*models.FileTrack) error {
+	grouping := file.Grouping
+	if !isPinnedFile(file) {
+		grouping = models.FileGroupingCombined
+	}
+	moves := books.TrackMoves(before, after)
+	list := books.AudioTrackList{
+		FileID:              file.ID,
+		BookID:              file.BookID,
+		Tracks:              after,
+		DurationSeconds:     file.AudiobookDurationSeconds,
+		ReadDurationSeconds: sumTrackDurations(before),
+		UpdatedAt:           file.UpdatedAt,
+		Grouping:            grouping,
+		Moves:               moves,
+	}
+	list.JoinedChapters, list.ChapterSource = moveEditedChapters(file, moves)
+
+	if w.searchService != nil {
+		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{file.BookID}})
+		defer w.searchService.ReindexAffected(ctx, affected)
+	}
+	oldPath := file.Filepath
+	// A Book with no folder of its own names its Sidecar after a File of
+	// it, which can be this one's first Track, so where it is now is kept
+	// to move it from.
+	oldBookSidecar := ""
+	if after[0].Filepath != oldPath {
+		if book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &file.BookID}); err == nil {
+			oldBookSidecar = sidecar.BookSidecarPathForBook(book)
+		}
+	}
+	if _, err := w.bookService.ApplyAudioRegroup(ctx, books.AudioRegroup{
+		LibraryID:       file.LibraryID,
+		Lists:           []books.AudioTrackList{list},
+		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
+	}); err != nil {
+		return err
+	}
+
+	// The order is stored, so what follows it on disk happens even when the
+	// request that made it goes away.
+	ctx = context.WithoutCancel(ctx)
+	logWarn := scanWarn(ctx, logger.FromContext(ctx), nil)
+	library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &file.LibraryID})
+	if err != nil {
+		logWarn("failed to retrieve library of reordered audiobook File", logger.Data{"file_id": file.ID, "error": err.Error()})
+	}
+	if newPath := after[0].Filepath; newPath != oldPath {
+		// The cover and Sidecar are named after the first Track, as is a
+		// Book kept beside a File directly in a library folder. Left behind,
+		// the scan would read the cover again from the audio, over one the
+		// user chose, and organizing would find the old Sidecar in its way.
+		w.moveFileArtifacts(ctx, file, newPath, logWarn)
+		if library != nil {
+			roots := libraryRoots(library)
+			if isLibraryRoot(fileutils.AudioBookDir(oldPath, roots), roots) {
+				if err := w.syncBookFilepathAfterMove(ctx, file, oldPath, newPath, nil); err != nil {
+					logWarn("failed to move Book with its audiobook File", logger.Data{"file_id": file.ID, "error": err.Error()})
+				} else if book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &file.BookID}); err != nil {
+					logWarn("failed to reload Book of reordered audiobook File", logger.Data{"file_id": file.ID, "error": err.Error()})
+				} else if oldBookSidecar != "" {
+					// The old first Track is still there, which the sync
+					// takes for a copy keeping its Sidecar, so the Book's
+					// Sidecar is moved here.
+					w.moveBookSidecarFrom(ctx, book, []string{oldBookSidecar})
+				}
+			}
+		}
+	}
+	// Organized before the scan, so default chapters named after organized
+	// Track numbers are numbered in the new order.
+	if library != nil && library.OrganizeFileStructure {
+		w.organizeTrackFile(ctx, file.ID, library, logWarn)
+	}
+	w.rescanRegroupedFiles(ctx, []int{file.ID})
+	return nil
+}
+
+// organizeTrackFile renames the Tracks of an audiobook File of several, in
+// a library that organizes its files, so their numbers follow their order.
+func (w *Worker) organizeTrackFile(ctx context.Context, fileID int, library *models.Library, logWarn func(string, logger.Data)) {
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if err != nil {
+		logWarn("failed to reload audiobook File to organize", logger.Data{"file_id": fileID, "error": err.Error()})
+		return
+	}
+	if file.Book == nil || !file.IsMultiTrack() {
+		return
+	}
+	opts := w.fileOrganizeOptions(ctx, file, file.Book)
+	if err := w.bookService.OrganizeTrackFile(ctx, file, fileutils.AudioBookDir(file.Filepath, libraryRoots(library)), opts, false); err != nil {
+		logWarn("failed to rename reordered Tracks", logger.Data{"file_id": fileID, "error": err.Error()})
+	}
+}
+
+func sumTrackDurations(tracks []*models.FileTrack) float64 {
+	var total float64
+	for _, t := range tracks {
+		total += t.DurationSeconds
+	}
+	return total
+}
+
+// moveEditedChapters returns a File's edited chapters moved with its
+// Tracks: each goes as far as the Track it starts in (moves, from
+// books.TrackMoves). A chapter keeps its children that move as far as it
+// does; one whose Track moved apart from its parent's becomes a chapter of
+// its own. Chapters read from the File's own audio come back from its scan,
+// so for them it returns no source.
+func moveEditedChapters(file *models.File, moves []reading.AudioTrackMove) ([]mediafile.ParsedChapter, string) {
+	if !hasEditedChapters(file) {
+		return nil, ""
+	}
+	// A chapter keeps its place within its Track. Track starts are cut down
+	// to whole milliseconds as chapter starts are, so one at a Track's
+	// start stays at it.
+	shiftMs := func(ms int64) int64 {
+		m, ok := reading.TrackMoveAt(moves, float64(ms)/1000)
+		if !ok {
+			return 0
+		}
+		return wholeMs(m.ToSeconds) - wholeMs(m.FromSeconds)
+	}
+	var top []mediafile.ParsedChapter
+	// place returns ch, which starts at start, moved, with the children
+	// that move with it; the others join the top level.
+	var place func(ch *models.Chapter, start int64) mediafile.ParsedChapter
+	place = func(ch *models.Chapter, start int64) mediafile.ParsedChapter {
+		shift := shiftMs(start)
+		moved := start + shift
+		parsed := mediafile.ParsedChapter{Title: ch.Title, StartTimestampMs: &moved}
+		for _, child := range ch.Children {
+			childStart := chapterStartMs(child, start)
+			placed := place(child, childStart)
+			if shiftMs(childStart) == shift {
+				parsed.Children = append(parsed.Children, placed)
+			} else {
+				top = append(top, placed)
+			}
+		}
+		sortParsedChapters(parsed.Children)
+		return parsed
+	}
+	for _, ch := range models.ChapterTree(file.Chapters) {
+		top = append(top, place(ch, chapterStartMs(ch, 0)))
+	}
+	sortParsedChapters(top)
+	return top, *file.ChapterSource
+}
+
+// wholeMs cuts seconds down to whole milliseconds, as a chapter start built
+// from them is.
+func wholeMs(seconds float64) int64 {
+	return int64(math.Floor(seconds * 1000))
+}
+
+func sortParsedChapters(chapters []mediafile.ParsedChapter) {
+	slices.SortStableFunc(chapters, func(a, b mediafile.ParsedChapter) int {
+		return cmp.Compare(deref(a.StartTimestampMs), deref(b.StartTimestampMs))
+	})
 }
 
 // namedAsPart reports whether the first of the Files a Combine joins has a

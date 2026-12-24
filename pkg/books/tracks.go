@@ -76,6 +76,30 @@ type AudioTrackList struct {
 	// ClearName drops the File's name, which named one part of what it now
 	// holds, so its next scan gives it its embedded title.
 	ClearName bool
+	// Moves, when set, are where each of the File's own Tracks played and
+	// plays now, as when they are reordered or new ones go in among them.
+	// The File's reading record moves with them (reading.MoveAudioTracks),
+	// in place of rescaling its percentages to the new duration.
+	Moves []reading.AudioTrackMove
+}
+
+// TrackMoves returns where each of before's Tracks plays in after, the
+// same File's Tracks in their new order, matched by id. Tracks in after
+// with no id, or one before doesn't hold, are new and have no move. Every
+// Track of before must be in after.
+func TrackMoves(before, after []*models.FileTrack) []reading.AudioTrackMove {
+	afterStarts := models.TrackStarts(after)
+	starts := make(map[int]float64, len(after))
+	for i, t := range after {
+		if t.ID != 0 {
+			starts[t.ID] = afterStarts[i]
+		}
+	}
+	moves := make([]reading.AudioTrackMove, len(before))
+	for i, from := range models.TrackStarts(before) {
+		moves[i] = reading.AudioTrackMove{FromSeconds: from, ToSeconds: starts[before[i].ID]}
+	}
+	return moves
 }
 
 // AudioRegroup is what one Book directory's regroup stores.
@@ -179,6 +203,27 @@ func checkTrackListCurrent(ctx context.Context, tx bun.Tx, list AudioTrackList) 
 	}
 	changedSince := func(f *models.File, read time.Time) bool {
 		return !read.IsZero() && !f.UpdatedAt.Equal(read)
+	}
+	if len(list.Moves) > 0 {
+		// Times move by the Tracks the order was made from, so the File must
+		// still have exactly those.
+		var stored []int
+		if err := tx.NewSelect().Model((*models.FileTrack)(nil)).Column("id").
+			Where("file_id = ?", list.FileID).
+			Scan(ctx, &stored); err != nil {
+			return errors.WithStack(err)
+		}
+		var listed []int
+		for _, t := range list.Tracks {
+			if t.ID != 0 {
+				listed = append(listed, t.ID)
+			}
+		}
+		slices.Sort(stored)
+		slices.Sort(listed)
+		if !slices.Equal(stored, listed) {
+			return ErrStaleAudioRegroup
+		}
 	}
 	for _, f := range current {
 		if f.FileRole != models.FileRoleMain {
@@ -296,6 +341,13 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 	oldDuration := list.ReadDurationSeconds
 	if list.DurationSeconds != nil && *list.DurationSeconds > 0 {
 		oldDuration = *list.DurationSeconds
+	}
+	if len(list.Moves) > 0 {
+		if err := reading.MoveAudioTracks(ctx, tx, list.FileID, oldDuration, duration, list.Moves); err != nil {
+			return nil, err
+		}
+		// The File's own record now describes its new duration.
+		oldDuration = duration
 	}
 	if err := reading.MergeAudioFiles(ctx, tx, list.FileID, oldDuration, duration, merges); err != nil {
 		return nil, err

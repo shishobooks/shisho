@@ -106,6 +106,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, cfg *config.Config, authMiddlewar
 	g.GET("/files/:id/tracks/:trackId/stream", h.streamFileTrack)
 	g.POST("/files/:id/resync", h.resyncFile, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.POST("/files/:id/split", h.splitFile, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
+	g.POST("/files/:id/reorder-tracks", h.reorderTracks, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.PATCH("/files/:id/review", h.setFileReview, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.DELETE("/files/:id", h.deleteFile, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.PATCH("/:id/review", h.setBookReview, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))

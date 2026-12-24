@@ -420,3 +420,32 @@ describe("FileDetail unsaved chapter edits", () => {
     );
   });
 });
+
+describe("FileDetail Reorder Tracks", () => {
+  const audiobook = () =>
+    file({
+      file_type: "m4b",
+      tracks: [
+        { id: 1, sort_order: 1, relative_path: "01.m4b" },
+        { id: 2, sort_order: 2, relative_path: "02.m4b" },
+      ] as File["tracks"],
+    });
+
+  it("waits while chapters are being edited", async () => {
+    const u = user();
+    renderPage([audiobook()]);
+
+    await u.click(screen.getByRole("button", { name: "File actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Reorder Tracks" }),
+    ).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+
+    // The draft holds chapter times for the order it was opened in.
+    await u.click(screen.getByRole("button", { name: "Edit chapters" }));
+    await u.click(screen.getByRole("button", { name: "File actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Reorder Tracks" }),
+    ).not.toBeInTheDocument();
+  });
+});

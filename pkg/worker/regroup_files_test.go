@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +29,8 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/pdfpages"
+	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -718,4 +723,408 @@ func TestSplitAudioFile_OrganizedFilesScanAfterTheFolderMoves(t *testing.T) {
 		require.Len(t, f.Tracks, 1)
 		assert.Equal(t, f.Filepath, f.Tracks[0].Filepath)
 	}
+}
+
+// reorderTracks asks the books routes to play file's Tracks in the order of
+// the given indexes into its current Tracks, from a list of them as file
+// has them.
+func reorderTracks(t *testing.T, tc *testContext, e *echo.Echo, file *models.File, order ...int) *httptest.ResponseRecorder {
+	t.Helper()
+	listed := make([]int, len(file.Tracks))
+	for i, tr := range file.Tracks {
+		listed[i] = tr.ID
+	}
+	ids := make([]int, len(order))
+	for i, at := range order {
+		ids[i] = listed[at]
+	}
+	return postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(file.ID)+"/reorder-tracks", books.ReorderTracksPayload{ListedTrackIDs: listed, TrackIDs: ids})
+}
+
+// threeTrackBook makes a folder of three MP3s of 2s, 3s and 4s, numbered in
+// that order, the first with a cover, and scans it into one File. With
+// titled, they are titled Alpha, Beta and Gamma.
+func threeTrackBook(t *testing.T, tc *testContext, libraryPath string, titled bool) *models.File {
+	t.Helper()
+	dir := testgen.CreateSubDir(t, libraryPath, "Incoming")
+	for i, tr := range []struct {
+		title    string
+		duration float64
+	}{{"Alpha", 2}, {"Beta", 3}, {"Gamma", 4}} {
+		opts := testgen.MP3Options{
+			Album: "Reordered", Artist: "Ann Author", Composer: "Nia Narrator",
+			Track: strconv.Itoa(i+1) + "/3", Duration: tr.duration, HasCover: i == 0,
+		}
+		if titled {
+			opts.Title = tr.title
+		}
+		testgen.GenerateMP3(t, dir, "0"+strconv.Itoa(i+1)+".mp3", opts)
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.Len(t, files[0].Tracks, 3)
+	return files[0]
+}
+
+func trackIDs(f *models.File) []int {
+	ids := make([]int, len(f.Tracks))
+	for i, t := range f.Tracks {
+		ids[i] = t.ID
+	}
+	return ids
+}
+
+// Reordering a File's Tracks moves every Bookmark, every user's Reading
+// Position, each Reading Session, and the edited chapters with the Track
+// they were in, and pins the File, so a Scan and a Resync reset keep the
+// order. A library that doesn't organize keeps the Tracks' names.
+func TestReorderAudioTracks_TheRecordMovesWithItsTrack(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	file := threeTrackBook(t, tc, libraryPath, true)
+	require.Equal(t, []string{"01.mp3", "02.mp3", "03.mp3"}, trackNames(file))
+	dA, dB, dC := file.Tracks[0].DurationSeconds, file.Tracks[1].DurationSeconds, file.Tracks[2].DurationSeconds
+	total := dA + dB + dC
+
+	reader := tc.newReader()
+	other := &models.User{Username: "other listener", PasswordHash: "x", RoleID: 2, IsActive: true}
+	_, err := tc.db.NewInsert().Model(other).Exec(tc.ctx)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1), (?, ?, ?), (?, ?, ?)`,
+		reader.userID, file.ID, reader.userID, file.ID, dA+1, reader.userID, file.ID, dA+dB+1)
+	tc.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, ?, ?, 'web', ?)`,
+		reader.userID, file.ID, dA+0.5, (dA+0.5)/total, now)
+	tc.exec(`INSERT INTO reading_positions (user_id, file_id, percentage, source, occurred_at) VALUES (?, ?, ?, 'web', ?)`,
+		other.ID, file.ID, (dA+dB+1)/total, now)
+	// A Session from Alpha into Beta.
+	tc.exec(`INSERT INTO reading_sessions (user_id, file_id, source, started_at, ended_at, start_percentage, end_percentage, measured, kind, duration)
+		VALUES (?, ?, 'web', ?, ?, ?, ?, 1, 'listening', 2)`, reader.userID, file.ID, now, now, 1/total, (dA+1)/total)
+	tc.exec(`DELETE FROM chapters WHERE file_id = ?`, file.ID)
+	for i, ch := range []struct {
+		title string
+		start float64
+	}{{"Opening", 0}, {"Middle", dA + 0.5}, {"Gamma", dA + dB}} {
+		// Cut to whole milliseconds, as a scan cuts the chapter at a Track's
+		// start, which can then fall just before the Track.
+		tc.exec(`INSERT INTO chapters (file_id, title, sort_order, start_timestamp_ms, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			file.ID, ch.title, i, int64(ch.start*1000), now, now)
+	}
+	tc.exec(`UPDATE files SET chapter_source = ? WHERE id = ?`, models.DataSourceManual, file.ID)
+
+	// Gamma, then Alpha, then Beta.
+	rec := reorderTracks(t, tc, e, file, 2, 0, 1)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	reordered := files[0]
+	assert.Equal(t, file.ID, reordered.ID)
+	assert.Equal(t, []string{"03.mp3", "01.mp3", "02.mp3"}, trackNames(reordered), "a library that doesn't organize keeps the names")
+	assert.Equal(t, models.FileGroupingCombined, reordered.Grouping)
+	assert.Equal(t, filepath.Join(libraryPath, "Incoming", "03.mp3"), reordered.Filepath, "the File's path is its first Track's")
+	require.NotNil(t, reordered.AudiobookDurationSeconds)
+	assert.InDelta(t, total, *reordered.AudiobookDurationSeconds, 0.01)
+
+	var bookmarks []float64
+	require.NoError(t, tc.db.NewSelect().Table("bookmarks").Column("seconds").Order("id").Scan(tc.ctx, &bookmarks))
+	assert.InDeltaSlice(t, []float64{dC + 1, dC + dA + 1, 1}, bookmarks, 0.01)
+
+	var positions []*models.ReadingPosition
+	require.NoError(t, tc.db.NewSelect().Model(&positions).Order("user_id").Scan(tc.ctx))
+	require.Len(t, positions, 2)
+	require.NotNil(t, positions[0].Seconds)
+	assert.InDelta(t, dC+dA+0.5, *positions[0].Seconds, 0.01)
+	assert.InDelta(t, (dC+dA+0.5)/total, positions[0].Percentage, 0.001)
+	assert.Nil(t, positions[1].Seconds)
+	assert.InDelta(t, 1/total, positions[1].Percentage, 0.001)
+
+	var start, end float64
+	require.NoError(t, tc.db.QueryRowContext(tc.ctx, `SELECT start_percentage, end_percentage FROM reading_sessions`).Scan(&start, &end))
+	assert.InDelta(t, (dC+1)/total, start, 0.001)
+	assert.InDelta(t, (dC+dA+1)/total, end, 0.001, "the Session keeps its length")
+
+	chapters := tc.listChapters(file.ID)
+	assert.Equal(t, []string{"Gamma", "Opening", "Middle"}, chapterTitles(chapters))
+	assert.InDeltaSlice(t, []float64{0, dC, dC + dA + 0.5}, chapterStartsSeconds(chapters), 0.01)
+	require.NotNil(t, reordered.ChapterSource)
+	assert.Equal(t, models.DataSourceManual, *reordered.ChapterSource)
+
+	// A Scan keeps the order the Tracks' numbers no longer give.
+	require.NoError(t, tc.runScan())
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{"03.mp3", "01.mp3", "02.mp3"}, trackNames(files[0]))
+	assert.Equal(t, []string{"Gamma", "Opening", "Middle"}, chapterTitles(tc.listChapters(file.ID)))
+
+	// So does a Resync reset.
+	rec = postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(file.ID)+"/resync", map[string]string{"mode": "reset"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, tc.runScan())
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{"03.mp3", "01.mp3", "02.mp3"}, trackNames(files[0]))
+	assert.Equal(t, models.FileGroupingCombined, files[0].Grouping)
+}
+
+// In a library that organizes its files, reordering renames the Tracks so
+// their numbers follow the new order, and the default chapters are rebuilt
+// for it. A new first Track takes the File's cover, the user's own, and its
+// Sidecar with it.
+func TestReorderAudioTracks_Organized(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibraryWithOptions([]string{libraryPath}, true)
+	file := threeTrackBook(t, tc, libraryPath, false)
+	folder := filepath.Join(libraryPath, "[Ann Author] Reordered")
+	want := []string{
+		filepath.Join(folder, "Reordered {Nia Narrator} - 01.mp3"),
+		filepath.Join(folder, "Reordered {Nia Narrator} - 02.mp3"),
+		filepath.Join(folder, "Reordered {Nia Narrator} - 03.mp3"),
+	}
+	require.Equal(t, want, models.TrackPaths(file.Tracks))
+	// The first scan named the chapters before organizing renamed the Tracks.
+	require.Equal(t, []string{"01", "02", "03"}, chapterTitles(tc.listChapters(file.ID)))
+	require.FileExists(t, sidecar.FileSidecarPath(want[0]))
+	sizes := map[int]int64{}
+	for _, tr := range file.Tracks {
+		sizes[tr.ID] = tr.FilesizeBytes
+	}
+	dA, dC := file.Tracks[0].DurationSeconds, file.Tracks[2].DurationSeconds
+	// The user chose a cover of their own.
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	userCover := buf.Bytes()
+	require.NotNil(t, file.CoverImageFilename)
+	cover := filepath.Join(folder, *file.CoverImageFilename)
+	require.NoError(t, os.WriteFile(cover, userCover, 0o644))
+	tc.exec(`UPDATE files SET cover_source = ? WHERE id = ?`, models.DataSourceManual, file.ID)
+
+	// The last Track moves to the front.
+	rec := reorderTracks(t, tc, e, file, 2, 0, 1)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	reordered := files[0]
+	wantIDs := []int{file.Tracks[2].ID, file.Tracks[0].ID, file.Tracks[1].ID}
+	assert.Equal(t, wantIDs, trackIDs(reordered), "each Track keeps its row")
+	assert.Equal(t, want, models.TrackPaths(reordered.Tracks))
+	assert.Equal(t, want[0], reordered.Filepath)
+	for _, tr := range reordered.Tracks {
+		stat, err := os.Stat(tr.Filepath)
+		require.NoError(t, err)
+		assert.Equal(t, sizes[tr.ID], stat.Size(), "%s holds its Track's audio", filepath.Base(tr.Filepath))
+	}
+	chapters := tc.listChapters(file.ID)
+	assert.Equal(t, []string{"Track 1", "Track 2", "Track 3"}, chapterTitles(chapters))
+	assert.InDeltaSlice(t, []float64{0, dC, dC + dA}, chapterStartsSeconds(chapters), 0.01)
+	require.NotNil(t, reordered.CoverImageFilename)
+	assert.Equal(t, filepath.Base(want[0])+".cover.png", *reordered.CoverImageFilename)
+	data, err := os.ReadFile(filepath.Join(folder, *reordered.CoverImageFilename))
+	require.NoError(t, err)
+	assert.Equal(t, userCover, data, "the user's cover stays")
+	assert.Equal(t, models.DataSourceManual, deref(reordered.CoverSource))
+	assert.FileExists(t, sidecar.FileSidecarPath(want[0]))
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	var sidecars []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".metadata.json") {
+			sidecars = append(sidecars, entry.Name())
+		}
+	}
+	assert.Len(t, sidecars, 2, "the File's Sidecar and the Book's, and no other: %v", sidecars)
+
+	require.NoError(t, tc.runScan())
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, wantIDs, trackIDs(files[0]))
+	assert.Equal(t, want, models.TrackPaths(files[0].Tracks))
+	assert.Equal(t, []string{"Track 1", "Track 2", "Track 3"}, chapterTitles(tc.listChapters(file.ID)))
+}
+
+// A chapter keeps the children that move with it, and one whose Track moves
+// apart from its parent's becomes a chapter of its own.
+func TestMoveEditedChapters_NestedChaptersStayWhileTheirTracksDo(t *testing.T) {
+	t.Parallel()
+	ms := func(s int64) *int64 { v := s * 1000; return &v }
+	part, section := 1, 4
+	manual := models.DataSourceManual
+	file := &models.File{
+		ChapterSource: &manual,
+		Chapters: []*models.Chapter{
+			{ID: 1, Title: "Part", SortOrder: 0, StartTimestampMs: ms(10)},
+			{ID: 2, Title: "A", ParentID: &part, SortOrder: 0, StartTimestampMs: ms(20)},
+			{ID: 3, Title: "B", ParentID: &part, SortOrder: 1, StartTimestampMs: ms(110)},
+			{ID: 4, Title: "Section", ParentID: &part, SortOrder: 2, StartTimestampMs: ms(210)},
+			{ID: 5, Title: "C", ParentID: &section, SortOrder: 0, StartTimestampMs: ms(220)},
+		},
+	}
+	// Tracks of 100s each; the third and fourth swap, and the first two stay.
+	moves := []reading.AudioTrackMove{
+		{FromSeconds: 0, ToSeconds: 0},
+		{FromSeconds: 100, ToSeconds: 100},
+		{FromSeconds: 200, ToSeconds: 300},
+		{FromSeconds: 300, ToSeconds: 200},
+	}
+
+	chapters, source := moveEditedChapters(file, moves)
+
+	assert.Equal(t, models.DataSourceManual, source)
+	require.Len(t, chapters, 2)
+	assert.Equal(t, "Part", chapters[0].Title)
+	assert.Equal(t, int64(10000), *chapters[0].StartTimestampMs)
+	require.Len(t, chapters[0].Children, 2, "A and B stay where they were")
+	assert.Equal(t, []string{"A", "B"}, []string{chapters[0].Children[0].Title, chapters[0].Children[1].Title})
+	assert.Equal(t, "Section", chapters[1].Title)
+	assert.Equal(t, int64(310000), *chapters[1].StartTimestampMs)
+	require.Len(t, chapters[1].Children, 1, "C moves with its Section")
+	assert.Equal(t, int64(320000), *chapters[1].Children[0].StartTimestampMs)
+}
+
+// A Book kept directly in a library folder keeps its Sidecar beside its
+// File's first Track, so reordering another Track to the front takes the
+// Sidecar to that Track. The Track that was first is still there, which
+// a Scan's move takes for a copy, so the reorder moves the Sidecar itself.
+func TestReorderAudioTracks_RootLevelBookSidecarFollowsTheFirstTrack(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	one := testgen.GenerateMP3(t, libraryPath, "One.mp3", testgen.MP3Options{Album: "One", Duration: 1})
+	two := testgen.GenerateMP3(t, libraryPath, "Two.mp3", testgen.MP3Options{Album: "Two", Duration: 2})
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 2)
+	byPath := map[string]*models.File{files[0].Filepath: files[0], files[1].Filepath: files[1]}
+	first, second := byPath[one], byPath[two]
+	require.NotNil(t, first)
+	require.NotNil(t, second)
+	// Move Two into One's Book, then combine them.
+	_, err := tc.bookService.MoveFilesToBook(tc.ctx, books.MoveFilesOptions{FileIDs: []int{second.ID}, TargetBookID: &first.BookID, LibraryID: first.LibraryID})
+	require.NoError(t, err)
+	rec := postJSON(tc.ctx, t, e, "/books/"+strconv.Itoa(first.BookID)+"/combine-files", books.CombineFilesPayload{FileIDs: []int{first.ID, second.ID}})
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.Equal(t, one, files[0].Filepath)
+	oldSidecar := sidecar.BookSidecarPath(one)
+	require.FileExists(t, oldSidecar, "precondition: the Book's Sidecar is named after the first Track")
+
+	rec = reorderTracks(t, tc, e, files[0], 1, 0)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	book, err := tc.bookService.RetrieveBook(tc.ctx, books.RetrieveBookOptions{ID: &files[0].BookID})
+	require.NoError(t, err)
+	assert.Equal(t, sidecar.BookSidecarPath(two), sidecar.BookSidecarPathForBook(book))
+	assert.FileExists(t, sidecar.BookSidecarPath(two))
+	assert.NoFileExists(t, oldSidecar, "nothing stays to be read for the Track that's no longer first")
+}
+
+// A chapter at the start of a Track whose start isn't a whole millisecond
+// was cut down to one, and stays at its Track's start wherever the Track
+// goes: never just before it, in the Track ahead, nor before the File.
+func TestMoveEditedChapters_StaysAtAnUnevenTrackStart(t *testing.T) {
+	t.Parallel()
+	ms := func(v int64) *int64 { return &v }
+	manual := models.DataSourceManual
+	file := &models.File{
+		ChapterSource: &manual,
+		Chapters: []*models.Chapter{
+			{ID: 1, Title: "A", SortOrder: 0, StartTimestampMs: ms(0)},
+			{ID: 2, Title: "B", SortOrder: 1, StartTimestampMs: ms(10000)},
+			{ID: 3, Title: "C", SortOrder: 2, StartTimestampMs: ms(15002)},
+		},
+	}
+	// A 10.0009s, B 5.0012s, C 3s; C, B, A puts B at 3s, then A at 8.0012s.
+	moves := []reading.AudioTrackMove{
+		{FromSeconds: 0, ToSeconds: 8.0012},
+		{FromSeconds: 10.0009, ToSeconds: 3},
+		{FromSeconds: 15.0021, ToSeconds: 0},
+	}
+
+	chapters, _ := moveEditedChapters(file, moves)
+
+	require.Len(t, chapters, 3)
+	got := map[string]int64{}
+	for _, ch := range chapters {
+		got[ch.Title] = *ch.StartTimestampMs
+	}
+	assert.Equal(t, map[string]int64{"C": 0, "B": 3000, "A": 8001}, got)
+}
+
+// Reorder Tracks refuses a File of one Track, and an order that doesn't
+// list the File's Tracks as they are now, which another change made stale.
+func TestReorderAudioTracks_Refusals(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	file := threeTrackBook(t, tc, libraryPath, true)
+	single := testgen.CreateSubDir(t, libraryPath, "Single")
+	testgen.GenerateMP3(t, single, "Single.mp3", testgen.MP3Options{Album: "Single", Composer: "Narrator", Duration: 1})
+	require.NoError(t, tc.runScan())
+	var one *models.File
+	for _, f := range tc.mainAudioFiles() {
+		if f.ID != file.ID {
+			one = f
+		}
+	}
+	require.NotNil(t, one)
+
+	errorCode := func(rec *httptest.ResponseRecorder) string {
+		var body errcodes.ErrorResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+		return body.Error.Code
+	}
+	reorder := func(f *models.File, listed []int, ids ...int) *httptest.ResponseRecorder {
+		return postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(f.ID)+"/reorder-tracks", books.ReorderTracksPayload{ListedTrackIDs: listed, TrackIDs: ids})
+	}
+	a, b, c := file.Tracks[0].ID, file.Tracks[1].ID, file.Tracks[2].ID
+	listed := []int{a, b, c}
+
+	rec := reorder(one, []int{one.Tracks[0].ID, 999999}, 999999, one.Tracks[0].ID)
+	assert.Equal(t, http.StatusConflict, rec.Code, "a File of one Track isn't the File listed: %s", rec.Body.String())
+	rec = reorder(one, []int{one.Tracks[0].ID}, one.Tracks[0].ID)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+
+	// A list of Tracks the File doesn't have, or not in its order.
+	rec = reorder(file, []int{a, b}, b, a)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	rec = reorder(file, []int{a, b, c, 999999}, c, a, b, 999999)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	rec = reorder(file, []int{b, a, c}, c, a, b)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+
+	rec = reorder(file, listed, c, c, a)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Equal(t, "validation_error", errorCode(rec))
+
+	files := filesByID(tc.mainAudioFiles())
+	assert.Equal(t, []string{"01.mp3", "02.mp3", "03.mp3"}, trackNames(files[file.ID]), "a refusal changes nothing")
+	assert.Equal(t, models.FileGroupingAutomatic, files[file.ID].Grouping)
+
+	// Another user's reorder makes a list from before it stale.
+	rec = reorder(file, listed, b, a, c)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	rec = reorder(file, listed, a, c, b)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Equal(t, []int{b, a, c}, trackIDs(filesByID(tc.mainAudioFiles())[file.ID]))
 }

@@ -137,6 +137,7 @@ vi.mock("@/hooks/queries/books", () => ({
     ...idle(),
     ...(resync.file ? { mutateAsync: resync.file } : {}),
   }),
+  useReorderTracks: idle,
   useSplitFile: idle,
 }));
 // BookDetailBody.permissions.test.tsx checks the request; this stand-in
@@ -1448,6 +1449,67 @@ describe("BookDetailBody file rows", () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).queryByRole("checkbox", { name: "Include M4B One" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers Reorder Tracks beside Split on an audiobook File of several Tracks", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const tracked = {
+      ...m4b,
+      tracks: [
+        { id: 1, sort_order: 1, relative_path: "01.m4b", duration_seconds: 60 },
+        { id: 2, sort_order: 2, relative_path: "02.m4b", duration_seconds: 60 },
+      ],
+    } as unknown as File;
+    renderBody({ book: { ...book, files: [tracked, epub] } });
+
+    const menus = screen.getAllByRole("button", { name: "File actions" });
+    await user.click(menus[1]);
+    expect(
+      screen.queryByRole("menuitem", { name: "Reorder Tracks" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(menus[0]);
+    const items = within(screen.getByRole("menu"))
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(items.indexOf("Reorder Tracks")).toBe(
+      items.indexOf("Split into separate Files") + 1,
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Reorder Tracks" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Reorder Tracks",
+    });
+    expect(
+      within(dialog).getByRole("button", { name: "Move 01.m4b down" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no Reorder Tracks on a File of one Track, or without Books Write", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const one = {
+      ...m4b,
+      tracks: [
+        { id: 1, sort_order: 1, relative_path: "01.m4b", duration_seconds: 60 },
+      ],
+    } as unknown as File;
+    const { unmount } = renderBody({ book: { ...book, files: [one] } });
+    await user.click(screen.getByRole("button", { name: "File actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Reorder Tracks" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    setAuth({ permissions: ["books:read"] });
+    const tracked = {
+      ...m4b,
+      tracks: [...one.tracks!, { ...one.tracks![0], id: 2, sort_order: 2 }],
+    } as File;
+    renderBody({ book: { ...book, files: [tracked] } });
+    await user.click(screen.getByRole("button", { name: "File actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Reorder Tracks" }),
     ).not.toBeInTheDocument();
   });
 

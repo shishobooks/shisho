@@ -14,18 +14,19 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
-// AudioRegrouper splits and combines audiobook Files (ADR 0035). The
-// worker implements it alongside Scanner, since both read Tracks from disk
-// and scan the Files they change.
+// AudioRegrouper splits and combines audiobook Files and reorders their
+// Tracks (ADR 0035). The worker implements it alongside Scanner, since
+// both read Tracks from disk and scan the Files they change.
 type AudioRegrouper interface {
 	SplitAudioFile(ctx context.Context, fileID int) ([]int, error)
 	CombineAudioFiles(ctx context.Context, bookID int, fileIDs []int) error
+	ReorderAudioTracks(ctx context.Context, fileID int, listedTrackIDs, trackIDs []int) error
 }
 
 func (h *handler) regrouper() (AudioRegrouper, error) {
 	regrouper, ok := h.scanner.(AudioRegrouper)
 	if !ok {
-		return nil, errors.New("splitting and combining audiobook Files is not available")
+		return nil, errors.New("regrouping audiobook Files is not available")
 	}
 	return regrouper, nil
 }
@@ -96,8 +97,55 @@ func (h *handler) combineFiles(c echo.Context) error {
 	return errors.WithStack(c.NoContent(http.StatusNoContent))
 }
 
-// regroupError maps a Split's or Combine's refusal to its 4xx, and anything
-// else to a 500.
+// reorderTracks plays an audiobook File's Tracks in the order given, which
+// lists each of the Tracks the list showed once. A list that doesn't show
+// the File's Tracks as they are now is stale, so it's a conflict.
+func (h *handler) reorderTracks(c echo.Context) error {
+	ctx := c.Request().Context()
+
+	id, err := httputil.ParamID(c, "id", "File")
+	if err != nil {
+		return err
+	}
+	file, err := h.bookService.RetrieveFile(ctx, RetrieveFileOptions{ID: &id})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := auth.RequireLibraryAccessFor(c, file.LibraryID); err != nil {
+		return err
+	}
+
+	params := ReorderTracksPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	for i, trackID := range params.TrackIDs {
+		if slices.Contains(params.TrackIDs[:i], trackID) {
+			return errcodes.ValidationError("Each Track can be listed only once.")
+		}
+		if !slices.Contains(params.ListedTrackIDs, trackID) {
+			return errcodes.ValidationError("Only the Tracks listed can be reordered.")
+		}
+	}
+	if len(params.TrackIDs) != len(params.ListedTrackIDs) {
+		return errcodes.ValidationError("Every Track listed must be given a place.")
+	}
+
+	regrouper, err := h.regrouper()
+	if err != nil {
+		return err
+	}
+	if err := regrouper.ReorderAudioTracks(ctx, id, params.ListedTrackIDs, params.TrackIDs); err != nil {
+		if errors.Is(err, ErrStaleAudioRegroup) {
+			return errcodes.Conflict("The File's Tracks changed since they were listed. Check their order and save again.")
+		}
+		return regroupError(err)
+	}
+	return errors.WithStack(c.NoContent(http.StatusNoContent))
+}
+
+// regroupError maps a Split's, Combine's, or Reorder's refusal to its 4xx,
+// and anything else to a 500.
 func regroupError(err error) error {
 	refusals := []struct {
 		err error
@@ -108,6 +156,8 @@ func regroupError(err error) error {
 		{ErrCombineOtherBook, "Only Files of this Book can be combined."},
 		{ErrCombineMixedTypes, "Only Files of one File Type can be combined."},
 		{ErrCombineUnknownLength, "A File's length can't be read. Rescan it or put it last, then combine the Files."},
+		{ErrReorderNeedsTracks, "Only the Tracks of an audiobook File of several Tracks can be reordered."},
+		{ErrReorderUnknownLength, "A Track's length can't be read. Rescan the File, then reorder its Tracks."},
 	}
 	for _, r := range refusals {
 		if errors.Is(err, r.err) {

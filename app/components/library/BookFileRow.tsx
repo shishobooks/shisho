@@ -4,6 +4,7 @@ import {
   Combine,
   Headphones,
   Info,
+  ListOrdered,
   MoreHorizontal,
   Pencil,
   RefreshCw,
@@ -237,6 +238,8 @@ export interface BookFileRowProps {
   onMoveFile?: () => void;
   /** Splits a File of several Tracks; offered only for one. */
   onSplitFile?: () => void;
+  /** Reorders the Tracks of a File of several; offered only for one. */
+  onReorderTracks?: () => void;
   /** Combines the File with others of its type; offered only when there
    *  are some. */
   onCombineFiles?: () => void;
@@ -273,6 +276,7 @@ const BookFileRow = ({
   onClearPosition,
   onMoveFile,
   onSplitFile,
+  onReorderTracks,
   onCombineFiles,
   onDeleteFile,
   isDeletingFile,
@@ -473,6 +477,12 @@ const BookFileRow = ({
                   <DropdownMenuItem onSelect={onSplitFile}>
                     <Scissors className="h-4 w-4 mr-2" />
                     Split into separate Files
+                  </DropdownMenuItem>
+                )}
+                {onReorderTracks && (
+                  <DropdownMenuItem onSelect={onReorderTracks}>
+                    <ListOrdered className="h-4 w-4 mr-2" />
+                    Reorder Tracks
                   </DropdownMenuItem>
                 )}
                 {onCombineFiles && (
