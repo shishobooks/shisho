@@ -417,6 +417,8 @@ local function pluginReport(plugin, extra)
         report.wifi_was_on = G_reader_settings:isTrue("wifi_was_on")
         report.syncs = net.syncs
         report.synced_offline = net.synced_offline or false
+        report.wifi_script_running = net.scriptRunning()
+        report.wifi_scripts_overlapped = net.overlapped or false
     end
     report.shown_under_sleep_screen = shown_under_sleep_screen
     local Dispatcher = require("dispatcher")
@@ -503,17 +505,86 @@ end
 -- Wi-Fi on, as Android does; missing removes network manager functions;
 -- wifi_was_on sets KOReader's note that Wi-Fi was on; radio_on starts with
 -- Wi-Fi on but connected to nothing; no_internet leaves the background
--- reconnect's network without a way to the internet.
+-- reconnect's network without a way to the internet; wifi_taken_by turns
+-- Wi-Fi off a few seconds into the background reconnect (takeWifi).
+--
+-- Behind the sleep screen the plugin waits without KOReader's event loop
+-- running, sleeping between looks, so there each sleep is what brings the
+-- background reconnect along: online after a few, or, when it fails, Wi-Fi
+-- off again after 15 seconds of them, as a Kobo's reconnect turns it off.
 --
 -- Loading NetworkMgr broadcasts NetworkConnected when the machine running
 -- the container is online, so that's dropped until net.listening, and
 -- commands deliver the event themselves until then.
 local function stubNetwork(online)
+    -- scripts are the background reconnects still running, which on a Kobo
+    -- are a shell script each. One that finds no network in 17 seconds turns
+    -- Wi-Fi off, under whatever connected since, unless it was stopped.
+    local scripts, sleeps = {}, 0
+    local function endScript(script)
+        if not scripts[script] then return end
+        scripts[script] = nil
+        net.radio, net.connected, net.online = false, false, false
+    end
+    local function startScript()
+        local script = {}
+        scripts[script] = true
+        sleeps = 0
+        UIManager:scheduleIn(17, function() endScript(script) end)
+        return script
+    end
+    -- The plugin and KOReader stop and look for the script with pkill. As in
+    -- a Kobo's BusyBox, it finds a script by name only with -f.
+    local execute = os.execute
+    os.execute = function(command, ...)
+        if type(command) ~= "string" or not command:find("pkill", 1, true) then return execute(command, ...) end
+        if not command:find(" -f ", 1, true) then return 256 end
+        if command:find("[a]ble-wifi.sh", 1, true) then
+            net.switching = math.max(0, net.switching - 1)
+            return net.switching > 0 and 0 or 256
+        end
+        local running = next(scripts) ~= nil
+        if command:find("-TERM", 1, true) then scripts = {} end
+        return running and 0 or 256
+    end
+    -- takeWifi has something else turn Wi-Fi off a few seconds into a
+    -- background reconnect, as wifi_taken_by says, and reports whether it
+    -- does so before it connects.
+    local takes = 0
+    local function takeWifi()
+        local by = args.wifi_taken_by
+        takes = takes + 1
+        if not by or takes > ((by == "bluetooth_again" or by == "bluetooth_connected") and 2 or 1) then return false end
+        local NetworkMgr = require("ui/network/manager")
+        net.take = function()
+            net.take = nil
+            if by == "person" then return NetworkMgr:disableWifi(nil, true) end
+            -- It ran a reconnect of its own, unless Wi-Fi was already on.
+            if by == "bluetooth_unseen" or by == "bluetooth_address" then scripts = {} else startScript() end
+            NetworkMgr:turnOffWifi()
+            if by == "bluetooth_person_off" then
+                UIManager:scheduleIn(3, function() NetworkMgr:disableWifi(nil, true) end)
+            elseif by == "bluetooth_person_on" then
+                UIManager:scheduleIn(3, function() NetworkMgr:turnOnWifiAndWaitForConnection() end)
+            end
+        end
+        if by == "bluetooth_address" then UIManager:scheduleIn(3, function() net.connected = true end) end
+        local connects = by == "bluetooth_connected" and takes == 2
+        UIManager:scheduleIn(connects and 1 or 4, function() if net.take then net.take() end end)
+        return not connects
+    end
     net = {
         online = online and true or false,
         radio = (online or args.radio_on) and true or false,
         turned_on = false, turn_offs = 0, reconnects = 0, syncs = 0, listening = false,
+        switching = args.radio_switching or 0,
     }
+    function net.scriptRunning() return next(scripts) ~= nil end
+    if args.reconnect_known then
+        local file = require("luasettings"):open(DataStorage:getSettingsDir() .. "/shisho.lua")
+        file:saveSetting("reconnect_connected", true)
+        file:flush()
+    end
     local broadcast = UIManager.broadcastEvent
     UIManager.broadcastEvent = function(ui, event)
         if event and event.handler == "onNetworkConnected" and not net.listening then return end
@@ -526,6 +597,14 @@ local function stubNetwork(online)
     Device.hasSeamlessWifiToggle = function() return not args.not_seamless end
     local NetworkMgr = require("ui/network/manager")
     local InfoMessage = require("ui/widget/infomessage")
+    require("ffi/util").usleep = function()
+        sleeps = sleeps + 1
+        if net.connected and not args.no_internet and sleeps >= 4 then net.online = true end
+        if sleeps >= 60 then
+            for script in pairs(scripts) do endScript(script) end
+        end
+        if net.take and sleeps >= 16 then net.take() end
+    end
     NetworkMgr.isOnline = function() return net.online end
     NetworkMgr.isConnected = function() return net.connected or net.online end
     NetworkMgr.isWifiOn = function() return net.radio end
@@ -537,13 +616,16 @@ local function stubNetwork(online)
         net.reconnects = net.reconnects + 1
         if not net.radio then net.turned_on = true end
         net.radio = true
-        if args.wifi_fails or args.reconnect_fails then return end
+        if net.switching > 0 or next(scripts) then net.overlapped = true end
+        local script = startScript()
+        if args.wifi_fails or args.reconnect_fails or takeWifi() then return end
         -- A Kobo's background reconnect gets an address a moment before
         -- Wi-Fi reaches the internet, which KOReader's connectivity check
         -- doesn't wait for: here two of stepUI's steps later, after
         -- KOReader announced the connection and the plugin heard it. With
         -- no_internet, it never does.
         net.connected = true
+        scripts[script] = nil
         if args.no_internet then return end
         UIManager:scheduleIn(1, function()
             UIManager:scheduleIn(1, function()
@@ -589,7 +671,13 @@ local function stubNetwork(online)
     function net.startKOReaderReconnect()
         NetworkMgr:scheduleConnectivityCheck()
         net.radio = true
-        UIManager:scheduleIn(5, function() net.online = true end)
+        local script = startScript()
+        if args.reconnect_fails or takeWifi() then return end
+        UIManager:scheduleIn(5, function()
+            if not scripts[script] then return end
+            scripts[script] = nil
+            net.online = true
+        end)
     end
     return net
 end
@@ -1207,6 +1295,19 @@ commands["plugin-wake"] = function()
             net.listening = true
             local out = {}
             wake(plugin)
+            if args.sleep_after then
+                stepSeconds(args.sleep_after)
+                -- As KOReader does: the sleep screen, then Wi-Fi off, then
+                -- plugins hear of it.
+                require("device").screen_saver_mode = true
+                if net.radio then require("ui/network/manager"):disableWifi() end
+                -- What's left of the wake's reconnect, which KOReader
+                -- doesn't stop, turns the radio back on.
+                if net.scriptRunning() then net.radio = true end
+                plugin:onSuspend()
+                out.plugin = pluginReport(plugin, { left_on_screen = sleepScreen() })
+                return out
+            end
             stepSeconds(1)
             turnPages(ui)
             stepSeconds(wait)

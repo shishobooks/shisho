@@ -1,8 +1,8 @@
 -- How the plugin gets online (ADR 0029).
 local Wifi = require("shisho/wifi")
 
--- kobo is a Kobo, Kindle, or Cervantes with Wi-Fi off and KOReader's Turn on
--- left at its default, with overrides.
+-- kobo is a Kobo or Cervantes, or a Kindle with scan_freezes false, with Wi-Fi
+-- off and KOReader's Turn on left at its default, with overrides.
 local function kobo(context, overrides)
     local facts = {
         context = context,
@@ -13,6 +13,7 @@ local function kobo(context, overrides)
         turn_on = false,
         koreader_reconnecting = false,
         can_block = true,
+        scan_freezes = true,
         can_turn_on = true,
     }
     for key, value in pairs(overrides or {}) do facts[key] = value end
@@ -79,6 +80,36 @@ return {
         action, assume = Wifi.plan(kobo("asleep", { turn_on = true }))
         assert_eq(action, "block")
         assert_eq(assume, false, "nothing to assume when Turn on is set")
+    end,
+
+    ["behind the sleep screen, a background reconnect known to work is waited for instead of a scan"] = function()
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true })), "block_reconnect")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, turn_on = true })), "block_reconnect")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, can_block = false })), "block_reconnect",
+            "KOReader's blocking wait isn't needed")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, reconnect = false })), "block")
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, koreader_reconnecting = true })), nil)
+        assert_eq(Wifi.plan(other("asleep", { reconnect_known = true })), nil)
+        assert_eq(Wifi.plan(kobo("asleep", { reconnect_known = true, scan_freezes = false })), "block",
+            "a Kindle's own Wi-Fi service scans, which doesn't freeze it")
+    end,
+
+    ["Wi-Fi that went off under a waiting reconnect was taken by something else"] = function()
+        local function taken(changes)
+            local o = { script = true, on = false, stranded = 2 }
+            for k, v in pairs(changes) do o[k] = v end
+            return Wifi.takenAway(o) and true or false
+        end
+        assert_eq(taken{}, true)
+        assert_eq(taken{ on = true }, false)
+        assert_eq(taken{ stranded = 1 }, false, "it may be between two of its steps")
+        assert_eq(taken{ stranded = 0 }, false)
+        assert_eq(taken{ stranded = 0, done_after = Wifi.GIVES_UP_AFTER }, false, "it may have given up")
+        assert_eq(taken{ stranded = 0, done_after = Wifi.GIVES_UP_AFTER - 1 }, true, "too soon to have given up")
+        assert_eq(taken{ stranded = 0, connected = true }, true, "once connected, it turns nothing off")
+        assert_eq(taken{ announced = true }, false, "someone turned it off in KOReader")
+        assert_eq(taken{ again = true }, false, "it reconnects once")
+        assert_eq(taken{ script = false, connected = true }, false, "a Kindle's own service reconnects")
     end,
 
     ["behind the sleep screen without the background reconnect, Turn on is still needed"] = function()

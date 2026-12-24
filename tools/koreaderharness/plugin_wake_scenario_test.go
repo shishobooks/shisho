@@ -390,3 +390,284 @@ func TestPluginWakeSaysWhenItCouldntCheck(t *testing.T) {
 	assert.NotContains(t, slept.Shown, unreached)
 	assert.False(t, slept.Plugin.WifiLeftOn)
 }
+
+// Turning Bluetooth on right after a wake, with a plugin that turns the
+// radio it shares with Wi-Fi off again once Bluetooth is up, takes Wi-Fi
+// away from the check. It reconnects once and still offers the newer place.
+func TestPluginWakeReconnectsWhenBluetoothTakesWifi(t *testing.T) {
+	s := handoffScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth", Wait: 45})
+	assert.Equal(t, 2, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+	assert.NotContains(t, woken.Shown, unreached)
+	assert.NotContains(t, woken.Shown, koreaderConnecting)
+	assert.False(t, woken.Plugin.WifiLeftOn)
+}
+
+// KOReader's own Restore Wi-Fi connection on resume loses Wi-Fi the same
+// way, and is started again too, leaving Wi-Fi on as it would have.
+func TestPluginWakeRestartsKOReadersReconnectWhenBluetoothTakesWifi(t *testing.T) {
+	s := handoffScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, KOReaderRestore: true, WifiTakenBy: "bluetooth", Wait: 45})
+	assert.Equal(t, 1, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+	assert.True(t, woken.Plugin.WifiLeftOn)
+}
+
+// Wi-Fi taken away twice gives up and says so, but it isn't out of range, so
+// the next wake turns Wi-Fi on as usual rather than waiting a while.
+func TestPluginWakeAfterBluetoothTookWifiTriesAgain(t *testing.T) {
+	s, _ := readingScenario(t)
+	taken := s.run(Args{Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth_again", Wait: 60})
+	assert.Equal(t, 2, taken.Plugin.Reconnects, "it reconnects once, not for ever")
+	assert.Equal(t, 1, strings.Count(shownText(taken), unreached), "shown: %v", taken.Shown)
+	assert.False(t, taken.Plugin.WifiLeftOn)
+
+	again := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices})
+	assert.Equal(t, 1, again.Plugin.Reconnects, "shown: %v", again.Shown)
+}
+
+// Someone turning Wi-Fi off in KOReader's menu meanwhile is left alone.
+func TestPluginWakeLeavesWifiThePersonTurnedOffAlone(t *testing.T) {
+	s, _ := readingScenario(t)
+	woken := s.run(Args{Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "person", Wait: 45})
+	assert.Equal(t, 1, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+	assert.False(t, woken.Plugin.WifiLeftOn)
+}
+
+// Behind the sleep screen, once the background reconnect is known to work on
+// a device, the sleep sync waits for it rather than have KOReader scan for
+// networks, which can freeze the device for minutes. Nothing is shown.
+func TestPluginSleepSyncDoesntScanWhereTheReconnectWorks(t *testing.T) {
+	s, stats := sleepScenario(t)
+	home := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: severalDevices, WindowEnds: true})
+	require.Equal(t, 1, home.Plugin.Reconnects, "shown: %v", home.Shown)
+
+	slept := s.run(Args{Command: "plugin-sleep", WifiSync: severalDevices, Stats: stats})
+	assert.Equal(t, 1, slept.Plugin.Reconnects, "shown: %v", slept.Shown)
+	assertNothingAboutWifi(t, slept)
+	assert.False(t, slept.Plugin.SyncedOffline)
+	assert.Equal(t, 1, slept.Plugin.Syncs)
+	assert.False(t, slept.Plugin.WifiLeftOn)
+	assert.Empty(t, slept.Plugin.LeftOnScreen)
+	assert.Len(t, s.pluginSessions(), 1)
+
+	// Out of range, it gives up without scanning, and the next sleep soon
+	// after doesn't try.
+	away := s.run(Args{Command: "plugin-sleep", WifiSync: severalDevices, ReconnectFails: true})
+	assert.Equal(t, 1, away.Plugin.Reconnects, "shown: %v", away.Shown)
+	assertNothingAboutWifi(t, away)
+	assert.False(t, away.Plugin.WifiLeftOn)
+	assert.Empty(t, away.Plugin.LeftOnScreen)
+	again := s.run(Args{Command: "plugin-sleep", WifiSync: severalDevices, ReconnectFails: true})
+	assert.Equal(t, 0, again.Plugin.Reconnects, "shown: %v", again.Shown)
+}
+
+// Out of range, waking the device and putting it straight back to sleep
+// doesn't scan for networks behind the sleep screen while the wake's
+// reconnect is still being torn down, and leaves Wi-Fi off.
+func TestPluginSleepRightAfterAWakeOutOfRangeDoesntScan(t *testing.T) {
+	s, _ := readingScenario(t)
+	slept := s.run(Args{Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, SleepAfter: 3})
+	assert.Equal(t, 2, slept.Plugin.Reconnects, "the wake's and the sleep sync's, shown: %v", slept.Shown)
+	assertNothingAboutWifi(t, slept)
+	assert.False(t, slept.Plugin.WifiLeftOn)
+	assert.False(t, slept.Plugin.WifiScriptRunning, "nothing is left to turn Wi-Fi off later")
+	assert.False(t, slept.Plugin.WifiScriptsOverlapped, "the wake's reconnect is stopped first")
+	assert.Empty(t, slept.Plugin.LeftOnScreen)
+}
+
+// Wi-Fi taken away behind the sleep screen isn't out of range either, so the
+// next wake still turns Wi-Fi on.
+func TestPluginWakeAfterBluetoothTookWifiFromASleepSync(t *testing.T) {
+	s, _ := readingScenario(t)
+	slept := s.run(Args{Command: "plugin-sleep", ReconnectKnown: true, WifiSync: severalDevices, WifiTakenBy: "bluetooth"})
+	assert.Equal(t, 1, slept.Plugin.Reconnects, "shown: %v", slept.Shown)
+	assert.Equal(t, 0, slept.Plugin.Syncs, "Wi-Fi went before it connected")
+	assertNothingAboutWifi(t, slept)
+	assert.False(t, slept.Plugin.WifiLeftOn)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices})
+	assert.Equal(t, 1, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+}
+
+// Out of range, a book opened after a wake in the file browser waits for the
+// reconnect the wake began, whether that's still trying or has given up and
+// turned Wi-Fi off. That isn't something else taking Wi-Fi away.
+func TestPluginWakeInBrowserOutOfRangeThenOpenDoesntReconnect(t *testing.T) {
+	for _, openAfter := range []int{6, 21} {
+		s, _ := readingScenario(t)
+		opened := s.run(Args{
+			Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices,
+			ReconnectFails: true, OpenAfter: openAfter, Wait: 75,
+		})
+		assert.Equal(t, 1, opened.Plugin.Reconnects, "opened after %d, shown: %v", openAfter, opened.Shown)
+		assert.False(t, opened.Plugin.WifiLeftOn)
+
+		again := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices})
+		assert.Equal(t, 0, again.Plugin.Reconnects, "opened after %d, out of range isn't tried again at once", openAfter)
+	}
+}
+
+// Nor is it when KOReader's own Restore Wi-Fi connection on resume gives up
+// under a book opened a while after the wake.
+func TestPluginOpenWhileKOReadersReconnectGivesUpDoesntReconnect(t *testing.T) {
+	s, _ := readingScenario(t)
+	opened := s.run(Args{
+		Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices,
+		KOReaderRestore: true, ReconnectFails: true, OpenAfter: 6, Wait: 75,
+	})
+	assert.Equal(t, 0, opened.Plugin.Reconnects, "shown: %v", opened.Shown)
+	assert.False(t, opened.Plugin.WifiLeftOn)
+}
+
+// A book opened after Bluetooth took Wi-Fi from a wake in the file browser,
+// but before the plugin reconnected, knows Wi-Fi was taken, and reconnects
+// without waiting to find out again.
+func TestPluginWakeInBrowserBluetoothTakesWifiThenOpen(t *testing.T) {
+	s := handoffScenario(t)
+
+	opened := s.run(Args{
+		Command: "plugin-wake", File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices,
+		WifiTakenBy: "bluetooth", OpenAfter: 7, Wait: 11,
+	})
+	assert.Equal(t, 2, opened.Plugin.Reconnects, "shown: %v", opened.Shown)
+	assert.Contains(t, opened.Plugin.Prompted, "Shisho web reader", "shown: %v", opened.Shown)
+	assert.NotContains(t, opened.Shown, unreached)
+}
+
+// On a network saved only in KOReader, the background reconnect a device is
+// known for elsewhere fails behind the sleep screen. Sync now there connects
+// KOReader's way, and from then on so does the sleep sync.
+func TestPluginSyncNowOnANetworkOnlyInKOReaderFixesTheSleepSync(t *testing.T) {
+	s, stats := sleepScenario(t)
+	first := s.run(Args{Command: "plugin-sleep", ReconnectKnown: true, WifiSync: severalDevices, ReconnectFails: true, Stats: stats})
+	assert.Equal(t, 0, first.Plugin.Syncs)
+	assert.False(t, first.Plugin.WifiLeftOn)
+
+	tapped := s.run(Args{Command: "plugin-tap", Tap: "Sync now", ReconnectFails: true, TurnOn: true})
+	assert.Contains(t, tapped.Shown, "Synced with Shisho.", "shown: %v", tapped.Shown)
+
+	slept := s.run(Args{Command: "plugin-sleep", WifiSync: severalDevices, ReconnectFails: true})
+	assert.Equal(t, 1, slept.Plugin.Syncs, "shown: %v", slept.Shown)
+	assert.False(t, slept.Plugin.SyncedOffline)
+	assert.False(t, slept.Plugin.WifiLeftOn)
+	assert.Empty(t, slept.Plugin.LeftOnScreen)
+}
+
+// Wi-Fi taken away again after the reconnect started over isn't chased a
+// second time by a book opened meanwhile, and still isn't out of range.
+func TestPluginWakeInBrowserReconnectsOnceAcrossOpeningABook(t *testing.T) {
+	s, _ := readingScenario(t)
+	opened := s.run(Args{
+		Command: "plugin-wake", ReconnectKnown: true, File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices,
+		WifiTakenBy: "bluetooth_again", OpenAfter: 13, Wait: 75,
+	})
+	assert.Equal(t, 2, opened.Plugin.Reconnects, "shown: %v", opened.Shown)
+
+	again := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices})
+	assert.Equal(t, 1, again.Plugin.Reconnects, "shown: %v", again.Shown)
+}
+
+// Between Bluetooth taking Wi-Fi and the plugin reconnecting, what the person
+// does with Wi-Fi stands: off stays off, and on is used and left on.
+func TestPluginWakeLeavesWifiThePersonChangesBeforeReconnecting(t *testing.T) {
+	s := handoffScenario(t)
+
+	off := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth_person_off", Wait: 45})
+	assert.Equal(t, 1, off.Plugin.Reconnects, "shown: %v", off.Shown)
+	assert.False(t, off.Plugin.WifiLeftOn)
+
+	on := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth_person_on", Wait: 45})
+	assert.Equal(t, 1, on.Plugin.Reconnects, "shown: %v", on.Shown)
+	assert.Contains(t, on.Prompted, "Shisho web reader", "shown: %v", on.Shown)
+	assert.True(t, on.Plugin.WifiLeftOn)
+	assert.True(t, on.Plugin.WifiWasOn)
+}
+
+// A Bluetooth plugin that already had the radio on when the plugin began
+// doesn't make the Wi-Fi the plugin then turned on someone else's.
+func TestPluginWakeTurnsWifiOffAfterBluetoothHadTheRadioOn(t *testing.T) {
+	s := handoffScenario(t)
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, RadioOn: true, WifiTakenBy: "bluetooth", Wait: 45})
+	assert.Equal(t, 2, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+	assert.False(t, woken.Plugin.WifiLeftOn)
+}
+
+// KOReader notes Wi-Fi as on when it connects. Losing it again right after
+// puts the note back, so KOReader doesn't turn Wi-Fi on at every wake.
+func TestPluginWakePutsTheWifiNoteBackWhenBluetoothTakesWifiAgain(t *testing.T) {
+	s, _ := readingScenario(t)
+	taken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth_connected", Wait: 45})
+	assert.Equal(t, 2, taken.Plugin.Reconnects, "shown: %v", taken.Shown)
+	assert.False(t, taken.Plugin.WifiLeftOn)
+	assert.False(t, taken.Plugin.WifiWasOn)
+}
+
+// Two scripts turning a Kobo's radio on or off at once can crash its driver,
+// so a reconnect waits for one still at it. Behind the sleep screen it gives
+// up rather than hold up the device, and tries at the next wake as usual.
+func TestPluginReconnectWaitsForTheRadioScript(t *testing.T) {
+	s, _ := readingScenario(t)
+
+	tapped := s.run(Args{Command: "plugin-tap", Tap: "Sync now", RadioSwitching: 4})
+	assert.Equal(t, 1, tapped.Plugin.Reconnects)
+	assert.False(t, tapped.Plugin.WifiScriptsOverlapped)
+	assert.Contains(t, tapped.Shown, "Synced with Shisho.", "shown: %v", tapped.Shown)
+
+	slept := s.run(Args{Command: "plugin-sleep", ReconnectKnown: true, WifiSync: severalDevices, RadioSwitching: 1000})
+	assert.Equal(t, 0, slept.Plugin.Reconnects)
+	assertNothingAboutWifi(t, slept)
+
+	stuck := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, RadioSwitching: 1000, Wait: 45})
+	assert.Equal(t, 0, stuck.Plugin.Reconnects, "shown: %v", stuck.Shown)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices})
+	assert.Equal(t, 1, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+}
+
+// The same goes for a reconnect that Bluetooth cut off once it had an address,
+// or that finished and was cut off before KOReader looked.
+func TestPluginWakeReconnectsWhenBluetoothTakesWifiAsItConnects(t *testing.T) {
+	s := handoffScenario(t)
+
+	unseen := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, WifiTakenBy: "bluetooth_unseen", Wait: 45})
+	assert.Equal(t, 2, unseen.Plugin.Reconnects, "shown: %v", unseen.Shown)
+	assert.Contains(t, unseen.Prompted, "Shisho web reader", "shown: %v", unseen.Shown)
+
+	opened := s.run(Args{
+		Command: "plugin-wake", File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices,
+		WifiTakenBy: "bluetooth_address", OpenAfter: 2, Wait: 45,
+	})
+	assert.Equal(t, 2, opened.Plugin.Reconnects, "shown: %v", opened.Shown)
+	assert.Contains(t, opened.Plugin.Prompted, "Shisho web reader", "shown: %v", opened.Shown)
+	assert.NotContains(t, opened.Shown, unreached)
+}
+
+// Bluetooth had the radio on when the file browser's reconnect began, so
+// Wi-Fi wasn't held for a book opened soon after. Once Bluetooth turns it off
+// it is, and a book opened before or after the reconnect started again uses it.
+func TestPluginWakeInBrowserHoldsWifiAfterBluetoothHadTheRadioOn(t *testing.T) {
+	for _, openAfter := range []int{7, 12} {
+		s, _ := readingScenario(t)
+		opened := s.run(Args{
+			Command: "plugin-wake", File: "comic.cbz", FromBrowser: true, WifiSync: severalDevices, RadioOn: true,
+			WifiTakenBy: "bluetooth", OpenAfter: openAfter, WindowEnds: true,
+		})
+		assert.Equal(t, 2, opened.Plugin.Reconnects, "opened after %d, shown: %v", openAfter, opened.Shown)
+		assert.False(t, opened.Plugin.WifiLeftOn, "opened after %d", openAfter)
+	}
+}
+
+// Wi-Fi the person turned on before the plugin reconnected isn't held for a
+// book, so it stays on after that.
+func TestPluginWakeInBrowserLeavesOnWifiThePersonTurnedOnMeanwhile(t *testing.T) {
+	s, _ := readingScenario(t)
+	woken := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: severalDevices, WifiTakenBy: "bluetooth_person_on", WindowEnds: true})
+	assert.Equal(t, 1, woken.Plugin.Reconnects, "shown: %v", woken.Shown)
+	assert.True(t, woken.Plugin.WifiLeftOn)
+	assert.True(t, woken.Plugin.WifiWasOn)
+}

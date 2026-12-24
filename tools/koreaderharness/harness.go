@@ -125,6 +125,11 @@ type PluginReport struct {
 	// SyncedOffline says whether a sync started before Wi-Fi reached the
 	// internet.
 	SyncedOffline bool `json:"synced_offline"`
+	// WifiScriptRunning says whether a background reconnect was still running
+	// at the end, and WifiScriptsOverlapped whether one started while an
+	// earlier one was, or while a script was turning the radio on or off.
+	WifiScriptRunning     bool `json:"wifi_script_running"`
+	WifiScriptsOverlapped bool `json:"wifi_scripts_overlapped"`
 	// WifiOnAfterWake and WifiOnAfterOpen say whether Wi-Fi was on once
 	// plugin-wake woke in the file browser, and once it then opened a book.
 	WifiOnAfterWake bool `json:"wifi_on_after_wake"`
@@ -285,6 +290,26 @@ type Args struct {
 	// own reconnect doesn't know.
 	WifiFails      bool
 	ReconnectFails bool
+	// WifiTakenBy turns Wi-Fi off while KOReader's background reconnect is
+	// still connecting: "person", from KOReader's Wi-Fi menu, or "bluetooth",
+	// as a Bluetooth plugin that powers the shared radio by itself does,
+	// without telling KOReader. That also happens to the next reconnect with
+	// "bluetooth_again", or with "bluetooth_connected" once that one has an
+	// address but isn't online yet. "bluetooth_address" does so to the first
+	// one, and "bluetooth_unseen" just as that one is done, before KOReader
+	// sees it connected. With "bluetooth_person_off" and
+	// "bluetooth_person_on", the person turns Wi-Fi off or on 3 seconds later.
+	WifiTakenBy string
+	// ReconnectKnown starts with the background reconnect known to work on
+	// the device, as after a run where it connected.
+	ReconnectKnown bool
+	// RadioSwitching has a script of an earlier connection still turning the
+	// radio on or off for that many of the plugin's looks.
+	RadioSwitching int
+	// SleepAfter puts plugin-wake's device back to sleep that many
+	// seconds after the wake, and what's then left on the sleep screen is
+	// reported.
+	SleepAfter int
 	// NoWifiRestore makes the device one without KOReader's background
 	// reconnect, which only Kobo, Kindle, and Cervantes have, and NotSeamless
 	// one that can't turn Wi-Fi on without the person, as Android opens its
@@ -458,6 +483,18 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.ReconnectFails {
 		payload["reconnect_fails"] = true
+	}
+	if a.SleepAfter > 0 {
+		payload["sleep_after"] = a.SleepAfter
+	}
+	if a.ReconnectKnown {
+		payload["reconnect_known"] = true
+	}
+	if a.RadioSwitching > 0 {
+		payload["radio_switching"] = a.RadioSwitching
+	}
+	if a.WifiTakenBy != "" {
+		payload["wifi_taken_by"] = a.WifiTakenBy
 	}
 	if a.NoWifiRestore {
 		payload["no_wifi_restore"] = true

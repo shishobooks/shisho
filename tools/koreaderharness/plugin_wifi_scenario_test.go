@@ -318,11 +318,11 @@ func TestPluginLeavesWifiThatWasOnButUnconnectedAlone(t *testing.T) {
 	assert.Contains(t, tapped.Shown, "Synced with Shisho.")
 
 	// A sync while away gives up there rather than try KOReader's turn-on,
-	// which turns Wi-Fi off when it fails.
+	// which turns Wi-Fi off when it fails. (KOReader's reconnect, giving up,
+	// turns Wi-Fi off by itself, which TurnOffs doesn't count.)
 	s, stats = sleepScenario(t)
 	slept := s.run(Args{Command: "plugin-sleep", Awake: true, RadioOn: true, ReconnectFails: true, Stats: stats})
 	assert.Equal(t, 0, slept.Plugin.TurnOffs, "shown: %v", slept.Shown)
-	assert.True(t, slept.Plugin.WifiLeftOn)
 	assert.NotContains(t, slept.Shown, koreaderConnecting)
 }
 
