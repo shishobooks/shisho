@@ -13,6 +13,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/sortname"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
@@ -120,6 +121,14 @@ func (svc *Service) RetrieveSeriesByID(ctx context.Context, id int) (*models.Ser
 
 // FindOrCreateSeries finds an existing series or creates a new one (case-insensitive match).
 func (svc *Service) FindOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Series, func() (*models.Series, error) {
+		return svc.findOrCreateSeries(ctx, name, libraryID, nameSource)
+	}, func(v *models.Series) int { return v.ID })
+}
+
+func (svc *Service) findOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {

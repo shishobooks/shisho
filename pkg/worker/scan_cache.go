@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 )
 
 // PersonFinder is an interface for finding or creating persons.
@@ -193,7 +194,10 @@ func (c *ScanCache) GetOrCreatePerson(ctx context.Context, name string, libraryI
 
 	// Fast path: check cache first
 	if val, ok := c.persons.Load(key); ok {
-		return val.(*models.Person), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Person)
+		orphanguard.Pin(ctx, orphanguard.Person, v.ID)
+		return v, nil
 	}
 
 	// Slow path: acquire per-key mutex
@@ -203,7 +207,10 @@ func (c *ScanCache) GetOrCreatePerson(ctx context.Context, name string, libraryI
 
 	// Double-check after acquiring lock
 	if val, ok := c.persons.Load(key); ok {
-		return val.(*models.Person), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Person)
+		orphanguard.Pin(ctx, orphanguard.Person, v.ID)
+		return v, nil
 	}
 
 	// Call service
@@ -231,7 +238,10 @@ func (c *ScanCache) GetOrCreateGenre(ctx context.Context, name string, libraryID
 
 	// Fast path: check cache first
 	if val, ok := c.genres.Load(key); ok {
-		return val.(*models.Genre), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Genre)
+		orphanguard.Pin(ctx, orphanguard.Genre, v.ID)
+		return v, nil
 	}
 
 	// Slow path: acquire per-key mutex
@@ -241,7 +251,10 @@ func (c *ScanCache) GetOrCreateGenre(ctx context.Context, name string, libraryID
 
 	// Double-check after acquiring lock
 	if val, ok := c.genres.Load(key); ok {
-		return val.(*models.Genre), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Genre)
+		orphanguard.Pin(ctx, orphanguard.Genre, v.ID)
+		return v, nil
 	}
 
 	// Call service
@@ -269,7 +282,10 @@ func (c *ScanCache) GetOrCreateTag(ctx context.Context, name string, libraryID i
 
 	// Fast path: check cache first
 	if val, ok := c.tags.Load(key); ok {
-		return val.(*models.Tag), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Tag)
+		orphanguard.Pin(ctx, orphanguard.Tag, v.ID)
+		return v, nil
 	}
 
 	// Slow path: acquire per-key mutex
@@ -279,7 +295,10 @@ func (c *ScanCache) GetOrCreateTag(ctx context.Context, name string, libraryID i
 
 	// Double-check after acquiring lock
 	if val, ok := c.tags.Load(key); ok {
-		return val.(*models.Tag), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Tag)
+		orphanguard.Pin(ctx, orphanguard.Tag, v.ID)
+		return v, nil
 	}
 
 	// Call service
@@ -307,7 +326,10 @@ func (c *ScanCache) GetOrCreateSeries(ctx context.Context, name string, libraryI
 
 	// Fast path: check cache first
 	if val, ok := c.series.Load(key); ok {
-		return val.(*models.Series), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Series)
+		orphanguard.Pin(ctx, orphanguard.Series, v.ID)
+		return v, nil
 	}
 
 	// Slow path: acquire per-key mutex
@@ -317,7 +339,10 @@ func (c *ScanCache) GetOrCreateSeries(ctx context.Context, name string, libraryI
 
 	// Double-check after acquiring lock
 	if val, ok := c.series.Load(key); ok {
-		return val.(*models.Series), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Series)
+		orphanguard.Pin(ctx, orphanguard.Series, v.ID)
+		return v, nil
 	}
 
 	// Call service
@@ -365,7 +390,10 @@ func (c *ScanCache) GetOrCreatePublisher(ctx context.Context, name string, libra
 
 	// Fast path: check cache first
 	if val, ok := c.publishers.Load(key); ok {
-		return val.(*models.Publisher), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Publisher)
+		orphanguard.Pin(ctx, orphanguard.Publisher, v.ID)
+		return v, nil
 	}
 
 	// Slow path: acquire per-key mutex
@@ -375,7 +403,10 @@ func (c *ScanCache) GetOrCreatePublisher(ctx context.Context, name string, libra
 
 	// Double-check after acquiring lock
 	if val, ok := c.publishers.Load(key); ok {
-		return val.(*models.Publisher), nil
+		// Found by an earlier file: pinned for this one's import too.
+		v := val.(*models.Publisher)
+		orphanguard.Pin(ctx, orphanguard.Publisher, v.ID)
+		return v, nil
 	}
 
 	// Call service

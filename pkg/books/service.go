@@ -22,6 +22,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sidecar"
@@ -1742,11 +1743,17 @@ func (svc *Service) raiseSeriesNameSource(ctx context.Context, series *models.Se
 // because pkg/series imports pkg/books.
 func (svc *Service) CleanupOrphanedSeries(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Series)(nil)).
-		Where("id NOT IN (SELECT DISTINCT series_id FROM book_series)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Series, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Series)(nil)).
+			Where("id NOT IN (SELECT DISTINCT series_id FROM book_series)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

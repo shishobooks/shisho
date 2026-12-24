@@ -32,6 +32,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/mobi"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/pdf"
 	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/search"
@@ -196,6 +197,10 @@ type ScanResult struct {
 //
 //nolint:unparam // cache will be used in parallel scan mode (Task 2)
 func (w *Worker) scanInternal(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
+	// What the import finds or creates is kept from orphan cleanup until
+	// it's linked.
+	ctx, endImport := orphanguard.Begin(ctx, w.db)
+	defer endImport()
 	// Count how many entry points are set
 	entryPoints := 0
 	if opts.FilePath != "" {

@@ -12,6 +12,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
 )
@@ -103,6 +104,14 @@ func (svc *Service) RetrieveTag(ctx context.Context, opts RetrieveTagOptions) (*
 
 // FindOrCreateTag finds an existing tag or creates a new one (case-insensitive match).
 func (svc *Service) FindOrCreateTag(ctx context.Context, name string, libraryID int) (*models.Tag, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Tag, func() (*models.Tag, error) {
+		return svc.findOrCreateTag(ctx, name, libraryID)
+	}, func(v *models.Tag) int { return v.ID })
+}
+
+func (svc *Service) findOrCreateTag(ctx context.Context, name string, libraryID int) (*models.Tag, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -415,11 +424,17 @@ func (svc *Service) MergeTags(ctx context.Context, targetID, sourceID int) error
 // up automatically.
 func (svc *Service) CleanupOrphanedTags(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Tag)(nil)).
-		Where("id NOT IN (SELECT DISTINCT tag_id FROM book_tags)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Tag, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Tag)(nil)).
+			Where("id NOT IN (SELECT DISTINCT tag_id FROM book_tags)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

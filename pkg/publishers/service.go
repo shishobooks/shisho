@@ -12,6 +12,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
@@ -100,6 +101,14 @@ func (svc *Service) RetrievePublisher(ctx context.Context, opts RetrievePublishe
 
 // FindOrCreatePublisher finds an existing publisher or creates a new one (case-insensitive match).
 func (svc *Service) FindOrCreatePublisher(ctx context.Context, name string, libraryID int) (*models.Publisher, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Publisher, func() (*models.Publisher, error) {
+		return svc.findOrCreatePublisher(ctx, name, libraryID)
+	}, func(v *models.Publisher) int { return v.ID })
+}
+
+func (svc *Service) findOrCreatePublisher(ctx context.Context, name string, libraryID int) (*models.Publisher, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -426,12 +435,18 @@ func (svc *Service) MergePublishers(ctx context.Context, targetID, sourceID int)
 // if they have no direct file associations.
 func (svc *Service) CleanupOrphanedPublishers(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Publisher)(nil)).
-		Where("id NOT IN (SELECT DISTINCT publisher_id FROM files WHERE publisher_id IS NOT NULL)").
-		Where("id NOT IN (SELECT DISTINCT parent_id FROM publishers WHERE parent_id IS NOT NULL)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Publisher, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Publisher)(nil)).
+			Where("id NOT IN (SELECT DISTINCT publisher_id FROM files WHERE publisher_id IS NOT NULL)").
+			Where("id NOT IN (SELECT DISTINCT parent_id FROM publishers WHERE parent_id IS NOT NULL)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
