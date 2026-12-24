@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -356,6 +356,23 @@ describe("BookItem selection mode", () => {
     expect(
       screen.getByRole("button", { name: "Select Test Book" }),
     ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("doesn't select the text between books on a shift-click", () => {
+    render(
+      wrap(
+        <BookItem
+          book={makeBook()}
+          isSelectionMode
+          libraryId="1"
+          onShiftSelect={vi.fn()}
+        />,
+      ),
+    );
+    const card = screen.getByRole("button", { name: "Select Test Book" });
+    // A prevented mousedown keeps the browser from extending the selection.
+    expect(fireEvent.mouseDown(card, { shiftKey: true })).toBe(false);
+    expect(fireEvent.mouseDown(card)).toBe(true);
   });
 });
 

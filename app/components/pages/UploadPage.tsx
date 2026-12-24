@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { memo, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 
 import LibraryLayout from "@/components/library/LibraryLayout";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
@@ -42,7 +42,11 @@ import {
 } from "@/hooks/queries/uploads";
 import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { useCanUpload, useSendChosenFiles } from "@/hooks/useUploadEntry";
+import {
+  useCanUpload,
+  useSendChosenFiles,
+  type UploadPageState,
+} from "@/hooks/useUploadEntry";
 import { toastRequestError } from "@/libraries/api";
 import {
   arrivedBytes,
@@ -82,8 +86,9 @@ const scrollToSection = (id: string) =>
     }),
   );
 
+// A shared minimum width lines up the names beside the badges.
 const TypeBadge = ({ type }: { type: string | null }) => (
-  <Badge className="shrink-0 font-mono text-[10px]" variant="outline">
+  <Badge className="min-w-12 shrink-0 font-mono text-[10px]" variant="outline">
     {type ? fileTypeLabel(type) : "?"}
   </Badge>
 );
@@ -690,19 +695,27 @@ const NameListBody = ({
 }: {
   id: string;
   title: string;
-  items: { key: string; name: string; detail?: string }[];
+  items: {
+    key: string;
+    name: string;
+    type: string | null;
+    detail?: string;
+  }[];
 }) => (
   <section className="scroll-mt-44 space-y-3" id={id}>
     <h2 className="font-semibold">{title}</h2>
     <ul className="divide-y rounded-md border bg-card text-sm">
       {items.map((item) => (
-        <li className="p-3 md:px-4" key={item.key}>
-          <p className="font-medium wrap-anywhere">{item.name}</p>
-          {item.detail && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {item.detail}
-            </p>
-          )}
+        <li className="flex items-center gap-3 p-3 md:px-4" key={item.key}>
+          <TypeBadge type={item.type} />
+          <div className="min-w-0">
+            <p className="font-medium wrap-anywhere">{item.name}</p>
+            {item.detail && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {item.detail}
+              </p>
+            )}
+          </div>
         </li>
       ))}
     </ul>
@@ -731,49 +744,42 @@ const Review = ({
 
   // Kept between transfer updates, so the lists given to memoized
   // sections stay the same.
-  const { arriving, problems, removedFiles, removedBooks, added, pending } =
-    useMemo(() => {
-      const removedBookIds = new Set(
-        upload.books.filter((b) => b.status === "removed").map((b) => b.id),
-      );
-      return {
-        arriving: upload.files.filter(
-          (f) => f.status === "waiting" || f.status === "checking",
-        ),
-        problems: upload.files.filter((f) => f.status === "problem"),
-        removedFiles: upload.files.filter(
-          (f) =>
-            f.status === "removed" &&
-            !(
-              f.upload_book_id !== null && removedBookIds.has(f.upload_book_id)
-            ),
-        ),
-        removedBooks: upload.books.filter((b) => b.status === "removed"),
-        added: upload.books.filter((b) => b.status === "added"),
-        pending: upload.books.filter(
-          (b) =>
-            b.status === "review" ||
-            b.status === "queued" ||
-            b.status === "adding",
-        ),
-      };
-    }, [upload]);
-  const problemItems = useMemo(
-    () =>
-      problems.map((f) => ({
-        key: String(f.id),
-        name: f.name,
-        detail: problemText(f),
-      })),
-    [problems],
-  );
-  const removedItems = useMemo(
-    () => [
-      ...removedBooks.map((b) => ({ key: `book-${b.id}`, name: b.title })),
-      ...removedFiles.map((f) => ({ key: `file-${f.id}`, name: f.name })),
-    ],
-    [removedBooks, removedFiles],
-  );
+  const { arriving, problems, removed, added, pending } = useMemo(() => {
+    const titles = new Map(upload.books.map((b) => [b.id, b.title]));
+    return {
+      arriving: upload.files.filter(
+        (f) => f.status === "waiting" || f.status === "checking",
+      ),
+      problems: upload.files
+        .filter((f) => f.status === "problem")
+        .map((f) => ({
+          key: String(f.id),
+          name: f.name,
+          type: f.file_type,
+          detail: problemText(f),
+        })),
+      // Files taken out, alone or with their Book, each with the Book it
+      // was part of.
+      removed: upload.files
+        .filter((f) => f.status === "removed")
+        .map((f) => ({
+          key: String(f.id),
+          name: f.name,
+          type: f.file_type,
+          detail:
+            f.upload_book_id !== null
+              ? titles.get(f.upload_book_id)
+              : undefined,
+        })),
+      added: upload.books.filter((b) => b.status === "added"),
+      pending: upload.books.filter(
+        (b) =>
+          b.status === "review" ||
+          b.status === "queued" ||
+          b.status === "adding",
+      ),
+    };
+  }, [upload]);
   const ready = pending.filter(
     (b) => b.status === "review" && b.library_path_id !== null,
   );
@@ -936,12 +942,12 @@ const Review = ({
       {problems.length > 0 && (
         <NameList
           id="upload-problems"
-          items={problemItems}
+          items={problems}
           title="Can't be added"
         />
       )}
-      {(removedBooks.length > 0 || removedFiles.length > 0) && (
-        <NameList id="upload-removed" items={removedItems} title="Removed" />
+      {removed.length > 0 && (
+        <NameList id="upload-removed" items={removed} title="Removed" />
       )}
 
       <ConfirmDialog
@@ -981,6 +987,8 @@ const UploadPage = () => {
   const canUpload = useCanUpload();
   const options = useUploadOptions();
   const current = useCurrentUpload();
+  // Add books is finishing this Upload, which had nothing left to do.
+  const { finishing } = (useLocation().state as UploadPageState) ?? {};
   const failed = [current, options].find((q) => q.error && !q.data);
 
   let body;
@@ -994,7 +1002,7 @@ const UploadPage = () => {
     body = <QueryError fallback="Failed to load the upload" query={failed} />;
   } else if (!options.data || current.data === undefined) {
     body = <LoadingSpinner />;
-  } else if (current.data === null) {
+  } else if (current.data === null || current.data.id === finishing) {
     body = (
       <>
         <h1 className="mb-6 text-2xl font-semibold">Add books</h1>

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,12 +30,23 @@ const openUpload = {
   files: [{ id: 1, status: "waiting" }],
 } as unknown as UploadResponse;
 
-const renderButton = (current: UploadResponse | null) => {
-  vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
-    if (path === "/uploads/options") return off;
-    if (path === "/uploads/current") return current ?? undefined;
-    return undefined;
-  });
+const doneUpload = {
+  ...openUpload,
+  books: [{ id: 5, status: "added" }],
+  files: [{ id: 1, status: "added", upload_book_id: 5 }],
+} as unknown as UploadResponse;
+
+const renderButton = (
+  current: UploadResponse | null,
+  options: UploadOptionsResponse = off,
+) => {
+  const request = vi
+    .spyOn(API, "request")
+    .mockImplementation(async (_method, path) => {
+      if (path === "/uploads/options") return options;
+      if (path === "/uploads/current") return current ?? undefined;
+      return undefined;
+    });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -40,6 +57,7 @@ const renderButton = (current: UploadResponse | null) => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return request;
 };
 
 const flush = () =>
@@ -71,5 +89,20 @@ describe("AddBooksButton", () => {
     expect(
       screen.getByRole("link", { name: "Continue upload" }),
     ).toBeInTheDocument();
+  });
+
+  it("finishes an Upload that's done, so the page starts a new one", async () => {
+    const request = renderButton(doneUpload, {
+      disabled_reason: null,
+      destinations: [],
+    });
+    await flush();
+    fireEvent.click(screen.getByRole("link", { name: "Add books" }));
+    await flush();
+    expect(request).toHaveBeenCalledWith(
+      "POST",
+      "/uploads/current/finish",
+      expect.objectContaining({ upload_id: 3 }),
+    );
   });
 });

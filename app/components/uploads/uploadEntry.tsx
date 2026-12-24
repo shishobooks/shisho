@@ -12,6 +12,7 @@ import {
   invalidateAddedBooks,
   refreshCurrentUpload,
   useCurrentUpload,
+  useFinishUpload,
 } from "@/hooks/queries/uploads";
 import {
   lastUploadLibraryId,
@@ -20,12 +21,15 @@ import {
   useOffersUploads,
   useOpenUpload,
   useSendChosenFiles,
+  type UploadPageState,
 } from "@/hooks/useUploadEntry";
+import { toastRequestError } from "@/libraries/api";
 import {
   arrivedBytes,
   transfers,
   useTransfers,
 } from "@/libraries/uploadTransfers";
+import { cn } from "@/libraries/utils";
 import { draggingFiles, filesFromDrop } from "@/utils/chosenFiles";
 import { formatCount, formatFileSize } from "@/utils/format";
 
@@ -33,13 +37,42 @@ import { formatCount, formatFileSize } from "@/utils/format";
 export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
   const offered = useOffersUploads();
   const open = useOpenUpload();
+  const current = useCurrentUpload();
+  const finish = useFinishUpload();
   if (!offered) return null;
+  // An Upload with nothing left to do was never finished with Done: adding
+  // more books finishes it, so the page doesn't show its summary again.
+  const done = !open && current.data ? current.data.id : undefined;
   return (
-    <Button asChild size="sm" variant="outline">
+    <Button
+      asChild
+      // Pulses once, as the Getting Started pill does, so an Upload left
+      // open isn't missed.
+      className={cn(
+        open &&
+          "motion-safe:animate-[getting-started-pulse_1.4s_ease-out_1] motion-reduce:animate-[getting-started-glow_1.4s_ease-out_1]",
+      )}
+      size="sm"
+      variant="outline"
+    >
       <Link
         onClick={() => {
           rememberUploadLibrary(libraryId);
+          // The button is gone by the time this settles, so the promise,
+          // not mutate's callbacks, reports a failure.
+          if (done !== undefined) {
+            finish
+              .mutateAsync(done)
+              .catch((err) =>
+                toastRequestError(err, "Failed to finish the last upload"),
+              );
+          }
         }}
+        state={
+          done !== undefined
+            ? ({ finishing: done } satisfies UploadPageState)
+            : undefined
+        }
         to={uploadPath(libraryId)}
       >
         <Upload aria-hidden="true" className="h-4 w-4" />

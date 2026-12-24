@@ -261,7 +261,8 @@
   }
 }
 
-/* The Getting Started pill pulses once when Setup lands on the library. */
+/* The Getting Started pill pulses once when Setup lands on the library, and
+   Continue upload once when it appears. */
 @keyframes getting-started-pulse {
   0% {
     box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 55%, transparent);

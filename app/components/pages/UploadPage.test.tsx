@@ -98,9 +98,11 @@ const renderPage = ({
   upload,
   uploadOptions = options,
   answer,
+  state,
 }: {
   upload: UploadResponse | null;
   uploadOptions?: UploadOptionsResponse;
+  state?: unknown;
   answer?: (path: string, replace: (next: UploadResponse) => void) => void;
 }) => {
   let current = upload;
@@ -126,7 +128,9 @@ const renderPage = ({
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/libraries/1/upload"]}>
+      <MemoryRouter
+        initialEntries={[{ pathname: "/libraries/1/upload", state }]}
+      >
         <Routes>
           <Route element={<UploadPage />} path="/libraries/:libraryId/upload" />
         </Routes>
@@ -275,9 +279,12 @@ describe("UploadPage", () => {
         "This upload changed since the page loaded, so your change wasn't saved. Check it and try again.",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Removed" }),
-    ).toBeInTheDocument();
+    // Removed lists files, each with the Book it was part of.
+    const removed = within(
+      screen.getByRole("heading", { name: "Removed" }).closest("section")!,
+    );
+    expect(removed.getByText("file1.epub")).toBeInTheDocument();
+    expect(removed.getByText("Book 1")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Books to add" })).toBeNull();
   });
 
@@ -311,6 +318,22 @@ describe("UploadPage", () => {
     expect(
       screen.getByRole("heading", { name: "Add books" }),
     ).toBeInTheDocument();
+  });
+
+  it("starts a new Upload, not the last one's summary, when Add books is finishing it", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 })],
+      [file(1, { upload_book_id: 1, status: "added" })],
+    );
+    renderPage({ upload, state: { finishing: upload.id } });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Add books" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Upload complete" }),
+    ).not.toBeInTheDocument();
   });
 
   it("discards the Upload after asking, saying added Books stay", async () => {

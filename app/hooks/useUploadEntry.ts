@@ -22,6 +22,12 @@ import {
 export const uploadPath = (libraryId: number | string) =>
   `/libraries/${libraryId}/upload`;
 
+/**
+ * What a link to the upload page can say: the done Upload it's finishing,
+ * which the page shows as already ended.
+ */
+export type UploadPageState = { finishing?: number } | null;
+
 // The library the user last uploaded from, where the indicator leads back.
 let lastLibraryId: number | string | undefined;
 

@@ -662,12 +662,6 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
           {!currentlyReading && libraryIdNum !== undefined && (
             <AddBooksButton libraryId={libraryIdNum} />
           )}
-          {!currentlyReading && libraryIdNum !== undefined && (
-            <LibraryActionsMenu
-              libraryId={libraryIdNum}
-              libraryName={libraryQuery.data?.name}
-            />
-          )}
           {isSelectionMode ? (
             <Button onClick={exitSelectionMode} size="sm" variant="outline">
               Cancel
@@ -677,6 +671,12 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
               <CheckSquare className="h-4 w-4" />
               Select
             </Button>
+          )}
+          {!currentlyReading && libraryIdNum !== undefined && (
+            <LibraryActionsMenu
+              libraryId={libraryIdNum}
+              libraryName={libraryQuery.data?.name}
+            />
           )}
         </div>
         <ActiveFilterChips
