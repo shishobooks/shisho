@@ -132,6 +132,15 @@ type CombineFilesPayload struct {
 	FileIDs []int `json:"file_ids" validate:"required,min=2,dive,min=1"`
 }
 
+// ReorderTracksPayload is the payload for reordering the Tracks of an
+// audiobook File (ADR 0035): its Tracks by id in the order the list showed
+// them, and the same Tracks in the order they are to play. A list made
+// before another change to the Tracks, a reorder included, is refused.
+type ReorderTracksPayload struct {
+	ListedTrackIDs []int `json:"listed_track_ids" validate:"required,min=2,dive,min=1"`
+	TrackIDs       []int `json:"track_ids" validate:"required,min=2,dive,min=1"`
+}
+
 // MoveFilesResponse is the response from a move files operation.
 type MoveFilesResponse struct {
 	TargetBook        *models.Book `json:"target_book" tstype:"Book"`

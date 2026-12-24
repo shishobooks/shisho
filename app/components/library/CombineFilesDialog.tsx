@@ -1,7 +1,9 @@
-import { ArrowDown, ArrowUp, GripVertical, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { OrderedRowContent } from "@/components/library/OrderedRowContent";
+import { ReorderableList } from "@/components/library/ReorderableList";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -12,11 +14,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  type ReturnFocusRef,
 } from "@/components/ui/dialog";
-import {
-  SortableList,
-  type DragHandleProps,
-} from "@/components/ui/SortableList";
 import { useCombineFiles } from "@/hooks/queries/books";
 import { toastRequestError } from "@/libraries/api";
 import type { Book, File } from "@/types";
@@ -31,6 +30,11 @@ interface CombineFilesDialogProps {
   /** The File Type to start with, when the Book has Files of several to
    *  combine. */
   fileType?: string;
+  /** Where focus goes on closing, such as the menu it was opened from. */
+  returnFocusRef?: ReturnFocusRef;
+  /** Called with the ids combined, in order, before the dialog closes. The
+   *  first File keeps its id, and the others are gone. */
+  onCombined?: (fileIds: number[]) => void;
 }
 
 /**
@@ -42,15 +46,24 @@ export function CombineFilesDialog({
   onOpenChange,
   book,
   fileType,
+  returnFocusRef,
+  onCombined,
 }: CombineFilesDialogProps) {
+  const combineMutation = useCombineFiles();
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-lg">
+      <DialogContent
+        className="max-w-lg"
+        closeDisabled={combineMutation.isPending}
+        returnFocusRef={returnFocusRef}
+      >
         {/* The content unmounts while the dialog is closed, so each opening
             starts over from the Book's Files as they are then. */}
         <CombineFilesForm
           book={book}
+          combineMutation={combineMutation}
           initialFileType={fileType}
+          onCombined={onCombined}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -60,11 +73,15 @@ export function CombineFilesDialog({
 
 const CombineFilesForm = ({
   book,
+  combineMutation,
   initialFileType,
+  onCombined,
   onDone,
 }: {
   book: Book;
+  combineMutation: ReturnType<typeof useCombineFiles>;
   initialFileType?: string;
+  onCombined?: (fileIds: number[]) => void;
   onDone: () => void;
 }) => {
   const groups = combinableFileGroups(book.files);
@@ -75,19 +92,11 @@ const CombineFilesForm = ({
   );
   const [ordered, setOrdered] = useState<File[]>(initial?.files ?? []);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
-  const combineMutation = useCombineFiles();
 
   const chooseType = (next: string) => {
     setFileType(next);
     setOrdered(groups.find((g) => g.fileType === next)?.files ?? []);
     setExcluded(new Set());
-  };
-
-  const move = (index: number, offset: number) => {
-    const next = [...ordered];
-    const [entry] = next.splice(index, 1);
-    next.splice(index + offset, 0, entry);
-    setOrdered(next);
   };
 
   const toggle = (fileId: number, included: boolean) => {
@@ -101,14 +110,43 @@ const CombineFilesForm = ({
   };
 
   const selected = ordered.filter((f) => !excluded.has(f.id));
+  const saving = combineMutation.isPending;
+
+  // Parts often share a title, so screen readers hear each one's file too
+  // when they do.
+  const labelCounts = new Map<string, number>();
+  for (const f of ordered) {
+    labelCounts.set(fileLabel(f), (labelCounts.get(fileLabel(f)) ?? 0) + 1);
+  }
+  const label = (file: File) =>
+    (labelCounts.get(fileLabel(file)) ?? 0) > 1
+      ? `${fileLabel(file)} (${diskFilename(file)})`
+      : fileLabel(file);
+
+  // Only the Files picked are numbered, in the order they'll play.
+  const placeAmongPicked = (file: File, order: File[]) => {
+    if (excluded.has(file.id)) return null;
+    return order
+      .filter((f) => !excluded.has(f.id))
+      .findIndex((f) => f.id === file.id);
+  };
+  const describePlace = (file: File, order: File[]) => {
+    const at = placeAmongPicked(file, order);
+    const picked = order.filter((f) => !excluded.has(f.id)).length;
+    return at == null
+      ? "a place left out of the Combine"
+      : `position ${at + 1} of ${picked} to combine`;
+  };
 
   const handleCombine = async () => {
+    const fileIds = selected.map((f) => f.id);
     try {
       await combineMutation.mutateAsync({
         bookId: book.id,
-        payload: { file_ids: selected.map((f) => f.id) },
+        payload: { file_ids: fileIds },
       });
       toast.success(`Combined ${formatCount(selected.length, "file")}`);
+      onCombined?.(fileIds);
       onDone();
     } catch (error) {
       toastRequestError(error, "Failed to combine files");
@@ -134,6 +172,7 @@ const CombineFilesForm = ({
             {groups.map((g) => (
               <Button
                 aria-pressed={g.fileType === fileType}
+                disabled={saving}
                 key={g.fileType}
                 onClick={() => chooseType(g.fileType)}
                 size="sm"
@@ -144,83 +183,44 @@ const CombineFilesForm = ({
             ))}
           </div>
         )}
-        <SortableList<File>
+        <ReorderableList<File>
+          describePlace={describePlace}
+          disabled={saving}
           getItemId={(file) => String(file.id)}
+          getLabel={label}
           items={ordered}
           onReorder={setOrdered}
-          renderItem={(file, index, drag: DragHandleProps) => {
-            const label = fileLabel(file);
-            return (
-              <div className="flex items-center gap-2 rounded-md border px-2 py-1">
-                <Button
-                  aria-label={`Drag ${label}`}
-                  className="cursor-grab touch-none text-muted-foreground hover:text-foreground"
-                  variant="unstyled"
-                  {...drag.attributes}
-                  {...drag.listeners}
-                >
-                  <GripVertical className="h-4 w-4" />
-                </Button>
-                <Checkbox
-                  aria-label={`Include ${label}`}
-                  checked={!excluded.has(file.id)}
-                  onCheckedChange={(checked) =>
-                    toggle(file.id, checked === true)
-                  }
-                />
-                {/* Parts often share a title, so the first Track's name,
-                    after its disc folder when it has one, tells them apart. */}
-                <span className="min-w-0 flex-1 text-sm">
-                  <span className="block truncate" title={label}>
-                    {label}
-                  </span>
-                  <span
-                    className="block truncate text-xs text-muted-foreground"
-                    title={file.filepath}
-                  >
-                    {diskFilename(file)}
-                  </span>
-                </span>
-                <Button
-                  aria-label={`Move ${label} up`}
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
-                  size="icon-sm"
-                  variant="ghost"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </Button>
-                <Button
-                  aria-label={`Move ${label} down`}
-                  disabled={index === ordered.length - 1}
-                  onClick={() => move(index, 1)}
-                  size="icon-sm"
-                  variant="ghost"
-                >
-                  <ArrowDown className="h-4 w-4" />
-                </Button>
-              </div>
-            );
-          }}
+          renderContent={(file, _index, order) => (
+            // Parts often share a title, so the first Track's name, after
+            // its disc folder when it has one, tells them apart.
+            <OrderedRowContent
+              durationSeconds={file.audiobook_duration_seconds}
+              index={placeAmongPicked(file, order)}
+              primary={fileLabel(file)}
+              secondary={diskFilename(file)}
+              secondaryTooltip={file.filepath}
+            />
+          )}
+          renderLeading={(file) => (
+            <Checkbox
+              aria-label={`Include ${label(file)}`}
+              checked={!excluded.has(file.id)}
+              disabled={saving}
+              onCheckedChange={(checked) => toggle(file.id, checked === true)}
+            />
+          )}
         />
       </DialogBody>
       <DialogFooter>
-        <Button
-          disabled={combineMutation.isPending}
-          onClick={onDone}
-          size="sm"
-          variant="outline"
-        >
+        <Button disabled={saving} onClick={onDone} size="sm" variant="outline">
           Cancel
         </Button>
         <Button
-          disabled={combineMutation.isPending || selected.length < 2}
+          disabled={saving || selected.length < 2}
           onClick={handleCombine}
           size="sm"
         >
-          {combineMutation.isPending && (
-            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-          )}
+          {saving && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
           Combine {formatCount(selected.length, "file")}
         </Button>
       </DialogFooter>

@@ -13,10 +13,12 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// Refusals of a Split or a Combine (ADR 0035), each a File whose current
-// state can't be regrouped that way.
+// Refusals of a Split, a Combine, or a Reorder of Tracks (ADR 0035), each a
+// File whose current state can't be regrouped that way.
 var (
 	ErrSplitNeedsTracks     = errors.New("only a main audiobook File of several Tracks can be split")
+	ErrReorderNeedsTracks   = errors.New("only the Tracks of a main audiobook File of several Tracks can be reordered")
+	ErrReorderUnknownLength = errors.New("only Tracks whose lengths can be read can be reordered")
 	ErrCombineNotAudiobook  = errors.New("only main audiobook Files can be combined")
 	ErrCombineOtherBook     = errors.New("only Files of one Book can be combined")
 	ErrCombineMixedTypes    = errors.New("only Files of one File Type can be combined")

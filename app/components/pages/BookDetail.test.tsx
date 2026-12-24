@@ -104,6 +104,7 @@ vi.mock("@/hooks/queries/books", () => ({
   useDeleteFile: idle,
   useResyncBook: idle,
   useResyncFile: idle,
+  useReorderTracks: idle,
   useSplitFile: idle,
 }));
 // The accessible library list has not loaded (or lacks the library), so the

@@ -33,6 +33,9 @@ interface FileChaptersSectionProps {
   scrollIntoViewOnLoad?: boolean;
   /** Called once it has, so the next file's section does not scroll too. */
   onScrolledIntoView?: () => void;
+  /** Reports entering and leaving edit mode, so the page can hold back
+   *  what would change the chapters under the draft. */
+  onEditingChange?: (editing: boolean) => void;
 }
 
 /**
@@ -50,12 +53,16 @@ const FileChaptersSection = ({
   onActionStateChange,
   scrollIntoViewOnLoad = false,
   onScrolledIntoView,
+  onEditingChange,
 }: FileChaptersSectionProps) => {
   const count = useFileChapters(file.id).data?.length;
   const editorRef = useRef<FileChaptersEditorHandle>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    onEditingChange?.(editing);
+  }, [editing, onEditingChange]);
   const [tocPageOpen, setTOCPageOpen] = useState(false);
   // Whether this browser runs text recognition; null until it's known. Only
   // a CBZ or PDF offers it, so only one checks.

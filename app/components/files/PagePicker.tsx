@@ -217,11 +217,7 @@ const PagePicker = ({
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className="max-w-4xl w-[95vw] h-[90vh] flex flex-col gap-0 p-0 overflow-hidden"
-        onCloseAutoFocus={(e) => {
-          if (!returnFocusRef?.current) return;
-          e.preventDefault();
-          returnFocusRef.current.focus();
-        }}
+        returnFocusRef={returnFocusRef}
       >
         <DialogHeader className="px-6 py-4 pr-14 border-b border-border/50 shrink-0">
           <DialogTitle className="flex items-center justify-between">

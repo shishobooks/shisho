@@ -1,5 +1,6 @@
-// Which audiobook Files a user can Split or Combine (ADR 0035). The server
-// decides too; these only choose which actions to offer.
+// Which audiobook Files a user can Split, Combine, or reorder the Tracks of
+// (ADR 0035). The server decides too; these only choose which actions to
+// offer.
 
 import { FileRoleMain, type File } from "@/types";
 import { isAudiobookFileType } from "@/utils/fileTypes";
@@ -9,6 +10,11 @@ const isMainAudiobook = (file: File): boolean =>
 
 /** Whether a File can be split: a main audiobook File of several Tracks. */
 export const canSplitFile = (file: File): boolean =>
+  isMainAudiobook(file) && (file.tracks?.length ?? 0) >= 2;
+
+/** Whether a File's Tracks can be reordered: a main audiobook File of
+ *  several Tracks, however it was added. */
+export const canReorderTracks = (file: File): boolean =>
   isMainAudiobook(file) && (file.tracks?.length ?? 0) >= 2;
 
 /** Files of one File Type that can be combined. */

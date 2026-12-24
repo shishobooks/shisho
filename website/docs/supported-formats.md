@@ -81,11 +81,13 @@ A download of an MP3 audiobook of several files is a zip of them, each carrying 
 
 Every scan joins the files again from what is on disk. A file added beside them joins the audiobook, and one removed or replaced updates its file list, duration, and chapters. Listening positions and bookmarks keep their times, so after a file before them is removed, they point at later audio than before.
 
-### Splitting and Combining
+### Splitting, Combining, and Reordering
 
-When a scan joins files that are really separate audiobooks, choose **Split into separate Files** from the audiobook's actions menu: each of its files becomes an audiobook of its own. Files that share an embedded title are named after their file names instead, such as `Tidewater - Part 2`; **Refresh all metadata** and **Reset to file metadata** bring the embedded title back. To join audiobooks the scan kept apart, such as parts tagged with different narrators, choose **Combine Files** from the book's actions menu, or **Combine with other Files** from one audiobook's actions menu, then pick the files of one file type and the order they play in. To combine parts the scan made separate books, such as `Part 1` and `Part 2` folders, first [merge the books](./managing-books-and-files.md#merging-books). Both need Books Write.
+When a scan joins files that are really separate audiobooks, choose **Split into separate Files** from the audiobook's actions menu: each of its files becomes an audiobook of its own. Files that share an embedded title are named after their file names instead, such as `Tidewater - Part 2`; **Refresh all metadata** and **Reset to file metadata** bring the embedded title back. To join audiobooks the scan kept apart, such as parts tagged with different narrators, choose **Combine Files** from the book's actions menu, or **Combine with other Files** from one audiobook's actions menu, then pick the files of one file type and the order they play in. To combine parts the scan made separate books, such as `Part 1` and `Part 2` folders, first [merge the books](./managing-books-and-files.md#merging-books).
 
-Bookmarks, listening positions, reading sessions, and edited chapters move with the audio they belong to. Later scans, including **Reset to file metadata**, keep what you split or combined: a file added beside a split audiobook becomes another audiobook, and a combined audiobook that loses a file keeps the rest.
+When an audiobook's files play in the wrong order, choose **Reorder Tracks** from its actions menu and put them in order. With [file organization](./libraries.md#file-organization) on, the files are renamed so their numbers follow the new order. Splitting, combining, and reordering all need Books Write.
+
+Bookmarks, listening positions, reading sessions, and edited chapters move with the audio they belong to, and chapters you haven't edited are rebuilt for the new order. Later scans, including **Reset to file metadata**, keep what you split, combined, or reordered: a file added beside a split audiobook becomes another audiobook, and a combined or reordered audiobook that loses a file keeps the rest.
 
 ## MOBI and AZW3
 

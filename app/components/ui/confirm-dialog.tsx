@@ -9,6 +9,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  type ReturnFocusRef,
 } from "@/components/ui/dialog";
 
 interface ConfirmDialogProps {
@@ -26,7 +27,11 @@ interface ConfirmDialogProps {
   // Where focus goes when the dialog closes, for a dialog opened by
   // something other than a focused trigger (Radix returns focus to whatever
   // had it when the dialog opened, which can be the page itself).
-  returnFocusRef?: React.RefObject<HTMLElement | null>;
+  returnFocusRef?: ReturnFocusRef;
+  // Keeps the dialog open while isPending, so a failure has a dialog to
+  // show in. Only for an action that fails fast offline (networkMode
+  // "always"): one paused until the connection returns would hold it.
+  keepOpenWhilePending?: boolean;
 }
 
 export const ConfirmDialog = ({
@@ -41,16 +46,14 @@ export const ConfirmDialog = ({
   variant = "destructive",
   children,
   returnFocusRef,
+  keepOpenWhilePending = false,
 }: ConfirmDialogProps) => {
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className="max-w-md"
-        onCloseAutoFocus={(event) => {
-          if (!returnFocusRef?.current) return;
-          event.preventDefault();
-          returnFocusRef.current.focus();
-        }}
+        closeDisabled={keepOpenWhilePending && isPending}
+        returnFocusRef={returnFocusRef}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

@@ -10,7 +10,7 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -33,6 +33,7 @@ import { IdentifyBookDialog } from "@/components/library/IdentifyBookDialog";
 import { MergeIntoDialog } from "@/components/library/MergeIntoDialog";
 import { MoveFilesDialog } from "@/components/library/MoveFilesDialog";
 import ReadingHistory from "@/components/library/ReadingHistory";
+import { ReorderTracksDialog } from "@/components/library/ReorderTracksDialog";
 import { RescanDialog } from "@/components/library/RescanDialog";
 import { ShareLinkDialog } from "@/components/library/ShareLinkDialog";
 import { SplitFileDialog } from "@/components/library/SplitFileDialog";
@@ -68,7 +69,11 @@ import type {
   LibrarySummary,
   ResyncMode,
 } from "@/types";
-import { canSplitFile, combinableFileGroups } from "@/utils/audioGrouping";
+import {
+  canReorderTracks,
+  canSplitFile,
+  combinableFileGroups,
+} from "@/utils/audioGrouping";
 import { getOwnCoverShape } from "@/utils/coverSelection";
 import { bookCoverUrl } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
@@ -198,7 +203,20 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   const [fileToClear, setFileToClear] = useState<File | null>(null);
   const [showIdentifyDialog, setShowIdentifyDialog] = useState(false);
   const [fileToSplit, setFileToSplit] = useState<File | null>(null);
+  // An id, not the File, so the dialog follows the Book as it reloads.
+  const [reorderFileId, setReorderFileId] = useState<number | null>(null);
   const [showCombineDialog, setShowCombineDialog] = useState(false);
+  // The menu button Split, Reorder Tracks or Combine was chosen from, for
+  // its dialog to give focus back to.
+  const regroupMenuButtonRef = useRef<HTMLElement | null>(null);
+  const bookMenuButtonRef = useRef<HTMLButtonElement>(null);
+  // The File whose menu Combine was chosen from, or null for the Book's.
+  const [combineFromFileId, setCombineFromFileId] = useState<number | null>(
+    null,
+  );
+  // Whether the Combine just made merged that File into another, so its row
+  // and menu are about to go.
+  const [combineMergedOpener, setCombineMergedOpener] = useState(false);
   // The File Type a File's own Combine starts with; the Book menu's starts
   // with the first.
   const [combineFileType, setCombineFileType] = useState<string>();
@@ -336,6 +354,8 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         icon: Combine,
         visible: canWriteBooks && combinableGroups.length > 0,
         onSelect: () => {
+          setCombineFromFileId(null);
+          setCombineMergedOpener(false);
           setCombineFileType(undefined);
           setShowCombineDialog(true);
         },
@@ -383,7 +403,12 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
       <div className="relative">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="Book actions" size="icon-sm" variant="ghost">
+            <Button
+              aria-label="Book actions"
+              ref={bookMenuButtonRef}
+              size="icon-sm"
+              variant="ghost"
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -461,7 +486,10 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onClearPosition={() => setFileToClear(file)}
         onCombineFiles={
           combinableGroups.some((g) => g.files.includes(file))
-            ? () => {
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setCombineFromFileId(file.id);
+                setCombineMergedOpener(false);
                 setCombineFileType(file.file_type);
                 setShowCombineDialog(true);
               }
@@ -475,9 +503,22 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onDownloadOriginal={() => downloads.downloadOriginal(file)}
         onEdit={() => setEditingFile(file)}
         onMoveFile={isSupplement ? undefined : () => setMoveFileId(file.id)}
+        onReorderTracks={
+          canReorderTracks(file)
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setReorderFileId(file.id);
+              }
+            : undefined
+        }
         onRescan={() => setRescanFileId(file.id)}
         onSplitFile={
-          canSplitFile(file) ? () => setFileToSplit(file) : undefined
+          canSplitFile(file)
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setFileToSplit(file);
+              }
+            : undefined
         }
         pluginIdentifierTypes={pluginIdentifierTypes}
         progress={
@@ -626,13 +667,37 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
           <SplitFileDialog
             file={fileToSplit}
             onClose={() => setFileToSplit(null)}
+            returnFocusRef={regroupMenuButtonRef}
+          />
+
+          <ReorderTracksDialog
+            file={book.files?.find((f) => f.id === reorderFileId)}
+            onOpenChange={(open) => {
+              if (!open) setReorderFileId(null);
+            }}
+            open={reorderFileId !== null}
+            returnFocusRef={regroupMenuButtonRef}
           />
 
           <CombineFilesDialog
             book={book}
             fileType={combineFileType}
+            onCombined={(fileIds) =>
+              setCombineMergedOpener(
+                combineFromFileId != null &&
+                  fileIds.indexOf(combineFromFileId) > 0,
+              )
+            }
             onOpenChange={setShowCombineDialog}
             open={showCombineDialog}
+            // Focus goes back to the File's menu unless the Combine merged
+            // that File away, when its row goes once the Book reloads. The
+            // fallback covers a row already gone.
+            returnFocusRef={
+              combineFromFileId == null || combineMergedOpener
+                ? bookMenuButtonRef
+                : [regroupMenuButtonRef, bookMenuButtonRef]
+            }
           />
 
           {editingFile && (

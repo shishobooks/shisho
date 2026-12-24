@@ -18,6 +18,7 @@ export {
   type MoveFilesPayload,
   type MoveFilesResponse,
   type RemovedEntities,
+  type ReorderTracksPayload,
   type ResyncBookResponse,
   type ResyncFileResponse,
   type ResyncMode,

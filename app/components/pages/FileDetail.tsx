@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Headphones,
+  ListOrdered,
   MoreHorizontal,
   MoveRight,
   Pencil,
@@ -8,7 +9,7 @@ import {
   Scissors,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -39,6 +40,7 @@ import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { MoveFilesDialog } from "@/components/library/MoveFilesDialog";
 import ProgressRing from "@/components/library/ProgressRing";
 import QueryError from "@/components/library/QueryError";
+import { ReorderTracksDialog } from "@/components/library/ReorderTracksDialog";
 import { RescanDialog } from "@/components/library/RescanDialog";
 import { SplitFileDialog } from "@/components/library/SplitFileDialog";
 import { Button } from "@/components/ui/button";
@@ -67,7 +69,7 @@ import {
   FileTypePDF,
   type ResyncMode,
 } from "@/types";
-import { canSplitFile } from "@/utils/audioGrouping";
+import { canReorderTracks, canSplitFile } from "@/utils/audioGrouping";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel } from "@/utils/format";
 import { getReadingAction } from "@/utils/readingAction";
@@ -116,6 +118,12 @@ const FileDetail = () => {
   const [rescanOpen, setRescanOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [reorderOpen, setReorderOpen] = useState(false);
+  // A chapter draft holds the times of the order it was opened in, so
+  // Reorder Tracks waits until it's saved or discarded.
+  const [chaptersEditing, setChaptersEditing] = useState(false);
+  // The dialogs opened from the actions menu give focus back to it.
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [clearPositionOpen, setClearPositionOpen] = useState(false);
   const [chaptersState, setChaptersState] =
@@ -266,7 +274,12 @@ const FileDetail = () => {
       {(canWriteBooks || position) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="File actions" size="icon-sm" variant="ghost">
+            <Button
+              aria-label="File actions"
+              ref={menuButtonRef}
+              size="icon-sm"
+              variant="ghost"
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -294,6 +307,12 @@ const FileDetail = () => {
                   <DropdownMenuItem onSelect={() => setSplitOpen(true)}>
                     <Scissors aria-hidden="true" className="h-4 w-4" />
                     Split into separate Files
+                  </DropdownMenuItem>
+                )}
+                {canReorderTracks(file) && !chaptersEditing && (
+                  <DropdownMenuItem onSelect={() => setReorderOpen(true)}>
+                    <ListOrdered aria-hidden="true" className="h-4 w-4" />
+                    Reorder Tracks
                   </DropdownMenuItem>
                 )}
               </>
@@ -376,6 +395,7 @@ const FileDetail = () => {
           canEdit={canWriteBooks}
           file={file}
           onActionStateChange={setChaptersState}
+          onEditingChange={setChaptersEditing}
           onScrolledIntoView={() => setScrollToChapters(false)}
           scrollIntoViewOnLoad={scrollToChapters}
         />
@@ -458,6 +478,13 @@ const FileDetail = () => {
           <SplitFileDialog
             file={splitOpen ? file : null}
             onClose={() => setSplitOpen(false)}
+            returnFocusRef={menuButtonRef}
+          />
+          <ReorderTracksDialog
+            file={reorderOpen ? file : undefined}
+            onOpenChange={setReorderOpen}
+            open={reorderOpen}
+            returnFocusRef={menuButtonRef}
           />
           <DeleteConfirmationDialog
             isPending={deleteFileMutation.isPending}

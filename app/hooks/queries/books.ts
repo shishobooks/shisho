@@ -22,6 +22,7 @@ import {
   type MergeBooksResponse,
   type MoveFilesPayload,
   type MoveFilesResponse,
+  type ReorderTracksPayload,
   type SidecarImpactKind,
   type SidecarImpactResponse,
   type UpdateBookPayload,
@@ -296,8 +297,8 @@ export const useMoveFiles = () => {
   });
 };
 
-// A Split or Combine changes a Book's audiobook Files and moves their
-// Bookmarks, positions, Reading Sessions and chapters between them.
+// A Split, Combine, or Reorder of Tracks changes a Book's audiobook Files
+// and moves their Bookmarks, positions, Reading Sessions and chapters.
 const invalidateRegroupedFiles = (
   queryClient: ReturnType<typeof useQueryClient>,
 ) => {
@@ -327,6 +328,9 @@ export const useSplitFile = () => {
     mutationFn: ({ fileId }) => {
       return API.request("POST", `/books/files/${fileId}/split`, null, null);
     },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
     onSuccess: () => invalidateRegroupedFiles(queryClient),
   });
 };
@@ -350,7 +354,46 @@ export const useCombineFiles = () => {
         null,
       );
     },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
     onSuccess: () => invalidateRegroupedFiles(queryClient),
+  });
+};
+
+interface ReorderTracksMutationVariables {
+  fileId: number;
+  payload: ReorderTracksPayload;
+}
+
+// Plays an audiobook File's Tracks in the order given. A refusal because
+// the File changed since its Tracks were listed reloads what changed with
+// it, for the list and the page to show it as it is.
+export const useReorderTracks = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, ShishoAPIError, ReorderTracksMutationVariables>({
+    mutationFn: ({ fileId, payload }) => {
+      return API.request(
+        "POST",
+        `/books/files/${fileId}/reorder-tracks`,
+        payload,
+        null,
+      );
+    },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
+    onSuccess: () => invalidateRegroupedFiles(queryClient),
+    onError: (error) => {
+      // Stale (409), gone (404), or no longer reorderable, as after another
+      // user's Split (422): someone else regrouped the File, so everything
+      // a regroup changes is reloaded, for the dialog to start over or
+      // close and the page's chapters and Bookmarks to match.
+      if ([404, 409, 422].includes(error.status)) {
+        invalidateRegroupedFiles(queryClient);
+      }
+    },
   });
 };
 

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import * as React from "react";
 
 import { FormDialogContext } from "@/components/ui/form-dialog";
+import { isSortableDragActive } from "@/components/ui/sortableDrag";
 import { cn } from "@/libraries/utils";
 
 // Custom Dialog wrapper that fixes Radix pointer-events bug.
@@ -53,6 +54,9 @@ const DialogClose = DialogPrimitive.Close;
 const DialogCloseRefContext =
   React.createContext<React.RefObject<HTMLButtonElement | null> | null>(null);
 
+// Set by DialogContent's closeDisabled, so DialogHeader can disable its X.
+const DialogCloseDisabledContext = React.createContext(false);
+
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -68,6 +72,9 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+export type ReturnFocusRef =
+  React.RefObject<HTMLElement | null> | React.RefObject<HTMLElement | null>[];
+
 interface DialogContentProps extends React.ComponentPropsWithoutRef<
   typeof DialogPrimitive.Content
 > {
@@ -76,6 +83,20 @@ interface DialogContentProps extends React.ComponentPropsWithoutRef<
    * On desktop (sm+), it renders as a centered modal regardless.
    */
   mobileSheet?: boolean;
+  /**
+   * Keeps the dialog open, as while it saves, so a save that fails has a
+   * dialog left to show its work in: the X is disabled, and Escape and
+   * clicks outside do nothing.
+   */
+  closeDisabled?: boolean;
+  /**
+   * Where focus goes when the dialog closes, for one opened from a menu or
+   * anything else that isn't a focused trigger: Radix returns focus to
+   * whatever had it on opening, which is then the page itself. Given
+   * several, focus goes to the first still on the page, as when what the
+   * dialog did removed the first.
+   */
+  returnFocusRef?: ReturnFocusRef;
 }
 
 // Candidates for Radix's open autofocus, in document order.
@@ -109,7 +130,18 @@ const DialogContent = React.forwardRef<
   DialogContentProps
 >(
   (
-    { className, children, mobileSheet = false, onOpenAutoFocus, ...props },
+    {
+      className,
+      children,
+      mobileSheet = false,
+      closeDisabled = false,
+      returnFocusRef,
+      onOpenAutoFocus,
+      onCloseAutoFocus,
+      onEscapeKeyDown,
+      onInteractOutside,
+      ...props
+    },
     ref,
   ) => {
     const closeRef = React.useRef<HTMLButtonElement>(null);
@@ -141,10 +173,35 @@ const DialogContent = React.forwardRef<
               focusDialogInsteadOfClose(event);
             }
           }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            const refs = Array.isArray(returnFocusRef)
+              ? returnFocusRef
+              : returnFocusRef
+                ? [returnFocusRef]
+                : [];
+            const target = refs
+              .map((ref) => ref.current)
+              .find((el) => el?.isConnected);
+            if (event.defaultPrevented || !target) return;
+            event.preventDefault();
+            target.focus();
+          }}
+          onEscapeKeyDown={(event) => {
+            onEscapeKeyDown?.(event);
+            // Escape mid-drag cancels the drag, which dnd-kit sees later.
+            if (closeDisabled || isSortableDragActive()) event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            onInteractOutside?.(event);
+            if (closeDisabled) event.preventDefault();
+          }}
           {...props}
         >
           <DialogCloseRefContext.Provider value={closeRef}>
-            {children}
+            <DialogCloseDisabledContext.Provider value={closeDisabled}>
+              {children}
+            </DialogCloseDisabledContext.Provider>
           </DialogCloseRefContext.Provider>
           {/* Hidden close target: the visible X lives in DialogHeader and forwards
             clicks here so Radix's close behavior runs without DialogHeader needing
@@ -175,6 +232,7 @@ const DialogHeader = ({
   // Forward clicks to DialogContent's hidden DialogPrimitive.Close. Null when
   // DialogHeader is rendered outside a Dialog (tests render the form bare).
   const closeRef = React.useContext(DialogCloseRefContext);
+  const closeDisabled = React.useContext(DialogCloseDisabledContext);
 
   const handleClose = formDialogContext
     ? formDialogContext.closeDirectly
@@ -197,7 +255,8 @@ const DialogHeader = ({
       {handleClose && (
         <button
           data-dialog-header-close=""
-          className="absolute right-3 top-1/2 -translate-y-1/2 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none cursor-pointer"
+          className="absolute right-3 top-1/2 -translate-y-1/2 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-30 cursor-pointer"
+          disabled={closeDisabled}
           onClick={handleClose}
           type="button"
         >

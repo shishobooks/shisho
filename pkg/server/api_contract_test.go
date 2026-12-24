@@ -919,6 +919,19 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			message: "Only an audiobook File of several Tracks can be split.",
 		},
 		{
+			name:   "reorder of the Tracks of a File that is not an audiobook of several Tracks",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/reorder-tracks", seeded.fileID),
+			body:   `{"listed_track_ids":[1,2],"track_ids":[2,1]}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "Only the Tracks of an audiobook File of several Tracks can be reordered.",
+		},
+		{
+			name:   "reorder that lists a Track twice",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/reorder-tracks", multiTrackFile.ID),
+			body:   `{"listed_track_ids":[1,2],"track_ids":[1,1]}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
 			name:   "combine of a File listed twice",
 			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", seeded.bookID),
 			body:   fmt.Sprintf(`{"file_ids":[%d,%d]}`, seeded.fileID, seeded.fileID),

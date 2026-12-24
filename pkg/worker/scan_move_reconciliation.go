@@ -431,16 +431,11 @@ func bookSidecarAnchoredAt(book *models.Book, fileID int, oldPath string) bool {
 // names too stays for that Book, and nothing replaces what is at the new
 // name already. Failures are logged.
 func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book, oldBookPath, oldFilePath string, anchored bool) {
-	dst := sidecar.BookSidecarPathForBook(book)
-	if dst == "" {
-		return
-	}
 	// A file still at the old path means the Book was found at a copy, so
 	// the original keeps what is beside it.
 	if _, err := os.Lstat(oldFilePath); !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	log := logger.FromContext(ctx)
 	var srcs []string
 	if anchored {
 		srcs = append(srcs, sidecar.BookSidecarPath(oldFilePath))
@@ -455,6 +450,18 @@ func (w *Worker) moveBookSidecarAfterMove(ctx context.Context, book *models.Book
 			srcs = append(srcs, filepath.Join(book.Filepath, folderSidecar))
 		}
 	}
+	w.moveBookSidecarFrom(ctx, book, srcs)
+}
+
+// moveBookSidecarFrom moves the first of srcs that is there, and that no
+// other Book names, to where book's sidecar resolves now. Nothing replaces
+// what is at the new name already. Failures are logged.
+func (w *Worker) moveBookSidecarFrom(ctx context.Context, book *models.Book, srcs []string) {
+	dst := sidecar.BookSidecarPathForBook(book)
+	if dst == "" {
+		return
+	}
+	log := logger.FromContext(ctx)
 	for _, src := range srcs {
 		if src == dst {
 			return
