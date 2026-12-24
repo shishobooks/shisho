@@ -73,6 +73,7 @@ const finishedRow = (
   book: { id, library_id: 7, cover_cache_key: "" },
   days_taken: 9,
   seconds: 5400,
+  pace: null,
   rating: null,
   ...overrides,
 });
@@ -1208,6 +1209,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1250,6 +1252,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1310,6 +1313,7 @@ describe("ReadingStatsPage", () => {
               measured: false,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
             {
@@ -1325,6 +1329,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: "kobo-1",
               device_name: "Bedside Kobo",
+              pace: null,
               day_only: false,
             },
             {
@@ -1340,6 +1345,7 @@ describe("ReadingStatsPage", () => {
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
               day_only: false,
             },
           ],
@@ -1425,6 +1431,7 @@ describe("ReadingStatsPage", () => {
         measured: true,
         device_id: null,
         device_name: null,
+        pace: null,
       });
       const { user } = renderPage({
         calendar: june,
@@ -1521,6 +1528,7 @@ describe("ReadingStatsPage", () => {
       measured: true,
       device_id: null,
       device_name: null,
+      pace: null,
     });
 
     it("lists a day's Audible sessions under the day, off the strip", async () => {

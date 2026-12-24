@@ -91,6 +91,7 @@ const sessions: ReadThroughSessionsResponse = {
       measured: true,
       device_id: null,
       device_name: null,
+      pace: null,
     },
   ],
 };

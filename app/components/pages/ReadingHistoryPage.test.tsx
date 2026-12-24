@@ -77,6 +77,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  pace: null,
   rating_units: 14,
   suggestions: [],
 };
@@ -89,6 +90,7 @@ const unreachable: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  pace: null,
   rating_units: null,
   suggestions: [],
 };
@@ -175,6 +177,7 @@ const renderPage = ({
               measured: true,
               device_id: null,
               device_name: null,
+              pace: null,
             },
             {
               id: 12,
@@ -188,6 +191,7 @@ const renderPage = ({
               measured: false,
               device_id: null,
               device_name: null,
+              pace: null,
             },
           ],
         });

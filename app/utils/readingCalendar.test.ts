@@ -295,6 +295,7 @@ describe("dayLanes", () => {
     measured: true,
     device_id: null,
     device_name: null,
+    pace: null,
   });
 
   it("gives each book a lane, in the order first read, with its sessions in minutes of the day", () => {

@@ -15,6 +15,7 @@ const session = {
   measured: true,
   device_id: null,
   device_name: null,
+  pace: null,
   day_only: false,
 } as const;
 
