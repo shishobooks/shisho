@@ -16,6 +16,10 @@ struct AccountSheet: View {
     @State private var addingAddress = false
     /// An address just added that didn't answer, which the card says.
     @State private var addedUnreachable = false
+    /// About the space a line of an address has under its baseline, which
+    /// the In use badge's box gets below it, when it's under the address, to
+    /// match. Android measures it from the text instead.
+    @ScaledMetric(relativeTo: .subheadline) private var underBaseline: CGFloat = 4.5
 
     var body: some View {
         NavigationStack {
@@ -311,15 +315,17 @@ struct AccountSheet: View {
 
     private func addressRow(_ address: URL, index: Int, count: Int) -> some View {
         let inUse = model.addressShown.address == address
-        let text = Text(verbatim: address.absoluteString)
+        let text = Text(verbatim: ServerAddresses.breakingAnywhere(address.absoluteString))
             .font(.geist(.subheadline))
             .foregroundStyle(Theme.foreground)
+            .accessibilityLabel(Text(verbatim: address.absoluteString))
             .accessibilityIdentifier("account.address.\(index)")
         let badge = Badge(text: String(localized: "In use"))
             .accessibilityIdentifier("account.address.\(index).inUse")
         return HStack(spacing: 10) {
             // The badge goes under the address when they don't fit side by
-            // side, and a long address wraps rather than hiding its middle.
+            // side, and a long address wraps, filling its lines, rather than
+            // hiding its middle.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
                     text.fixedSize()
@@ -327,10 +333,13 @@ struct AccountSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     text.fixedSize(horizontal: false, vertical: true)
-                    if inUse { badge }
+                    if inUse { badge.padding(.bottom, underBaseline) }
                 }
             }
-            .padding(.vertical, 4)
+            // A line of the address and this come to about the row's minimum
+            // height, so a wrapped address is inset as a one-line one is,
+            // rather than a one-line one being centered in a taller row.
+            .padding(.vertical, 14)
             Spacer(minLength: 0)
             Menu {
                 if index > 0 {

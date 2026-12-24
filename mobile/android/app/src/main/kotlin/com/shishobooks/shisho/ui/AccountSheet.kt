@@ -45,20 +45,27 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.shishobooks.shisho.AddressAdded
@@ -66,6 +73,7 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.SignInProblem
 import com.shishobooks.shisho.core.Account
 import com.shishobooks.shisho.core.PrimaryAction
+import com.shishobooks.shisho.core.ServerAddresses
 import com.shishobooks.shisho.core.syncState as readSyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -359,15 +367,60 @@ private fun AddressesCard(unreachableAdded: Boolean, add: () -> Unit) {
     }
 }
 
+/**
+ * An address, then its In use badge if it has one: beside it when both fit on
+ * one line, as iOS's ViewThatFits picks, and under it otherwise. Under it, the
+ * badge's box gets the space a line of the address has under its baseline, so
+ * a row that ends in the badge is inset as one that ends in text.
+ */
+@Composable
+private fun AddressAndBadge(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val beside = 6.dp.roundToPx()
+        val oneLine = measurables[0].maxIntrinsicWidth(constraints.maxHeight)
+        val address = measurables[0].measure(loose)
+        val badge = measurables.getOrNull(1)?.measure(loose)
+        when {
+            badge == null -> layout(constraints.constrainWidth(address.width), address.height) { address.placeRelative(0, 0) }
+            oneLine + beside + badge.width <= constraints.maxWidth -> {
+                val height = maxOf(address.height, badge.height)
+                layout(constraints.constrainWidth(address.width + beside + badge.width), height) {
+                    address.placeRelative(0, (height - address.height) / 2)
+                    badge.placeRelative(address.width + beside, (height - badge.height) / 2)
+                }
+            }
+            else -> {
+                val under = address.height + 4.dp.roundToPx()
+                val baseline = address[LastBaseline]
+                val underBaseline = if (baseline == AlignmentLine.Unspecified) 0 else address.height - baseline
+                layout(constraints.constrainWidth(maxOf(address.width, badge.width)), under + badge.height + underBaseline) {
+                    address.placeRelative(0, 0)
+                    badge.placeRelative(0, under)
+                }
+            }
+        }
+    }
+}
+
 /** One of the account's addresses, as it's stored, with its menu: move it up or down, or remove it unless it's the only one. */
 @Composable
 private fun AddressRow(index: Int, address: String, count: Int, inUse: Boolean) {
     val model = LocalModel.current
     var menu by remember(index, address) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        // The badge goes under the address when they don't fit side by side.
-        FlowRow(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(address, Modifier.testTag("account.address.$index"), style = Type.subheadline)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        // A line of the address and the 14dp above and below it come to about
+        // the row's minimum height, so a wrapped address is inset as a
+        // one-line one is, rather than a one-line one being centered in a
+        // taller row.
+        AddressAndBadge(Modifier.weight(1f).padding(vertical = 14.dp)) {
+            // A long address wraps, filling its lines, rather than hiding its
+            // middle.
+            Text(
+                ServerAddresses.breakingAnywhere(address),
+                Modifier.testTag("account.address.$index").clearAndSetSemantics { text = AnnotatedString(address) },
+                style = Type.subheadline,
+            )
             if (inUse) Badge(text(R.string.address_in_use), Modifier.testTag("account.address.$index.inUse"))
         }
         Box {
