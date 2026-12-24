@@ -72,12 +72,28 @@ func errRoleNameTaken() error {
 	return errcodes.ValidationError("Role name already exists")
 }
 
+// descriptionOrNone stores an empty description as none.
+func descriptionOrNone(description string) *string {
+	if description == "" {
+		return nil
+	}
+	return &description
+}
+
+// CreateOptions holds the new role.
+type CreateOptions struct {
+	Name string
+	// Description is optional; empty stores none.
+	Description string
+	Permissions []PermissionInput
+}
+
 // Create creates a new role.
-func (s *Service) Create(ctx context.Context, name string, permissions []PermissionInput) (*models.Role, error) {
+func (s *Service) Create(ctx context.Context, opts CreateOptions) (*models.Role, error) {
 	// Check if name already exists
 	exists, err := s.db.NewSelect().
 		Model((*models.Role)(nil)).
-		Where("name = ? COLLATE NOCASE", name).
+		Where("name = ? COLLATE NOCASE", opts.Name).
 		Exists(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -87,7 +103,7 @@ func (s *Service) Create(ctx context.Context, name string, permissions []Permiss
 	}
 
 	// Validate permissions
-	for _, p := range permissions {
+	for _, p := range opts.Permissions {
 		if err := validatePermission(p.Resource, p.Operation); err != nil {
 			return nil, err
 		}
@@ -96,10 +112,11 @@ func (s *Service) Create(ctx context.Context, name string, permissions []Permiss
 	// Create role
 	now := time.Now()
 	role := &models.Role{
-		CreatedAt: now,
-		UpdatedAt: now,
-		Name:      name,
-		IsSystem:  false,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		Name:        opts.Name,
+		Description: descriptionOrNone(opts.Description),
+		IsSystem:    false,
 	}
 
 	_, err = s.db.NewInsert().Model(role).Exec(ctx)
@@ -108,7 +125,7 @@ func (s *Service) Create(ctx context.Context, name string, permissions []Permiss
 	}
 
 	// Create permissions
-	for _, p := range permissions {
+	for _, p := range opts.Permissions {
 		perm := &models.Permission{
 			RoleID:    role.ID,
 			Resource:  p.Resource,
@@ -171,23 +188,32 @@ func (s *Service) List(ctx context.Context, opts ListOptions) ([]*models.Role, i
 	return roles, int(total), nil
 }
 
-// Update updates a role's name and/or permissions.
-func (s *Service) Update(ctx context.Context, id int, name *string, permissions *[]PermissionInput) (*models.Role, error) {
+// UpdateOptions holds what Update changes. A nil field is left alone.
+type UpdateOptions struct {
+	Name *string
+	// Description clears the description when empty.
+	Description *string
+	// Permissions replaces every permission the role has.
+	Permissions *[]PermissionInput
+}
+
+// Update updates a role's name, description, and permissions.
+func (s *Service) Update(ctx context.Context, id int, opts UpdateOptions) (*models.Role, error) {
 	role, err := s.Retrieve(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	if role.IsSystem && name != nil {
+	if role.IsSystem && opts.Name != nil {
 		return nil, errcodes.Forbidden("Cannot rename system roles")
 	}
 
 	var columns []string
-	if name != nil && *name != role.Name {
+	if opts.Name != nil && *opts.Name != role.Name {
 		// Check if new name already exists
 		exists, err := s.db.NewSelect().
 			Model((*models.Role)(nil)).
-			Where("name = ? COLLATE NOCASE", *name).
+			Where("name = ? COLLATE NOCASE", *opts.Name).
 			Where("id != ?", id).
 			Exists(ctx)
 		if err != nil {
@@ -197,19 +223,24 @@ func (s *Service) Update(ctx context.Context, id int, name *string, permissions 
 			return nil, errRoleNameTaken()
 		}
 
-		role.Name = *name
+		role.Name = *opts.Name
 		columns = append(columns, "name")
 	}
 
-	if permissions != nil {
-		for _, p := range *permissions {
+	if opts.Description != nil {
+		role.Description = descriptionOrNone(*opts.Description)
+		columns = append(columns, "description")
+	}
+
+	if opts.Permissions != nil {
+		for _, p := range *opts.Permissions {
 			if err := validatePermission(p.Resource, p.Operation); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	if len(columns) == 0 && permissions == nil {
+	if len(columns) == 0 && opts.Permissions == nil {
 		return role, nil
 	}
 
@@ -218,7 +249,7 @@ func (s *Service) Update(ctx context.Context, id int, name *string, permissions 
 	// A permissions change is a change to the role, so it bumps updated_at
 	// even when the name is unchanged.
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if permissions != nil {
+		if opts.Permissions != nil {
 			_, err := tx.NewDelete().
 				Model((*models.Permission)(nil)).
 				Where("role_id = ?", id).
@@ -227,7 +258,7 @@ func (s *Service) Update(ctx context.Context, id int, name *string, permissions 
 				return errors.WithStack(err)
 			}
 
-			for _, p := range *permissions {
+			for _, p := range *opts.Permissions {
 				perm := &models.Permission{
 					RoleID:    id,
 					Resource:  p.Resource,

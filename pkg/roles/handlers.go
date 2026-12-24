@@ -20,7 +20,7 @@ func (h *handler) create(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
-	role, err := h.roleService.Create(ctx, params.Name, params.Permissions)
+	role, err := h.roleService.Create(ctx, CreateOptions(params))
 	if err != nil {
 		return err
 	}
@@ -76,11 +76,15 @@ func (h *handler) update(c echo.Context) error {
 	}
 
 	var permissions *[]PermissionInput
-	if len(params.Permissions) > 0 {
+	if params.Permissions != nil {
 		permissions = &params.Permissions
 	}
 
-	role, err := h.roleService.Update(ctx, id, params.Name, permissions)
+	role, err := h.roleService.Update(ctx, id, UpdateOptions{
+		Name:        params.Name,
+		Description: params.Description,
+		Permissions: permissions,
+	})
 	if err != nil {
 		return err
 	}

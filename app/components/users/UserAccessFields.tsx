@@ -3,11 +3,10 @@ import { AlertTriangle } from "lucide-react";
 import QueryError from "@/components/library/QueryError";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
+import RoleRadioGroup from "@/components/users/RoleRadioGroup";
 import { useLibraries } from "@/hooks/queries/libraries";
 import { useRoles } from "@/hooks/queries/users";
-import { sortRoles } from "@/utils/roles";
 
 export interface UserAccess {
   roleId: number | null;
@@ -39,7 +38,6 @@ const UserAccessFields = ({
   const { data: rolesData } = useRoles();
   const librariesQuery = useLibraries();
   const librariesData = librariesQuery.data;
-  const roles = sortRoles(rolesData?.items ?? []);
   const libraries = librariesData?.items ?? [];
 
   const toggleLibrary = (libraryId: number) =>
@@ -54,35 +52,12 @@ const UserAccessFields = ({
     <>
       <div className="space-y-4">
         <h2 className="text-lg font-medium">Role</h2>
-        <div className="space-y-2">
-          <Label id={`${idPrefix}-select-role-label`}>Select Role</Label>
-          <RadioGroup
-            aria-labelledby={`${idPrefix}-select-role-label`}
-            name={`${idPrefix}-role`}
-            onValueChange={(role) =>
-              onChange({ ...value, roleId: Number(role) })
-            }
-            value={value.roleId === null ? "" : String(value.roleId)}
-          >
-            {roles.map((role) => (
-              <div className="flex items-center space-x-2" key={role.id}>
-                <RadioGroupItem
-                  id={`${idPrefix}-role-${role.id}`}
-                  value={String(role.id)}
-                />
-                <Label
-                  className="text-sm font-normal cursor-pointer"
-                  htmlFor={`${idPrefix}-role-${role.id}`}
-                >
-                  {role.name}
-                  {role.is_system && (
-                    <span className="text-muted-foreground ml-1">(system)</span>
-                  )}
-                </Label>
-              </div>
-            ))}
-          </RadioGroup>
-        </div>
+        <RoleRadioGroup
+          idPrefix={idPrefix}
+          onChange={(roleId) => onChange({ ...value, roleId })}
+          roles={rolesData?.items ?? []}
+          value={value.roleId}
+        />
       </div>
 
       <Separator />

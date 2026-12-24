@@ -389,4 +389,108 @@ describe("RoleDialog", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
   });
+
+  describe("description", () => {
+    const renderDialog = (role: Role | null) =>
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <RoleDialog onOpenChange={vi.fn()} open={true} role={role} />
+        </QueryClientProvider>,
+      );
+
+    it("edits a system role's description while its name stays fixed", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({
+        ...mockRole,
+        name: "viewer",
+        is_system: true,
+        description: "Browse, read, and listen, without changing the library.",
+      });
+
+      expect(screen.getByLabelText("Name")).toBeDisabled();
+      const description = screen.getByLabelText("Description");
+      expect(description).toHaveValue(
+        "Browse, read, and listen, without changing the library.",
+      );
+      await user.clear(description);
+      await user.type(description, "Only browses.");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: {
+            name: undefined,
+            description: "Only browses.",
+            permissions: undefined,
+          },
+        }),
+      );
+    });
+
+    it("clears a description by sending it empty", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog({ ...mockRole, description: "Tidies the shelves." });
+
+      await user.clear(screen.getByLabelText("Description"));
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.objectContaining({ description: "" }),
+        }),
+      );
+    });
+
+    it("keeps a description on one line", async () => {
+      const user = createUser();
+      renderDialog(null);
+
+      const description = screen.getByLabelText("Description");
+      await user.type(description, "Edits books.{Enter}Can't delete.");
+      expect(description).toHaveValue("Edits books. Can't delete.");
+    });
+
+    it("leaves the description out of an update that doesn't change it", async () => {
+      mockUpdateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog(mockRole);
+
+      await user.type(screen.getByLabelText("Name"), " Two");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(mockUpdateRole).toHaveBeenCalledWith({
+          id: 1,
+          payload: expect.not.objectContaining({
+            description: expect.anything(),
+          }),
+        }),
+      );
+    });
+
+    it("creates a role with a description", async () => {
+      mockCreateRole.mockReset().mockResolvedValue({});
+      const user = createUser();
+      renderDialog(null);
+
+      await user.type(screen.getByLabelText("Name"), "Archivist");
+      await user.type(
+        screen.getByLabelText("Description"),
+        "Tidies the shelves.",
+      );
+      await user.click(screen.getByRole("button", { name: "Create Role" }));
+
+      await waitFor(() =>
+        expect(mockCreateRole).toHaveBeenCalledWith({
+          name: "Archivist",
+          description: "Tidies the shelves.",
+          permissions: [],
+        }),
+      );
+    });
+  });
 });

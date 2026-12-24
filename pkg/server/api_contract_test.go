@@ -26,6 +26,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/downloadcache"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/roles"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/shishobooks/shisho/pkg/worker"
@@ -1249,6 +1250,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 		{
 			name:   "roles list with a limit above the bound",
 			method: http.MethodGet, path: "/api/roles?limit=1000",
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "a role description past its limit",
+			method: http.MethodPost, path: "/api/roles/1",
+			body:   `{"description":"` + strings.Repeat("a", roles.MaxRoleDescriptionLength+1) + `"}`,
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 	}

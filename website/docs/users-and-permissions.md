@@ -14,7 +14,7 @@ Shisho creates three system roles with these default permissions:
 | **editor** | Read and Write for Libraries, Books, Series, and People |
 | **viewer** | Read for Books, Series, and People |
 
-System roles cannot be renamed or deleted, but an administrator can edit their permission selections.
+System roles cannot be renamed or deleted, but an administrator can edit their descriptions and permission selections.
 
 :::caution[Role Changes Affect Every Assigned User]
 Changing a role can grant or remove access for every user assigned to it. Review the role's user assignments and the complete permission matrix before saving, especially when changing a built-in role.
@@ -73,7 +73,7 @@ With Books Read, the home page opens the user's default library, which each user
 
 ## Custom Roles
 
-On the **Roles** tab of **Administration > Users**, select **Add Role** to create a named role with a custom permission matrix. Select an existing role there to edit it. Non-system roles can also be renamed or deleted, but you must reassign every user before deleting an assigned role.
+On the **Roles** tab of **Administration > Users**, select **Add Role** to create a named role with a custom permission matrix. Give it an optional **Description** that says what it allows, so whoever adds a user or creates an Invite Link knows which role to pick. Select an existing role there to edit it. Non-system roles can also be renamed or deleted, but you must reassign every user before deleting an assigned role.
 
 A user has one role. Assign the narrowest permissions needed for that person's work.
 

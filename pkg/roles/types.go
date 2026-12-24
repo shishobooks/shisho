@@ -14,16 +14,27 @@ type PermissionInput struct {
 	Operation string `json:"operation" validate:"required"`
 }
 
+// MaxRoleDescriptionLength is the most characters a role's description
+// holds. The payloads' validate tags repeat it.
+const MaxRoleDescriptionLength = 200
+
 // CreateRolePayload represents the request body for creating a role.
 type CreateRolePayload struct {
-	Name        string            `json:"name" validate:"required,min=1,max=50"`
+	Name string `json:"name" validate:"required,min=1,max=50"`
+	// Description is optional; empty stores none.
+	Description string            `json:"description,omitempty" mod:"trim" validate:"max=200"`
 	Permissions []PermissionInput `json:"permissions"`
 }
 
 // UpdateRolePayload represents the request body for updating a role.
 type UpdateRolePayload struct {
-	Name        *string           `json:"name" validate:"omitempty,min=1,max=50"`
-	Permissions []PermissionInput `json:"permissions"` // Replaces all permissions if provided
+	Name *string `json:"name" validate:"omitempty,min=1,max=50"`
+	// Description is left alone when omitted, and cleared when empty. Built-in
+	// roles accept it even though they refuse a new name.
+	Description *string `json:"description,omitempty" mod:"trim" validate:"omitempty,max=200"`
+	// Permissions replaces every permission the role has when sent, so an
+	// empty list takes them all away. Omitted, they're left alone.
+	Permissions []PermissionInput `json:"permissions,omitempty"`
 }
 
 // ListRolesQuery represents the query parameters for listing roles.

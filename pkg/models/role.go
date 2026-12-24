@@ -34,10 +34,13 @@ const (
 type Role struct {
 	bun.BaseModel `bun:"table:roles,alias:r" tstype:"-"`
 
-	ID          int           `bun:",pk,nullzero" json:"id"`
-	CreatedAt   time.Time     `json:"created_at"`
-	UpdatedAt   time.Time     `json:"updated_at"`
-	Name        string        `bun:",nullzero" json:"name"`
+	ID        int       `bun:",pk,nullzero" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Name      string    `bun:",nullzero" json:"name"`
+	// Description says what the role allows. It's optional, and admins can
+	// edit it on built-in roles too.
+	Description *string       `json:"description" tstype:"string | null,required"`
 	IsSystem    bool          `json:"is_system"`
 	Permissions []*Permission `bun:"rel:has-many,join:id=role_id" json:"permissions,omitempty" tstype:"Permission[]"`
 }
