@@ -235,6 +235,16 @@ class ServerAddressesTest {
         assertEquals("nas", ServerAddresses.wrapping("nas"))
     }
 
+    /** An address in a row can break anywhere, so a long one fills its lines rather than leaving its scheme on a line of its own. */
+    @Test
+    fun anAddressInARowBreaksAnywhere() {
+        assertEquals("h\u200Bt\u200Bt\u200Bp\u200B:\u200B/\u200B/\u200Bn\u200Ba\u200Bs", ServerAddresses.breakingAnywhere("http://nas"))
+        assertEquals("n", ServerAddresses.breakingAnywhere("n"))
+        // Never between a letter and a mark that combines with it.
+        assertEquals("e\u0301\u200Ba", ServerAddresses.breakingAnywhere("e\u0301a"))
+        assertEquals("", ServerAddresses.breakingAnywhere(""))
+    }
+
     @Test
     fun anAccountIsNamedByItsFirstInternetAddress() {
         assertEquals("books.example.com", ServerAddresses.name(listOf(home, away)))

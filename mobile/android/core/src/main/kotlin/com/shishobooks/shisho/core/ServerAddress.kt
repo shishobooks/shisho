@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.core
 
+import java.text.BreakIterator
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -213,6 +214,27 @@ object ServerAddresses {
      * port, rather than partway through a word when it doesn't fit a line.
      */
     fun wrapping(name: String): String = name.replace(".", ".\u200B").replace(":", "\u200B:")
+
+    /**
+     * An address for a row it may not fit on one line of: it can break
+     * between any two characters, since a long host has no other place to,
+     * so its lines fill rather than leaving the scheme on a line of its own.
+     * Give its text the address itself as its semantics text, or TalkBack
+     * reads it letter by letter and flows can't find it by its text.
+     */
+    fun breakingAnywhere(address: String): String {
+        val characters = BreakIterator.getCharacterInstance().apply { setText(address) }
+        return buildString {
+            var start = characters.first()
+            var end = characters.next()
+            while (end != BreakIterator.DONE) {
+                if (start > 0) append('\u200B')
+                append(address, start, end)
+                start = end
+                end = characters.next()
+            }
+        }
+    }
 
     /** An address's host, and its port unless it's the scheme's default. */
     fun display(address: String): String {

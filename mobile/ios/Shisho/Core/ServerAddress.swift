@@ -207,6 +207,16 @@ enum ServerAddresses {
         name.replacingOccurrences(of: ".", with: ".\u{200B}").replacingOccurrences(of: ":", with: "\u{200B}:")
     }
 
+    /// An address for a row it may not fit on one line of: it can break
+    /// between any two characters, since a long host has no other place to,
+    /// so its lines fill rather than leaving the scheme on a line of its own.
+    /// Give its text the address itself as its accessibility label, or
+    /// VoiceOver reads it letter by letter and flows can't find it by its
+    /// text.
+    static func breakingAnywhere(_ address: String) -> String {
+        address.map(String.init).joined(separator: "\u{200B}")
+    }
+
     /// An address's host, and its port unless it's the scheme's default.
     static func display(_ address: URL) -> String {
         guard let host = address.host(percentEncoded: false), !host.isEmpty else { return address.absoluteString }

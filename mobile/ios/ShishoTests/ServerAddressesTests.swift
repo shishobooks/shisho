@@ -139,6 +139,16 @@ final class ServerAddressesTests: XCTestCase {
         XCTAssertEqual(ServerAddresses.wrapping("nas"), "nas")
     }
 
+    /// An address in a row can break anywhere, so a long one fills its lines
+    /// rather than leaving its scheme on a line of its own.
+    func testAnAddressInARowBreaksAnywhere() {
+        XCTAssertEqual(ServerAddresses.breakingAnywhere("http://nas"), "h\u{200B}t\u{200B}t\u{200B}p\u{200B}:\u{200B}/\u{200B}/\u{200B}n\u{200B}a\u{200B}s")
+        XCTAssertEqual(ServerAddresses.breakingAnywhere("n"), "n")
+        // Never between a letter and a mark that combines with it.
+        XCTAssertEqual(ServerAddresses.breakingAnywhere("e\u{301}a"), "e\u{301}\u{200B}a")
+        XCTAssertEqual(ServerAddresses.breakingAnywhere(""), "")
+    }
+
     func testAnAccountIsNamedByItsFirstInternetAddress() {
         XCTAssertEqual(ServerAddresses.name([home, away]), "books.example.com")
         XCTAssertEqual(ServerAddresses.name([home, tailnet]), "192.168.1.20:8080")
