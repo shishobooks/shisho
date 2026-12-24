@@ -212,7 +212,7 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
                   />
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
-                      aria-label="Move plugin up"
+                      aria-label={`Move ${plugin.name} up`}
                       disabled={index === 0}
                       onClick={() => handleMove(index, "up")}
                       size="sm"
@@ -221,7 +221,7 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
                       <ArrowUp className="h-4 w-4" />
                     </Button>
                     <Button
-                      aria-label="Move plugin down"
+                      aria-label={`Move ${plugin.name} down`}
                       disabled={index === displayPlugins.length - 1}
                       onClick={() => handleMove(index, "down")}
                       size="sm"

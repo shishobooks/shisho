@@ -9,7 +9,15 @@ import {
   RefreshCcw,
   X,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { toast } from "sonner";
 
 import { EntityCombobox } from "@/components/common/EntityCombobox";
@@ -449,25 +457,6 @@ function isProposedOrEdited(
   return initial[k] !== "unchanged" || live[k] !== "unchanged";
 }
 
-// Keys that move focus or the caret without changing a value, so pressing
-// one in an unchecked row leaves the row unchecked.
-const NAVIGATION_KEYS = new Set([
-  "Tab",
-  "Escape",
-  "Shift",
-  "Control",
-  "Alt",
-  "Meta",
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-]);
-
 function FieldRow({
   label,
   controlId,
@@ -479,7 +468,6 @@ function FieldRow({
   hidden,
   currentValue,
   inlineAction,
-  autoApply = true,
   children,
 }: {
   label: string;
@@ -496,15 +484,10 @@ function FieldRow({
   hidden?: boolean;
   currentValue?: React.ReactNode;
   inlineAction?: React.ReactNode;
-  /** When true, using a control in an unchecked row checks it, so editing a
-   * value applies it. A row whose controls include a choice that means "don't
-   * apply" (the cover's Keep current) turns this off and checks itself. */
-  autoApply?: boolean;
   children: React.ReactNode;
 }) {
   if (hidden) return null;
   const effectiveStatus: FieldStatus = disabled ? "unchanged" : status;
-  const applyOnUse = autoApply && !decision && !disabled;
   return (
     <div
       className={cn(
@@ -523,38 +506,24 @@ function FieldRow({
       </div>
       <div className="min-w-0 space-y-2">
         <div className="flex h-6 items-center gap-2">
-          {/* Clicking the label focuses the row's control, which is using
-              it, so it checks the row like the control does. */}
           <Label
             className="text-sm font-semibold"
             htmlFor={controlId}
             id={labelId}
-            onClick={() => {
-              if (applyOnUse) onDecisionChange(true);
-            }}
           >
             {label}
           </Label>
           <StatusBadge status={effectiveStatus} />
           <div className="ml-auto shrink-0">{inlineAction}</div>
         </div>
-        {/* An unchecked row's controls stay usable: pressing one or typing
-            into it checks the row, so nobody has to check a row before
-            editing it. Moving through the form with the keyboard doesn't. */}
+        {/* An unchecked row's controls stay usable, and editing a value
+            checks the row (see editsField). */}
         <div
           aria-disabled={disabled}
           className={cn(
             "space-y-2",
             disabled && "pointer-events-none opacity-50",
           )}
-          onKeyDownCapture={(e) => {
-            if (applyOnUse && !NAVIGATION_KEYS.has(e.key)) {
-              onDecisionChange(true);
-            }
-          }}
-          onPointerDownCapture={() => {
-            if (applyOnUse) onDecisionChange(true);
-          }}
         >
           {children}
         </div>
@@ -1157,6 +1126,14 @@ export function IdentifyReviewForm({
   const bookSelectedCount = bookVisibleKeys.filter((k) => decisions[k]).length;
   const fileSelectedCount = fileVisibleKeys.filter((k) => decisions[k]).length;
   const totalSelected = bookSelectedCount + fileSelectedCount;
+  // The footer and Apply count checked rows that still change something, the
+  // same rows the header's proposed count uses, so a row edited back to its
+  // saved value counts in neither.
+  const isSelectedChange = (k: FieldKey) =>
+    decisions[k] && fieldStatus[k] !== "unchanged";
+  const bookChangeCount = bookVisibleKeys.filter(isSelectedChange).length;
+  const fileChangeCount = fileVisibleKeys.filter(isSelectedChange).length;
+  const totalChanges = bookChangeCount + fileChangeCount;
   const totalVisible = allVisibleKeys.length;
 
   const bookCheckboxState = aggregateDecisions(
@@ -1397,7 +1374,11 @@ export function IdentifyReviewForm({
 
     try {
       const result = await applyMutation.mutateAsync(payload);
-      toast.success(`Updated ${formatCount(totalSelected, "field")}.`);
+      toast.success(
+        totalChanges > 0
+          ? `Updated ${formatCount(totalChanges, "field")}.`
+          : "Nothing changed.",
+      );
       // The apply succeeded, but a selected value can still be skipped
       // (a proposed cover that could not be downloaded or decoded). Say so,
       // or the user takes the success toast at face value.
@@ -1410,14 +1391,38 @@ export function IdentifyReviewForm({
     }
   };
 
+  // The controls below edit through these, so editing a value checks its
+  // row: opening a picker, selecting text, or tabbing past leaves it as it
+  // is. Loading and Restore suggestions use the plain setters.
+  const editsField =
+    <T,>(k: FieldKey, set: Dispatch<SetStateAction<T>>) =>
+    (value: SetStateAction<T>) => {
+      set(value);
+      setDecision(k, true);
+    };
+  const editTitle = editsField("title", setTitle);
+  const editSubtitle = editsField("subtitle", setSubtitle);
+  const editAuthors = editsField("authors", setAuthors);
+  const editSeriesEntries = editsField("series", setSeriesEntries);
+  const editGenres = editsField("genres", setGenres);
+  const editTags = editsField("tags", setTags);
+  const editDescription = editsField("description", setDescription);
+  const editName = editsField("name", setName);
+  const editNarrators = editsField("narrators", setNarrators);
+  const editPublisher = editsField("publisher", setPublisher);
+  const editLanguage = editsField("language", setLanguage);
+  const editReleaseDate = editsField("release_date", setReleaseDate);
+  const editUrl = editsField("url", setUrl);
+  const editIdentifiers = editsField("identifiers", setIdentifiers);
+  const editAbridged = editsField("abridged", setAbridged);
+
   // ---- Render rows ----
   const titleInlineAction =
     !isDisabled("title") && !isDisabled("subtitle") ? (
       <ExtractSubtitleButton
         onExtract={(t, s) => {
-          setTitle(t);
-          setSubtitle(s);
-          if (!decisions.subtitle) setDecision("subtitle", true);
+          editTitle(t);
+          editSubtitle(s);
         }}
         title={title}
       />
@@ -1427,7 +1432,7 @@ export function IdentifyReviewForm({
     !isDisabled("name") && title.trim() && title !== name ? (
       <Button
         className="h-6 px-2 text-xs"
-        onClick={() => setName(title)}
+        onClick={() => editName(title)}
         size="sm"
         type="button"
         variant="ghost"
@@ -1491,11 +1496,15 @@ export function IdentifyReviewForm({
       <div className="flex shrink-0 items-center gap-3.5 border-b bg-muted px-5 py-2.5">
         {/* The label wraps the checkbox so clicking its text toggles it. */}
         <Label
-          className="flex cursor-pointer items-center gap-3.5"
+          className={cn(
+            "flex items-center gap-3.5",
+            allVisibleKeys.length > 0 && "cursor-pointer",
+          )}
           variant="unstyled"
         >
           <Checkbox
             checked={globalCheckboxState}
+            disabled={allVisibleKeys.length === 0}
             onCheckedChange={(v) =>
               setSectionDecisions(allVisibleKeys, v === true)
             }
@@ -1576,7 +1585,7 @@ export function IdentifyReviewForm({
                       aria-invalid={titleValidationError ? true : undefined}
                       disabled={isDisabled("title")}
                       id={`${fieldId}-title`}
-                      onChange={(e) => setTitle(e.target.value)}
+                      onChange={(e) => editTitle(e.target.value)}
                       value={title}
                     />
                     {titleValidationError && (
@@ -1605,7 +1614,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("subtitle")}
                     id={`${fieldId}-subtitle`}
-                    onChange={(e) => setSubtitle(e.target.value)}
+                    onChange={(e) => editSubtitle(e.target.value)}
                     value={subtitle}
                   />
                 </FieldRow>
@@ -1654,12 +1663,12 @@ export function IdentifyReviewForm({
                         return;
                       }
                       const role = isCbz ? AuthorRoleWriter : undefined;
-                      setAuthors([...authors, { name: n, role }]);
+                      editAuthors([...authors, { name: n, role }]);
                     }}
                     onRemove={(idx) =>
-                      setAuthors(authors.filter((_, i) => i !== idx))
+                      editAuthors(authors.filter((_, i) => i !== idx))
                     }
-                    onReorder={setAuthors}
+                    onReorder={editAuthors}
                     renderExtras={
                       isCbz
                         ? (author, idx) => (
@@ -1671,7 +1680,7 @@ export function IdentifyReviewForm({
                                     ...next[idx],
                                     role: value === "none" ? undefined : value,
                                   };
-                                  setAuthors(next);
+                                  editAuthors(next);
                                 }}
                                 value={author.role || "none"}
                               >
@@ -1762,17 +1771,17 @@ export function IdentifyReviewForm({
                         "__create" in next ? next.__create : next.name;
                       if (!name.trim()) return;
                       if (seriesEntries.some((s) => s.name === name)) return;
-                      setSeriesEntries([
+                      editSeriesEntries([
                         ...seriesEntries,
                         { name, number: "", numberEnd: "", unit: "" },
                       ]);
                     }}
                     onRemove={(index) => {
-                      setSeriesEntries(
+                      editSeriesEntries(
                         seriesEntries.filter((_, i) => i !== index),
                       );
                     }}
-                    onReorder={setSeriesEntries}
+                    onReorder={editSeriesEntries}
                     renderExtras={(entry, idx) => (
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Input
@@ -1791,7 +1800,7 @@ export function IdentifyReviewForm({
                           onChange={(e) => {
                             const updated = [...seriesEntries];
                             updated[idx].number = e.target.value;
-                            setSeriesEntries(updated);
+                            editSeriesEntries(updated);
                           }}
                           placeholder="Start"
                           type="number"
@@ -1811,7 +1820,7 @@ export function IdentifyReviewForm({
                           onChange={(e) => {
                             const updated = [...seriesEntries];
                             updated[idx].numberEnd = e.target.value;
-                            setSeriesEntries(updated);
+                            editSeriesEntries(updated);
                           }}
                           placeholder="End"
                           type="number"
@@ -1825,7 +1834,7 @@ export function IdentifyReviewForm({
                                 value === "unspecified"
                                   ? ""
                                   : (value as "volume" | "chapter");
-                              setSeriesEntries(updated);
+                              editSeriesEntries(updated);
                             }}
                             value={
                               entry.unit === "" ? "unspecified" : entry.unit
@@ -1883,7 +1892,7 @@ export function IdentifyReviewForm({
                     }}
                     label="Genre"
                     labelId={`${fieldId}-genres-label`}
-                    onChange={setGenres}
+                    onChange={editGenres}
                     onPendingChange={setGenresPending}
                     placeholder="Add genres..."
                     useSelectedItemCounts={function useGenreCounts(v) {
@@ -1917,7 +1926,7 @@ export function IdentifyReviewForm({
                     }}
                     label="Tag"
                     labelId={`${fieldId}-tags-label`}
-                    onChange={setTags}
+                    onChange={editTags}
                     onPendingChange={setTagsPending}
                     placeholder="Add tags..."
                     useSelectedItemCounts={function useTagCounts(v) {
@@ -1941,7 +1950,7 @@ export function IdentifyReviewForm({
                     className="min-h-[100px]"
                     disabled={isDisabled("description")}
                     id={`${fieldId}-description`}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => editDescription(e.target.value)}
                     value={description}
                   />
                   {(book.description ?? "").trim() &&
@@ -1972,7 +1981,6 @@ export function IdentifyReviewForm({
                 {/* Cover */}
                 {hasCoverChoice && (
                   <FieldRow
-                    autoApply={false}
                     decision={decisions.cover}
                     disabled={isDisabled("cover")}
                     hidden={!isRowVisible("cover")}
@@ -2078,7 +2086,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("name")}
                     id={`${fieldId}-name`}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => editName(e.target.value)}
                     value={name}
                   />
                 </FieldRow>
@@ -2128,13 +2136,13 @@ export function IdentifyReviewForm({
                         ) {
                           return;
                         }
-                        setNarrators([...narrators, n]);
+                        editNarrators([...narrators, n]);
                       }}
                       onRemove={(idx) =>
-                        setNarrators(narrators.filter((_, i) => i !== idx))
+                        editNarrators(narrators.filter((_, i) => i !== idx))
                       }
                       onReorder={(next) =>
-                        setNarrators(next.map((n) => n.name))
+                        editNarrators(next.map((n) => n.name))
                       }
                       status={undefined}
                     />
@@ -2167,7 +2175,7 @@ export function IdentifyReviewForm({
                         label="Publisher"
                         labelId={`${fieldId}-publisher-label`}
                         onChange={(next) =>
-                          setPublisher(
+                          editPublisher(
                             "__create" in next ? next.__create : next.name,
                           )
                         }
@@ -2178,7 +2186,7 @@ export function IdentifyReviewForm({
                       <Button
                         aria-label="Clear publisher"
                         className="shrink-0 cursor-pointer"
-                        onClick={() => setPublisher("")}
+                        onClick={() => editPublisher("")}
                         size="icon"
                         type="button"
                         variant="ghost"
@@ -2211,7 +2219,7 @@ export function IdentifyReviewForm({
                     label={formatMetadataFieldLabel("language")}
                     labelId={`${fieldId}-language-label`}
                     libraryId={book.library_id}
-                    onChange={setLanguage}
+                    onChange={editLanguage}
                     value={language}
                   />
                 </FieldRow>
@@ -2234,7 +2242,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("release_date")}
                     id={`${fieldId}-release-date`}
-                    onChange={(e) => setReleaseDate(e.target.value)}
+                    onChange={(e) => editReleaseDate(e.target.value)}
                     placeholder="YYYY-MM-DD"
                     value={releaseDate}
                   />
@@ -2256,7 +2264,7 @@ export function IdentifyReviewForm({
                       className="flex-1"
                       disabled={isDisabled("url")}
                       id={`${fieldId}-url`}
-                      onChange={(e) => setUrl(e.target.value)}
+                      onChange={(e) => editUrl(e.target.value)}
                       value={url}
                     />
                     <Button
@@ -2309,7 +2317,7 @@ export function IdentifyReviewForm({
                   <IdentifierEditor
                     hideHeader
                     identifierTypes={availableIdentifierTypes}
-                    onChange={setIdentifiers}
+                    onChange={editIdentifiers}
                     value={identifiers}
                   />
                 </FieldRow>
@@ -2340,7 +2348,7 @@ export function IdentifyReviewForm({
                     <Select
                       disabled={isDisabled("abridged") || !decisions.abridged}
                       onValueChange={(value) =>
-                        setAbridged(
+                        editAbridged(
                           value === "abridged"
                             ? true
                             : value === "unabridged"
@@ -2409,6 +2417,7 @@ export function IdentifyReviewForm({
       <DialogFooter className="flex-row items-center justify-between gap-3 sm:justify-between">
         <Button
           className="text-xs"
+          disabled={!hasChanges}
           onClick={restoreSuggestions}
           size="sm"
           type="button"
@@ -2420,11 +2429,11 @@ export function IdentifyReviewForm({
         <div className="flex items-center gap-3">
           <span className="hidden text-xs text-muted-foreground sm:block">
             <strong className="font-semibold text-foreground">
-              {formatCount(bookSelectedCount, "book change")}
+              {formatCount(bookChangeCount, "book change")}
             </strong>{" "}
             ·{" "}
             <strong className="font-semibold text-foreground">
-              {formatCount(fileSelectedCount, "file change")}
+              {formatCount(fileChangeCount, "file change")}
             </strong>{" "}
             selected
           </span>
@@ -2458,10 +2467,10 @@ export function IdentifyReviewForm({
                 <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                 Applying…
               </>
-            ) : totalSelected === 0 ? (
+            ) : totalChanges === 0 ? (
               "Apply changes"
             ) : (
-              `Apply ${formatCount(totalSelected, "change")}`
+              `Apply ${formatCount(totalChanges, "change")}`
             )}
           </Button>
         </div>

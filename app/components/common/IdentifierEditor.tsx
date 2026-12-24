@@ -136,7 +136,7 @@ export function IdentifierEditor({
                 <span className="text-xs">{label}</span>:{" "}
                 <span>{row.value}</span>
                 <BadgeRemoveButton
-                  aria-label={`Remove ${label}`}
+                  aria-label={`Remove ${label} identifier`}
                   onClick={() => handleRemove(idx)}
                 />
               </Badge>

@@ -431,7 +431,7 @@ describe("IdentifyReviewForm component", () => {
     expect(screen.getByRole("combobox", { name: "Language" })).toBeVisible();
   });
 
-  it("focuses a row's control from its label, checking a row that isn't applied", async () => {
+  it("focuses a row's control from its label without checking the row", async () => {
     const user = createUser();
     // A low-priority title source turns the incoming title on by default.
     renderForm({
@@ -447,7 +447,7 @@ describe("IdentifyReviewForm component", () => {
     expect(subtitleCheckbox).toHaveAttribute("data-state", "unchecked");
     await user.click(screen.getByText("Subtitle", { selector: "label" }));
     expect(screen.getByRole("textbox", { name: "Subtitle" })).toHaveFocus();
-    expect(subtitleCheckbox).toHaveAttribute("data-state", "checked");
+    expect(subtitleCheckbox).toHaveAttribute("data-state", "unchecked");
 
     await user.click(screen.getByText("Title", { selector: "label" }));
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
@@ -1999,7 +1999,7 @@ describe("IdentifyReviewForm component", () => {
     ).toBeInTheDocument();
   });
 
-  it("checks an unchecked row once its value is edited, not when the caret moves", async () => {
+  it("checks an unchecked row once its value is edited, and not before", async () => {
     const user = createUser();
     renderForm({
       book: makeBook({
@@ -2013,9 +2013,12 @@ describe("IdentifyReviewForm component", () => {
     await user.click(checkbox);
     expect(checkbox).toHaveAttribute("data-state", "unchecked");
 
-    // Moving the caret is not a change, so the row stays unchecked.
+    // Clicking in, moving the caret, and selecting or copying the text
+    // change nothing, so the row stays unchecked.
     const input = screen.getByRole("textbox", { name: "Title" });
-    input.focus();
+    await user.click(input);
+    await user.dblClick(input);
+    await user.copy();
     await user.keyboard("{End}{ArrowLeft}");
     expect(checkbox).toHaveAttribute("data-state", "unchecked");
 
@@ -2080,6 +2083,55 @@ describe("IdentifyReviewForm component", () => {
     expect(
       screen.getByRole("checkbox", { name: /apply name/i }),
     ).toBeInTheDocument();
+  });
+
+  it("offers nothing that does nothing when the result matches the book", () => {
+    renderForm({
+      book: makeBook({
+        title: "Same Title",
+        files: [makeFile({ name: "Same Title" })],
+      }),
+      result: makeResult({ title: "Same Title" }),
+    });
+
+    expect(screen.getByRole("checkbox", { name: "Apply all" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /restore suggestions/i }),
+    ).toBeDisabled();
+  });
+
+  it("leaves an unchecked row unchecked when its picker opens and closes without a choice", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ title_source: DataSourceFilepath }),
+      result: makeResult({ title: "New Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const checkbox = screen.getByRole("checkbox", { name: /apply tags/i });
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(screen.getByRole("combobox", { name: "Tags" }));
+    await user.keyboard("{Escape}");
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+  });
+
+  it("counts a checked row edited back to its saved value as no change", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ title: "Old Title", title_source: DataSourceFilepath }),
+      result: makeResult({ title: "New Title" }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 2 changes$/);
+
+    const input = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Old Title");
+
+    expect(
+      screen.getByRole("checkbox", { name: /apply title/i }),
+    ).toHaveAttribute("data-state", "checked");
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+    expect(screen.getByText(/1 change proposed/)).toBeInTheDocument();
   });
 
   it("Restore suggestions resets the form", async () => {

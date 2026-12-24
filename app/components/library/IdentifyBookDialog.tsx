@@ -674,7 +674,7 @@ export function IdentifyBookDialog({
                                       );
                                       return url ? (
                                         <a
-                                          className="inline-flex"
+                                          className="inline-flex max-w-full"
                                           href={url}
                                           key={`${id.type}-${id.value}`}
                                           onClick={(e) => e.stopPropagation()}
@@ -682,7 +682,7 @@ export function IdentifyBookDialog({
                                           target="_blank"
                                         >
                                           <Badge
-                                            className="text-xs hover:bg-primary/20 transition-colors"
+                                            className="max-w-full whitespace-normal break-all text-xs hover:bg-primary/20 transition-colors"
                                             variant="secondary"
                                           >
                                             {formatIdentifierType(
@@ -695,7 +695,7 @@ export function IdentifyBookDialog({
                                         </a>
                                       ) : (
                                         <Badge
-                                          className="text-xs"
+                                          className="max-w-full whitespace-normal break-all text-xs"
                                           key={`${id.type}-${id.value}`}
                                           variant="secondary"
                                         >
@@ -723,7 +723,7 @@ export function IdentifyBookDialog({
                                       </span>
                                       {genres.map((g) => (
                                         <Badge
-                                          className="text-xs"
+                                          className="max-w-full whitespace-normal break-words text-xs"
                                           key={`genre-${g}`}
                                           variant="outline"
                                         >
@@ -739,7 +739,7 @@ export function IdentifyBookDialog({
                                       </span>
                                       {tags.map((tag) => (
                                         <Badge
-                                          className="text-xs"
+                                          className="max-w-full whitespace-normal break-words text-xs"
                                           key={`tag-${tag}`}
                                           variant="outline"
                                         >

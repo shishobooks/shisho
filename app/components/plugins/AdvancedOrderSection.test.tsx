@@ -57,8 +57,36 @@ describe("AdvancedOrderSection", () => {
     expect(screen.getByText("For every new file")).toBeInTheDocument();
     expect(screen.getAllByText("Runs:")).toHaveLength(2);
     expect(
-      screen.queryByRole("combobox", { name: "When this plugin runs" }),
+      screen.queryByRole("combobox", { name: /^When .+ runs$/ }),
     ).not.toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "You can view these settings but not change them.",
+    );
+  });
+
+  it("names each plugin's controls after the plugin", async () => {
+    setAuth({ permissions: ["config:read", "config:write", "books:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/plugins/order/metadataEnricher"
+        ? [
+            { scope: "shisho", plugin_id: "first", mode: "enabled" },
+            { scope: "shisho", plugin_id: "second", mode: "enabled" },
+          ]
+        : [],
+    );
+
+    renderSection();
+
+    expect(
+      await screen.findByRole("combobox", { name: "When shisho/first runs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "When shisho/second runs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Move shisho/second up" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 });
 
@@ -85,7 +113,7 @@ describe("AdvancedOrderSection save", () => {
     expect(save).toBeDisabled();
 
     const [firstMode] = screen.getAllByRole("combobox", {
-      name: "When this plugin runs",
+      name: /^When .+ runs$/,
     });
     await user.click(firstMode);
     await user.click(screen.getByRole("option", { name: /^Never/ }));
@@ -114,7 +142,7 @@ describe("AdvancedOrderSection save", () => {
     renderSection();
 
     const [first, second] = await screen.findAllByRole("combobox", {
-      name: "When this plugin runs",
+      name: /^When .+ runs$/,
     });
     // The description under each option would set the trigger's width and
     // push the row past a phone's screen.
@@ -144,8 +172,8 @@ describe("AdvancedOrderSection save", () => {
     renderSection();
 
     const save = await screen.findByRole("button", { name: "Save Order" });
-    const up = screen.getAllByRole("button", { name: "Move plugin up" });
-    const down = screen.getAllByRole("button", { name: "Move plugin down" });
+    const up = screen.getAllByRole("button", { name: /^Move .+ up$/ });
+    const down = screen.getAllByRole("button", { name: /^Move .+ down$/ });
     expect(up).toHaveLength(2);
     expect(up[0]).toBeDisabled();
     expect(down[1]).toBeDisabled();

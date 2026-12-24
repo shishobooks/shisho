@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import ReadOnlyNotice from "@/components/library/ReadOnlyNotice";
 import { pluginModeLabel } from "@/components/plugins/pluginModes";
 import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
@@ -129,6 +130,7 @@ export const AdvancedOrderSection = () => {
 
   return (
     <div className="space-y-4">
+      {!canWrite && <ReadOnlyNotice />}
       <div className="flex items-center gap-4">
         <Label className="text-sm" htmlFor="hook-type-select">
           Hook Type
@@ -165,70 +167,73 @@ export const AdvancedOrderSection = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {displayOrder.map((item, index) => (
-            <div
-              className={cn(
-                "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3",
-                item.mode === "disabled"
-                  ? "border-border/50 opacity-60"
-                  : item.mode === "manual_only"
-                    ? "border-border/70 opacity-80"
-                    : "border-border",
-              )}
-              key={`${item.scope}/${item.plugin_id}`}
-            >
-              <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:w-auto sm:flex-auto">
-                <span className="font-mono text-xs text-muted-foreground">
-                  {index + 1}
-                </span>
-                <span className="min-w-0 break-words text-sm">
-                  {getPluginName(item.scope, item.plugin_id)}
-                </span>
-                <Badge
-                  className="max-w-full whitespace-normal break-all"
-                  variant="secondary"
-                >
-                  {item.scope}
-                </Badge>
+          {displayOrder.map((item, index) => {
+            const pluginName = getPluginName(item.scope, item.plugin_id);
+            return (
+              <div
+                className={cn(
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3",
+                  item.mode === "disabled"
+                    ? "border-border/50 opacity-60"
+                    : item.mode === "manual_only"
+                      ? "border-border/70 opacity-80"
+                      : "border-border",
+                )}
+                key={`${item.scope}/${item.plugin_id}`}
+              >
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:w-auto sm:flex-auto">
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 break-words text-sm">
+                    {pluginName}
+                  </span>
+                  <Badge
+                    className="max-w-full whitespace-normal break-all"
+                    variant="secondary"
+                  >
+                    {item.scope}
+                  </Badge>
+                </div>
+                {canWrite && (
+                  // On phones the controls take the line below the name, and the
+                  // select's label wraps rather than being cut off.
+                  <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
+                    <PluginModeSelect
+                      allowManualOnly={selectedHookType === "metadataEnricher"}
+                      ariaLabel={`When ${pluginName} runs`}
+                      onChange={(mode) => handleModeChange(index, mode)}
+                      value={item.mode}
+                    />
+                    <Button
+                      aria-label={`Move ${pluginName} up`}
+                      disabled={index === 0}
+                      onClick={() => handleMove(index, "up")}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <ArrowUp aria-hidden="true" className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      aria-label={`Move ${pluginName} down`}
+                      disabled={index === displayOrder.length - 1}
+                      onClick={() => handleMove(index, "down")}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <ArrowDown aria-hidden="true" className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+                {!canWrite && (
+                  <div className="ml-auto text-xs">
+                    <span className="text-muted-foreground">Runs: </span>
+                    {pluginModeLabel(item.mode)}
+                  </div>
+                )}
               </div>
-              {canWrite && (
-                // On phones the controls take the line below the name, and the
-                // select's label wraps rather than being cut off.
-                <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
-                  <PluginModeSelect
-                    allowManualOnly={selectedHookType === "metadataEnricher"}
-                    ariaLabel="When this plugin runs"
-                    onChange={(mode) => handleModeChange(index, mode)}
-                    value={item.mode}
-                  />
-                  <Button
-                    aria-label="Move plugin up"
-                    disabled={index === 0}
-                    onClick={() => handleMove(index, "up")}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <ArrowUp aria-hidden="true" className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    aria-label="Move plugin down"
-                    disabled={index === displayOrder.length - 1}
-                    onClick={() => handleMove(index, "down")}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <ArrowDown aria-hidden="true" className="h-4 w-4" />
-                  </Button>
-                </div>
-              )}
-              {!canWrite && (
-                <div className="ml-auto text-xs">
-                  <span className="text-muted-foreground">Runs: </span>
-                  {pluginModeLabel(item.mode)}
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

@@ -46,7 +46,7 @@ const modes: { value: ResyncMode; label: string; description: string }[] = [
     value: ResyncModeReset,
     label: "Reset to file metadata",
     description:
-      "Clear all metadata and re-scan as if this were a brand new file, without plugins. Manual edits and enricher data will be removed.",
+      "Clear all metadata and re-scan as if this were a brand new file, without plugins. Manual edits and plugin values will be removed.",
   },
 ];
 

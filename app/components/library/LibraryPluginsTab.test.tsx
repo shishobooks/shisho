@@ -29,7 +29,7 @@ const createUser = () =>
 // Alpha is the first row, so its Move down is the first one.
 const moveAlphaDown = async (user: ReturnType<typeof createUser>) => {
   await user.click(
-    screen.getAllByRole("button", { name: "Move plugin down" })[0],
+    screen.getAllByRole("button", { name: /^Move .+ down$/ })[0],
   );
 };
 
