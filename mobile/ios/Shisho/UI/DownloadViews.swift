@@ -596,13 +596,20 @@ private struct DownloadSettingsCard: View {
     @Environment(AppModel.self) private var model
     @Bindable var downloads: DownloadManager
 
+    /// Not a ternary: passed to an optional parameter, only its first string
+    /// reaches the String Catalog.
+    private var wifiOnlyDescription: LocalizedStringResource {
+        if downloads.wifiOnly && downloads.wait == .wifi {
+            return "Downloads wait until you're on Wi-Fi."
+        }
+        return "Keeps book downloads off cellular data and Low Data Mode."
+    }
+
     var body: some View {
         @Bindable var model = model
         SettingsCard {
             SettingToggle(title: "Download on Wi-Fi only",
-                          description: downloads.wifiOnly && downloads.wait == .wifi
-                              ? "Downloads wait until you're on Wi-Fi."
-                              : "Keeps Downloads off cellular data and Low Data Mode.",
+                          description: wifiOnlyDescription,
                           isOn: $downloads.wifiOnly, identifier: "downloads.wifiOnly",
                           emphasized: downloads.wifiOnly && downloads.wait == .wifi)
             SettingsDivider()

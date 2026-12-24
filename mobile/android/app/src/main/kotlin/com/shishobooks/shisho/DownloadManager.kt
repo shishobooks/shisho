@@ -188,7 +188,7 @@ class DownloadManager(
     /** Told when a File's Download arrives or goes, so the player can switch to it or back to streaming. */
     var onChange: ((Long) -> Unit)? = null
 
-    /** Told when Files are newly queued or a Download arrives, so the CBZs among them get their page lists. */
+    /** Told when Files are newly queued or a Download arrives, so they get their covers, and the CBZs among them their page lists. */
     var onQueuedOrArrived: (() -> Unit)? = null
 
     /**
@@ -705,6 +705,7 @@ class DownloadManager(
             withContext(Dispatchers.Main) {
                 pausing.remove(fileId)
                 onChange?.invoke(fileId)
+                onQueuedOrArrived?.invoke()
             }
             return Fetched(location, copy)
         } catch (error: CancellationException) {

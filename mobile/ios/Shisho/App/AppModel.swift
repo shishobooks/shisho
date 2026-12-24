@@ -15,6 +15,7 @@ final class AccountSession {
     let sync: SyncEngine
     let pageLists: PageLists
     let covers: CoverCache
+    let downloadCovers: DownloadCovers
     let downloads: DownloadManager
 
     /// The capabilities the server listed in its last response, which any
@@ -45,11 +46,16 @@ final class AccountSession {
         sync = SyncEngine(client: client, store: store, deviceID: account.deviceID, capabilities: { capabilities.withLock { $0 } },
                           pageLists: pageLists, onProgress: onFeedProgress)
         covers = CoverCache(client: client, accountID: account.id, renderKey: account.thumbnailRenderKey)
+        let downloadCovers = DownloadCovers(client: client, store: store, covers: covers, gridSize: CoverCache.gridSize)
+        self.downloadCovers = downloadCovers
         downloads = DownloadManager(account: account, client: client, store: store)
-        // A CBZ queued gets its pages while the connection that queued it is
-        // likely still there, and again once it arrives if that failed, so
-        // it opens offline.
-        downloads.onQueuedOrArrived = { Task { await pageLists.fetchMissing() } }
+        // A File queued gets its covers, and a CBZ its pages, while the
+        // connection that queued it is likely still there, and again once it
+        // arrives if that failed, so it shows and opens offline.
+        downloads.onQueuedOrArrived = {
+            Task { await pageLists.fetchMissing() }
+            Task { await downloadCovers.fetchMissing() }
+        }
     }
 }
 
@@ -254,6 +260,7 @@ final class AppModel {
         // Another account's transfers stop where they are, and carry on
         // when it's back.
         old?.downloads.stop()
+        if let old { Task { await old.downloadCovers.stop() } }
         navigation = TabNavigation()
         showingAccount = false
         stopPrefetching()
@@ -1467,6 +1474,8 @@ final class AppModel {
             session.downloads.dropOrphans()
             session.downloads.removeFinished(reading: reader?.bookID, playing: player?.isPlaying == true ? player?.file?.book.id : nil)
             session.downloads.refreshReplaced()
+            // Covers edited since, or that couldn't be fetched before.
+            Task { await session.downloadCovers.fetchMissing() }
             prefetchCoversIfWanted(session)
         } catch {
             await Diagnostics.shared.log(.sync, "sync failed: \(Diagnostics.describe(error))")
@@ -1589,7 +1598,7 @@ final class AppModel {
             return
         }
         prefetchAgain = false
-        let size = CoverCache.pixelSize(forWidth: 140, scale: UIScreen.main.scale)
+        let size = CoverCache.gridSize
         prefetchRun += 1
         let run = prefetchRun
         prefetching = Task { [weak self] in
@@ -1600,7 +1609,7 @@ final class AppModel {
             let covers = session.covers
             let missing = await Task.detached {
                 versions.compactMap { cover -> (owner: CoverCache.Owner, version: String, size: Int)? in
-                    let coverSize = cover.owner.isFile ? AudioPlayer.artworkSize : size
+                    let coverSize = cover.owner.sizeAhead(gridSize: size)
                     return covers.isKept(cover.owner, version: cover.version, size: coverSize) ? nil : (cover.owner, cover.version, coverSize)
                 }
             }.value

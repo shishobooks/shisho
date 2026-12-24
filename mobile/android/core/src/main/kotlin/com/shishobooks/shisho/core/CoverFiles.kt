@@ -121,5 +121,11 @@ class CoverFiles(private val folder: File, private val renderKey: String, privat
 
         /** The size a File's own cover is downloaded ahead at. */
         const val FILE_SIZE = 512
+
+        /**
+         * The size an owner's cover is downloaded ahead of being seen at: a
+         * Book's at the grid's, given here, since it depends on the screen.
+         */
+        fun sizeAhead(owner: CoverOwner, gridSize: Int): Int = if (owner is CoverOwner.File) FILE_SIZE else gridSize
     }
 }

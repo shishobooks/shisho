@@ -716,3 +716,16 @@ fun identifierForms(text: String): List<String> {
 fun coverKeys(db: Db): List<CoverKey> =
     db.query("SELECT id, cover_version FROM books WHERE cover_version != '' ORDER BY id") { CoverKey(CoverOwner.Book(it.long(0)), it.string(1)) } +
         db.query("SELECT id, cover_version FROM book_files WHERE cover_version != '' ORDER BY id") { CoverKey(CoverOwner.File(it.long(0)), it.string(1)) }
+
+/**
+ * The covers of what's downloaded or on its way, the newest first, for
+ * keeping them with it: each File's own, and its Book's.
+ */
+fun downloadCoverKeys(db: Db): List<CoverKey> = db.query(
+    """
+    SELECT f.id, f.cover_version, b.id, b.cover_version
+    FROM downloads d JOIN book_files f ON f.id = d.file_id JOIN books b ON b.id = f.book_id
+    ORDER BY d.requested_at DESC, d.file_id
+    """,
+) { listOf(CoverKey(CoverOwner.File(it.long(0)), it.string(1)), CoverKey(CoverOwner.Book(it.long(2)), it.string(3))) }
+    .flatten().filter { it.version.isNotEmpty() }.distinct()
