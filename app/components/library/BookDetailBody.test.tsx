@@ -1484,6 +1484,10 @@ describe("BookDetailBody file rows", () => {
     expect(
       within(dialog).getByRole("button", { name: "Move 01.m4b down" }),
     ).toBeInTheDocument();
+
+    // Closing gives focus back to the menu it was opened from.
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(menus[0]).toHaveFocus());
   });
 
   it("offers no Reorder Tracks on a File of one Track, or without Books Write", async () => {

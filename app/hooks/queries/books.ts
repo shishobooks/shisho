@@ -361,8 +361,8 @@ interface ReorderTracksMutationVariables {
 }
 
 // Plays an audiobook File's Tracks in the order given. A refusal because
-// the File changed since its Tracks were listed loads the Book again, for
-// the list to show them as they are.
+// the File changed since its Tracks were listed reloads what changed with
+// it, for the list and the page to show it as it is.
 export const useReorderTracks = () => {
   const queryClient = useQueryClient();
 
@@ -378,10 +378,11 @@ export const useReorderTracks = () => {
     onSuccess: () => invalidateRegroupedFiles(queryClient),
     onError: (error) => {
       // Stale (409), gone (404), or no longer reorderable, as after another
-      // user's Split (422): the Book is reloaded so the dialog can start
-      // over or close.
+      // user's Split (422): someone else regrouped the File, so everything
+      // a regroup changes is reloaded, for the dialog to start over or
+      // close and the page's chapters and Bookmarks to match.
       if ([404, 409, 422].includes(error.status)) {
-        queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
+        invalidateRegroupedFiles(queryClient);
       }
     },
   });

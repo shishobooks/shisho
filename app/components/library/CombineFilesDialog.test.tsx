@@ -13,9 +13,10 @@ import {
 import { CombineFilesDialog } from "./CombineFilesDialog";
 
 const mutateAsync = vi.fn();
+let isPending = false;
 
 vi.mock("@/hooks/queries/books", () => ({
-  useCombineFiles: () => ({ mutateAsync, isPending: false }),
+  useCombineFiles: () => ({ mutateAsync, isPending }),
 }));
 
 const makeFile = (id: number, name: string, file_type = FileTypeM4B) =>
@@ -46,6 +47,42 @@ describe("CombineFilesDialog", () => {
   beforeEach(() => {
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue(undefined);
+    isPending = false;
+  });
+
+  // As Reorder Tracks lists Tracks: its place, then its length.
+  it("numbers the Files and gives their lengths", () => {
+    const timed = (id: number, name: string, seconds: number) =>
+      ({
+        ...makeFile(id, name),
+        audiobook_duration_seconds: seconds,
+      }) as unknown as File;
+    render(
+      <CombineFilesDialog
+        book={{
+          ...book,
+          files: [timed(1, "Part One", 65), timed(2, "Part Two", 3600)],
+        }}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    const row = (name: string) =>
+      screen.getByRole("button", { name: `Drag ${name}` }).parentElement
+        ?.textContent;
+    expect(row("Part One")).toMatch(/1Part One.*1:05/);
+    expect(row("Part Two")).toMatch(/2Part Two.*1:00:00/);
+  });
+
+  it("holds still and stays open while it combines", () => {
+    isPending = true;
+    render(<CombineFilesDialog book={book} onOpenChange={vi.fn()} open />);
+
+    expect(
+      screen.getByRole("button", { name: "Move Part One down" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
   });
 
   it("lists only the audiobook Files", () => {

@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -10,6 +11,8 @@ interface SplitFileDialogProps {
   /** The File to split, or null while the dialog is closed. */
   file: File | null;
   onClose: () => void;
+  /** Where focus goes on closing, such as the menu it was opened from. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -17,7 +20,11 @@ interface SplitFileDialogProps {
  * Track (ADR 0035). The first Track's File keeps the File's id, so a page
  * showing it stays put.
  */
-export function SplitFileDialog({ file, onClose }: SplitFileDialogProps) {
+export function SplitFileDialog({
+  file,
+  onClose,
+  returnFocusRef,
+}: SplitFileDialogProps) {
   const splitFileMutation = useSplitFile();
   const trackCount = file?.tracks?.length ?? 0;
 
@@ -42,6 +49,7 @@ export function SplitFileDialog({ file, onClose }: SplitFileDialogProps) {
         if (!open) onClose();
       }}
       open={file !== null}
+      returnFocusRef={returnFocusRef}
       title="Split into separate Files?"
       variant="default"
     />

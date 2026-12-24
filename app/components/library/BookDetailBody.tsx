@@ -10,7 +10,7 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -206,6 +206,11 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // An id, not the File, so the dialog follows the Book as it reloads.
   const [reorderFileId, setReorderFileId] = useState<number | null>(null);
   const [showCombineDialog, setShowCombineDialog] = useState(false);
+  // The menu button Split, Reorder Tracks or Combine was chosen from, for
+  // its dialog to give focus back to.
+  const regroupMenuButtonRef = useRef<HTMLElement | null>(null);
+  const bookMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const [combineFromBookMenu, setCombineFromBookMenu] = useState(false);
   // The File Type a File's own Combine starts with; the Book menu's starts
   // with the first.
   const [combineFileType, setCombineFileType] = useState<string>();
@@ -343,6 +348,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         icon: Combine,
         visible: canWriteBooks && combinableGroups.length > 0,
         onSelect: () => {
+          setCombineFromBookMenu(true);
           setCombineFileType(undefined);
           setShowCombineDialog(true);
         },
@@ -390,7 +396,12 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
       <div className="relative">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="Book actions" size="icon-sm" variant="ghost">
+            <Button
+              aria-label="Book actions"
+              ref={bookMenuButtonRef}
+              size="icon-sm"
+              variant="ghost"
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -468,7 +479,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onClearPosition={() => setFileToClear(file)}
         onCombineFiles={
           combinableGroups.some((g) => g.files.includes(file))
-            ? () => {
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setCombineFromBookMenu(false);
                 setCombineFileType(file.file_type);
                 setShowCombineDialog(true);
               }
@@ -483,11 +496,21 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         onEdit={() => setEditingFile(file)}
         onMoveFile={isSupplement ? undefined : () => setMoveFileId(file.id)}
         onReorderTracks={
-          canReorderTracks(file) ? () => setReorderFileId(file.id) : undefined
+          canReorderTracks(file)
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setReorderFileId(file.id);
+              }
+            : undefined
         }
         onRescan={() => setRescanFileId(file.id)}
         onSplitFile={
-          canSplitFile(file) ? () => setFileToSplit(file) : undefined
+          canSplitFile(file)
+            ? (menuButton) => {
+                regroupMenuButtonRef.current = menuButton;
+                setFileToSplit(file);
+              }
+            : undefined
         }
         pluginIdentifierTypes={pluginIdentifierTypes}
         progress={
@@ -636,6 +659,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
           <SplitFileDialog
             file={fileToSplit}
             onClose={() => setFileToSplit(null)}
+            returnFocusRef={regroupMenuButtonRef}
           />
 
           <ReorderTracksDialog
@@ -644,6 +668,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
               if (!open) setReorderFileId(null);
             }}
             open={reorderFileId !== null}
+            returnFocusRef={regroupMenuButtonRef}
           />
 
           <CombineFilesDialog
@@ -651,6 +676,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
             fileType={combineFileType}
             onOpenChange={setShowCombineDialog}
             open={showCombineDialog}
+            returnFocusRef={
+              combineFromBookMenu ? bookMenuButtonRef : regroupMenuButtonRef
+            }
           />
 
           {editingFile && (

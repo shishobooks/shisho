@@ -11,7 +11,7 @@ import {
   Scissors,
   Trash2,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import FactsLine from "@/components/common/FactsLine";
@@ -236,13 +236,15 @@ export interface BookFileRowProps {
   /** Clears the reader's saved position; offered only when there is one. */
   onClearPosition?: () => void;
   onMoveFile?: () => void;
+  // The three below get the File actions button, for their dialog to give
+  // focus back to on closing.
   /** Splits a File of several Tracks; offered only for one. */
-  onSplitFile?: () => void;
+  onSplitFile?: (menuButton: HTMLElement | null) => void;
   /** Reorders the Tracks of a File of several; offered only for one. */
-  onReorderTracks?: () => void;
+  onReorderTracks?: (menuButton: HTMLElement | null) => void;
   /** Combines the File with others of its type; offered only when there
    *  are some. */
-  onCombineFiles?: () => void;
+  onCombineFiles?: (menuButton: HTMLElement | null) => void;
   onDeleteFile: () => void;
   isDeletingFile: boolean;
 }
@@ -283,6 +285,7 @@ const BookFileRow = ({
 }: BookFileRowProps) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   // People pages need People Read; without it the names are plain text
   // instead of links to an error page. Publisher pages need only the Books
   // Read this page already has.
@@ -446,6 +449,7 @@ const BookFileRow = ({
             <Button
               aria-label="File actions"
               disabled={isResyncing}
+              ref={menuButtonRef}
               size="icon-sm"
               variant="ghost"
             >
@@ -474,19 +478,25 @@ const BookFileRow = ({
                   </DropdownMenuItem>
                 )}
                 {onSplitFile && (
-                  <DropdownMenuItem onSelect={onSplitFile}>
+                  <DropdownMenuItem
+                    onSelect={() => onSplitFile(menuButtonRef.current)}
+                  >
                     <Scissors className="h-4 w-4 mr-2" />
                     Split into separate Files
                   </DropdownMenuItem>
                 )}
                 {onReorderTracks && (
-                  <DropdownMenuItem onSelect={onReorderTracks}>
+                  <DropdownMenuItem
+                    onSelect={() => onReorderTracks(menuButtonRef.current)}
+                  >
                     <ListOrdered className="h-4 w-4 mr-2" />
                     Reorder Tracks
                   </DropdownMenuItem>
                 )}
                 {onCombineFiles && (
-                  <DropdownMenuItem onSelect={onCombineFiles}>
+                  <DropdownMenuItem
+                    onSelect={() => onCombineFiles(menuButtonRef.current)}
+                  >
                     <Combine className="h-4 w-4 mr-2" />
                     Combine with other Files
                   </DropdownMenuItem>

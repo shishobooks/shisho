@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 
 import {
@@ -31,6 +31,8 @@ interface ReorderTracksDialogProps {
   file: File | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where focus goes on closing, such as the menu it was opened from. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 type Row = TrackOrderRow & { id: number };
@@ -49,6 +51,7 @@ export function ReorderTracksDialog({
   file,
   open,
   onOpenChange,
+  returnFocusRef,
 }: ReorderTracksDialogProps) {
   const reorderMutation = useReorderTracks();
   // A refetch that finds the same Tracks keeps their array, so the rows
@@ -134,7 +137,11 @@ export function ReorderTracksDialog({
 
   return (
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-lg">
+      <DialogContent
+        className="max-w-lg"
+        closeDisabled={saving}
+        returnFocusRef={returnFocusRef}
+      >
         <DialogHeader>
           <DialogTitle>Reorder Tracks</DialogTitle>
           <DialogDescription>

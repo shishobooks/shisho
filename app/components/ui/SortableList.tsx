@@ -6,6 +6,9 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
+  type Modifier,
+  type UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
   arrayMove,
@@ -13,7 +16,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ReactNode, useCallback } from "react";
+import { ReactNode, useCallback, useMemo } from "react";
 
 import { SortableItem, type DragHandleProps } from "./SortableItem";
 
@@ -31,7 +34,44 @@ interface SortableListProps<T> {
     index: number,
     dragHandleProps: DragHandleProps,
   ) => ReactNode;
+  /** Names an item in what screen readers hear as it's dragged; without
+   *  it they hear dnd-kit's ids. */
+  getItemLabel?: (item: T) => string;
+  /** Limits where a dragged item can go, such as within its scroll area. */
+  modifiers?: Modifier[];
 }
+
+/**
+ * Keeps a dragged item within its list and the area that scrolls it, such
+ * as a dialog's body, so it isn't cut off at the edge, and moving only up
+ * and down.
+ */
+export const restrictToScrollArea: Modifier = ({
+  transform,
+  draggingNodeRect,
+  containerNodeRect,
+  scrollableAncestorRects,
+}) => {
+  const scrollArea = scrollableAncestorRects[0];
+  if (!draggingNodeRect || (!containerNodeRect && !scrollArea)) {
+    return { ...transform, x: 0 };
+  }
+  const top = Math.max(
+    containerNodeRect?.top ?? -Infinity,
+    scrollArea?.top ?? -Infinity,
+  );
+  const bottom = Math.min(
+    containerNodeRect?.bottom ?? Infinity,
+    scrollArea?.bottom ?? Infinity,
+  );
+  let y = transform.y;
+  if (draggingNodeRect.top + y < top) {
+    y = top - draggingNodeRect.top;
+  } else if (draggingNodeRect.bottom + y > bottom) {
+    y = bottom - draggingNodeRect.bottom;
+  }
+  return { ...transform, x: 0, y };
+};
 
 export function SortableList<T>({
   items,
@@ -39,6 +79,8 @@ export function SortableList<T>({
   onReorder,
   onMove,
   renderItem,
+  getItemLabel,
+  modifiers,
 }: SortableListProps<T>) {
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -72,9 +114,36 @@ export function SortableList<T>({
 
   const itemIds = items.map((item, index) => getItemId(item, index));
 
+  const announcements = useMemo<Announcements | undefined>(() => {
+    if (!getItemLabel) return undefined;
+    const ids = items.map((item, index) => getItemId(item, index));
+    const label = (id: UniqueIdentifier) => {
+      const at = ids.indexOf(String(id));
+      return at < 0 ? "The item" : getItemLabel(items[at]);
+    };
+    const place = (id: UniqueIdentifier) =>
+      `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`;
+    return {
+      onDragStart: ({ active }) =>
+        `Picked up ${label(active.id)}, in ${place(active.id)}.`,
+      onDragOver: ({ active, over }) =>
+        over
+          ? `${label(active.id)} moved to ${place(over.id)}.`
+          : `${label(active.id)} is outside the list.`,
+      onDragEnd: ({ active, over }) =>
+        over
+          ? `${label(active.id)} dropped in ${place(over.id)}.`
+          : `${label(active.id)} dropped where it was.`,
+      onDragCancel: ({ active }) =>
+        `Moving ${label(active.id)} was cancelled. It stays where it was.`,
+    };
+  }, [items, getItemId, getItemLabel]);
+
   return (
     <DndContext
+      accessibility={announcements ? { announcements } : undefined}
       collisionDetection={closestCenter}
+      modifiers={modifiers}
       onDragEnd={handleDragEnd}
       sensors={sensors}
     >

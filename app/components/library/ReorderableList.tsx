@@ -1,11 +1,15 @@
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import TruncatedText from "@/components/library/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
+  restrictToScrollArea,
   SortableList,
   type DragHandleProps,
 } from "@/components/ui/SortableList";
+import { cn } from "@/libraries/utils";
+import { formatPlayerTime } from "@/utils/format";
 
 interface ReorderableListProps<T> {
   items: T[];
@@ -14,7 +18,8 @@ interface ReorderableListProps<T> {
   /** Names the item in its controls: "Drag X", "Move X up". */
   getLabel: (item: T) => string;
   onReorder: (items: T[]) => void;
-  /** What the row shows of the item. */
+  /** What the row shows of the item. index is its place, which follows a
+   *  drag as it happens. */
   renderContent: (item: T, index: number) => ReactNode;
   /** A control before the content, such as a checkbox. */
   renderLeading?: (item: T) => ReactNode;
@@ -23,6 +28,11 @@ interface ReorderableListProps<T> {
 }
 
 type Direction = "up" | "down";
+
+const MODIFIERS = [restrictToScrollArea];
+
+// Big enough to hit with a finger on a touch screen.
+const CONTROL_SIZE = "pointer-coarse:h-9 pointer-coarse:w-9";
 
 /**
  * Rows the user puts in order by dragging, or with the buttons on each row,
@@ -74,7 +84,9 @@ export function ReorderableList<T>({
   return (
     <SortableList<T>
       getItemId={(item) => getItemId(item)}
+      getItemLabel={getLabel}
       items={items}
+      modifiers={MODIFIERS}
       onReorder={(next) => {
         if (!disabled) onReorder(next);
       }}
@@ -85,9 +97,13 @@ export function ReorderableList<T>({
           <div className="flex items-center gap-2 rounded-md border px-2 py-1">
             <Button
               aria-label={`Drag ${label}`}
-              className="cursor-grab touch-none text-muted-foreground hover:text-foreground disabled:cursor-default"
+              className={cn(
+                "cursor-grab touch-none text-muted-foreground hover:text-foreground disabled:cursor-default",
+                CONTROL_SIZE,
+              )}
               disabled={disabled}
-              variant="unstyled"
+              size="icon-sm"
+              variant="ghost"
               {...(disabled ? {} : drag.attributes)}
               {...(disabled ? {} : drag.listeners)}
             >
@@ -95,10 +111,11 @@ export function ReorderableList<T>({
             </Button>
             {renderLeading?.(item)}
             <div className="min-w-0 flex-1 text-sm">
-              {renderContent(item, index)}
+              {renderContent(item, drag.previewIndex)}
             </div>
             <Button
               aria-label={`Move ${label} up`}
+              className={CONTROL_SIZE}
               disabled={disabled || index === 0}
               onClick={() => move(index, "up")}
               ref={buttonRef(id, "up")}
@@ -109,6 +126,7 @@ export function ReorderableList<T>({
             </Button>
             <Button
               aria-label={`Move ${label} down`}
+              className={CONTROL_SIZE}
               disabled={disabled || index === items.length - 1}
               onClick={() => move(index, "down")}
               ref={buttonRef(id, "down")}
@@ -121,5 +139,48 @@ export function ReorderableList<T>({
         );
       }}
     />
+  );
+}
+
+interface OrderedRowContentProps {
+  /** The row's place in the order, from 0. */
+  index: number;
+  /** What the row is, such as a Track's path or a File's name. */
+  primary: string;
+  /** Shown beneath it, such as a Track's title tag. */
+  secondary?: string | null;
+  durationSeconds?: number | null;
+}
+
+/**
+ * A row of a ReorderableList of audio: its place, what it is, and its
+ * length, laid out as a File's Tracks section lists its Tracks. Reorder
+ * Tracks and Combine Files share it.
+ */
+export function OrderedRowContent({
+  index,
+  primary,
+  secondary,
+  durationSeconds,
+}: OrderedRowContentProps) {
+  return (
+    <div className="flex items-center gap-3">
+      <span className="w-8 shrink-0 text-right text-sm tabular-nums text-muted-foreground">
+        {(index + 1).toLocaleString()}
+      </span>
+      <div className="min-w-0 flex-1">
+        <TruncatedText className="truncate text-sm">{primary}</TruncatedText>
+        {secondary && (
+          <TruncatedText className="truncate text-xs text-muted-foreground">
+            {secondary}
+          </TruncatedText>
+        )}
+      </div>
+      {durationSeconds != null && durationSeconds > 0 && (
+        <span className="shrink-0 font-mono text-sm text-muted-foreground">
+          {formatPlayerTime(durationSeconds)}
+        </span>
+      )}
+    </div>
   );
 }

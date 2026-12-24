@@ -46,11 +46,8 @@ export const ConfirmDialog = ({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className="max-w-md"
-        onCloseAutoFocus={(event) => {
-          if (!returnFocusRef?.current) return;
-          event.preventDefault();
-          returnFocusRef.current.focus();
-        }}
+        closeDisabled={isPending}
+        returnFocusRef={returnFocusRef}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

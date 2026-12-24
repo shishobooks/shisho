@@ -134,6 +134,39 @@ describe("ReorderTracksDialog", () => {
         expect(button).toBeDisabled();
       }
     }
+    // A save that fails keeps the dialog, so it can't be closed meanwhile.
+    expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  it("names the Track to screen readers, and numbers the rows as they'd drop, while it's dragged", async () => {
+    const user = createUser();
+    render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    screen.getByRole("button", { name: "Drag 02.mp3" }).focus();
+    await user.keyboard(" ");
+
+    // jsdom lays nothing out, so the drag is over the first row at once.
+    const live = () =>
+      [...document.querySelectorAll("[aria-live]")]
+        .map((e) => e.textContent)
+        .join(" ");
+    await vi.waitFor(() =>
+      expect(live()).toMatch(/02\.mp3 .*position \d of 4/),
+    );
+    expect(live()).not.toMatch(/draggable item/i);
+    // Each row's number shows where it would go, before the drop.
+    const rowText = (name: string) =>
+      screen.getByRole("button", { name: `Drag ${name}` }).parentElement
+        ?.textContent;
+    expect(rowText("02.mp3")).toMatch(/^102\.mp3/);
+    expect(rowText("01.mp3")).toMatch(/^201\.mp3/);
+    await user.keyboard("{Escape}");
   });
 
   it("closes when the File can't be reordered any more", () => {

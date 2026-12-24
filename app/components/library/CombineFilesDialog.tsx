@@ -1,8 +1,11 @@
 import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { toast } from "sonner";
 
-import { ReorderableList } from "@/components/library/ReorderableList";
+import {
+  OrderedRowContent,
+  ReorderableList,
+} from "@/components/library/ReorderableList";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -28,6 +31,8 @@ interface CombineFilesDialogProps {
   /** The File Type to start with, when the Book has Files of several to
    *  combine. */
   fileType?: string;
+  /** Where focus goes on closing, such as the menu it was opened from. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -39,14 +44,21 @@ export function CombineFilesDialog({
   onOpenChange,
   book,
   fileType,
+  returnFocusRef,
 }: CombineFilesDialogProps) {
+  const combineMutation = useCombineFiles();
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-lg">
+      <DialogContent
+        className="max-w-lg"
+        closeDisabled={combineMutation.isPending}
+        returnFocusRef={returnFocusRef}
+      >
         {/* The content unmounts while the dialog is closed, so each opening
             starts over from the Book's Files as they are then. */}
         <CombineFilesForm
           book={book}
+          combineMutation={combineMutation}
           initialFileType={fileType}
           onDone={() => onOpenChange(false)}
         />
@@ -57,10 +69,12 @@ export function CombineFilesDialog({
 
 const CombineFilesForm = ({
   book,
+  combineMutation,
   initialFileType,
   onDone,
 }: {
   book: Book;
+  combineMutation: ReturnType<typeof useCombineFiles>;
   initialFileType?: string;
   onDone: () => void;
 }) => {
@@ -72,7 +86,6 @@ const CombineFilesForm = ({
   );
   const [ordered, setOrdered] = useState<File[]>(initial?.files ?? []);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
-  const combineMutation = useCombineFiles();
 
   const chooseType = (next: string) => {
     setFileType(next);
@@ -135,28 +148,21 @@ const CombineFilesForm = ({
           </div>
         )}
         <ReorderableList<File>
+          disabled={combineMutation.isPending}
           getItemId={(file) => String(file.id)}
           getLabel={fileLabel}
           items={ordered}
           onReorder={setOrdered}
-          renderContent={(file) => {
-            const label = fileLabel(file);
+          renderContent={(file, index) => (
             // Parts often share a title, so the first Track's name, after
             // its disc folder when it has one, tells them apart.
-            return (
-              <>
-                <span className="block truncate" title={label}>
-                  {label}
-                </span>
-                <span
-                  className="block truncate text-xs text-muted-foreground"
-                  title={file.filepath}
-                >
-                  {diskFilename(file)}
-                </span>
-              </>
-            );
-          }}
+            <OrderedRowContent
+              durationSeconds={file.audiobook_duration_seconds}
+              index={index}
+              primary={fileLabel(file)}
+              secondary={diskFilename(file)}
+            />
+          )}
           renderLeading={(file) => (
             <Checkbox
               aria-label={`Include ${fileLabel(file)}`}

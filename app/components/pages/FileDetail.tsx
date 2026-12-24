@@ -9,7 +9,7 @@ import {
   Scissors,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -122,6 +122,8 @@ const FileDetail = () => {
   // A chapter draft holds the times of the order it was opened in, so
   // Reorder Tracks waits until it's saved or discarded.
   const [chaptersEditing, setChaptersEditing] = useState(false);
+  // The dialogs opened from the actions menu give focus back to it.
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [clearPositionOpen, setClearPositionOpen] = useState(false);
   const [chaptersState, setChaptersState] =
@@ -272,7 +274,12 @@ const FileDetail = () => {
       {(canWriteBooks || position) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="File actions" size="icon-sm" variant="ghost">
+            <Button
+              aria-label="File actions"
+              ref={menuButtonRef}
+              size="icon-sm"
+              variant="ghost"
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -471,11 +478,13 @@ const FileDetail = () => {
           <SplitFileDialog
             file={splitOpen ? file : null}
             onClose={() => setSplitOpen(false)}
+            returnFocusRef={menuButtonRef}
           />
           <ReorderTracksDialog
             file={reorderOpen ? file : undefined}
             onOpenChange={setReorderOpen}
             open={reorderOpen}
+            returnFocusRef={menuButtonRef}
           />
           <DeleteConfirmationDialog
             isPending={deleteFileMutation.isPending}
