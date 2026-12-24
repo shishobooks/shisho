@@ -24,7 +24,7 @@ An incompatible plugin version cannot be installed.
 
 A converter or file parser opens files only as they are scanned. After you install one, Shisho offers to scan your libraries now, or those files come in with the next scan. The offer, like the one for metadata enrichers below, goes only to users with Jobs Read, Jobs Write, and access to every library.
 
-A metadata enricher runs on books as they are scanned, and a normal scan skips files that haven't changed. After you install one while any library has books, Shisho offers to enrich your existing books; see [Scanning a Library for New Metadata](../libraries.md#scanning-a-library-for-new-metadata).
+A metadata enricher runs on books as they are scanned, and a normal scan skips files that haven't changed. After you install one while any library has books, Shisho offers to enrich your existing books with only that plugin; see [Scanning a Library for New Metadata](../libraries.md#scanning-a-library-for-new-metadata).
 
 :::warning[Install only plugins you trust]
 A plugin executes code on the Shisho server. The sandbox limits access, but capabilities can grant network access, broad filesystem access, FFmpeg access, or specific executable commands. The installation dialog shows capabilities supplied by the repository publisher; Shisho does not verify that this preview matches the downloaded plugin manifest. A SHA256 checksum confirms that the downloaded bytes match the repository index, not that the code, publisher, or preview is trustworthy. Review the publisher, homepage, source, and requested capabilities before installing.

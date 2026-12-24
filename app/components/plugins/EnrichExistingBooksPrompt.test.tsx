@@ -145,7 +145,7 @@ describe("Enrich existing books after installing an enricher", () => {
     setAuth({ permissions: ADMIN });
   });
 
-  it("offers to enrich the existing books, with their count, and starts the library-wide scan", async () => {
+  it("offers to enrich the existing books with only the new plugin, and starts the scan naming it", async () => {
     const request = stubServer(plugin(enricher), 1234);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderDiscover();
@@ -154,11 +154,21 @@ describe("Enrich existing books after installing an enricher", () => {
     const prompt = await screen.findByRole("dialog", {
       name: "Enrich your 1,234 existing books?",
     });
-    expect(prompt).toHaveTextContent(/takes a while/i);
-    expect(prompt).toHaveTextContent(/services for every book/i);
     expect(prompt).toHaveTextContent(
-      /manual edits and values you chose in identify are kept/i,
+      "Scans skip books whose files haven't changed, so Goodreads hasn't run on the books you already have. Enriching runs only this plugin on them.",
     );
+    const details = within(prompt).getByRole("list", {
+      name: "What enriching does",
+    });
+    expect(
+      within(details)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Fills in empty details and replaces ones that came from the files.",
+      "Keeps manual edits and what your other plugins set, including in Identify.",
+      "Skips libraries where it's set to run when manually identifying, or never.",
+    ]);
 
     await user.click(
       within(prompt).getByRole("button", { name: "Enrich books" }),
@@ -168,7 +178,14 @@ describe("Enrich existing books after installing an enricher", () => {
     expect(request).toHaveBeenCalledWith(
       "POST",
       "/jobs",
-      { type: "scan", data: { scan_for_new_metadata: true } },
+      {
+        type: "scan",
+        data: {
+          scan_for_new_metadata: true,
+          plugin_scope: "shisho",
+          plugin_id: "goodreads",
+        },
+      },
       null,
     );
     expect(

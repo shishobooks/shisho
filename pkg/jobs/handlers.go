@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
@@ -75,6 +76,13 @@ func (h *handler) create(c echo.Context) error {
 			if !user.HasPermission(models.ResourceJobs, op) {
 				return errcodes.PermissionDenied(models.ResourceJobs, op)
 			}
+		}
+		if params.Type == models.JobTypeScan {
+			scanData, err := validScanData(params.Data)
+			if err != nil {
+				return err
+			}
+			params.Data = scanData
 		}
 	}
 
@@ -232,6 +240,41 @@ func (h *handler) download(c echo.Context) error {
 		httputil.WithContentType("application/zip"),
 		httputil.WithAttachment(fmt.Sprintf("shisho-download-%d-books.zip", data.FileCount)),
 		httputil.WithCacheControl("private, no-store"))
+}
+
+// validScanData reads a scan job's data. A plugin may be named only with
+// Scan for new metadata, and only by its whole identity, its scope and id.
+func validScanData(data interface{}) (*models.JobScanData, error) {
+	invalid := errcodes.ValidationError("The scan data isn't valid.")
+	dataBytes, err := json.Marshal(data)
+	if err != nil {
+		return nil, invalid
+	}
+	var scanData models.JobScanData
+	if err := json.Unmarshal(dataBytes, &scanData); err != nil {
+		return nil, invalid
+	}
+	// A field sent empty is part of an identity, so it isn't taken as no
+	// plugin, which would run every plugin.
+	var sent struct {
+		PluginScope *string `json:"plugin_scope"`
+		PluginID    *string `json:"plugin_id"`
+	}
+	if err := json.Unmarshal(dataBytes, &sent); err != nil {
+		return nil, invalid
+	}
+	if sent.PluginScope == nil && sent.PluginID == nil {
+		return &scanData, nil
+	}
+	scanData.PluginScope = strings.TrimSpace(scanData.PluginScope)
+	scanData.PluginID = strings.TrimSpace(scanData.PluginID)
+	if scanData.PluginScope == "" || scanData.PluginID == "" {
+		return nil, errcodes.ValidationError("Name a plugin by both its scope and its id.")
+	}
+	if !scanData.ScanForNewMetadata {
+		return nil, errcodes.ValidationError("A plugin can be named only with Scan for new metadata.")
+	}
+	return &scanData, nil
 }
 
 // actsOnEveryLibrary reports whether the job the payload creates acts on

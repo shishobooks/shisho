@@ -21,6 +21,11 @@ type Fixture struct {
 	FileType string
 	// Series is an EPUB's Series, which it's number 1 of.
 	Series string
+	// Description, Publisher, and ISBN are a plain EPUB's own, so the QA
+	// metadata plugins (qaplugins.go) can be seen keeping or replacing them.
+	Description string
+	Publisher   string
+	ISBN        string
 	// Novel writes an EPUB with chapters, a footnote, and a picture
 	// (writeNovel), for the reader's flows; FixedLayout a fixed-layout one
 	// (writePictureBook).
@@ -112,9 +117,15 @@ func annexDir(library string) string {
 
 // qaFixtures are Books only the QA server (`mise start:qa`) adds to its
 // first Library, to try audiobooks of several Tracks (ADR 0035) in the web
-// app and the Shisho app. The harness's flows never see them: more Books
-// would push the ones the flows look for off a phone's first screen.
+// app and the Shisho app, and the QA metadata plugins (qaplugins.go). The
+// harness's flows never see them: more Books would push the ones the flows
+// look for off a phone's first screen.
 var qaFixtures = []Fixture{
+	// EPUBs with details of their own, which the QA metadata plugins'
+	// results leave out: a description and publisher, and an ISBN.
+	{Title: "Orchard Ledger", Author: "Ola Orchardist", FileType: "epub",
+		Description: "The description from the file.", Publisher: "File House"},
+	{Title: "Paper Compass", Author: "Ola Orchardist", FileType: "epub", ISBN: "9780306406157"},
 	// An MP3 CD rip in two disc folders: one Book with one File of four
 	// Tracks in disc and track order, each Track's title naming its chapter.
 	{Title: "Lantern Road", Author: "Ann Author", FileType: "mp3", Parts: []audioPart{
@@ -386,7 +397,13 @@ func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 			}
 			return
 		}
-		options := testgen.EPUBOptions{Title: f.Title, Authors: []string{f.Author}, Series: f.Series, HasCover: true}
+		options := testgen.EPUBOptions{
+			Title: f.Title, Authors: []string{f.Author}, Series: f.Series, HasCover: true,
+			Description: f.Description, Publisher: f.Publisher,
+		}
+		if f.ISBN != "" {
+			options.Identifiers = []testgen.EPUBIdentifier{{Scheme: "ISBN", Value: f.ISBN}}
+		}
 		if f.Series != "" {
 			options.SeriesNumber = one
 		}

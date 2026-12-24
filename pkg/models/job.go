@@ -77,6 +77,19 @@ type JobScanData struct {
 	// the single-file rescan does, including Files whose size and modified
 	// time haven't changed since the last scan, which a normal scan skips.
 	ScanForNewMetadata bool `json:"scan_for_new_metadata,omitempty"`
+	// PluginScope and PluginID name one metadata enricher, only with
+	// ScanForNewMetadata: Files already in the library are searched with
+	// that plugin alone, as Enrich books does after installing it. Files
+	// the scan finds for the first time still use every automatic plugin.
+	// Both are set or neither is.
+	PluginScope string `json:"plugin_scope,omitempty"`
+	PluginID    string `json:"plugin_id,omitempty"`
+}
+
+// EnrichesWithOnePlugin reports whether the scan names one plugin to run on
+// the Files already in the library.
+func (d *JobScanData) EnrichesWithOnePlugin() bool {
+	return d != nil && d.ScanForNewMetadata && d.PluginScope != "" && d.PluginID != ""
 }
 
 // JobScanProgress is the payload of a scan.progress event: how far a scan

@@ -26,11 +26,11 @@ export const InstallFollowUp = ({
       <ScanNewFilesPrompt
         deletesOriginals={followUp?.deletesOriginals ?? false}
         onClose={onClose}
-        pluginName={followUp?.kind === "scan" ? followUp.pluginName : null}
+        pluginName={followUp?.kind === "scan" ? followUp.plugin.name : null}
       />
       <EnrichExistingBooksPrompt
         onClose={onClose}
-        pluginName={followUp?.kind === "enrich" ? followUp.pluginName : null}
+        plugin={followUp?.kind === "enrich" ? followUp.plugin : null}
       />
     </>
   );

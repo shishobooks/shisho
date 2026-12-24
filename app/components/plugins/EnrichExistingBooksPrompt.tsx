@@ -3,31 +3,35 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useBooks } from "@/hooks/queries/books";
-import { scanForNewMetadataPayload, useCreateJob } from "@/hooks/queries/jobs";
+import { enrichWithPluginPayload, useCreateJob } from "@/hooks/queries/jobs";
 import { toastRequestError } from "@/libraries/api";
+import type { Plugin } from "@/types";
 import { formatCount } from "@/utils/format";
 
 interface EnrichExistingBooksPromptProps {
   /**
-   * The name of the metadata enricher just installed, or null when there is
-   * nothing to offer.
+   * The metadata enricher just installed, or null when there is nothing to
+   * offer.
    */
-  pluginName: string | null;
+  plugin: Pick<Plugin, "scope" | "id" | "name"> | null;
   onClose: () => void;
 }
 
 /**
- * After a metadata enricher is installed, offers the library-wide Scan for
- * new metadata, since a normal scan skips Books whose files haven't changed
- * and the enricher would never reach them. It shows only when Books exist.
- * Parents mount it only for a user who can start the scan: Jobs Read and Jobs
- * Write, as the resync button needs, and access to every library, since the
- * scan covers all of them.
+ * After a metadata enricher is installed, offers the Scan for new metadata
+ * over every library with only that plugin, since a normal scan skips Books
+ * whose files haven't changed and the enricher would never reach them. The
+ * plugins that already had their turn don't run again. It shows only when
+ * Books exist. Parents mount it only for a user who can start the scan: Jobs
+ * Read and Jobs Write, as the resync button needs, and access to every
+ * library, since the scan covers all of them.
  */
 export const EnrichExistingBooksPrompt = ({
-  pluginName,
+  plugin,
   onClose,
 }: EnrichExistingBooksPromptProps) => {
+  const pluginName = plugin?.name ?? null;
+  const name = pluginName ?? "the plugin";
   // Counted afresh for each install, so the number is current.
   const countQuery = useBooks(
     { limit: 1 },
@@ -46,8 +50,9 @@ export const EnrichExistingBooksPrompt = ({
   }, [pluginName, counted, bookCount, onClose]);
 
   const startScan = () => {
+    if (!plugin) return;
     createJob.mutate(
-      { payload: scanForNewMetadataPayload() },
+      { payload: enrichWithPluginPayload(plugin) },
       {
         onError: (error) => toastRequestError(error, "Failed to start scan"),
         onSuccess: () => {
@@ -62,7 +67,7 @@ export const EnrichExistingBooksPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Enrich books"
-      description={`${pluginName ?? "The plugin"} only runs on books as they're scanned, and scans skip books whose files haven't changed. Scanning for new metadata runs your metadata plugins on every book you already have, replacing details that came from the files themselves. It takes a while and calls the plugins' services for every book. Manual edits and values you chose in Identify are kept.`}
+      description={`Scans skip books whose files haven't changed, so ${name} hasn't run on the books you already have. Enriching runs only this plugin on them.`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {
@@ -71,6 +76,23 @@ export const EnrichExistingBooksPrompt = ({
       open={open}
       title={`Enrich your ${formatCount(bookCount, "existing book")}?`}
       variant="default"
-    />
+    >
+      <ul
+        aria-label="What enriching does"
+        className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground"
+      >
+        <li>
+          Fills in empty details and replaces ones that came from the files.
+        </li>
+        <li>
+          Keeps manual edits and what your other plugins set, including in
+          Identify.
+        </li>
+        <li>
+          Skips libraries where it&apos;s set to run when manually identifying,
+          or never.
+        </li>
+      </ul>
+    </ConfirmDialog>
   );
 };
