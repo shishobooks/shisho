@@ -67,13 +67,9 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	status, err := exec.CommandContext(ctx, tailscale, "status", "--json").Output()
+	status, err := readStatus(ctx, tailscale)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return errors.Errorf("tailscale status: %v: %s", err, bytes.TrimSpace(exit.Stderr))
-		}
-		return errors.Wrap(err, "tailscale status")
+		return err
 	}
 	host, err := certHost(status)
 	if err != nil {
@@ -162,6 +158,15 @@ func findTailscale() (string, error) {
 		return bundled, nil
 	}
 	return "", errors.New("Tailscale isn't installed on this Mac")
+}
+
+func readStatus(ctx context.Context, tailscale string) ([]byte, error) {
+	status, err := exec.CommandContext(ctx, tailscale, "status", "--json").Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil, errors.Errorf("tailscale status: %v: %s", err, bytes.TrimSpace(exit.Stderr))
+	}
+	return status, errors.Wrap(err, "tailscale status")
 }
 
 // certHost is the name this Mac gets a certificate for, from `tailscale
@@ -376,6 +381,9 @@ func answers(ctx context.Context, client *http.Client, base, id string) error {
 	_, _ = io.Copy(io.Discard, response.Body)
 	if response.Header.Get(runHeader) != id {
 		return errors.Errorf("something else answers there (%s)", response.Status)
+	}
+	if response.StatusCode != http.StatusOK {
+		return errors.Errorf("the page answers with %s", response.Status)
 	}
 	return nil
 }

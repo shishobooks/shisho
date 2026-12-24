@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -108,6 +109,40 @@ func TestManifestEscapesTheAppsName(t *testing.T) {
 	}
 }
 
+func TestReadStatusSaysWhyTailscaleFailed(t *testing.T) {
+	t.Parallel()
+
+	script := filepath.Join(t.TempDir(), "tailscale")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho 'is Tailscale running?' >&2\nexit 1\n"), 0o700))
+	_, err := readStatus(t.Context(), script)
+	require.ErrorContains(t, err, "is Tailscale running?")
+}
+
+func TestReadAppRefusesAnEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("plutil"); err != nil {
+		t.Skip("plutil comes with macOS")
+	}
+	plist := func(build string) string {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Info.plist"), []byte(`<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.shishobooks.shisho.dev</string>
+<key>CFBundleDisplayName</key><string>Shisho Dev</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>`+build+`</string>
+</dict></plist>`), 0o600))
+		return dir
+	}
+
+	app, err := readApp(t.Context(), plist("261223.0905"))
+	require.NoError(t, err)
+	assert.Equal(t, testApp(), app)
+
+	_, err = readApp(t.Context(), plist(""))
+	require.ErrorContains(t, err, "empty CFBundleVersion")
+}
+
 func TestRunRefusesAPortThatIsNotOne(t *testing.T) {
 	t.Parallel()
 
@@ -120,12 +155,17 @@ func TestRunRefusesAPortThatIsNotOne(t *testing.T) {
 func TestAnswersOnlyForThisRun(t *testing.T) {
 	t.Parallel()
 
+	status := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(runHeader, "127.0.0.1:1")
+		w.WriteHeader(status)
 	}))
 	t.Cleanup(server.Close)
 	require.NoError(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:1"))
 	require.ErrorContains(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:2"), "something else")
+
+	status = http.StatusNotFound
+	require.ErrorContains(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:1"), "404")
 }
 
 // The Mac app's tailscale is a script around the real tool, and both stop
