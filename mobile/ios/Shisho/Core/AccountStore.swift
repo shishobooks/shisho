@@ -181,6 +181,7 @@ struct AccountData {
 
     func removeCredentialAndSettings(defaults: UserDefaults = .standard) {
         Keychain.removeCredential(for: accountID)
+        Keychain.removeCredential(for: EarlierCredentials.keychainAccount(for: accountID))
         let exact: Set = [libraryIDKey, lastFileKey, toReadDownloadsKey, currentlyReadingDownloadsKey, lookKey]
         let prefixes = [sortKeyPrefix, speedKeyPrefix]
         for key in defaults.dictionaryRepresentation().keys

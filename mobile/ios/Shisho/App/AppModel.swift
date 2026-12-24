@@ -1238,8 +1238,16 @@ final class AppModel {
         // server that doesn't answer, the account keeps them.
         await sendBeforeSigningOut(session)
         signingOut.remove(accountID)
-        let credential = Keychain.credential(for: accountID)
-        let origin = stored(accountID).flatMap(Self.credentialOrigin(of:))
+        // Until the server says the credential ended, the Device is still
+        // signed in there, and a sign-in takes back only one that signed
+        // out. So the credential is kept as an earlier one first, which the
+        // next sign-in to that server sends to get the Device back
+        // (EarlierCredentials), even if the app is closed before the server
+        // answers.
+        let earlier = EarlierCredentials.keychainAccount(for: accountID)
+        if let credential = Keychain.credential(for: accountID), let origin = stored(accountID).flatMap(Self.credentialOrigin(of:)) {
+            try? Keychain.setCredential(credential, for: earlier, from: origin)
+        }
         // The account signs out even if another was opened meanwhile.
         Keychain.removeCredential(for: accountID)
         // The account stays in the list, with its data, marked signed out.
@@ -1261,12 +1269,8 @@ final class AppModel {
             }
         }
         endAccountChange()
-        // Not having reached the server, the Device is still signed in there,
-        // and a sign-in takes back only one that signed out. The credential
-        // is kept as an earlier one, so the next sign-in to that server sends
-        // it and gets the Device back (EarlierCredentials).
-        if await !session.client.signOut(), let credential, let origin {
-            try? Keychain.setCredential(credential, for: EarlierCredentials.newKeychainAccount(), from: origin)
+        if await session.client.signOut() {
+            Keychain.removeCredential(for: earlier)
         }
     }
 

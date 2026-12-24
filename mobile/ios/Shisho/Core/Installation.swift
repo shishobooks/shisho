@@ -126,9 +126,10 @@ enum EarlierCredentials {
         }.prefix(limit))
     }
 
-    /// A Keychain account to keep a credential under once its own account
-    /// signed out without reaching the server, so the next sign-in sends it.
-    static func newKeychainAccount() -> String {
-        "earlier-\(UUID().uuidString.lowercased())"
+    /// The Keychain account accountID's credential is kept under while its
+    /// sign-out hasn't reached the server, so a sign-in meanwhile, or after
+    /// the app was closed, sends it. One per account, removed with it.
+    static func keychainAccount(for accountID: String) -> String {
+        "earlier-\(accountID)"
     }
 }

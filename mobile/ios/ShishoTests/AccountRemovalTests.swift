@@ -49,6 +49,9 @@ final class AccountRemovalTests: XCTestCase {
         try fill(removed, defaults: defaults)
         try fill(kept, defaults: defaults)
         Keychain.removeCredential(for: removed)
+        // Kept as an earlier credential by a sign-out that never reached the
+        // server, which mustn't outlive the account.
+        try Keychain.setCredential("earlier", for: EarlierCredentials.keychainAccount(for: removed))
         let accounts = store(index: folder, defaults: defaults)
         accounts.save(account(kept, signedOut: false))
         // The sign-in screen for it is showing.
@@ -62,6 +65,7 @@ final class AccountRemovalTests: XCTestCase {
         for folder in AccountData(accountID: removed).folders {
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), folder.path)
         }
+        XCTAssertNil(Keychain.credential(for: EarlierCredentials.keychainAccount(for: removed)))
         let gone = AccountData(accountID: removed)
         for key in [gone.libraryIDKey, gone.sortKey(libraryID: 3), gone.speedKey(fileID: 7)] {
             XCTAssertNil(defaults.object(forKey: key), key)

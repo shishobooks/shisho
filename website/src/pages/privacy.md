@@ -21,7 +21,7 @@ Whoever runs the server decides what happens to what it stores. Ask them about i
 
 The app keeps a copy of your libraries, your reading history, and any books you download on your device, so it works without a connection. Deleting the app removes its libraries, history, and downloads from the device, and removes nothing from your server.
 
-On iPhone and iPad, sign-in credentials are kept in the device's Keychain. If you back up your device, the backup can include the app's data, except downloaded books and covers. iOS can keep a deleted app's id and sign-in credentials in the Keychain. When the app is installed again, it keeps the id, and offers a credential only to the server that gave it, so that server recognizes the device. To leave no working credential behind, sign out first, or remove the device from your server's **Devices** page.
+On iPhone and iPad, sign-in credentials are kept in the device's Keychain. If you back up your device, the backup can include the app's data, except downloaded books and covers. iOS can keep a deleted app's id and sign-in credentials in the Keychain. When the app is installed again, it keeps the id, and offers a credential only to the server that gave it, so that server recognizes the device. To leave no working credential behind, sign out while the app can reach your server, or remove the device from your server's **Devices** page.
 
 On Android, sign-in credentials are encrypted with a key kept in the device's keystore, and deleting the app deletes them. The app's data is left out of Android's backups.
 
