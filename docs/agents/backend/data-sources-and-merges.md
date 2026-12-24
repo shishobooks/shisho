@@ -4,7 +4,7 @@ The priority order and series provenance are under "Data sources" in `pkg/AGENTS
 
 ## Writing metadata
 
-- **During scans, enricher plugins override file-embedded metadata per field**, then the file parser fills the gaps (`runMetadataEnrichers`). Identifier provenance is per entry: each `file_identifiers` row carries its own source.
+- **During scans, one winning enricher result overrides file-embedded metadata per field**, then the file parser fills the gaps (`runMetadataEnrichers`, ADR 0041). Other enrichers' results are not merged in. Identifier provenance is per entry: each `file_identifiers` row carries its own source.
 - **Identifier edits reconcile through `identifiers.ReconcileSources`**, which keys both sides on type plus normalized value so pre-normalization values still match. Shared identifier logic lives in `pkg/identifiers`, because `pkg/books` imports `pkg/plugins`. Reject duplicate identifier types before any delete: `BulkCreateFileIdentifiers` dedupes by type and would silently drop a row.
 - **Series number groups are atomic.** `series_number`, `series_number_end`, and `series_number_unit` always come from one source: copy, merge, clear, validate, and overlay them together, using only the rules in `pkg/seriesnum`. Malformed external groups (hook results, sidecars) are discarded whole.
 
