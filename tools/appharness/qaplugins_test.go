@@ -50,6 +50,9 @@ func TestQAPluginsLoadAndReturnTheirFixedResults(t *testing.T) {
 	require.NotNil(t, resp.Results[0].Confidence)
 	assert.InDelta(t, 0.97, *resp.Results[0].Confidence, 0.001)
 
+	// A Book the plugin has no result for isn't matched by its new title.
+	assert.Empty(t, search("qa-beta", "Harness Comic", "/library/Quiet Lighthouse/audiobook.m4b").Results)
+
 	// Only Alpha knows Quiet Lighthouse.
 	assert.Empty(t, search("qa-beta", "Quiet Lighthouse", "/library/Quiet Lighthouse/audiobook.m4b").Results)
 	assert.Empty(t, search("qa-alpha", "Unknown", "/library/Unknown/book.epub").Results)

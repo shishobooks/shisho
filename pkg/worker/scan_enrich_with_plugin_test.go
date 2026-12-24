@@ -32,7 +32,7 @@ func enrichEnricherManifest(id string) string {
 	return `{
   "manifestVersion": 1,
   "id": "` + id + `",
-  "name": "` + id + `",
+  "name": "Plugin ` + id + `",
   "version": "1.0.0",
   "capabilities": {
     "metadataEnricher": {
@@ -159,7 +159,7 @@ func TestScanForNewMetadataWithPlugin_RunsOnlyThatPluginOnKnownFiles(t *testing.
 
 	logs := env.scan(t, enrichWithBeta())
 
-	assert.NotEmpty(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "only this plugin runs on the books you already have"),
+	assert.NotEmpty(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "only this plugin runs on the books you already have", `"plugin_name":"Plugin enrich-beta"`),
 		"the job log must say at the start that the scan is limited to the plugin")
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, "enrich-beta", "searched for Manual Title"), 1)
 	assert.Empty(t, logsWith(logs, "", "enrich-alpha", "searched for"), "the other plugin must not run on a known File")

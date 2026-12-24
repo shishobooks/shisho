@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -99,15 +100,15 @@ func qaPlugins() []qaPlugin {
 }
 
 // qaPluginMainJS finds a seeded Book by its title in the File's path, then
-// in the search query, since a plugin or a person may have changed the
+// in the search query (SEEDED is every seeded title, RESULTS this plugin's), since a plugin or a person may have changed the
 // Book's title, and returns its fixed result. Each search is logged with the
 // File's path, so the job log shows which File each plugin ran on.
-const qaPluginMainJS = `var RESULTS = %s;
+const qaPluginMainJS = `var SEEDED = %s;
+var RESULTS = %s;
 
 function seededTitle(text) {
-  var titles = Object.keys(RESULTS);
-  for (var i = 0; i < titles.length; i++) {
-    if (text.indexOf(titles[i]) !== -1) return titles[i];
+  for (var i = 0; i < SEEDED.length; i++) {
+    if (text.indexOf(SEEDED[i]) !== -1) return SEEDED[i];
   }
   return null;
 }
@@ -119,7 +120,7 @@ var plugin = (function () {
         var path = (ctx.file && ctx.file.filePath) || "";
         var title = seededTitle(path) || seededTitle(ctx.query || "");
         var searched = "searched for " + ctx.query + " (" + path + ")";
-        if (title === null) {
+        if (title === null || !RESULTS.hasOwnProperty(title)) {
           shisho.log.info(searched + ": found nothing");
           return { results: [] };
         }
@@ -135,6 +136,16 @@ var plugin = (function () {
 // writeQAPlugins writes the QA metadata plugins into pluginDir's local
 // scope.
 func writeQAPlugins(pluginDir string) error {
+	// Every seeded title, so a Book a plugin has no result for is still
+	// recognized by its path rather than matched by a title it was given.
+	var titles []string
+	for _, f := range slices.Concat(fixtures, annexFixtures, qaFixtures) {
+		titles = append(titles, f.Title)
+	}
+	seeded, err := json.Marshal(titles)
+	if err != nil {
+		return errors.WithStack(err)
+	}
 	for _, p := range qaPlugins() {
 		dir := filepath.Join(pluginDir, "local", p.id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -164,7 +175,7 @@ func writeQAPlugins(pluginDir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o600); err != nil {
 			return errors.WithStack(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "main.js"), []byte(fmt.Sprintf(qaPluginMainJS, results)), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "main.js"), []byte(fmt.Sprintf(qaPluginMainJS, seeded, results)), 0o600); err != nil {
 			return errors.WithStack(err)
 		}
 	}

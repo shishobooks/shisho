@@ -254,11 +254,18 @@ func validScanData(data interface{}) (*models.JobScanData, error) {
 	if err := json.Unmarshal(dataBytes, &scanData); err != nil {
 		return nil, invalid
 	}
-	if scanData.PluginScope == "" && scanData.PluginID == "" {
+	// A field sent empty is part of an identity, so it isn't taken as no
+	// plugin, which would run every plugin.
+	var sent struct {
+		PluginScope *string `json:"plugin_scope"`
+		PluginID    *string `json:"plugin_id"`
+	}
+	if err := json.Unmarshal(dataBytes, &sent); err != nil {
+		return nil, invalid
+	}
+	if sent.PluginScope == nil && sent.PluginID == nil {
 		return &scanData, nil
 	}
-	// A field sent blank is part of an identity, so it isn't taken as no
-	// plugin, which would run every plugin.
 	scanData.PluginScope = strings.TrimSpace(scanData.PluginScope)
 	scanData.PluginID = strings.TrimSpace(scanData.PluginID)
 	if scanData.PluginScope == "" || scanData.PluginID == "" {

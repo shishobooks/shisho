@@ -81,9 +81,14 @@ export const usePluginInstallFlow = () => {
     }
     onInstalled();
     if (installed.status !== PluginStatusActive) return;
-    // Goes by what the installed plugin declares, not the index. A scan
-    // brings in the new files, which an enricher then runs on, so it wins.
-    const installedPlugin = { scope: plugin.scope, id: plugin.id, name };
+    // Goes by what the installed plugin declares, not the index, so the
+    // offer names it as the job log does. A scan brings in the new files,
+    // which an enricher then runs on, so it wins.
+    const installedPlugin = {
+      scope: plugin.scope,
+      id: plugin.id,
+      name: installed.name || name,
+    };
     if (addsFileTypes(installed.capabilities)) {
       setFollowUp({ kind: "scan", plugin: installedPlugin, deletesOriginals });
     } else if (isMetadataEnricher(installed.capabilities)) {
