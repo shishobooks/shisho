@@ -149,7 +149,7 @@ An interactive workflow where a user matches a book against an external source (
 The following terms describe how Identify assigns provenance (ADR 0006).
 
 **Plugin Proposal**:
-A metadata value or relationship collection suggested by a plugin during Identify.
+A metadata value or relationship collection suggested by a plugin during Identify. For identifiers it is the plugin's identifiers plus the File's own of every type the plugin didn't suggest (ADR 0041).
 
 **Proposal Acceptance**:
 When the user has not made an Explicit Clear, their final metadata result differs semantically from the current metadata and matches the Plugin Proposal. This remains a Proposal Acceptance if the user temporarily edited the proposal before restoring it, unless the final result is also a no-op against the current metadata.

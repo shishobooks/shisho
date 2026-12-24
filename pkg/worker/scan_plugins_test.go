@@ -782,8 +782,9 @@ func TestScanWithPluginMetadataEnricher_FileTypeFiltering(t *testing.T) {
 	assert.Nil(t, allBooks[0].Description, "enricher should not have run for non-epub file type")
 }
 
-// TestScanWithPluginMetadataEnricher_Ordering verifies that enrichers respect
-// user-defined ordering (first enricher's values win).
+// TestScanWithPluginMetadataEnricher_Ordering verifies that a tie between
+// enrichers goes to the user-defined order. Both results are unscored, so
+// they tie, and the first enricher's result is the one applied.
 func TestScanWithPluginMetadataEnricher_Ordering(t *testing.T) {
 	t.Parallel()
 	pluginDir := t.TempDir()
@@ -814,7 +815,7 @@ func TestScanWithPluginMetadataEnricher_Ordering(t *testing.T) {
 
 	installTestPlugin(t, tc, pluginDir, "ordtest-parser", parserManifest, parserMainJS)
 
-	// First enricher (higher priority) - provides description
+	// First enricher, higher in the order - provides description
 	enricher1Manifest := `{
   "manifestVersion": 1,
   "id": "enricher-first",
@@ -843,7 +844,7 @@ func TestScanWithPluginMetadataEnricher_Ordering(t *testing.T) {
 
 	installTestPlugin(t, tc, pluginDir, "enricher-first", enricher1Manifest, enricher1MainJS)
 
-	// Second enricher (lower priority) - also provides description
+	// Second enricher, lower in the order - also provides description
 	enricher2Manifest := `{
   "manifestVersion": 1,
   "id": "enricher-second",
@@ -898,14 +899,14 @@ func TestScanWithPluginMetadataEnricher_Ordering(t *testing.T) {
 	err = tc.runScan()
 	require.NoError(t, err)
 
-	// First enricher's description should win
+	// The first enricher wins the tie
 	allBooks := tc.listBooks()
 	require.Len(t, allBooks, 1)
 	require.NotNil(t, allBooks[0].Description)
 	assert.Equal(t, "From First Enricher", *allBooks[0].Description,
-		"first enricher's value should win per 'first non-empty wins' rule")
+		"the tie should go to the first enricher in the order")
 
-	// DataSource should identify the first enricher that contributed
+	// DataSource should identify the winning enricher
 	require.NotNil(t, allBooks[0].DescriptionSource)
 	assert.Equal(t, "plugin:test/enricher-first", *allBooks[0].DescriptionSource)
 }
@@ -1037,7 +1038,7 @@ func TestScanWithPluginMetadataEnricher_OnlyWinnerFieldSources(t *testing.T) {
 	require.Len(t, allBooks, 1)
 	book := allBooks[0]
 
-	// Description should come from alpha (first enricher)
+	// Description should come from alpha, which wins the tie
 	require.NotNil(t, book.Description)
 	assert.Equal(t, "Description from Alpha", *book.Description)
 

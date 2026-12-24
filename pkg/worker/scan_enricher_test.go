@@ -367,6 +367,35 @@ func TestMergeEnrichedMetadata_SeriesNumberGroupIsAtomic(t *testing.T) {
 	assert.Equal(t, volume, *target.SeriesNumberUnit)
 }
 
+// TestMergeFileParserFallback_SeriesNumberStaysWithItsSeries verifies that the
+// file's series number fills in only for the series the winner named, so a
+// winner's series never takes the number of a different one in the file.
+func TestMergeFileParserFallback_SeriesNumberStaysWithItsSeries(t *testing.T) {
+	t.Parallel()
+
+	fileMeta := func(series string) *mediafile.ParsedMetadata {
+		return &mediafile.ParsedMetadata{
+			Series:       series,
+			SeriesNumber: pointerutil.Float64(3),
+			DataSource:   models.DataSourceEPUBMetadata,
+		}
+	}
+
+	other := mediafile.ParsedMetadata{}
+	mergeEnrichedMetadata(&other, &mediafile.ParsedMetadata{Series: "New Series"}, "plugin:test/winner")
+	mergeFileParserFallback(&other, fileMeta("Old Series"), models.FileTypeEPUB)
+	assert.Equal(t, "New Series", other.Series)
+	assert.Nil(t, other.SeriesNumber, "another series' number must not be used")
+	assert.Equal(t, "plugin:test/winner", other.FieldDataSources["series"])
+
+	same := mediafile.ParsedMetadata{}
+	mergeEnrichedMetadata(&same, &mediafile.ParsedMetadata{Series: "Saga"}, "plugin:test/winner")
+	mergeFileParserFallback(&same, fileMeta(" saga "), models.FileTypeEPUB)
+	require.NotNil(t, same.SeriesNumber, "the file's number for the same series fills in")
+	assert.InDelta(t, 3.0, *same.SeriesNumber, 0.001)
+	assert.Equal(t, "plugin:test/winner", same.FieldDataSources["series"])
+}
+
 func TestMergeEnrichedMetadata_CopiesCompleteSeriesNumberGroup(t *testing.T) {
 	t.Parallel()
 

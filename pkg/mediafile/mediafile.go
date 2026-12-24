@@ -65,7 +65,8 @@ type ParsedMetadata struct {
 	// DataSource should be a value of books.DataSource
 	DataSource string `json:"-"`
 	// FieldDataSources maps individual field names to the data source that provided them.
-	// Used when multiple enrichers contribute different fields (per-field first-wins tracking).
+	// A Scan fills them from the winning enricher result and then the file's own
+	// metadata, so each field records which of the two set it.
 	// Keys are field names: "title", "subtitle", "authors", "narrators", "series",
 	// "genres", "tags", "description", "publisher", "url", "releaseDate",
 	// "cover", "identifiers", "language", "abridged".

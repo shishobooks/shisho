@@ -109,7 +109,7 @@ During a normal scan, Shisho resolves conflicting values in this order:
 
 Manual values are protected during normal scans. They are not permanently immutable: **Refresh all metadata** and **Reset to file metadata** can overwrite or remove them.
 
-Plugin metadata comes from one result per file. Every metadata plugin that runs for new files searches, and the scan uses the result **Identify** would list first: the highest confidence among results that meet their plugin's [confidence threshold](./plugins/overview.md#configure-a-plugin), with ties going to the plugin order. A result without a score is used only when no scored result meets its threshold. Fields that result doesn't have keep the file's own values; details only another plugin had are not used. To take fields from a second plugin, apply its result in **Identify**. The scan's job log names the plugin used for each file and its score, and warns when results came back but none met its threshold, so you know which books to identify yourself.
+Plugin metadata comes from one result per file. Every metadata plugin that runs for new files searches, and the scan uses the result **Identify** would list first: the highest confidence among results that meet their plugin's [confidence threshold](./plugins/overview.md#configure-a-plugin), with ties going to the plugin order. Fields that result doesn't have keep the file's own values; details only another plugin had are not used. To take fields from a second plugin, apply its result in **Identify**. The scan's job log names the plugin used for each file and its score, and warns when results came back but none met its threshold, so you know which books to identify yourself.
 
 Two refinements apply during normal scans:
 

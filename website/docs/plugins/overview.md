@@ -46,7 +46,7 @@ The status controls whether the plugin is loaded at all. Hook modes, described b
 Select an installed plugin to open its detail page. The page can show:
 
 - **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
-- **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch.
+- **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch. Turning a field off doesn't let another enricher fill it: when this enricher's result is the one a scan uses, that field keeps the file's own value.
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
 - **Delete originals after converting**, for a converter whose copies can replace the files they are made from (see below)
 
@@ -78,7 +78,7 @@ From **Administration > Plugins**, select the gear button labeled **Advanced plu
    - **Never** makes that hook inactive.
 4. Select **Save Order**.
 
-For metadata enrichment, a scan fills each file from one enricher's result: the highest-confidence result that meets its enricher's threshold, with ties going to the enricher higher in the order. Changing the order or a threshold doesn't replace values on books already in the library; use **Refresh all metadata** on a book to apply it. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
+For metadata enrichment, a scan fills each file from one enricher's result, and the order breaks ties between equally confident results. Changing the order or a threshold doesn't replace values on books already in the library; use **Refresh all metadata** on a book to apply it. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
 
 ## Customize a Library
 

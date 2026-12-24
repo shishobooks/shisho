@@ -860,6 +860,29 @@ describe("IdentifyReviewForm component", () => {
     expect(payload.sources.file_name).toBe("plugin");
   });
 
+  // A Scan keeps the File's Name when the winning result has no title, so
+  // Identify on that result shows no Name change and never proposes a blank.
+  it("keeps the File's Name when the result has no title", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ files: [makeFile({ name: "Saved Edition" })] }),
+      fileId: 1,
+      result: makeResult({ title: "" }),
+    });
+
+    expect(screen.queryByText("Name")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    await user.click(
+      screen.getByRole("button", { name: /toggle file section/i }),
+    );
+    const nameRow = screen.getByText("Name").closest("div.grid");
+    expect(nameRow).not.toBeNull();
+    expect(
+      within(nameRow as HTMLElement).getByDisplayValue("Saved Edition"),
+    ).toBeInTheDocument();
+  });
+
   it("marks the Name intent as user when the Name field is edited", async () => {
     const user = createUser();
     renderForm({

@@ -737,19 +737,17 @@ export function IdentifyReviewForm({
   );
 
   // ---- Name field (file.Name) ----
-  // Surfaced as a real per-field decision. The default proposed value is
-  // the plugin's title (plugins don't model file.Name separately). Source
-  // attribution: `"plugin"` when the saved value matches the proposal,
-  // `"user"` otherwise.
-  const initialName = result.title?.trim() ?? "";
+  // Surfaced as a real per-field decision. The proposal is the plugin's
+  // title (plugins don't model file.Name separately), and a result without a
+  // title keeps the File's Name, as a Scan does. Source attribution:
+  // `"plugin"` when the saved value matches the proposal, `"user"` otherwise.
+  const resolvedName = useMemo(
+    () => resolveScalar(file?.name, result.title),
+    [file?.name, result.title],
+  );
+  const initialName = resolvedName.value;
+  const initialNameStatus = resolvedName.status;
   const [name, setName] = useState(initialName);
-  const initialNameStatus: FieldStatus = useMemo(() => {
-    const cur = (file?.name ?? "").trim();
-    if (!cur && initialName) return "new";
-    if (cur && !initialName) return "unchanged";
-    if (cur === initialName) return "unchanged";
-    return "changed";
-  }, [file?.name, initialName]);
 
   // ---- Identifier types ----
   const availableIdentifierTypes = useMemo(
@@ -1234,8 +1232,9 @@ export function IdentifyReviewForm({
       return;
     }
     const fields: Record<string, unknown> = {};
-    // Intent compares the final value to the raw Plugin Proposal (ADR 0006).
-    // The server decides whether it is a no-op against stored metadata.
+    // Intent compares the final value to the raw Plugin Proposal (ADR 0006);
+    // for identifiers, the proposal also holds the File's kept entries. The
+    // server decides whether it is a no-op against stored metadata.
     const sources: SourceIntents = {};
     if (decisions.title) {
       fields.title = title;
@@ -1343,7 +1342,7 @@ export function IdentifyReviewForm({
 
     if (decisions.name) {
       payload.file_name = name;
-      sources[SourcesKeyFileName] = scalarSourceIntent(name, initialName);
+      sources[SourcesKeyFileName] = scalarSourceIntent(name, result.title);
     }
 
     try {

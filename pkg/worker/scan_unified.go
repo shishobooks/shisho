@@ -4094,8 +4094,8 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 }
 
 // mergeFileParserFallback merges file-parsed metadata into target as a
-// fallback for fields the winning enricher result lacks, then applies page-based-format
-// cover protection.
+// fallback for fields the winning enricher result lacks, then applies
+// page-based-format cover protection.
 //
 // For page-based formats (CBZ, PDF), plugin-provided image data
 // (coverData/coverUrl) must never replace page-derived covers, so CoverData
@@ -4158,20 +4158,29 @@ func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source 
 		target.Narrators = enrichment.Narrators
 		target.FieldDataSources["narrators"] = source
 	}
+	seriesFilled := false
 	if target.Series == "" && enrichment.Series != "" {
 		target.Series = enrichment.Series
 		target.FieldDataSources["series"] = source
+		seriesFilled = true
 	}
+	// A number belongs to its series: it fills in only when the series is
+	// still unnamed or is the one this source names, so a winner's series
+	// never takes the number of a different series in the file. A number
+	// for a series an earlier source named keeps that source's attribution.
+	sameSeries := target.Series == "" || strings.EqualFold(strings.TrimSpace(target.Series), strings.TrimSpace(enrichment.Series))
 	if target.SeriesNumber == nil {
 		// The start, end, and unit are one atomic group. Fill the complete
 		// group from one source only, and discard malformed external groups.
 		target.SeriesNumberEnd = nil
 		target.SeriesNumberUnit = nil
-		if seriesnum.ValidGroup(enrichment.SeriesNumber, enrichment.SeriesNumberEnd, enrichment.SeriesNumberUnit) {
+		if sameSeries && seriesnum.ValidGroup(enrichment.SeriesNumber, enrichment.SeriesNumberEnd, enrichment.SeriesNumberUnit) {
 			target.SeriesNumber = enrichment.SeriesNumber
 			target.SeriesNumberEnd = enrichment.SeriesNumberEnd
 			target.SeriesNumberUnit = enrichment.SeriesNumberUnit
-			target.FieldDataSources["series"] = source
+			if seriesFilled || target.FieldDataSources["series"] == "" {
+				target.FieldDataSources["series"] = source
+			}
 		}
 	}
 	if len(target.Genres) == 0 && len(enrichment.Genres) > 0 {
@@ -4908,8 +4917,6 @@ func (w *Worker) resetBookFileState(ctx context.Context, book *models.Book, file
 	return nil
 }
 
-// getConfidenceThresholdFromCache returns the effective confidence threshold
-// using a pre-loaded plugin threshold value, falling back to global config or default.
 // formatConfidence renders a search result's score for the job log.
 func formatConfidence(confidence *float64) string {
 	if confidence == nil {
@@ -4918,6 +4925,8 @@ func formatConfidence(confidence *float64) string {
 	return fmt.Sprintf("%.0f%%", *confidence*100)
 }
 
+// getConfidenceThresholdFromCache returns the effective confidence threshold
+// using a pre-loaded plugin threshold value, falling back to global config or default.
 func (w *Worker) getConfidenceThresholdFromCache(pluginThreshold *float64) float64 {
 	if pluginThreshold != nil {
 		return *pluginThreshold

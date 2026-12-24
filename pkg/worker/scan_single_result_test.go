@@ -268,7 +268,7 @@ func TestScanSingleResult_UnscoredLosesToPassingScore(t *testing.T) {
 }
 
 // An unscored result wins when no scored one passes.
-func TestScanSingleResult_UnscoredWinsWhenNoScoreFails(t *testing.T) {
+func TestScanSingleResult_UnscoredWinsWhenNoScorePasses(t *testing.T) {
 	t.Parallel()
 	env := newOneWinEnv(t, withConfidence(oneWinAlphaResult, "undefined"), withConfidence(oneWinBetaResult, "0.5"))
 	env.setThreshold(t, oneWinBeta, 0.85)

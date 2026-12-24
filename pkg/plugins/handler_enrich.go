@@ -117,6 +117,7 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
+	canonicalizeSearchResultIdentifiers(response.Results)
 	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
 		return err
 	}

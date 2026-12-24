@@ -119,7 +119,7 @@ export function resolveIdentifiers(
     ...current.filter((id) => !incomingTypes.has(id.type)),
   ];
 
-  if (current.length === 0 && proposed.length === 0) {
+  if (proposed.length === 0) {
     return { value: [], status: "unchanged" };
   }
   if (current.length === 0) {
@@ -166,8 +166,8 @@ export function identifierEntryIntent(
  * (type, trimmed value). The proposed set is the result's identifiers plus
  * the File's own of other types (resolveIdentifiers), so accepting it
  * untouched is a Proposal Acceptance (ADR 0006). Any other nonempty
- * composition, and a clear, is "user"; the server nulls the aggregate source
- * on a clear either way.
+ * composition, and a clear, is "user"; a clear leaves a protected empty
+ * slot either way (ADR 0027).
  */
 export function identifierCollectionIntent(
   finalValue: IdentifierEntry[],
