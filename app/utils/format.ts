@@ -531,3 +531,29 @@ export function formatIdentifierType(
     }
   }
 }
+
+const confidencePercent = (value: number) => Math.round(value * 100);
+
+/**
+ * A plugin result's score and the threshold it is held to, as percents.
+ * Whole percents, except where rounding would make a score look equal to the
+ * threshold it falls below (0.849 against 0.85): then one decimal place, the
+ * score cut down and the threshold rounded up, so the two read apart.
+ */
+export function confidenceLabels(confidence: number, threshold?: number) {
+  if (
+    threshold != null &&
+    confidence < threshold &&
+    confidencePercent(confidence) >= confidencePercent(threshold)
+  ) {
+    return {
+      score: `${(Math.floor(confidence * 1000 + 1e-9) / 10).toFixed(1)}%`,
+      threshold: `${(Math.ceil(threshold * 1000 - 1e-9) / 10).toFixed(1)}%`,
+    };
+  }
+  return {
+    score: `${confidencePercent(confidence)}%`,
+    threshold:
+      threshold != null ? `${confidencePercent(threshold)}%` : undefined,
+  };
+}

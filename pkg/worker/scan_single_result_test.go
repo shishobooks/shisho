@@ -122,11 +122,29 @@ func (e *oneWinEnv) addBook(t *testing.T) {
 // scan runs a scan job of the library with data and returns its log.
 func (e *oneWinEnv) scan(t *testing.T, data *models.JobScanData) []*models.JobLog {
 	t.Helper()
+	return e.logged(t, data, func(job *models.Job, jobLog *joblogs.JobLogger) error {
+		return e.tc.worker.ProcessScanJob(e.tc.ctx, job, jobLog)
+	})
+}
+
+// refreshFile refreshes one File, as a book's Refresh all metadata does, and
+// returns the job log.
+func (e *oneWinEnv) refreshFile(t *testing.T, fileID int) []*models.JobLog {
+	t.Helper()
+	return e.logged(t, &models.JobScanData{}, func(_ *models.Job, jobLog *joblogs.JobLogger) error {
+		_, err := e.tc.worker.scanInternal(e.tc.ctx, ScanOptions{FileID: fileID, ForceRefresh: true, JobLog: jobLog}, nil)
+		return err
+	})
+}
+
+// logged runs fn as a scan job and returns what it logged.
+func (e *oneWinEnv) logged(t *testing.T, data *models.JobScanData, fn func(*models.Job, *joblogs.JobLogger) error) []*models.JobLog {
+	t.Helper()
 	tc := e.tc
 	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, LibraryID: &e.libraryID, DataParsed: data}
 	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
 	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
-	require.NoError(t, tc.worker.ProcessScanJob(tc.ctx, job, jobLog))
+	require.NoError(t, fn(job, jobLog))
 	logs, err := tc.jobLogService.ListJobLogs(tc.ctx, joblogs.ListJobLogsOptions{JobID: job.ID})
 	require.NoError(t, err)
 	return logs
@@ -417,15 +435,8 @@ func TestScanSingleResult_LogSaysWhatTheScanMayChange(t *testing.T) {
 	logs := env.scan(t, &models.JobScanData{ScanForNewMetadata: true})
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "but not ones a plugin or a person set"), 1)
 
-	tc := env.tc
-	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, LibraryID: &env.libraryID, DataParsed: &models.JobScanData{}}
-	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
-	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
-	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: file.ID, ForceRefresh: true, JobLog: jobLog}, nil)
-	require.NoError(t, err)
-	logs, err = tc.jobLogService.ListJobLogs(tc.ctx, joblogs.ListJobLogsOptions{JobID: job.ID})
-	require.NoError(t, err)
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "refreshing replaces every field it has"), 1)
+	logs = env.refreshFile(t, file.ID)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, oneWinBeta, "refreshing lets it replace values a plugin or a person set"), 1)
 }
 
 // Identify's search gives each result the confidence threshold scans apply
@@ -435,6 +446,9 @@ func TestScanSingleResult_IdentifyGivesEachResultItsScanThreshold(t *testing.T) 
 	t.Parallel()
 	env := newOneWinEnv(t, withConfidence(oneWinAlphaResult, "0.9"), withConfidence(oneWinBetaResult, "0.95"))
 	env.setThreshold(t, oneWinBeta, 0.99)
+	// Not the built-in 0.85, so the test shows Identify reads the same server
+	// setting scans do.
+	env.tc.worker.config.EnrichmentConfidenceThreshold = 0.7
 	env.addBook(t)
 	require.NoError(t, env.tc.runScan())
 	book, file := env.only(t)
@@ -452,7 +466,7 @@ func TestScanSingleResult_IdentifyGivesEachResultItsScanThreshold(t *testing.T) 
 	require.NotNil(t, thresholds[oneWinBeta])
 	assert.InDelta(t, 0.99, *thresholds[oneWinBeta], 0.001)
 	require.NotNil(t, thresholds[oneWinAlpha])
-	assert.InDelta(t, 0.85, *thresholds[oneWinAlpha], 0.001, "the server default applies")
+	assert.InDelta(t, 0.7, *thresholds[oneWinAlpha], 0.001, "the server default applies")
 
 	require.NoError(t, plugins.NewService(env.tc.db).SetLibraryOrder(env.tc.ctx, env.libraryID, models.PluginHookMetadataEnricher, []models.LibraryPluginHookConfig{
 		{Scope: "test", PluginID: oneWinAlpha, Mode: models.PluginModeManualOnly},

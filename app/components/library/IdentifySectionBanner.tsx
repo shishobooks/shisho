@@ -43,7 +43,7 @@ export function IdentifySectionBanner({
         aria-controls={`identify-section-${label.toLowerCase()}`}
         aria-expanded={!collapsed}
         aria-label={`Toggle ${label} section`}
-        className="-m-1 flex flex-1 items-center gap-3 rounded p-1 text-left"
+        className="-m-1 flex min-w-0 flex-1 items-center gap-3 rounded p-1 text-left"
         onClick={onToggleCollapse}
         variant="unstyled"
       >

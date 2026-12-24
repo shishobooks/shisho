@@ -524,6 +524,9 @@ function FieldRow({
             "space-y-2",
             disabled && "pointer-events-none opacity-50",
           )}
+          // A field the plugin may not set takes no input, from the keyboard
+          // either: an edit there would never be applied.
+          inert={disabled}
         >
           {children}
         </div>
@@ -827,6 +830,12 @@ export function IdentifyReviewForm({
   const hasCoverChoice = isPageBasedCoverChoice
     ? !!newCoverPreviewUrl
     : !!newCoverDims && currentCover.settled;
+  // Until both covers have loaded, a URL cover may still turn out to be a
+  // proposed change.
+  const coverPending =
+    !isPageBasedCoverChoice &&
+    !!newCoverPreviewUrl &&
+    !(newCover.settled && currentCover.settled);
   const preferCurrentCover = isPageBasedCoverChoice
     ? !!currentCoverUrl &&
       currentCoverPage !== null &&
@@ -1029,37 +1038,6 @@ export function IdentifyReviewForm({
   const titleValidationError =
     decisions.title && !title.trim() ? "Title cannot be blank" : undefined;
 
-  // The cover image dimensions load asynchronously, so `hasCoverChoice` and
-  // therefore `fieldStatus.cover` can flip from "unchanged" to "new"/"changed"
-  // after the dialog has already mounted. The initial `decisions.cover` was
-  // computed against the pre-load state (false), leaving the user with an
-  // unchecked cover row that should have defaulted ON. When the cover row
-  // becomes available and the user hasn't explicitly chosen yet, sync the
-  // decision to match the smart default.
-  const hasCoverChoiceRef = useRef(hasCoverChoice);
-  useEffect(() => {
-    if (
-      !hasCoverChoiceRef.current &&
-      hasCoverChoice &&
-      !isDisabled("cover") &&
-      userCoverSelection === null
-    ) {
-      const desired = defaultDecision({
-        scope: "file",
-        status: initialFieldStatus.cover,
-        fieldSource: undefined,
-      });
-      setDecisions((prev) =>
-        prev.cover === desired ? prev : { ...prev, cover: desired },
-      );
-    }
-    hasCoverChoiceRef.current = hasCoverChoice;
-    // isDisabled is recreated each render; the closure captures its current
-    // value at effect commit, which is what we want. Intentionally omitted
-    // from deps to avoid re-running on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasCoverChoice, initialFieldStatus.cover, userCoverSelection]);
-
   const setDecision = (k: FieldKey, v: boolean) => {
     if (isDisabled(k)) return;
     setDecisions((prev) => ({ ...prev, [k]: v }));
@@ -1156,6 +1134,40 @@ export function IdentifyReviewForm({
   const [bookCollapsed, setBookCollapsed] = useState(initialBookCollapsed);
   const [fileCollapsed, setFileCollapsed] = useState(initialFileCollapsed);
 
+  // The cover image dimensions load asynchronously, so `hasCoverChoice` and
+  // therefore `fieldStatus.cover` can flip from "unchanged" to "new"/"changed"
+  // after the dialog has already mounted. The initial `decisions.cover` was
+  // computed against the pre-load state (false), leaving the user with an
+  // unchecked cover row that should have defaulted ON. When the cover row
+  // becomes available and the user hasn't explicitly chosen yet, sync the
+  // decision to match the smart default.
+  const hasCoverChoiceRef = useRef(hasCoverChoice);
+  useEffect(() => {
+    if (
+      !hasCoverChoiceRef.current &&
+      hasCoverChoice &&
+      !isDisabled("cover") &&
+      userCoverSelection === null
+    ) {
+      const desired = defaultDecision({
+        scope: "file",
+        status: initialFieldStatus.cover,
+        fieldSource: undefined,
+      });
+      setDecisions((prev) =>
+        prev.cover === desired ? prev : { ...prev, cover: desired },
+      );
+      // The File section started collapsed if nothing in it was proposed
+      // before the cover loaded; open it so the new cover shows.
+      if (desired) setFileCollapsed(false);
+    }
+    hasCoverChoiceRef.current = hasCoverChoice;
+    // isDisabled is recreated each render; the closure captures its current
+    // value at effect commit, which is what we want. Intentionally omitted
+    // from deps to avoid re-running on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCoverChoice, initialFieldStatus.cover, userCoverSelection]);
+
   // ---- File section hint ----
   const fileSectionHint = useMemo(() => {
     if (!file) return null;
@@ -1180,9 +1192,9 @@ export function IdentifyReviewForm({
 
   // ---- Restore suggestions ----
   const restoreSuggestions = () => {
+    // The sections stay open or closed as they are: collapsing them would
+    // hide the rows the user just restored.
     setDecisions(initialDecisions);
-    setBookCollapsed(initialBookCollapsed);
-    setFileCollapsed(initialFileCollapsed);
     setTitle(defaults.title.value);
     setSubtitle(defaults.subtitle.value);
     setDescription(defaults.description.value);
@@ -1374,11 +1386,7 @@ export function IdentifyReviewForm({
 
     try {
       const result = await applyMutation.mutateAsync(payload);
-      toast.success(
-        totalChanges > 0
-          ? `Updated ${formatCount(totalChanges, "field")}.`
-          : "Nothing changed.",
-      );
+      toast.success(`Updated ${formatCount(totalChanges, "field")}.`);
       // The apply succeeded, but a selected value can still be skipped
       // (a proposed cover that could not be downloaded or decoded). Say so,
       // or the user takes the success toast at face value.
@@ -1509,7 +1517,14 @@ export function IdentifyReviewForm({
               setSectionDecisions(allVisibleKeys, v === true)
             }
           />
-          <span className="text-xs font-medium">Apply all</span>
+          <span
+            className={cn(
+              "whitespace-nowrap text-xs font-medium",
+              allVisibleKeys.length === 0 && "opacity-50",
+            )}
+          >
+            Apply all
+          </span>
         </Label>
         <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground">
           <span className="font-semibold text-foreground">{totalSelected}</span>{" "}
@@ -2346,7 +2361,7 @@ export function IdentifyReviewForm({
                       protects the empty field from later Scans. */}
                   <div className="w-40">
                     <Select
-                      disabled={isDisabled("abridged") || !decisions.abridged}
+                      disabled={isDisabled("abridged")}
                       onValueChange={(value) =>
                         editAbridged(
                           value === "abridged"
@@ -2392,29 +2407,32 @@ export function IdentifyReviewForm({
           </>
         )}
 
-        {allVisibleKeys.length === 0 && filterMode === "changed" && (
-          <div className="flex flex-col items-center gap-2 px-5 py-12 text-center">
-            <p className="text-sm font-medium">Nothing to change</p>
-            <p className="max-w-sm text-xs text-muted-foreground">
-              {pluginDisplayName}'s result matches what this book already has.
-            </p>
-            {/* Nothing starts selected, so both sections start collapsed. */}
-            <Button
-              onClick={() => {
-                setFilterMode("all");
-                setBookCollapsed(false);
-                setFileCollapsed(false);
-              }}
-              size="sm"
-              variant="outline"
-            >
-              Show all fields
-            </Button>
-          </div>
-        )}
+        {allVisibleKeys.length === 0 &&
+          filterMode === "changed" &&
+          !coverPending && (
+            // A dialog keeps a one-line note rather than an EmptyState.
+            <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                Nothing to change: {pluginDisplayName}'s result matches what
+                this book already has.
+              </p>
+              {/* Nothing starts selected, so both sections start collapsed. */}
+              <Button
+                onClick={() => {
+                  setFilterMode("all");
+                  setBookCollapsed(false);
+                  setFileCollapsed(false);
+                }}
+                size="sm"
+                variant="outline"
+              >
+                Show all fields
+              </Button>
+            </div>
+          )}
       </div>
 
-      <DialogFooter className="flex-row items-center justify-between gap-3 sm:justify-between">
+      <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3 sm:justify-between">
         <Button
           className="text-xs"
           disabled={!hasChanges}
@@ -2426,7 +2444,7 @@ export function IdentifyReviewForm({
           <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
           Restore suggestions
         </Button>
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-3">
           <span className="hidden text-xs text-muted-foreground sm:block">
             <strong className="font-semibold text-foreground">
               {formatCount(bookChangeCount, "book change")}
@@ -2434,8 +2452,7 @@ export function IdentifyReviewForm({
             ·{" "}
             <strong className="font-semibold text-foreground">
               {formatCount(fileChangeCount, "file change")}
-            </strong>{" "}
-            selected
+            </strong>
           </span>
           <Button
             disabled={applyMutation.isPending}
@@ -2449,7 +2466,7 @@ export function IdentifyReviewForm({
           <Button
             disabled={
               applyMutation.isPending ||
-              totalSelected === 0 ||
+              totalChanges === 0 ||
               titleValidationError !== undefined ||
               seriesValidationError !== undefined ||
               genresPending ||

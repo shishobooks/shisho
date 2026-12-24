@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  confidenceLabels,
   fileLabel,
   fileTitle,
   fileTypeLabel,
@@ -373,5 +374,29 @@ describe("formatTimeUntil", () => {
 
   it("says how long ago a past one was", () => {
     expect(formatTimeUntil("2026-11-18T12:00:00Z", now)).toBe("1 day ago");
+  });
+});
+
+describe("confidenceLabels", () => {
+  it("shows whole percents when they read apart", () => {
+    expect(confidenceLabels(0.6, 0.85)).toEqual({
+      score: "60%",
+      threshold: "85%",
+    });
+    expect(confidenceLabels(0.9)).toEqual({
+      score: "90%",
+      threshold: undefined,
+    });
+  });
+
+  it("shows a decimal where rounding would make a score below the threshold look equal to it", () => {
+    expect(confidenceLabels(0.849, 0.85)).toEqual({
+      score: "84.9%",
+      threshold: "85.0%",
+    });
+    expect(confidenceLabels(0.852, 0.854)).toEqual({
+      score: "85.2%",
+      threshold: "85.4%",
+    });
   });
 });

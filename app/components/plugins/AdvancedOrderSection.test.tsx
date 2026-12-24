@@ -38,7 +38,7 @@ describe("AdvancedOrderSection", () => {
     );
   });
 
-  it("says when each plugin runs to a role that can't change it", async () => {
+  it("shows a role that can't change the order each plugin's mode, disabled", async () => {
     setAuth({ permissions: ["config:read"] });
     vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
       path === "/plugins/order/metadataEnricher"
@@ -51,13 +51,19 @@ describe("AdvancedOrderSection", () => {
 
     renderSection();
 
+    // The inputs stay, disabled, so the order reads the same as for a writer.
+    const first = await screen.findByRole("combobox", {
+      name: "When shisho/first runs",
+    });
+    const second = screen.getByRole("combobox", {
+      name: "When shisho/second runs",
+    });
+    expect(first).toBeDisabled();
+    expect(first).toHaveTextContent("For every new file");
+    expect(second).toBeDisabled();
+    expect(second).toHaveTextContent("Only when manually identifying");
     expect(
-      await screen.findByText("Only when manually identifying"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("For every new file")).toBeInTheDocument();
-    expect(screen.getAllByText("Runs:")).toHaveLength(2);
-    expect(
-      screen.queryByRole("combobox", { name: /^When .+ runs$/ }),
+      screen.queryByRole("button", { name: /^Move / }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent(
       "You can view these settings but not change them.",
@@ -125,6 +131,27 @@ describe("AdvancedOrderSection save", () => {
       screen.getByRole("option", { name: /^For every new file/ }),
     );
     expect(save).toBeDisabled();
+  });
+
+  it("mentions manual identification only for metadata enrichers", async () => {
+    setAuth({ permissions: ["config:read", "config:write", "books:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/plugins/order/fileParser"
+        ? [{ scope: "shisho", plugin_id: "parser", mode: "enabled" }]
+        : [],
+    );
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    renderSection();
+
+    await user.click(
+      await screen.findByRole("combobox", { name: "When shisho/parser runs" }),
+    );
+    const options = screen.getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "For every new file",
+      "NeverPlugin is inactive for this hook",
+    ]);
   });
 
   it("shows only the mode's name in its select, not the description", async () => {

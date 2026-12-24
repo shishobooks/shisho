@@ -26,11 +26,8 @@ vi.mock("@/hooks/queries/plugins", () => ({
 const createUser = () =>
   userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
-// Alpha is the first row, so its Move down is the first one.
 const moveAlphaDown = async (user: ReturnType<typeof createUser>) => {
-  await user.click(
-    screen.getAllByRole("button", { name: /^Move .+ down$/ })[0],
-  );
+  await user.click(screen.getByRole("button", { name: "Move Alpha down" }));
 };
 
 describe("LibraryPluginsTab Save button", () => {
@@ -58,5 +55,21 @@ describe("LibraryPluginsTab Save button", () => {
     rerender(<LibraryPluginsTab libraryId="1" />);
 
     expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
+  });
+});
+
+describe("LibraryPluginsTab control names", () => {
+  it("names each plugin's controls after the plugin", () => {
+    render(<LibraryPluginsTab libraryId="1" />);
+
+    expect(
+      screen.getByRole("combobox", { name: "When Alpha runs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "When Beta runs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Move Beta up" }),
+    ).toBeInTheDocument();
   });
 });

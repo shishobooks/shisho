@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import ReadOnlyNotice from "@/components/library/ReadOnlyNotice";
-import { pluginModeLabel } from "@/components/plugins/pluginModes";
+import { pluginControlNames } from "@/components/plugins/pluginControlNames";
 import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -121,6 +121,14 @@ export const AdvancedOrderSection = () => {
     return plugin?.name ?? `${scope}/${pluginId}`;
   };
 
+  const controlNames = pluginControlNames(
+    displayOrder.map((item) => ({
+      id: item.plugin_id,
+      name: getPluginName(item.scope, item.plugin_id),
+      scope: item.scope,
+    })),
+  );
+
   if (isLoading) return <LoadingSpinner />;
   if (orderQuery.error && !order) {
     return (
@@ -169,6 +177,7 @@ export const AdvancedOrderSection = () => {
         <div className="space-y-2">
           {displayOrder.map((item, index) => {
             const pluginName = getPluginName(item.scope, item.plugin_id);
+            const controlName = controlNames[index];
             return (
               <div
                 className={cn(
@@ -195,42 +204,40 @@ export const AdvancedOrderSection = () => {
                     {item.scope}
                   </Badge>
                 </div>
-                {canWrite && (
-                  // On phones the controls take the line below the name, and the
-                  // select's label wraps rather than being cut off.
-                  <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
-                    <PluginModeSelect
-                      allowManualOnly={selectedHookType === "metadataEnricher"}
-                      ariaLabel={`When ${pluginName} runs`}
-                      onChange={(mode) => handleModeChange(index, mode)}
-                      value={item.mode}
-                    />
-                    <Button
-                      aria-label={`Move ${pluginName} up`}
-                      disabled={index === 0}
-                      onClick={() => handleMove(index, "up")}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <ArrowUp aria-hidden="true" className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      aria-label={`Move ${pluginName} down`}
-                      disabled={index === displayOrder.length - 1}
-                      onClick={() => handleMove(index, "down")}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <ArrowDown aria-hidden="true" className="h-4 w-4" />
-                    </Button>
-                  </div>
-                )}
-                {!canWrite && (
-                  <div className="ml-auto text-xs">
-                    <span className="text-muted-foreground">Runs: </span>
-                    {pluginModeLabel(item.mode)}
-                  </div>
-                )}
+                {/* On phones the controls take the line below the name, and
+                    the select's label wraps rather than being cut off. A role
+                    that can't change the order sees the select disabled. */}
+                <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
+                  <PluginModeSelect
+                    ariaLabel={`When ${controlName} runs`}
+                    disabled={!canWrite}
+                    isMetadataEnricher={selectedHookType === "metadataEnricher"}
+                    onChange={(mode) => handleModeChange(index, mode)}
+                    value={item.mode}
+                  />
+                  {canWrite && (
+                    <>
+                      <Button
+                        aria-label={`Move ${controlName} up`}
+                        disabled={index === 0}
+                        onClick={() => handleMove(index, "up")}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        <ArrowUp aria-hidden="true" className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        aria-label={`Move ${controlName} down`}
+                        disabled={index === displayOrder.length - 1}
+                        onClick={() => handleMove(index, "down")}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        <ArrowDown aria-hidden="true" className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
             );
           })}

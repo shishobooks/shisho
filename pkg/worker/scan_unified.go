@@ -4048,7 +4048,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		rt := winner.rt
 		msg := "using the best enricher result; it fills empty fields and replaces values from the file, but not ones a plugin or a person set"
 		if refresh {
-			msg = "using the best enricher result; refreshing replaces every field it has"
+			msg = "using the best enricher result; refreshing lets it replace values a plugin or a person set"
 		}
 		logInfo(msg, plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 			"confidence": formatConfidence(winner.metadata.Confidence),

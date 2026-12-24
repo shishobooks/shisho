@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -2073,16 +2073,162 @@ describe("IdentifyReviewForm component", () => {
       result: makeResult({ title: "Same Title" }),
     });
 
-    expect(screen.getByText("Nothing to change")).toBeInTheDocument();
+    expect(screen.getByText(/^Nothing to change/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /show all fields/i }));
-    expect(screen.queryByText("Nothing to change")).toBeNull();
+    expect(screen.queryByText(/^Nothing to change/)).toBeNull();
     expect(
       screen.getByRole("checkbox", { name: /apply title/i }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("checkbox", { name: /apply name/i }),
     ).toBeInTheDocument();
+  });
+
+  it("waits for a URL cover to load before saying there is nothing to change", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class PendingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(_v: string) {
+        pending.push(() => this.onerror?.());
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = PendingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Same Title",
+          files: [
+            makeFile({
+              name: "Same Title",
+              cover_image_filename: "book.cover.jpg",
+            }),
+          ],
+        }),
+        result: makeResult({
+          title: "Same Title",
+          cover_url: "https://example.com/cover.jpg",
+        }),
+      });
+      // The new cover may still turn out bigger, a proposed change.
+      expect(screen.queryByText(/^Nothing to change/)).toBeNull();
+
+      act(() => pending.forEach((settle) => settle()));
+      expect(await screen.findByText(/^Nothing to change/)).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("opens the File section when a cover that loads late is proposed", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 600;
+      naturalHeight = 900;
+      set src(_v: string) {
+        pending.push(() => this.onload?.());
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = LoadingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Old Title",
+          title_source: DataSourceFilepath,
+          files: [makeFile({ name: "New Title" })],
+        }),
+        result: makeResult({
+          title: "New Title",
+          cover_url: "https://example.com/cover.jpg",
+        }),
+      });
+      // Nothing in the File section is proposed until the cover loads.
+      expect(
+        screen.queryByRole("button", { name: /toggle file section/i }),
+      ).toBeNull();
+
+      act(() => pending.forEach((load) => load()));
+
+      expect(
+        await screen.findByRole("checkbox", { name: /apply cover/i }),
+      ).toHaveAttribute("data-state", "checked");
+      expect(
+        screen.getByRole("button", { name: /toggle file section/i }),
+      ).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("keeps the sections open when Restore suggestions puts the values back", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Same Title",
+        files: [makeFile({ name: "Same Title" })],
+      }),
+      result: makeResult({ title: "Same Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /show all fields/i }));
+    await user.type(screen.getByRole("textbox", { name: "Subtitle" }), "x");
+
+    await user.click(
+      screen.getByRole("button", { name: /restore suggestions/i }),
+    );
+
+    expect(screen.getByRole("textbox", { name: "Subtitle" })).toHaveValue("");
+    expect(
+      screen.getByRole("checkbox", { name: /apply name/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("checks an unchecked Abridged row when a value is picked", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ files: [makeFile({ abridged: true })] }),
+      result: makeResult({ abridged: true, title: "New Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const toggle = screen.getByRole("button", { name: /toggle file section/i });
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      await user.click(toggle);
+    }
+    const checkbox = screen.getByRole("checkbox", { name: /apply abridged/i });
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(screen.getByRole("combobox", { name: /abridged value/i }));
+    await user.click(screen.getByRole("option", { name: "Unabridged" }));
+
+    expect(checkbox).toHaveAttribute("data-state", "checked");
+  });
+
+  it("can't apply when every checked row is back to its saved value", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Old Title",
+        title_source: DataSourceFilepath,
+        files: [makeFile({ name: "New Title" })],
+      }),
+      result: makeResult({ title: "New Title" }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+
+    const input = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Old Title");
+
+    expect(getApplyButton()).toHaveTextContent(/^Apply changes$/);
+    expect(getApplyButton()).toBeDisabled();
   });
 
   it("offers nothing that does nothing when the result matches the book", () => {

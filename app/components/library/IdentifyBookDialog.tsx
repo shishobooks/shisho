@@ -32,6 +32,7 @@ import { PluginHookMetadataEnricher, type Book } from "@/types";
 import { formatAuthorCredits } from "@/utils/authorRoles";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
+  confidenceLabels,
   fileLabel,
   fileTypeLabel,
   formatDate,
@@ -538,7 +539,7 @@ export function IdentifyBookDialog({
                             {/* Zone 1: Identity */}
                             <div>
                               {/* Title + subtitle + badges */}
-                              <div className="flex items-start justify-between gap-4">
+                              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
                                 <div className="min-w-0 flex-1">
                                   <p className="font-medium leading-tight">
                                     {result.title}
@@ -556,7 +557,9 @@ export function IdentifyBookDialog({
                                     </p>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-1 shrink-0">
+                                {/* On a phone the badges take the next line
+                                    when a long plugin id leaves no room. */}
+                                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                                   {result.confidence != null && (
                                     <Badge
                                       className={cn(
@@ -569,10 +572,18 @@ export function IdentifyBookDialog({
                                       )}
                                       variant="secondary"
                                     >
-                                      {Math.round(result.confidence * 100)}%
+                                      {
+                                        confidenceLabels(
+                                          result.confidence,
+                                          result.confidence_threshold,
+                                        ).score
+                                      }
                                     </Badge>
                                   )}
-                                  <Badge className="text-xs" variant="outline">
+                                  <Badge
+                                    className="max-w-full whitespace-normal break-all text-xs"
+                                    variant="outline"
+                                  >
                                     {pluginLabel(result)}
                                   </Badge>
                                 </div>
@@ -581,14 +592,17 @@ export function IdentifyBookDialog({
                                 result.confidence_threshold != null &&
                                 result.confidence <
                                   result.confidence_threshold && (
-                                  <p className="text-xs text-muted-foreground mt-1">
+                                  <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
                                     Scans skip this result: it's below{" "}
                                     {pluginLabel(result)}'s{" "}
-                                    {Math.round(
-                                      result.confidence_threshold * 100,
-                                    )}
-                                    % confidence threshold. You can still apply
-                                    it here.
+                                    {
+                                      confidenceLabels(
+                                        result.confidence,
+                                        result.confidence_threshold,
+                                      ).threshold
+                                    }{" "}
+                                    confidence threshold. You can still apply it
+                                    here.
                                   </p>
                                 )}
 
