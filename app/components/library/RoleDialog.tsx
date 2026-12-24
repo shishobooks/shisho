@@ -232,7 +232,10 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
 
             <div className="space-y-2">
               <Label htmlFor="role-description">Description</Label>
+              {/* Grows to fit, so a long description shows whole; browsers
+                  without field-sizing keep three rows. */}
               <Textarea
+                className="field-sizing-content"
                 id="role-description"
                 maxLength={MaxRoleDescriptionLength}
                 // One line wherever it's shown, so Enter adds a space.
@@ -240,7 +243,7 @@ const RoleDialog = ({ open, onOpenChange, role }: RoleDialogProps) => {
                   setDescription(e.target.value.replace(/\s*\n\s*/g, " "))
                 }
                 placeholder="What this role allows (optional)"
-                rows={2}
+                rows={3}
                 value={description}
               />
               <p className="text-xs text-muted-foreground">

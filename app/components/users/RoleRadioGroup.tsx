@@ -36,29 +36,38 @@ const RoleRadioGroup = ({
       {sortRoles(roles).map((role) => {
         const id = `${idPrefix}-role-${role.id}`;
         const descriptionId = `${id}-description`;
+        const nameId = `${id}-name`;
+        // The label wraps the description too, so clicking anywhere on the
+        // role picks it. The radio is still named by the role's name alone,
+        // with the description as its description.
         return (
           <div className="flex items-start space-x-2" key={role.id}>
             <RadioGroupItem
               aria-describedby={role.description ? descriptionId : undefined}
+              aria-labelledby={nameId}
               className="mt-0.5"
               id={id}
               value={String(role.id)}
             />
-            <div className="min-w-0 space-y-0.5">
-              <Label
-                className="text-sm font-normal cursor-pointer wrap-anywhere"
-                htmlFor={id}
-              >
+            <Label
+              className="min-w-0 space-y-0.5 cursor-pointer"
+              htmlFor={id}
+              variant="unstyled"
+            >
+              <span className="block text-sm wrap-anywhere" id={nameId}>
                 {role.name}
                 {role.is_system && (
-                  <span className="text-muted-foreground ml-1">(system)</span>
+                  <>
+                    {" "}
+                    <span className="text-muted-foreground">(system)</span>
+                  </>
                 )}
-              </Label>
+              </span>
               <RoleDescription
                 description={role.description}
                 id={descriptionId}
               />
-            </div>
+            </Label>
           </div>
         );
       })}

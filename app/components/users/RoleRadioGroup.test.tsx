@@ -90,4 +90,26 @@ describe("RoleRadioGroup", () => {
     await userEvent.click(screen.getByRole("radio", { name: /Archivist/ }));
     expect(onChange).toHaveBeenCalledWith(11);
   });
+
+  it("picks a role from its description too, while naming it by its name alone", async () => {
+    const onChange = vi.fn();
+    render(
+      <RoleRadioGroup
+        idPrefix="test"
+        onChange={onChange}
+        roles={ROLES}
+        value={null}
+      />,
+    );
+
+    expect(
+      screen.getByRole("radio", { name: "viewer (system)" }),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByText(
+        "Browse, read, and listen, without changing the library.",
+      ),
+    );
+    expect(onChange).toHaveBeenCalledWith(3);
+  });
 });
