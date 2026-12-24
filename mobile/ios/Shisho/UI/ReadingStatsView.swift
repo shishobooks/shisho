@@ -1232,23 +1232,31 @@ enum StatsText {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    // A pace that rounds to 0 isn't none, so it says it's under the smallest
+    // shown.
+
     private static func wordsPerMinute(_ words: Double) -> String {
-        let count = Int(words.rounded())
-        return count == 1 ? String(localized: "1 word per minute") : String(localized: "\(count.formatted()) words per minute")
+        switch Int(words.rounded()) {
+        case 0: String(localized: "Under 1 word per minute")
+        case 1: String(localized: "1 word per minute")
+        case let count: String(localized: "\(count.formatted()) words per minute")
+        }
     }
 
     private static func pagesPerHour(_ pages: Double) -> String {
-        let count = Int(pages.rounded())
-        return count == 1 ? String(localized: "1 page per hour") : String(localized: "\(count.formatted()) pages per hour")
+        switch Int(pages.rounded()) {
+        case 0: String(localized: "Under 1 page per hour")
+        case 1: String(localized: "1 page per hour")
+        case let count: String(localized: "\(count.formatted()) pages per hour")
+        }
     }
 
-    /// Times real time, to the hundredth. One that rounds to 0 isn't none,
-    /// so it says it's under the smallest shown.
+    /// Times real time, to the hundredth, halves up as the web's.
     private static func speed(_ speed: Double) -> String {
         let smallest = 0.01
         return speed < smallest / 2
             ? String(localized: "Under \(smallest.formatted())×")
-            : String(localized: "\(speed.formatted(.number.precision(.fractionLength(0...2))))×")
+            : String(localized: "\(speed.formatted(.number.precision(.fractionLength(0...2)).rounded(rule: .toNearestOrAwayFromZero)))×")
     }
 
     static func kind(_ kind: String) -> String {

@@ -11,7 +11,10 @@ import { invalidateConnectedDevice } from "@/hooks/queries/devices";
 import { QueryKey as JobsQueryKey } from "@/hooks/queries/jobs";
 import { QueryKey as LibrariesQueryKey } from "@/hooks/queries/libraries";
 import { QueryKey as LogsQueryKey } from "@/hooks/queries/logs";
-import { invalidateReadingRecords } from "@/hooks/queries/reading";
+import {
+  invalidateReadingRecords,
+  QueryKey as ReadingQueryKey,
+} from "@/hooks/queries/reading";
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { invalidateSkippedFiles } from "@/hooks/queries/skippedFiles";
 import { invalidateUnopenedFiles } from "@/hooks/queries/unopenedFiles";
@@ -106,8 +109,12 @@ export function useSSE() {
             queryKey: [BooksQueryKey.ListBooks],
           });
           // A scan can delete books, whose Read-throughs stay on Reading
-          // History without them.
+          // History without them. It can also change a File's length, which
+          // its sessions' pace comes from, on the book page too.
           invalidateReadingRecords(queryClient);
+          queryClient.invalidateQueries({
+            queryKey: [ReadingQueryKey.BookReading],
+          });
           // A scan can add books and change covers on list entries too.
           invalidateCoverPreviewLists(queryClient);
           // Also invalidate library languages in case scanned files introduced new languages

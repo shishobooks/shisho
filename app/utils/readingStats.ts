@@ -125,8 +125,15 @@ const MIN_SPEED = 0.01;
 
 /** A pace in words for each kind of file, null for a kind without one. */
 export const paceTexts = (pace: ReadingPace) => {
-  const rate = (value: number | null, singular: string, plural: string) =>
-    value === null ? null : formatCount(Math.round(value), singular, plural);
+  // A pace that rounds to 0 isn't none, so it says it's under the smallest
+  // shown.
+  const rate = (value: number | null, singular: string, plural: string) => {
+    if (value === null) return null;
+    const rounded = Math.round(value);
+    return rounded === 0
+      ? `Under 1 ${singular}`
+      : formatCount(rounded, singular, plural);
+  };
   const speed = pace.listening_speed;
   return {
     words: rate(pace.words_per_minute, "word per minute", "words per minute"),
@@ -140,9 +147,7 @@ export const paceTexts = (pace: ReadingPace) => {
       speed === null
         ? null
         : speed < MIN_SPEED / 2
-          ? // One that rounds to 0 isn't none, so it says it's under the
-            // smallest shown.
-            `Under ${MIN_SPEED.toLocaleString()}×`
+          ? `Under ${MIN_SPEED.toLocaleString()}×`
           : `${speed.toLocaleString(undefined, { maximumFractionDigits: 2 })}×`,
   };
 };

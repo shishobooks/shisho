@@ -176,5 +176,9 @@ class ReadingWordingTest {
         // One that rounds to 0 isn't none.
         assertTrue(PaceRow.ListeningSpeed(0.001).underSmallest)
         assertFalse(PaceRow.ListeningSpeed(0.005).underSmallest)
+        // Halves go up, as the web's do.
+        assertEquals(listOf(PaceRow.ListeningSpeed(1.13)), StatsRules.pace(StatsPace(listeningSpeed = 1.125)))
+        assertEquals(listOf(PaceRow.ListeningSpeed(0.01)), StatsRules.pace(StatsPace(listeningSpeed = 0.005)))
+        assertTrue((StatsRules.pace(StatsPace(listeningSpeed = 0.004)).single() as PaceRow.ListeningSpeed).underSmallest)
     }
 }

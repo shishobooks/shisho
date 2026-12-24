@@ -928,6 +928,8 @@
         <item quantity="one">%1$s page per hour</item>
         <item quantity="other">%1$s pages per hour</item>
     </plurals>
+    <string name="pace_words_under">Under 1 word per minute</string>
+    <string name="pace_pages_under">Under 1 page per hour</string>
     <string name="stats_real_time">%1$s real time</string>
     <string name="pace_speed">%1$s×</string>
     <string name="pace_speed_under">Under %1$s×</string>

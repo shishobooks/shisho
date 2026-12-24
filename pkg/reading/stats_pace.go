@@ -12,10 +12,10 @@ import (
 
 // The one rule for pace, wherever it shows (a Session, a Read-through,
 // Reading Stats, on the web and in the apps): once the user has
-// minNormSessions timed Sessions of a kind, every timed Session of it that
-// moved forward and isn't an outlier counts, and whatever counts shows a
-// pace. Nothing hides a pace that counts, such as a minimum length, and
-// nothing shows one that doesn't.
+// minNormSessions timed Sessions of a kind that moved forward, every one of
+// them that isn't an outlier counts, and whatever counts shows a pace. One
+// that didn't move forward has no pace to judge or show. Nothing hides a pace
+// that counts, such as a minimum length, and nothing shows one that doesn't.
 //
 // A skip ahead, such as a jump through the contents, counts a stretch of a
 // book as read in seconds, and a book left open while away counts time with
@@ -287,12 +287,17 @@ func paceIn(paces map[int]ReadingPace, id int) *ReadingPace {
 // paces works out the pace of every Session and Read-through of userID's. It
 // reads all their Sessions, as what's normal comes from all of them.
 func (svc *Service) paces(ctx context.Context, userID int) (userPaces, error) {
-	paces := userPaces{sessions: map[int]ReadingPace{}, readThroughs: map[int]ReadingPace{}}
 	sessions, err := svc.statsSessions(ctx, userID, yearRange(nil))
 	if err != nil {
-		return paces, err
+		return userPaces{}, err
 	}
-	norms := newPaceNorms(sessions)
+	return pacesOf(sessions, newPaceNorms(sessions)), nil
+}
+
+// pacesOf works out paces from sessions, all of the user's, and norms, what's
+// normal for them.
+func pacesOf(sessions []statsSession, norms paceNorms) userPaces {
+	paces := userPaces{sessions: map[int]ReadingPace{}, readThroughs: map[int]ReadingPace{}}
 	tallies := map[int]*paceTally{}
 	for _, s := range sessions {
 		sample, ok := sampleOf(s)
@@ -315,14 +320,7 @@ func (svc *Service) paces(ctx context.Context, userID int) (userPaces, error) {
 	for id, tally := range tallies {
 		paces.readThroughs[id] = tally.pace()
 	}
-	return paces, nil
-}
-
-// ReadThroughPaces are the paces of userID's Read-throughs that have one, by
-// id.
-func (svc *Service) ReadThroughPaces(ctx context.Context, userID int) (map[int]ReadingPace, error) {
-	paces, err := svc.paces(ctx, userID)
-	return paces.readThroughs, err
+	return paces
 }
 
 // shareInRange is the fraction of s's time that falls on days in rng, as

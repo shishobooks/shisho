@@ -37,6 +37,22 @@ describe("formatPace", () => {
     );
   });
 
+  it("says a pace that rounds to 0 is under the smallest it shows", () => {
+    expect(formatPace({ ...none, listening_speed: 0.004 })).toBe("Under 0.01×");
+    expect(formatPace({ ...none, words_per_minute: 0.3 })).toBe(
+      "Under 1 word per minute",
+    );
+    expect(formatPace({ ...none, comic_pages_per_hour: 0.3 })).toBe(
+      "Under 1 page per hour",
+    );
+  });
+
+  // The Shisho app's tests round the same values.
+  it("rounds halves up", () => {
+    expect(formatPace({ ...none, listening_speed: 1.125 })).toBe("1.13×");
+    expect(formatPace({ ...none, listening_speed: 0.005 })).toBe("0.01×");
+  });
+
   it("shows nothing without a pace", () => {
     expect(formatPace(none)).toBeNull();
     expect(formatPace(null)).toBeNull();

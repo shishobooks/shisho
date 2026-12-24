@@ -4,6 +4,8 @@ import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.StatsPace
 import com.shishobooks.shisho.api.shishoapp.StatsPlace
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * What a place on Reading Stats is called, for the app to word: a Device by
@@ -91,8 +93,11 @@ object StatsRules {
         pace.wordsPerMinute?.let { PaceRow.WordsPerMinute(Math.round(it)) },
         pace.comicPagesPerHour?.let { PaceRow.ComicPagesPerHour(Math.round(it)) },
         pace.pdfPagesPerHour?.let { PaceRow.PdfPagesPerHour(Math.round(it)) },
-        pace.listeningSpeed?.let { PaceRow.ListeningSpeed(it) },
+        pace.listeningSpeed?.let { PaceRow.ListeningSpeed(hundredths(it)) },
     )
+
+    /** value to the hundredth, halves up as the web's. */
+    private fun hundredths(value: Double): Double = BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).toDouble()
 }
 
 /** Chart axes as the web's (`niceTicks`, `roomyTicks`, `durationTicks`). */

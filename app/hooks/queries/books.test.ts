@@ -11,6 +11,7 @@ import {
   useUploadFileCover,
 } from "./books";
 import { QueryKey as GenresQueryKey } from "./genres";
+import { QueryKey as ReadingQueryKey } from "./reading";
 import { QueryKey as SeriesQueryKey } from "./series";
 import { QueryKey as TagsQueryKey } from "./tags";
 
@@ -133,6 +134,13 @@ describe("useUpdateFile", () => {
         TagsQueryKey.ListTags,
       ]),
     );
+  });
+
+  // Making it a supplement drops its word count, which its sessions' pace
+  // comes from.
+  it("refreshes the book's reading record", async () => {
+    const keys = await invalidatedKeys({ file_role: "supplement" });
+    expect(keys).toContain(ReadingQueryKey.BookReading);
   });
 
   it("leaves series, genres, and tags alone for other edits", async () => {

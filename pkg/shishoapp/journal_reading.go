@@ -479,10 +479,11 @@ func (h *handler) stats(c echo.Context) error {
 	var resp *reading.ReadingStatsResponse
 	var paces map[int]reading.ReadingPace
 	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
-		if resp, err = h.reading.Stats(ctx, user, q.Year); err != nil || q.Year != nil {
-			return err
+		if q.Year == nil {
+			resp, paces, err = h.reading.StatsWithPaces(ctx, user)
+		} else {
+			resp, err = h.reading.Stats(ctx, user, q.Year)
 		}
-		paces, err = h.reading.ReadThroughPaces(ctx, user.ID)
 		return err
 	})
 	if err != nil {

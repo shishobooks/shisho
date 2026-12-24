@@ -740,6 +740,10 @@ final class ReadingWordingTests: XCTestCase {
         XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(wordsPerMinute: 1.2)), "1 word per minute")
         XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(comicPagesPerHour: 0.8)), "1 page per hour")
         XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(pdfPagesPerHour: 1.6)), "2 pages per hour")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(wordsPerMinute: 0.3)), "Under 1 word per minute")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(comicPagesPerHour: 0.3)), "Under 1 page per hour")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(listeningSpeed: 1.125)), "1.13×", "halves up")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(listeningSpeed: 0.005)), "0.01×")
     }
 
     func testADragIsAMoveAfterItsNewNeighbor() {

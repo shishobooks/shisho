@@ -663,10 +663,16 @@ private fun Resources.pace(row: PaceRow): Pair<String, String> = when (row) {
     is PaceRow.ListeningSpeed -> getString(R.string.stats_audiobooks) to getString(R.string.stats_real_time, paceText(row))
 }
 
+/** A pace alone. One that rounds to 0 isn't none, so it says it's under the smallest shown. */
 private fun Resources.paceText(row: PaceRow): String = when (row) {
-    is PaceRow.WordsPerMinute -> getQuantityString(R.plurals.stats_words_per_minute, row.words.toInt(), grouped(row.words))
-    is PaceRow.ComicPagesPerHour -> getQuantityString(R.plurals.stats_pages_per_hour, row.pages.toInt(), grouped(row.pages))
-    is PaceRow.PdfPagesPerHour -> getQuantityString(R.plurals.stats_pages_per_hour, row.pages.toInt(), grouped(row.pages))
+    is PaceRow.WordsPerMinute ->
+        if (row.words == 0L) {
+            getString(R.string.pace_words_under)
+        } else {
+            getQuantityString(R.plurals.stats_words_per_minute, row.words.toInt(), grouped(row.words))
+        }
+    is PaceRow.ComicPagesPerHour -> pagesPerHour(row.pages)
+    is PaceRow.PdfPagesPerHour -> pagesPerHour(row.pages)
     is PaceRow.ListeningSpeed ->
         if (row.underSmallest) {
             getString(R.string.pace_speed_under, Format.number(PaceRow.SMALLEST_SPEED))
@@ -674,6 +680,9 @@ private fun Resources.paceText(row: PaceRow): String = when (row) {
             getString(R.string.pace_speed, Format.number(row.speed))
         }
 }
+
+private fun Resources.pagesPerHour(pages: Long): String =
+    if (pages == 0L) getString(R.string.pace_pages_under) else getQuantityString(R.plurals.stats_pages_per_hour, pages.toInt(), grouped(pages))
 
 /**
  * The pace of one Session or Read-through on a line of its details, such as

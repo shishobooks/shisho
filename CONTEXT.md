@@ -244,7 +244,7 @@ One stretch of time a user spent reading or listening to a **File**, from when i
 _Avoid_: reading time, sitting, activity
 
 **Pace**:
-How fast one user got through a **File**: words per minute in an ebook, pages per hour in a comic or a PDF, or times real time in an audiobook. One rule decides which timed **Reading Sessions** count: once the user has five of a kind, each that moved forward counts unless it's far off their usual Pace, as a skip ahead or a File left open is. Every Session that counts shows its Pace, however short, and one that doesn't shows none. A **Read-through** and **Reading Stats** have the Pace of the Sessions in them that count.
+How fast one user got through a **File**: words per minute in an ebook, pages per hour in a comic or a PDF, or times real time in an audiobook. One rule decides which timed **Reading Sessions** count: once the user has five of a kind that moved forward, each of those counts unless it's far off their usual Pace, as a skip ahead or a File left open is. Every Session that counts shows its Pace, however short, and one that doesn't shows none. A **Read-through** and **Reading Stats** have the Pace of the Sessions in them that count.
 _Avoid_: speed (alone, which is the player's setting), rate
 
 **History Import**:

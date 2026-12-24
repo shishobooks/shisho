@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "@/components/contexts/Auth/context";
 import { QueryKey as BooksQueryKey } from "@/hooks/queries/books";
 import { QueryKey as JobsQueryKey } from "@/hooks/queries/jobs";
+import { QueryKey as ReadingQueryKey } from "@/hooks/queries/reading";
 import { authValue, setAuth } from "@/testing/auth";
 
 import { useSSE } from "./useSSE";
@@ -218,6 +219,9 @@ describe("useSSE", () => {
 
     expect(invalidateSpy).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: [BooksQueryKey.ListBooks] }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: [ReadingQueryKey.BookReading] }),
     );
   });
 

@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { QueryKey as ReadingQueryKey } from "./reading";
 import { QueryKey as ReflowableQueryKey } from "./reflowable";
 import { useResyncBook, useResyncFile } from "./resync";
 
@@ -30,6 +31,7 @@ const newClient = () => {
     [ReflowableQueryKey.ReflowableBook, 7],
     new Blob(["epub"]),
   );
+  client.setQueryData([ReadingQueryKey.BookReading, 3], { book_id: 3 });
   return client;
 };
 
@@ -70,5 +72,29 @@ describe("resync", () => {
           ?.isInvalidated,
       ).toBe(true);
     });
+  });
+
+  // A rescan can change a File's length, which its sessions' pace comes from.
+  it("refetches the book's reading record after either", async () => {
+    const reading = (client: QueryClient) =>
+      client.getQueryState([ReadingQueryKey.BookReading, 3])?.isInvalidated;
+
+    const fileClient = newClient();
+    const file = renderHook(() => useResyncFile(), {
+      wrapper: makeWrapper(fileClient),
+    });
+    await act(async () => {
+      await file.result.current.mutateAsync({ fileId: 7, payload: {} });
+    });
+    await waitFor(() => expect(reading(fileClient)).toBe(true));
+
+    const bookClient = newClient();
+    const book = renderHook(() => useResyncBook(), {
+      wrapper: makeWrapper(bookClient),
+    });
+    await act(async () => {
+      await book.result.current.mutateAsync({ bookId: 3, payload: {} });
+    });
+    await waitFor(() => expect(reading(bookClient)).toBe(true));
   });
 });
