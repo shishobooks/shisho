@@ -670,7 +670,7 @@
     <string name="download_settings">Download Settings</string>
     <string name="wifi_only">Download on Wi-Fi only</string>
     <string name="wifi_only_waiting">Downloads wait until you\'re on Wi-Fi.</string>
-    <string name="wifi_only_hint">Keeps Downloads off mobile data and metered Wi-Fi.</string>
+    <string name="wifi_only_hint">Keeps book downloads off mobile data and metered Wi-Fi.</string>
     <string name="remove_when_finished">Remove when finished</string>
     <string name="remove_when_finished_hint">Once you finish a Book, on this device or another, its Downloads are removed the next time the app syncs.</string>
     <string name="currently_reading_downloads">Download Currently Reading</string>

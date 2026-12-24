@@ -475,9 +475,12 @@ final class DownloadManager {
     /// Called when a File's Download arrives or goes, so the player can
     /// switch to it or back to streaming.
     @ObservationIgnored var onChange: ((Int) -> Void)?
-    /// Told when Files are newly queued or a Download arrives, so the CBZs
-    /// among them get their page lists.
+    /// Told when Files are newly queued or a Download arrives, so they get
+    /// their covers, and the CBZs among them their page lists.
     @ObservationIgnored var onQueuedOrArrived: (() -> Void)?
+    /// Told when a File downloaded to open it arrives, so it gets its
+    /// covers. The reader asks for a CBZ's page list itself.
+    @ObservationIgnored var onFetchedToOpen: (() -> Void)?
     /// Told when a transfer finds the catalog out of date
     /// (`DownloadRules.catalogStale`), so a sync brings it as it is and the
     /// transfer tries again with it, or that the server turned the app's
@@ -630,6 +633,7 @@ final class DownloadManager {
             dropTransfers(of: fileID)
             log("file \(fileID): downloaded to open it")
             onChange?(fileID)
+            onFetchedToOpen?()
             return (url, copy)
         }
     }

@@ -1,5 +1,6 @@
 package com.shishobooks.shisho
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -39,5 +40,13 @@ class CoverCache(val files: CoverFiles) {
         // is back.
         if (files.isKept(key, size)) memory.put(files.name(key, size), image)
         return image
+    }
+
+    companion object {
+        /** A cover's width in a tablet's grid, the widest the grid shows. */
+        private const val GRID_COVER_DP = 140
+
+        /** The size Books' covers are downloaded ahead of being seen at: the grid's, on this device's screen. */
+        fun gridSize(context: Context): Int = CoverFiles.sizeFor((GRID_COVER_DP * context.resources.displayMetrics.density).toInt())
     }
 }

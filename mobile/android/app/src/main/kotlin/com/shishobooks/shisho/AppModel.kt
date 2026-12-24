@@ -30,7 +30,6 @@ import com.shishobooks.shisho.core.CalendarCacheKey
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.CoverFiles
-import com.shishobooks.shisho.core.CoverOwner
 import com.shishobooks.shisho.core.CredentialNotKept
 import com.shishobooks.shisho.core.Diagnostics
 import com.shishobooks.shisho.core.DownloadNetwork
@@ -1677,6 +1676,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             if (!isCurrent()) return
             syncStatus = SyncStatus.Idle
             pickLibraryIfUnpicked(session, isCurrent)
+            session.fetchDownloadCovers()
             prefetchCoversIfWanted(session)
             // Once the copy has caught up, never between its pages, where a
             // File moving between Books can be out of both for a moment.
@@ -1829,7 +1829,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
             prefetchAgain = true
             return
         }
-        val grid = CoverFiles.sizeFor((GRID_COVER_DP * context.resources.displayMetrics.density).toInt())
+        val grid = CoverCache.gridSize(context)
         prefetching = scope.launch {
             val mine = coroutineContext[Job]
             do {
@@ -1838,7 +1838,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
                 withContext(Dispatchers.IO) {
                     for (key in covers) {
                         ensureActive()
-                        val size = if (key.owner is CoverOwner.File) CoverFiles.FILE_SIZE else grid
+                        val size = CoverFiles.sizeAhead(key.owner, grid)
                         if (!session.covers.files.isKept(key, size)) session.covers.files.bytes(key, size)
                     }
                 }
@@ -1938,9 +1938,6 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
 
         /** How often the address in use is checked while a less preferred one is. */
         val PREFER_FIRST_EVERY = 3.minutes
-
-        /** A cover's width in a tablet's grid, the widest the grid shows. */
-        const val GRID_COVER_DP = 140
 
         val json = Json { ignoreUnknownKeys = true }
     }

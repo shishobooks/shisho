@@ -43,14 +43,23 @@ final class CoverCache: Sendable {
         return [128, 256, 512, 1024].first { $0 >= pixels } ?? 1024
     }
 
+    /// The size Books' covers are downloaded ahead of being seen at: the
+    /// grid's, on this device's screen.
+    @MainActor static var gridSize: Int { pixelSize(forWidth: 140, scale: UIScreen.main.scale) }
+
     /// Whose cover: a Book's, as the Library shows it, or one File's own.
     enum Owner: Hashable, Sendable {
         case book(Int)
         case file(Int)
 
-        var isFile: Bool {
-            if case .file = self { return true }
-            return false
+        /// The size the owner's cover is downloaded ahead of being seen at:
+        /// a Book's at the grid's, given here, and a File's own at the size
+        /// Now Playing shows it.
+        func sizeAhead(gridSize: Int) -> Int {
+            switch self {
+            case .book: gridSize
+            case .file: AudioPlayer.artworkSize
+            }
         }
 
         /// The folder that holds the owner's covers, and starts their names.
@@ -80,6 +89,19 @@ final class CoverCache: Sendable {
         if let image = memory[name] {
             return image
         }
+        return await load(owner, version: version, size: size)
+    }
+
+    /// Puts the cover on the device, for later, unless it's there. One in
+    /// memory may not be: another version's, fetched since, pruned it.
+    func keep(_ owner: Owner, version: String, size: Int) async {
+        guard !version.isEmpty, !isKept(owner, version: version, size: size) else { return }
+        _ = await load(owner, version: version, size: size)
+    }
+
+    /// The cover from disk or the server, kept in memory and on disk.
+    private func load(_ owner: Owner, version: String, size: Int) async -> UIImage? {
+        let name = fileName(owner, version: version, size: size)
         let file = folder(owner).appendingPathComponent(name)
         if let data = try? Data(contentsOf: file), let image = await Self.decoded(data) {
             memory[name] = image

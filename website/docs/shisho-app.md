@@ -50,7 +50,7 @@ Search, from the magnifying glass at the top of the **Home**, **Library**, and *
 
 Edits on the web reach the app the next time it syncs. When an admin changes which libraries a user can access, or a list is shared or unshared, the app follows on its next sync: a library you lose leaves the device, and one you gain downloads in the background. A user whose role can no longer read books keeps nothing from the server on the device.
 
-Covers download as you browse. To have every cover on the device before going offline, turn on **Download all covers on Wi-Fi** in **Download Settings**, the gear at the top of the **Downloads** tab. It applies to every account on the phone.
+Covers download as you browse, and with your [downloads](#downloads). To have every cover on the device before going offline, turn on **Download all covers on Wi-Fi** in **Download Settings**, the gear at the top of the **Downloads** tab. It applies to every account on the phone.
 
 ### When the Server Can't Be Reached
 
@@ -166,7 +166,7 @@ The **Downloads** tab lists what's downloaded and what's on its way, with the sp
 
 These settings in **Download Settings**, the gear at the top of the **Downloads** tab, apply to every account on the phone, and each starts off:
 
-- **Download on Wi-Fi only**: downloads wait while the phone is on cellular or a network the phone treats as limited or metered, such as a personal hotspot, and carry on once it's on Wi-Fi. A book you open in the reader still downloads on any network, since the reader needs the whole book to show a page, just as an audiobook streams on any network.
+- **Download on Wi-Fi only**: downloads wait while the phone is on cellular or a network the phone treats as limited or metered, such as a personal hotspot, and carry on once it's on Wi-Fi. Their covers, which are small, download on any network. A book you open in the reader still downloads on any network, since the reader needs the whole book to show a page, just as an audiobook streams on any network.
 - **Remove when finished**: once you finish a book, on this phone, another device, or the web, all of its downloads are removed at the app's next sync, supplements included. If you finish it offline, they stay until the phone is back online, and a book you're reading or listening to keeps them until you close or pause it. Books you finished before turning this on, and ones you download again after finishing them, keep their downloads.
 - **Download Currently Reading**: the file you're reading or listening to in each [Currently Reading](#your-reading-record) book downloads by itself, if it isn't on the phone already, so you can keep going offline. Only that file downloads, not the book's others. A file whose download you removed isn't downloaded again while you're still reading it.
 - **Download the top of To Read**: the first books on your [To Read](#your-reading-record) list, from 1 to 20, download by themselves with all of their files, so the next ones are ready offline. **Download on Wi-Fi only** still applies. Nothing is removed when a book moves down the list, and a book whose download you removed isn't downloaded again while it stays near the top.

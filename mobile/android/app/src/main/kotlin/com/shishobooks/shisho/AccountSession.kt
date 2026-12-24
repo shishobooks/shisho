@@ -6,6 +6,7 @@ import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.CoverFiles
+import com.shishobooks.shisho.core.DownloadCovers
 import com.shishobooks.shisho.core.FeedProgress
 import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.PageLists
@@ -90,6 +91,9 @@ class AccountSession(
 
     val covers = CoverCache(CoverFiles(client, data.covers, account.thumbnailRenderKey))
 
+    /** Fetches the covers of what the user downloads, so they show offline. */
+    private val downloadCovers = DownloadCovers(client, store, covers.files, CoverCache.gridSize(shared.context), shared.logDownloads)
+
     val downloads = DownloadManager(
         shared.context, account.id, client, store, data.downloads, shared.downloadSettings, shared.settings, data.toReadDownloadsKey,
         data.currentlyReadingDownloadsKey, shared.logDownloads,
@@ -105,10 +109,14 @@ class AccountSession(
     private val scope = CoroutineScope(work + Dispatchers.Default)
 
     init {
-        // A CBZ queued gets its pages while the connection that queued it is
-        // likely still there, and again once it arrives if that failed, so
-        // it opens offline.
-        downloads.onQueuedOrArrived = { scope.launch { pageLists.fetchMissing() } }
+        // A File queued gets its covers, and a CBZ its pages, while the
+        // connection that queued it is likely still there, and again once it
+        // arrives if that failed, so it shows and opens offline.
+        downloads.onQueuedOrArrived = {
+            scope.launch { pageLists.fetchMissing() }
+            fetchDownloadCovers()
+        }
+        downloads.onFetchedToOpen = { fetchDownloadCovers() }
         downloads.onNeedsSync = onNeedsSync
         player.onNeedsSync = onNeedsSync
         player.onFileGone = onPlayerFileGone
@@ -118,6 +126,14 @@ class AccountSession(
     fun start() {
         downloads.start()
         player.start()
+    }
+
+    /**
+     * Fetches the covers of what's downloaded that aren't on the device, as
+     * after a sync, which can bring an edited one, without waiting for them.
+     */
+    fun fetchDownloadCovers() {
+        scope.launch { downloadCovers.fetchMissing() }
     }
 
     /** Stops the player and the transfers, letting their writes finish, then closes the copy. */

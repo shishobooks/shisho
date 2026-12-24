@@ -80,7 +80,9 @@ class CoverFiles(private val folder: File, private val renderKey: String, privat
     private fun write(file: File, bytes: ByteArray) {
         try {
             file.parentFile?.mkdirs()
-            val next = Files.createTempFile(file.parentFile?.toPath(), "new", ".part")
+            // Named as this version's, so another of its sizes, fetched at
+            // the same time, doesn't prune it with the older versions.
+            val next = Files.createTempFile(file.parentFile?.toPath(), file.nameWithoutExtension, ".part")
             Files.write(next, bytes)
             Files.move(next, file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: IOException) {
@@ -121,5 +123,11 @@ class CoverFiles(private val folder: File, private val renderKey: String, privat
 
         /** The size a File's own cover is downloaded ahead at. */
         const val FILE_SIZE = 512
+
+        /**
+         * The size an owner's cover is downloaded ahead of being seen at: a
+         * Book's at the grid's, given here, since it depends on the screen.
+         */
+        fun sizeAhead(owner: CoverOwner, gridSize: Int): Int = if (owner is CoverOwner.File) FILE_SIZE else gridSize
     }
 }
