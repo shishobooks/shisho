@@ -17,6 +17,7 @@ final class PagerControllerTests: XCTestCase {
         private(set) var rotations = 0
         /// Each time the pager said a turn started or stopped waiting.
         private(set) var waits: [Bool] = []
+        private(set) var inputs = 0
         private let views = (back: UIView(), current: UIView(), forward: UIView())
 
         init(pageCount: Int, at page: Int, layoutDelay: Duration) {
@@ -45,7 +46,7 @@ final class PagerControllerTests: XCTestCase {
         func pagerTakesTap(at point: CGPoint, resting: Bool) -> Bool { false }
         var pagerBlocksDrag: Bool { false }
         func pagerWillTurn() {}
-        func pagerSawInput() {}
+        func pagerSawInput() { inputs += 1 }
         func pagerToggleChrome() {}
         func pagerWaiting(_ waiting: Bool) { waits.append(waiting) }
     }
@@ -85,6 +86,37 @@ final class PagerControllerTests: XCTestCase {
     private func assertSettled(_ book: Book, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(book.pager.isSettled, "a page was left between two pages", file: file, line: line)
         XCTAssertTrue(book.pager.isResting, "turns were still waiting", file: file, line: line)
+    }
+
+    /// A finger that scrolls the page, or drags it sideways, isn't tapping
+    /// it, however short the move: a tap allows several times the movement
+    /// that starts a scroll. Taps of the page's own still run alongside.
+    func testATapGivesWayToAScrollButNotToAnotherTap() throws {
+        let book = Book(pageCount: 3, at: 1, layoutDelay: .zero)
+        show(book)
+        defer { hide() }
+        let recognizers = try XCTUnwrap(book.pager.view.subviews.first?.gestureRecognizers)
+        let tap = try XCTUnwrap(recognizers.first { $0 is UITapGestureRecognizer })
+        let drag = try XCTUnwrap(recognizers.first { $0 is UIPanGestureRecognizer })
+        let scroll = UIScrollView().panGestureRecognizer
+        for pan in [drag, scroll] {
+            XCTAssertFalse(book.pager.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: pan))
+            XCTAssertFalse(book.pager.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: tap))
+        }
+        XCTAssertTrue(book.pager.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: UITapGestureRecognizer()))
+    }
+
+    /// Any touch is the reader reading, once each, so a scroll too short to
+    /// reach another screen still keeps the session going.
+    func testEveryTouchIsInputOnce() throws {
+        let book = Book(pageCount: 3, at: 1, layoutDelay: .zero)
+        show(book)
+        defer { hide() }
+        let touch = UITouch()
+        for recognizer in try XCTUnwrap(book.pager.view.subviews.first?.gestureRecognizers) {
+            XCTAssertTrue(book.pager.gestureRecognizer(recognizer, shouldReceive: touch))
+        }
+        XCTAssertEqual(book.inputs, 1)
     }
 
     func testTenQuickTapsEachTurnAPage() async {

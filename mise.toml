@@ -407,6 +407,23 @@ else
 fi
 '''
 
+# Every debug build is otherwise 0.x.y (1), so each gets a build number of
+# its own from the time, to tell on the phone which one is installed.
+[tasks."ios:ota"]
+description = "Build Shisho Dev and serve a page on the tailnet that installs it on an iPhone or iPad away from this Mac, until Ctrl-C"
+usage = '''
+flag "--port <port>" help="The HTTPS port for the page, on this Mac's Tailscale name. The default is 8443"
+'''
+depends = ["ios:generate"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+derived=mobile/ios/build/DerivedData
+xcodebuild -project mobile/ios/Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS' \
+  -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$(date +%y%m%d.%H%M%S)" -allowProvisioningUpdates -quiet build
+go run ./tools/iosota ${usage_port:+-port "$usage_port"} "$derived/Build/Products/Debug-iphoneos/Shisho.app"
+'''
+
 # TestFlight's builds (.github/workflows/testflight.yml). The archive isn't
 # signed by xcodebuild: automatic signing would want a development
 # certificate whose private key is in the Keychain, which a CI runner never
