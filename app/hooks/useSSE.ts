@@ -18,6 +18,7 @@ import {
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { invalidateSkippedFiles } from "@/hooks/queries/skippedFiles";
 import { invalidateUnopenedFiles } from "@/hooks/queries/unopenedFiles";
+import { invalidateCurrentUpload } from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
@@ -234,6 +235,12 @@ export function useSSE() {
       invalidateConnectedDevice(queryClient, data.device_id);
     };
 
+    // The user's Upload changed on the server: a file was checked, a Book
+    // added, or another tab changed it.
+    const handleUploadChanged = () => {
+      void invalidateCurrentUpload(queryClient);
+    };
+
     let logInvalidateTimeout: ReturnType<typeof setTimeout> | undefined;
     const handleLogEntry = () => {
       clearTimeout(logInvalidateTimeout);
@@ -248,6 +255,7 @@ export function useSSE() {
     es.addEventListener("log.entry", handleLogEntry);
     es.addEventListener("scan.progress", handleScanProgress);
     es.addEventListener("device.connected", handleDeviceConnected);
+    es.addEventListener("upload.changed", handleUploadChanged);
 
     return () => {
       clearTimeout(logInvalidateTimeout);
@@ -261,6 +269,7 @@ export function useSSE() {
       es.removeEventListener("log.entry", handleLogEntry);
       es.removeEventListener("scan.progress", handleScanProgress);
       es.removeEventListener("device.connected", handleDeviceConnected);
+      es.removeEventListener("upload.changed", handleUploadChanged);
       es.close();
     };
   }, [demoMode, isAuthenticated, passwordResetPending, queryClient]);

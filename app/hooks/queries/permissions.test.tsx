@@ -128,6 +128,9 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useHistoryImportRowSessions: requires("books:read", [1, true]),
   useHistoryImports: requires("books:read", []),
   useHistoryImportUnlinked: requires("books:read", ["a", true]),
+  // uploads
+  useUploadOptions: requires("uploads:write", []),
+  useCurrentUpload: requires("uploads:write", []),
   // entity-search
   usePeopleSearch: requires("people:read", [1, true, "a"]),
   useAuthorSearch: requires("people:read", [1, true, "a"]),

@@ -223,6 +223,11 @@ const AdminSettings = () => {
               value={config.cache_dir}
             />
             <ConfigRow
+              description="Directory that holds uploaded books until they're added to a library"
+              label="Upload Directory"
+              value={config.upload_dir}
+            />
+            <ConfigRow
               description="File patterns excluded from supplement discovery. They never cause files to be deleted"
               label="Supplement Exclude Patterns"
               value={config.supplement_exclude_patterns.join(", ")}

@@ -26,6 +26,10 @@ import SortedByChips from "@/components/library/SortedByChips";
 import SortSheet, { SortButton } from "@/components/library/SortSheet";
 import { UnopenedFilesNotice } from "@/components/library/UnopenedFilesNotice";
 import { Button } from "@/components/ui/button";
+import {
+  AddBooksButton,
+  UploadDropTarget,
+} from "@/components/uploads/uploadEntry";
 import { FILE_TYPE_OPTIONS } from "@/constants/fileTypes";
 import { getLanguageName } from "@/constants/languages";
 import { BulkSelectionProvider } from "@/contexts/BulkSelection";
@@ -46,6 +50,7 @@ import { useLibraryScan } from "@/hooks/useLibraryScan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSearchQueryParam } from "@/hooks/useSearchQueryParam";
 import { useUpdateSearchParams } from "@/hooks/useUpdateSearchParams";
+import { useCanUpload } from "@/hooks/useUploadEntry";
 import {
   isLoadFailure,
   isNotFoundError,
@@ -121,8 +126,10 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
   const [searchParams] = useSearchParams();
   const updateSearchParams = useUpdateSearchParams();
   const libraryQuery = useUserLibrary(libraryId);
-  // An empty library's next step is checking its folders in its settings.
+  // An empty library's next step is uploading books or checking its
+  // folders in its settings.
   const canConfigureLibrary = useCan(ROUTE_PERMISSIONS.librarySettings);
+  const canUpload = useCanUpload();
   const { isSelectionMode, enterSelectionMode, exitSelectionMode } =
     useBulkSelection();
   const seriesIdParam = searchParams.get("series_id");
@@ -653,6 +660,9 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
           </div>
           <div className="flex-1" />
           {!currentlyReading && libraryIdNum !== undefined && (
+            <AddBooksButton libraryId={libraryIdNum} />
+          )}
+          {!currentlyReading && libraryIdNum !== undefined && (
             <LibraryActionsMenu
               libraryId={libraryIdNum}
               libraryName={libraryQuery.data?.name}
@@ -728,13 +738,20 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
             ) : (
               <EmptyState
                 action={
-                  canConfigureLibrary && (
-                    <Button asChild size="sm" variant="outline">
-                      <Link to={`/libraries/${libraryId}/settings`}>
-                        <Settings aria-hidden="true" className="h-4 w-4" />
-                        Library Settings
-                      </Link>
-                    </Button>
+                  (canConfigureLibrary || canUpload) && (
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {libraryIdNum !== undefined && (
+                        <AddBooksButton libraryId={libraryIdNum} />
+                      )}
+                      {canConfigureLibrary && (
+                        <Button asChild size="sm" variant="outline">
+                          <Link to={`/libraries/${libraryId}/settings`}>
+                            <Settings aria-hidden="true" className="h-4 w-4" />
+                            Library Settings
+                          </Link>
+                        </Button>
+                      )}
+                    </div>
                   )
                 }
                 description="Books show up here as Shisho finds them in this library's folders. New files are picked up on the next scan."
@@ -761,6 +778,9 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
         />
       )}
       <SelectionToolbar library={libraryQuery.data} />
+      {libraryIdNum !== undefined && (
+        <UploadDropTarget libraryId={libraryIdNum} />
+      )}
     </LibraryLayout>
   );
 };

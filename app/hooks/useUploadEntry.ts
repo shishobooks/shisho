@@ -1,0 +1,74 @@
+// Hooks for starting and continuing an Upload from anywhere in Shisho
+// (ADR 0040).
+import { toast } from "sonner";
+
+import { useCreateUpload, useCurrentUpload } from "@/hooks/queries/uploads";
+import { useAuth } from "@/hooks/useAuth";
+import { useCan } from "@/hooks/useCan";
+import { toastRequestError } from "@/libraries/api";
+import { transfers } from "@/libraries/uploadTransfers";
+import {
+  describeFiles,
+  pairWithUpload,
+  type ChosenFile,
+} from "@/utils/chosenFiles";
+
+/** The upload page, which any library's path reaches. */
+export const uploadPath = (libraryId: number | string) =>
+  `/libraries/${libraryId}/upload`;
+
+// The library the user last uploaded from, where the indicator leads back.
+let lastLibraryId: number | string | undefined;
+
+/** The library the user last uploaded from, if any this session. */
+export const lastUploadLibraryId = () => lastLibraryId;
+
+/** Remembers the library the user uploads from. */
+export const rememberUploadLibrary = (libraryId: number | string) => {
+  lastLibraryId = libraryId;
+};
+
+/** Whether the signed-in user can upload here: never in Demo Mode. */
+export const useCanUpload = () => {
+  const { demoMode } = useAuth();
+  return useCan("uploads:write") && !demoMode;
+};
+
+/**
+ * Sends files the user chose: a new Upload of them, or, while one is open,
+ * the files of it the user chose again to continue them. Anything else
+ * chosen while one is open is refused.
+ */
+export const useSendChosenFiles = (libraryId?: number) => {
+  const current = useCurrentUpload(useCanUpload());
+  const create = useCreateUpload();
+  return async (chosen: ChosenFile[]) => {
+    if (chosen.length === 0) return false;
+    if (libraryId !== undefined) lastLibraryId = libraryId;
+    const open = current.data;
+    if (open) {
+      const { paired, unpaired } = pairWithUpload(open, chosen, (id) =>
+        transfers.has(id),
+      );
+      if (paired.length > 0) transfers.send(open, paired);
+      if (unpaired.length > 0) {
+        toast.info("Finish your current upload first.");
+      }
+      return paired.length > 0;
+    }
+    try {
+      const created = await create.mutateAsync({
+        library_id: libraryId,
+        files: describeFiles(chosen),
+      });
+      transfers.send(
+        created,
+        pairWithUpload(created, chosen, () => false).paired,
+      );
+      return true;
+    } catch (err) {
+      toastRequestError(err, "Failed to start the upload");
+      return false;
+    }
+  };
+};

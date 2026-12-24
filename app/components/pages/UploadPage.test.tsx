@@ -1,0 +1,345 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { toast, Toaster } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { API, ShishoAPIError } from "@/libraries/api";
+import { setAuth } from "@/testing/auth";
+import type {
+  UploadBook,
+  UploadFileResponse,
+  UploadOptionsResponse,
+  UploadResponse,
+} from "@/types";
+
+import UploadPage from "./UploadPage";
+
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
+
+vi.mock("@/components/library/LibraryLayout", () => ({
+  default: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+const options: UploadOptionsResponse = {
+  disabled_reason: null,
+  destinations: [
+    {
+      library_id: 1,
+      library_name: "Books",
+      library_path_id: 11,
+      path: "/books",
+      organizes_files: true,
+      unavailable_reason: null,
+    },
+  ],
+};
+
+const file = (
+  id: number,
+  overrides: Partial<UploadFileResponse> = {},
+): UploadFileResponse => ({
+  id,
+  upload_book_id: null,
+  position: id,
+  storage_id: `s${id}`,
+  name: `file${id}.epub`,
+  folder: "",
+  size: 1000,
+  modified_at: null,
+  status: "ready",
+  problem: null,
+  file_type: "epub",
+  title: null,
+  file_id: null,
+  received_bytes: null,
+  ...overrides,
+});
+
+const book = (id: number, overrides: Partial<UploadBook> = {}): UploadBook => ({
+  id,
+  title: `Book ${id}`,
+  authors: ["Ann Author"],
+  status: "review",
+  library_id: 1,
+  library_path_id: 11,
+  error: null,
+  book_id: null,
+  ...overrides,
+});
+
+const uploadOf = (
+  books: UploadBook[],
+  files: UploadFileResponse[],
+): UploadResponse => ({
+  id: 3,
+  created_at: "",
+  updated_at: "",
+  revision: 5,
+  finished_at: null,
+  library_id: 1,
+  library_path_id: 11,
+  books,
+  files,
+});
+
+const flush = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+
+// Serves the page's requests: the Upload as the server has it, which
+// `answer` can change, and a change answered with that Upload unless
+// `answer` throws.
+const renderPage = ({
+  upload,
+  uploadOptions = options,
+  answer,
+}: {
+  upload: UploadResponse | null;
+  uploadOptions?: UploadOptionsResponse;
+  answer?: (path: string, replace: (next: UploadResponse) => void) => void;
+}) => {
+  let current = upload;
+  const request = vi
+    .spyOn(API, "request")
+    .mockImplementation(async (method, path) => {
+      if (path === "/uploads/options") return uploadOptions;
+      if (path === "/uploads/current" && method === "GET") {
+        return current ?? undefined;
+      }
+      answer?.(path, (next) => {
+        current = next;
+      });
+      // Finishing or discarding ends the Upload.
+      if (path === "/uploads/current/finish" || method === "DELETE") {
+        current = null;
+        return undefined;
+      }
+      return current;
+    });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/libraries/1/upload"]}>
+        <Routes>
+          <Route element={<UploadPage />} path="/libraries/:libraryId/upload" />
+        </Routes>
+      </MemoryRouter>
+      <Toaster />
+    </QueryClientProvider>,
+  );
+  return {
+    request,
+    user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
+  };
+};
+
+const writes = (request: ReturnType<typeof vi.spyOn>) =>
+  request.mock.calls
+    .filter((call: unknown[]) => call[0] !== "GET")
+    .map((call: unknown[]) => [call[0], call[1], call[2]]);
+
+describe("UploadPage", () => {
+  beforeEach(() => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    setAuth({ permissions: ["books:read", "uploads:write"] });
+  });
+
+  afterEach(() => {
+    toast.dismiss();
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for nothing and offers nothing without the uploading permission", async () => {
+    setAuth({ permissions: ["books:read", "books:write"] });
+    const { request } = renderPage({ upload: null });
+    await flush();
+
+    expect(
+      screen.getByText("Uploading isn't available here."),
+    ).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("says why uploading is off before an Upload starts", async () => {
+    renderPage({
+      upload: null,
+      uploadOptions: {
+        ...options,
+        disabled_reason: "The upload folder is inside a library.",
+      },
+    });
+    await flush();
+
+    expect(
+      screen.getByText("The upload folder is inside a library."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Choose files" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lists Books to add, files still to arrive, and files that can't be added, with why", async () => {
+    const upload = uploadOf(
+      [
+        book(1),
+        book(2, { error: "This library folder is gone. Choose another." }),
+      ],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { upload_book_id: 2 }),
+        file(3, { name: "big.cbz", status: "waiting", file_type: "cbz" }),
+        file(4, { name: "locked.epub", status: "problem", problem: "drm" }),
+        file(5, { name: "talk.m4b", status: "problem", problem: "audio" }),
+        file(6, {
+          name: "old.lit",
+          status: "problem",
+          problem: "unsupported",
+          file_type: "lit",
+        }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    const books = screen.getByRole("list", { name: "Books to add" });
+    expect(within(books).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(books).getByText("Book 1")).toBeInTheDocument();
+    expect(
+      within(books).getByText("This library folder is gone. Choose another."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Choose this file again to continue sending it."),
+    ).toBeInTheDocument();
+
+    const problems = screen
+      .getByRole("heading", { name: "Can't be added" })
+      .closest("section")!;
+    expect(
+      within(problems).getByText(
+        "It's DRM-protected, so Shisho can't open it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(problems).getByText("Audiobooks can't be uploaded yet."),
+    ).toBeInTheDocument();
+    expect(
+      within(problems).getByText("Shisho can't open .lit files."),
+    ).toBeInTheDocument();
+
+    // Books are added while the big file still arrives.
+    await user.click(screen.getByRole("button", { name: "Add 2 books" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/add", { revision: 5 }],
+    ]);
+  });
+
+  it("shows the Upload as the server has it when a change is refused", async () => {
+    const { user } = renderPage({
+      upload: uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      answer: (path, replace) => {
+        if (!path.endsWith("/remove")) return;
+        // Another tab took the book out first.
+        replace(
+          uploadOf(
+            [book(1, { status: "removed" })],
+            [file(1, { upload_book_id: 1, status: "removed" })],
+          ),
+        );
+        throw new ShishoAPIError(
+          "This upload changed since the page loaded, so your change wasn't saved. Check it and try again.",
+          "conflict",
+          409,
+        );
+      },
+    });
+    await flush();
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove Book 1 from the upload" }),
+    );
+    await flush();
+
+    expect(
+      screen.getByText(
+        "This upload changed since the page loaded, so your change wasn't saved. Check it and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Removed" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Books to add" })).toBeNull();
+  });
+
+  it("links each added Book once everything is done, and finishes the Upload", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 })],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { name: "broken.epub", status: "problem", problem: "damaged" }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Upload complete" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Book 1" })).toHaveAttribute(
+      "href",
+      "/libraries/1/books/42",
+    );
+    expect(
+      screen.getByRole("button", { name: "1 file couldn't be added" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/finish", undefined],
+    ]);
+    expect(
+      screen.getByRole("heading", { name: "Add books" }),
+    ).toBeInTheDocument();
+  });
+
+  it("discards the Upload after asking, saying added Books stay", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 }), book(2)],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { upload_book_id: 2 }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Discard upload" }));
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        /Books you've already added stay in your library/,
+      ),
+    ).toBeInTheDocument();
+    expect(writes(request)).toEqual([]);
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Discard upload" }),
+    );
+    await flush();
+    expect(writes(request)).toEqual([
+      ["DELETE", "/uploads/current", undefined],
+    ]);
+    expect(
+      screen.getByRole("heading", { name: "Add books" }),
+    ).toBeInTheDocument();
+  });
+});

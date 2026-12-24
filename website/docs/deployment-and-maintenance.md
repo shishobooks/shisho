@@ -27,7 +27,7 @@ Also protect these deployment-specific resources:
 - The deployment secret containing `JWT_SECRET`
 - Writable media, including Shisho-generated covers and sidecars
 - A custom database path if `DATABASE_FILE_PATH` points outside `/config`
-- Custom cache or plugin directories if they point outside `/config`
+- Custom cache, upload, or plugin directories if they point outside `/config`
 
 The image creates `/config` and adjusts its ownership for `PUID` and `PGID`. It does not create or adjust ownership for `/data`, `/media`, or other custom mounts.
 
@@ -142,6 +142,8 @@ The proxy must also:
 - Pass Shisho's `X-Shisho-*` response headers through unchanged. The KOReader plugin and the Shisho app use them to tell which features a server supports, and open browser tabs use them to notice an update.
 - Disable response buffering for event streams under `/api`, so live updates arrive promptly.
 - Leave Shisho's own caching headers alone. Do not add a blanket proxy cache rule.
+
+[Uploads](./uploading-books.md) work behind a proxy's default request body limit, such as nginx's 1 MB `client_max_body_size`, because the browser sends smaller pieces until the proxy accepts them. Raising the limit to at least 16 MB, or `0` for no limit in nginx, makes uploads faster.
 
 Review authentication for [OPDS](./opds.md), Kobo, and eReader links before publishing them. Treat device URLs and [Device passwords](./users-and-permissions.md#device-password) as secrets.
 

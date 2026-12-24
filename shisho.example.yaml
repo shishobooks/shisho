@@ -124,6 +124,14 @@ update_check_enabled: true
 # Default: /config/cache
 cache_dir: /config/cache
 
+# Directory that holds books uploaded from the web app until they're added to
+# a library. Uploads held here survive restarts, and clearing caches leaves
+# them alone. It must not be inside a library folder, nor contain one: if it
+# overlaps one, uploading stays off until it's moved.
+# Env: UPLOAD_DIR
+# Default: {cache_dir}/uploads
+# upload_dir: /config/cache/uploads
+
 # DPI for rendering PDF pages in the viewer (higher = sharper but larger images)
 # Range: 72-600. At 200 DPI, a typical letter-size page renders to ~1700x2200 pixels.
 # Rendered pages are stored per setting, so pages render again after a change.

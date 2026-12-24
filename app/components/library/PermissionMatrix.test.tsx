@@ -80,4 +80,28 @@ describe("PermissionMatrix", () => {
       { resource: "shares", operation: "write" },
     ]);
   });
+
+  it("offers only Write for Uploads, which has nothing to read", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const onChange = vi.fn();
+    render(<PermissionMatrix onChange={onChange} permissions={[]} />);
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Read Uploads" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("checkbox", { name: "All Uploads permissions" }),
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      { resource: "uploads", operation: "write" },
+    ]);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Read all resources" }),
+    );
+    expect(onChange.mock.lastCall?.[0]).not.toContainEqual({
+      resource: "uploads",
+      operation: "read",
+    });
+  });
 });

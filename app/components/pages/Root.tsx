@@ -5,6 +5,7 @@ import TopBanners from "@/components/layout/TopBanners";
 import { BulkDownloadToast } from "@/components/library/BulkDownloadToast";
 import MobileDrawer from "@/components/library/MobileDrawer";
 import { Toaster } from "@/components/ui/sonner";
+import { UploadTracker } from "@/components/uploads/uploadEntry";
 import { ContentWidthProvider } from "@/contexts/ContentWidth";
 import { GettingStartedPanelProvider } from "@/contexts/GettingStarted";
 import { MobileNavProvider } from "@/contexts/MobileNav";
@@ -28,6 +29,7 @@ const Root = () => {
               <MobileDrawer />
               <Toaster richColors />
               <BulkDownloadToast />
+              <UploadTracker />
             </div>
           </ContentWidthProvider>
         </GettingStartedPanelProvider>
