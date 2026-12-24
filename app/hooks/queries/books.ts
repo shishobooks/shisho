@@ -418,8 +418,13 @@ export const useDeleteFile = () => {
       return API.request("DELETE", `/books/files/${fileId}`, null, null);
     },
     onSuccess: () => {
-      // A File's type is the kind Reading Stats counts a finished book as.
+      // A File's type is the kind Reading Stats counts a finished book as,
+      // and its length is what its sessions' pace comes from, on the book page
+      // too.
       invalidateReadingRecords(queryClient);
+      queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.BookReading],
+      });
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListBooks] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
       queryClient.invalidateQueries({

@@ -101,19 +101,19 @@ export function useSSE() {
           // either way.
           invalidateSkippedFiles(queryClient);
           void invalidateUnopenedFiles(queryClient);
-        }
-
-        // When a scan completes, invalidate book queries so lists refresh
-        if (data.status === "completed" && data.type === "scan") {
-          queryClient.invalidateQueries({
-            queryKey: [BooksQueryKey.ListBooks],
-          });
           // A scan can delete books, whose Read-throughs stay on Reading
           // History without them. It can also change a File's length, which
           // its sessions' pace comes from, on the book page too.
           invalidateReadingRecords(queryClient);
           queryClient.invalidateQueries({
             queryKey: [ReadingQueryKey.BookReading],
+          });
+        }
+
+        // When a scan completes, invalidate book queries so lists refresh
+        if (data.status === "completed" && data.type === "scan") {
+          queryClient.invalidateQueries({
+            queryKey: [BooksQueryKey.ListBooks],
           });
           // A scan can add books and change covers on list entries too.
           invalidateCoverPreviewLists(queryClient);
