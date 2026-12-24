@@ -155,7 +155,10 @@ describe("Enrich existing books after installing an enricher", () => {
       name: "Enrich your 1,234 existing books?",
     });
     expect(prompt).toHaveTextContent(
-      /enriching runs only goodreads on every book you already have/i,
+      /goodreads runs on books as they're scanned/i,
+    );
+    expect(prompt).toHaveTextContent(
+      /enriching runs only goodreads on the books you already have, skipping libraries where it's set to run when manually identifying or never/i,
     );
     expect(prompt).toHaveTextContent(
       /fills in empty details and replaces details that came from the files/i,

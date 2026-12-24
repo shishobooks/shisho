@@ -66,7 +66,7 @@ export const EnrichExistingBooksPrompt = ({
     <ConfirmDialog
       cancelLabel="Not now"
       confirmLabel="Enrich books"
-      description={`${pluginName ?? "The plugin"} only runs on books as they're scanned, and scans skip books whose files haven't changed. Enriching runs only ${pluginName ?? "this plugin"} on every book you already have. It fills in empty details and replaces details that came from the files themselves, and keeps manual edits and values your other plugins set, including ones you chose in Identify. It takes a while and calls the plugin's service for every book it works with.`}
+      description={`${pluginName ?? "The plugin"} runs on books as they're scanned, and scans skip books whose files haven't changed. Enriching runs only ${pluginName ?? "this plugin"} on the books you already have, skipping libraries where it's set to run when manually identifying or never. It fills in empty details and replaces details that came from the files themselves, and keeps manual edits and values your other plugins set, including ones you chose in Identify. It takes a while and calls the plugin's service for every book it works with.`}
       isPending={createJob.isPending}
       onConfirm={startScan}
       onOpenChange={(next) => {
