@@ -328,6 +328,9 @@ export const useSplitFile = () => {
     mutationFn: ({ fileId }) => {
       return API.request("POST", `/books/files/${fileId}/split`, null, null);
     },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
     onSuccess: () => invalidateRegroupedFiles(queryClient),
   });
 };
@@ -351,6 +354,9 @@ export const useCombineFiles = () => {
         null,
       );
     },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
     onSuccess: () => invalidateRegroupedFiles(queryClient),
   });
 };
@@ -375,6 +381,9 @@ export const useReorderTracks = () => {
         null,
       );
     },
+    // Sent even offline, to fail now: its dialog can't be closed while it
+    // saves, so a save paused until the connection returns would hold it.
+    networkMode: "always",
     onSuccess: () => invalidateRegroupedFiles(queryClient),
     onError: (error) => {
       // Stale (409), gone (404), or no longer reorderable, as after another

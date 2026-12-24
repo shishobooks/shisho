@@ -6,6 +6,7 @@ import {
   FileRoleMain,
   FileTypeEPUB,
   FileTypeM4B,
+  FileTypeMP3,
   type Book,
   type File,
 } from "@/types";
@@ -75,14 +76,72 @@ describe("CombineFilesDialog", () => {
     expect(row("Part Two")).toMatch(/2Part Two.*1:00:00/);
   });
 
+  it("numbers only the Files it will combine", async () => {
+    const user = createUser();
+    render(<CombineFilesDialog book={book} onOpenChange={vi.fn()} open />);
+    const row = (name: string) =>
+      screen.getByRole("button", { name: `Drag ${name}` }).parentElement
+        ?.textContent;
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Include Part One" }),
+    );
+
+    expect(row("Part One")).toMatch(/^Part One/);
+    expect(row("Part Three")).toMatch(/^1Part Three/);
+    expect(row("Part Two")).toMatch(/^2Part Two/);
+  });
+
   it("holds still and stays open while it combines", () => {
     isPending = true;
-    render(<CombineFilesDialog book={book} onOpenChange={vi.fn()} open />);
+    render(
+      <CombineFilesDialog
+        book={{
+          ...book,
+          files: [
+            ...book.files!,
+            makeFile(5, "Track 1", FileTypeMP3),
+            makeFile(6, "Track 2", FileTypeMP3),
+          ],
+        }}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
 
     expect(
       screen.getByRole("button", { name: "Move Part One down" }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Include Part One" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "MP3" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  it("names each File by its file too when they share a title", () => {
+    render(
+      <CombineFilesDialog
+        book={{
+          ...book,
+          files: [1, 2].map((id) => ({
+            ...makeFile(id, "Book"),
+            filepath: `/library/Book/Part ${id}.m4b`,
+          })),
+        }}
+        onOpenChange={vi.fn()}
+        open
+      />,
+    );
+
+    for (const file of ["Part 1.m4b", "Part 2.m4b"]) {
+      expect(
+        screen.getByRole("checkbox", { name: `Include Book (${file})` }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: `Drag Book (${file})` }),
+      ).toBeInTheDocument();
+    }
   });
 
   it("lists only the audiobook Files", () => {

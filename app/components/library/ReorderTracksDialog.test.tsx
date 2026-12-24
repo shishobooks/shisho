@@ -55,6 +55,12 @@ const listed = () =>
     .getAllByRole("button", { name: /^Drag / })
     .map((b) => b.getAttribute("aria-label")?.replace("Drag ", ""));
 
+// What screen readers hear about a drag.
+const live = () =>
+  [...document.querySelectorAll("[aria-live]")]
+    .map((e) => e.textContent)
+    .join(" ");
+
 describe("ReorderTracksDialog", () => {
   beforeEach(() => {
     mutateAsync.mockReset();
@@ -152,10 +158,6 @@ describe("ReorderTracksDialog", () => {
     await user.keyboard(" ");
 
     // jsdom lays nothing out, so the drag is over the first row at once.
-    const live = () =>
-      [...document.querySelectorAll("[aria-live]")]
-        .map((e) => e.textContent)
-        .join(" ");
     await vi.waitFor(() =>
       expect(live()).toMatch(/02\.mp3 .*position \d of 4/),
     );
@@ -167,6 +169,29 @@ describe("ReorderTracksDialog", () => {
     expect(rowText("02.mp3")).toMatch(/^102\.mp3/);
     expect(rowText("01.mp3")).toMatch(/^201\.mp3/);
     await user.keyboard("{Escape}");
+  });
+
+  it("cancels the drag on Escape rather than closing, and closes on the next one", async () => {
+    const user = createUser();
+    const onOpenChange = vi.fn();
+    render(
+      <ReorderTracksDialog
+        file={makeFile(fourTracks)}
+        onOpenChange={onOpenChange}
+        open
+      />,
+    );
+
+    screen.getByRole("button", { name: "Drag 02.mp3" }).focus();
+    await user.keyboard(" ");
+    await vi.waitFor(() => expect(live()).toMatch(/02\.mp3/));
+    await user.keyboard("{Escape}");
+
+    await vi.waitFor(() => expect(live()).toMatch(/canceled/));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(listed()).toEqual(["01.mp3", "02.mp3", "03.mp3", "04.mp3"]);
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("closes when the File can't be reordered any more", () => {

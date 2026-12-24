@@ -1,11 +1,9 @@
 import { Loader2 } from "lucide-react";
-import { useState, type RefObject } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
-import {
-  OrderedRowContent,
-  ReorderableList,
-} from "@/components/library/ReorderableList";
+import { OrderedRowContent } from "@/components/library/OrderedRowContent";
+import { ReorderableList } from "@/components/library/ReorderableList";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -16,6 +14,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  type ReturnFocusRef,
 } from "@/components/ui/dialog";
 import { useCombineFiles } from "@/hooks/queries/books";
 import { toastRequestError } from "@/libraries/api";
@@ -32,7 +31,7 @@ interface CombineFilesDialogProps {
    *  combine. */
   fileType?: string;
   /** Where focus goes on closing, such as the menu it was opened from. */
-  returnFocusRef?: RefObject<HTMLElement | null>;
+  returnFocusRef?: ReturnFocusRef;
 }
 
 /**
@@ -104,6 +103,18 @@ const CombineFilesForm = ({
   };
 
   const selected = ordered.filter((f) => !excluded.has(f.id));
+  const saving = combineMutation.isPending;
+
+  // Parts often share a title, so screen readers hear each one's file too
+  // when they do.
+  const labelCounts = new Map<string, number>();
+  for (const f of ordered) {
+    labelCounts.set(fileLabel(f), (labelCounts.get(fileLabel(f)) ?? 0) + 1);
+  }
+  const label = (file: File) =>
+    (labelCounts.get(fileLabel(file)) ?? 0) > 1
+      ? `${fileLabel(file)} (${diskFilename(file)})`
+      : fileLabel(file);
 
   const handleCombine = async () => {
     try {
@@ -137,6 +148,7 @@ const CombineFilesForm = ({
             {groups.map((g) => (
               <Button
                 aria-pressed={g.fileType === fileType}
+                disabled={saving}
                 key={g.fileType}
                 onClick={() => chooseType(g.fileType)}
                 size="sm"
@@ -148,47 +160,49 @@ const CombineFilesForm = ({
           </div>
         )}
         <ReorderableList<File>
-          disabled={combineMutation.isPending}
+          disabled={saving}
           getItemId={(file) => String(file.id)}
-          getLabel={fileLabel}
+          getLabel={label}
           items={ordered}
           onReorder={setOrdered}
-          renderContent={(file, index) => (
+          renderContent={(file, _index, order) => (
             // Parts often share a title, so the first Track's name, after
-            // its disc folder when it has one, tells them apart.
+            // its disc folder when it has one, tells them apart. Only the
+            // Files picked are numbered, in the order they'll play.
             <OrderedRowContent
               durationSeconds={file.audiobook_duration_seconds}
-              index={index}
+              index={
+                excluded.has(file.id)
+                  ? null
+                  : order
+                      .filter((f) => !excluded.has(f.id))
+                      .findIndex((f) => f.id === file.id)
+              }
               primary={fileLabel(file)}
               secondary={diskFilename(file)}
+              secondaryTooltip={file.filepath}
             />
           )}
           renderLeading={(file) => (
             <Checkbox
-              aria-label={`Include ${fileLabel(file)}`}
+              aria-label={`Include ${label(file)}`}
               checked={!excluded.has(file.id)}
+              disabled={saving}
               onCheckedChange={(checked) => toggle(file.id, checked === true)}
             />
           )}
         />
       </DialogBody>
       <DialogFooter>
-        <Button
-          disabled={combineMutation.isPending}
-          onClick={onDone}
-          size="sm"
-          variant="outline"
-        >
+        <Button disabled={saving} onClick={onDone} size="sm" variant="outline">
           Cancel
         </Button>
         <Button
-          disabled={combineMutation.isPending || selected.length < 2}
+          disabled={saving || selected.length < 2}
           onClick={handleCombine}
           size="sm"
         >
-          {combineMutation.isPending && (
-            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-          )}
+          {saving && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
           Combine {formatCount(selected.length, "file")}
         </Button>
       </DialogFooter>

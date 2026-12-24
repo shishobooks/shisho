@@ -1,7 +1,5 @@
-import {
-  OrderedRowContent,
-  ReorderableList,
-} from "@/components/library/ReorderableList";
+import { OrderedRowContent } from "@/components/library/OrderedRowContent";
+import { ReorderableList } from "@/components/library/ReorderableList";
 
 /** One Track as the list shows it. Rows needn't be saved Tracks yet, so a
  *  list can mix a File's Tracks with files still to be added to it. */

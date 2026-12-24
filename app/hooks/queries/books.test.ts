@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,9 +11,11 @@ import { API, ShishoAPIError } from "@/libraries/api";
 
 import { QueryKey as BookmarksQueryKey } from "./bookmarks";
 import {
+  useCombineFiles,
   useDeleteFile,
   useReorderTracks,
   useSetFileCoverFromURL,
+  useSplitFile,
   useUpdateFile,
   useUploadFileCover,
 } from "./books";
@@ -242,5 +248,52 @@ describe("useReorderTracks", () => {
 
   it("reloads nothing for a refusal that changes nothing", async () => {
     expect(await invalidatedOnRefusal(403)).toEqual([]);
+  });
+});
+
+// Their dialogs can't be closed while they save, so a save paused until the
+// connection returns would hold the dialog open.
+describe("Split, Combine and Reorder Tracks offline", () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    [
+      "Split",
+      () => {
+        const split = useSplitFile();
+        return () => split.mutateAsync({ fileId: 5 });
+      },
+    ],
+    [
+      "Combine",
+      () => {
+        const combine = useCombineFiles();
+        return () =>
+          combine.mutateAsync({ bookId: 7, payload: { file_ids: [1, 2] } });
+      },
+    ],
+    [
+      "Reorder Tracks",
+      () => {
+        const reorder = useReorderTracks();
+        return () =>
+          reorder.mutateAsync({
+            fileId: 5,
+            payload: { listed_track_ids: [1, 2], track_ids: [2, 1] },
+          });
+      },
+    ],
+  ])("%s fails at once rather than waiting", async (_name, useSave) => {
+    const request = vi
+      .spyOn(API, "request")
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    onlineManager.setOnline(false);
+    const { result } = renderHook(useSave, { wrapper });
+
+    await expect(result.current()).rejects.toThrow("Failed to fetch");
+    expect(request).toHaveBeenCalled();
   });
 });

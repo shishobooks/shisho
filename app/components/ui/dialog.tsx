@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import * as React from "react";
 
 import { FormDialogContext } from "@/components/ui/form-dialog";
+import { isSortableDragActive } from "@/components/ui/sortableDrag";
 import { cn } from "@/libraries/utils";
 
 // Custom Dialog wrapper that fixes Radix pointer-events bug.
@@ -71,6 +72,9 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+export type ReturnFocusRef =
+  React.RefObject<HTMLElement | null> | React.RefObject<HTMLElement | null>[];
+
 interface DialogContentProps extends React.ComponentPropsWithoutRef<
   typeof DialogPrimitive.Content
 > {
@@ -88,10 +92,11 @@ interface DialogContentProps extends React.ComponentPropsWithoutRef<
   /**
    * Where focus goes when the dialog closes, for one opened from a menu or
    * anything else that isn't a focused trigger: Radix returns focus to
-   * whatever had it on opening, which is then the page itself. Ignored once
-   * the element has left the page.
+   * whatever had it on opening, which is then the page itself. Given
+   * several, focus goes to the first still on the page, as when what the
+   * dialog did removed the first.
    */
-  returnFocusRef?: React.RefObject<HTMLElement | null>;
+  returnFocusRef?: ReturnFocusRef;
 }
 
 // Candidates for Radix's open autofocus, in document order.
@@ -170,14 +175,22 @@ const DialogContent = React.forwardRef<
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
-            const target = returnFocusRef?.current;
-            if (event.defaultPrevented || !target?.isConnected) return;
+            const refs = Array.isArray(returnFocusRef)
+              ? returnFocusRef
+              : returnFocusRef
+                ? [returnFocusRef]
+                : [];
+            const target = refs
+              .map((ref) => ref.current)
+              .find((el) => el?.isConnected);
+            if (event.defaultPrevented || !target) return;
             event.preventDefault();
             target.focus();
           }}
           onEscapeKeyDown={(event) => {
             onEscapeKeyDown?.(event);
-            if (closeDisabled) event.preventDefault();
+            // Escape mid-drag cancels the drag, which dnd-kit sees later.
+            if (closeDisabled || isSortableDragActive()) event.preventDefault();
           }}
           onInteractOutside={(event) => {
             onInteractOutside?.(event);

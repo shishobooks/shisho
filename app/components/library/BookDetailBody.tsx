@@ -676,8 +676,12 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
             fileType={combineFileType}
             onOpenChange={setShowCombineDialog}
             open={showCombineDialog}
+            // From a File's menu, focus falls back to Book actions when
+            // that File's row is gone once they're combined.
             returnFocusRef={
-              combineFromBookMenu ? bookMenuButtonRef : regroupMenuButtonRef
+              combineFromBookMenu
+                ? bookMenuButtonRef
+                : [regroupMenuButtonRef, bookMenuButtonRef]
             }
           />
 

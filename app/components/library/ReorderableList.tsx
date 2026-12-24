@@ -1,15 +1,12 @@
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import TruncatedText from "@/components/library/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
-  restrictToScrollArea,
+  restrictToList,
   SortableList,
   type DragHandleProps,
 } from "@/components/ui/SortableList";
-import { cn } from "@/libraries/utils";
-import { formatPlayerTime } from "@/utils/format";
 
 interface ReorderableListProps<T> {
   items: T[];
@@ -18,9 +15,10 @@ interface ReorderableListProps<T> {
   /** Names the item in its controls: "Drag X", "Move X up". */
   getLabel: (item: T) => string;
   onReorder: (items: T[]) => void;
-  /** What the row shows of the item. index is its place, which follows a
-   *  drag as it happens. */
-  renderContent: (item: T, index: number) => ReactNode;
+  /** What the row shows of the item. order is the order the items would
+   *  take if the drag underway dropped now, or their order when there's
+   *  none, and index is the item's place in it. */
+  renderContent: (item: T, index: number, order: T[]) => ReactNode;
   /** A control before the content, such as a checkbox. */
   renderLeading?: (item: T) => ReactNode;
   /** Holds the order still, as while it's being saved. */
@@ -29,10 +27,7 @@ interface ReorderableListProps<T> {
 
 type Direction = "up" | "down";
 
-const MODIFIERS = [restrictToScrollArea];
-
-// Big enough to hit with a finger on a touch screen.
-const CONTROL_SIZE = "pointer-coarse:h-9 pointer-coarse:w-9";
+const MODIFIERS = [restrictToList];
 
 /**
  * Rows the user puts in order by dragging, or with the buttons on each row,
@@ -54,6 +49,17 @@ export function ReorderableList<T>({
   const pendingFocus = useRef<{ id: string; direction: Direction } | null>(
     null,
   );
+  // The ids in the order a drag underway would drop into, kept as ids so
+  // the rows show the items as they are now if they refresh mid-drag.
+  const [previewIds, setPreviewIds] = useState<string[] | null>(null);
+  const byId = new Map(items.map((item) => [getItemId(item), item]));
+  const previewed = previewIds?.flatMap((id) => byId.get(id) ?? []);
+  const order =
+    previewed && previewed.length === items.length ? previewed : items;
+  const placeOf = (id: string, index: number) => {
+    const at = order.findIndex((o) => getItemId(o) === id);
+    return at < 0 ? index : at;
+  };
 
   useLayoutEffect(() => {
     const pending = pendingFocus.current;
@@ -87,6 +93,9 @@ export function ReorderableList<T>({
       getItemLabel={getLabel}
       items={items}
       modifiers={MODIFIERS}
+      onPreviewChange={(next) =>
+        setPreviewIds(next && next.map((item) => getItemId(item)))
+      }
       onReorder={(next) => {
         if (!disabled) onReorder(next);
       }}
@@ -97,12 +106,9 @@ export function ReorderableList<T>({
           <div className="flex items-center gap-2 rounded-md border px-2 py-1">
             <Button
               aria-label={`Drag ${label}`}
-              className={cn(
-                "cursor-grab touch-none text-muted-foreground hover:text-foreground disabled:cursor-default",
-                CONTROL_SIZE,
-              )}
+              className="cursor-grab touch-none text-muted-foreground hover:text-foreground disabled:cursor-default"
               disabled={disabled}
-              size="icon-sm"
+              size="icon-sm-touch"
               variant="ghost"
               {...(disabled ? {} : drag.attributes)}
               {...(disabled ? {} : drag.listeners)}
@@ -111,26 +117,24 @@ export function ReorderableList<T>({
             </Button>
             {renderLeading?.(item)}
             <div className="min-w-0 flex-1 text-sm">
-              {renderContent(item, drag.previewIndex)}
+              {renderContent(item, placeOf(id, index), order)}
             </div>
             <Button
               aria-label={`Move ${label} up`}
-              className={CONTROL_SIZE}
               disabled={disabled || index === 0}
               onClick={() => move(index, "up")}
               ref={buttonRef(id, "up")}
-              size="icon-sm"
+              size="icon-sm-touch"
               variant="ghost"
             >
               <ArrowUp className="h-4 w-4" />
             </Button>
             <Button
               aria-label={`Move ${label} down`}
-              className={CONTROL_SIZE}
               disabled={disabled || index === items.length - 1}
               onClick={() => move(index, "down")}
               ref={buttonRef(id, "down")}
-              size="icon-sm"
+              size="icon-sm-touch"
               variant="ghost"
             >
               <ArrowDown className="h-4 w-4" />
@@ -139,48 +143,5 @@ export function ReorderableList<T>({
         );
       }}
     />
-  );
-}
-
-interface OrderedRowContentProps {
-  /** The row's place in the order, from 0. */
-  index: number;
-  /** What the row is, such as a Track's path or a File's name. */
-  primary: string;
-  /** Shown beneath it, such as a Track's title tag. */
-  secondary?: string | null;
-  durationSeconds?: number | null;
-}
-
-/**
- * A row of a ReorderableList of audio: its place, what it is, and its
- * length, laid out as a File's Tracks section lists its Tracks. Reorder
- * Tracks and Combine Files share it.
- */
-export function OrderedRowContent({
-  index,
-  primary,
-  secondary,
-  durationSeconds,
-}: OrderedRowContentProps) {
-  return (
-    <div className="flex items-center gap-3">
-      <span className="w-8 shrink-0 text-right text-sm tabular-nums text-muted-foreground">
-        {(index + 1).toLocaleString()}
-      </span>
-      <div className="min-w-0 flex-1">
-        <TruncatedText className="truncate text-sm">{primary}</TruncatedText>
-        {secondary && (
-          <TruncatedText className="truncate text-xs text-muted-foreground">
-            {secondary}
-          </TruncatedText>
-        )}
-      </div>
-      {durationSeconds != null && durationSeconds > 0 && (
-        <span className="shrink-0 font-mono text-sm text-muted-foreground">
-          {formatPlayerTime(durationSeconds)}
-        </span>
-      )}
-    </div>
   );
 }

@@ -34,6 +34,8 @@ const buttonStyles = cva(buttonBase, {
       lg: "h-10 rounded-md px-8",
       icon: "h-9 w-9",
       "icon-sm": "h-7 w-7",
+      // icon-sm, grown to fit a finger on a touch screen.
+      "icon-sm-touch": "h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9",
       "icon-xs": "h-5 w-5",
       inline: "h-auto p-0",
       none: "",
