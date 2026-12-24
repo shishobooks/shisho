@@ -228,6 +228,7 @@ const ChooseButtons = ({
         disabled={disabled}
         onClick={() => filesRef.current?.click()}
         size={compact ? "sm" : "default"}
+        variant={compact ? "outline" : "default"}
       >
         Choose files
       </Button>
@@ -243,6 +244,53 @@ const ChooseButtons = ({
     </>
   );
 };
+
+// How many files the choose-again list names before counting the rest.
+const NAMED_AGAIN = 3;
+
+/**
+ * Files still to arrive that this tab doesn't have, as after a reload,
+ * named beside the button that chooses them again.
+ */
+const ChooseAgain = ({
+  files,
+  sending,
+  onChoose,
+}: {
+  files: UploadFileResponse[];
+  sending: Transfer[];
+  onChoose: (files: FileList | null) => void;
+}) => (
+  <div className="rounded-md border border-dashed bg-muted/40 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm">
+        Choose {files.length === 1 ? "this file" : `these ${files.length}`}{" "}
+        again to finish sending {files.length === 1 ? "it" : "them"}.
+      </p>
+      <ChooseButtons compact onChoose={onChoose} />
+    </div>
+    <ul aria-label="Files to choose again" className="mt-2 space-y-1.5">
+      {files.slice(0, NAMED_AGAIN).map((f) => (
+        <li className="flex items-center gap-2 text-xs" key={f.id}>
+          <TypeBadge type={f.file_type} />
+          <span className="min-w-0 flex-1 truncate font-medium" title={f.name}>
+            {f.name}
+          </span>
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {formatFileSize(Math.max(0, f.size - arrivedBytes(f, sending)))}{" "}
+            left
+          </span>
+        </li>
+      ))}
+      {files.length > NAMED_AGAIN && (
+        <li className="text-xs text-muted-foreground">
+          and {formatCount(files.length - NAMED_AGAIN, "more file")}, listed
+          under Arriving
+        </li>
+      )}
+    </ul>
+  </div>
+);
 
 const Start = ({
   libraryId,
@@ -897,7 +945,9 @@ const Review = ({
               <>
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                   <p className="text-sm font-medium">
-                    Uploading {formatCount(waiting.length, "file")}
+                    {unheld.length < waiting.length
+                      ? `Uploading ${formatCount(waiting.length, "file")}`
+                      : "Upload paused"}
                   </p>
                   {reconnecting ? (
                     <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -916,16 +966,11 @@ const Review = ({
                   value={total ? (arrived / total) * 100 : 0}
                 />
                 {unheld.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span>
-                      Choose {formatCount(unheld.length, "file")} again to
-                      continue sending {unheld.length === 1 ? "it" : "them"}.
-                    </span>
-                    <ChooseButtons
-                      compact
-                      onChoose={(list) => void send(filesFromInput(list))}
-                    />
-                  </div>
+                  <ChooseAgain
+                    files={unheld}
+                    onChoose={(list) => void send(filesFromInput(list))}
+                    sending={sending}
+                  />
                 )}
               </>
             ) : (

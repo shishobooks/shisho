@@ -17,6 +17,7 @@ import {
   pairWithUpload,
   type ChosenFile,
 } from "@/utils/chosenFiles";
+import { formatCount, formatList } from "@/utils/format";
 
 /**
  * The upload page. An Upload isn't any one library's, so the page is
@@ -82,10 +83,34 @@ export const useSendChosenFiles = (libraryId?: number) => {
       const { paired, unpaired } = pairWithUpload(open, chosen, (id) =>
         transfers.has(id),
       );
-      if (paired.length > 0) transfers.send(open, paired);
       if (unpaired.length > 0) {
-        toast.info("Finish your current upload first.");
+        // Files the Upload still needs this tab to choose again, as after
+        // a reload.
+        const sending = new Set(paired.map((p) => p.uploadFileId));
+        const wanted = open.files.filter(
+          (f) =>
+            f.status === "waiting" &&
+            !transfers.has(f.id) &&
+            !sending.has(f.id),
+        );
+        if (wanted.length === 0) {
+          toast.info("Finish your current upload first.");
+        } else {
+          toast.error(
+            unpaired.length === 1
+              ? `${unpaired[0].file.name} isn't a file this upload is waiting for.`
+              : `${unpaired.length} of the files you chose aren't ones this upload is waiting for.`,
+            {
+              description: `${
+                wanted.length <= 3
+                  ? `Choose ${formatList(wanted.map((f) => f.name))} again.`
+                  : `Choose the ${formatCount(wanted.length, "file")} it's waiting for.`
+              } Shisho knows each by its name, size, and when it last changed.`,
+            },
+          );
+        }
       }
+      if (paired.length > 0) transfers.send(open, paired);
       return paired.length > 0;
     }
     // Creating finishes an Upload that's done.

@@ -254,6 +254,35 @@ describe("UploadPage", () => {
     ]);
   });
 
+  it("names the files to choose again, and says which it wanted when another is chosen", async () => {
+    const upload = uploadOf(
+      [book(1)],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { name: "big.cbz", status: "waiting", file_type: "cbz" }),
+      ],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+
+    const again = screen.getByRole("list", { name: "Files to choose again" });
+    expect(within(again).getByText("big.cbz")).toBeInTheDocument();
+
+    await user.upload(
+      screen.getByLabelText("Files to upload"),
+      new File(["x"], "other.epub"),
+    );
+    await flush();
+    expect(
+      screen.getByText("other.epub isn't a file this upload is waiting for."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Choose big.cbz again. Shisho knows each by its name, size, and when it last changed.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows the Upload as the server has it when a change is refused", async () => {
     const { user } = renderPage({
       upload: uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
