@@ -18,6 +18,22 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(settings.theme, .dark)
     }
 
+    /// In the background iOS draws the app in the other appearance too, for
+    /// the app switcher, and then back again; following that would flash the
+    /// other theme on the way back. Inactive, as under Control Center, the
+    /// app is still on screen, so the page follows.
+    func testSystemIgnoresTheAppearanceOnlyInTheBackground() {
+        var settings = ReaderSettings()
+        settings.followApp(dark: true, phase: .active)
+        XCTAssertEqual(settings.theme, .dark)
+        settings.followApp(dark: false, phase: .background)
+        XCTAssertEqual(settings.theme, .dark)
+        // Changed while away, as at sunset: taken up as the app comes back,
+        // which passes through inactive first.
+        settings.followApp(dark: false, phase: .inactive)
+        XCTAssertEqual(settings.theme, .light)
+    }
+
     func testAChosenThemeStaysWhateverTheAppearance() {
         var settings = ReaderSettings()
         settings.themeChoice = .sepia

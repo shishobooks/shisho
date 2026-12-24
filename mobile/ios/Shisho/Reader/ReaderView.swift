@@ -17,6 +17,7 @@ struct ReaderView: View {
 
     /// The app's appearance, which the bars and sheets take.
     @Environment(\.colorScheme) private var appScheme
+    @Environment(\.scenePhase) private var scenePhase
     private var theme: ReaderSettings.Theme { model.settings.theme }
     private var foreground: Color { Color(theme.foreground) }
 
@@ -105,7 +106,10 @@ struct ReaderView: View {
         .onAppear { ScreenAwake.hold() }
         .onDisappear { ScreenAwake.release() }
         .onChange(of: appScheme) { _, scheme in
-            model.settings.appDark = scheme == .dark
+            model.settings.followApp(dark: scheme == .dark, phase: scenePhase)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.settings.followApp(dark: appScheme == .dark, phase: phase)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.memoryWarning()

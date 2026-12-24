@@ -121,6 +121,19 @@ struct ReaderSettings: Codable, Equatable, Sendable {
     /// screen, and it isn't kept.
     var appDark = false
 
+    /// Takes the app's appearance, as the screen reports it, unless the app
+    /// is in the background. There iOS draws the app in the other
+    /// appearance too, for the app switcher's snapshot, and then back.
+    /// Following that would restyle the pages twice while their web content
+    /// is suspended, and both would run as the app came back, flashing the
+    /// other theme. A change made while away is taken up on the way back.
+    /// Inactive, as under Control Center, the app is still on screen and its
+    /// bars take a new appearance at once, so the page does too.
+    mutating func followApp(dark: Bool, phase: ScenePhase) {
+        guard phase != .background else { return }
+        appDark = dark
+    }
+
     /// The theme the page is drawn in.
     var theme: Theme {
         themeChoice.theme ?? (appDark ? .dark : .light)
