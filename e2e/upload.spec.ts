@@ -138,5 +138,10 @@ test.describe("Uploading books", () => {
     await expect(
       page.getByRole("heading", { name: "Carried Over", exact: true }),
     ).toBeVisible();
+
+    // Done ends the Upload and goes back to the library it started from.
+    await page.goBack();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page).toHaveURL(`/libraries/${libraryId}`);
   });
 });

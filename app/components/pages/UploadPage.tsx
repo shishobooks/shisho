@@ -21,7 +21,12 @@ import {
   type ChangeEvent,
   type ReactNode,
 } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
@@ -286,7 +291,7 @@ const ChooseAgain = ({
       {files.length > NAMED_AGAIN && (
         <li className="text-xs text-muted-foreground">
           and {formatCount(files.length - NAMED_AGAIN, "more file")}, listed
-          under Arriving
+          below
         </li>
       )}
     </ul>
@@ -563,7 +568,9 @@ const BookRow = ({
   );
 };
 
-const BooksBody = ({
+// The Set for all row, the column heads, and the Books, in the card the
+// files still arriving share.
+const BookRowsBody = ({
   upload,
   books,
   destinations,
@@ -575,65 +582,59 @@ const BooksBody = ({
   const setAll = useSetUploadDestination();
   const review = books.filter((b) => b.status === "review");
   // Once none is in the review, the row stays and says where they went,
-  // so the table doesn't move as Books are added.
+  // so the table doesn't move as Books are added. Before any Book, it
+  // sets where they'll start.
   const shown = review.length > 0 ? review : books;
   const keys = new Set(
     shown.map((b) => destinationKey(b.library_id, b.library_path_id)),
   );
-  const common = keys.size === 1 ? shown[0] : undefined;
+  const common =
+    books.length === 0 ? upload : keys.size === 1 ? shown[0] : undefined;
   const allAdded = books.every((b) => b.status === "added");
   return (
-    <section className="@container space-y-3" id="upload-books">
-      <h2 className="text-xl font-semibold">
-        {formatCount(books.length, "book")}
-      </h2>
-      <div className="divide-y rounded-md border bg-card">
-        {books.length > 0 && (
-          <div className={cn(grid, "grid-cols-1 gap-y-2 py-3 text-sm")}>
-            <span className="font-medium @min-[40rem]:col-span-2 @min-[40rem]:pl-6">
-              {review.length > 0
-                ? "Set for all"
-                : allAdded
-                  ? "Added to"
-                  : "Adding to"}
-            </span>
-            <DestinationSelect
-              className="w-full min-w-0 bg-background px-2"
-              destinations={destinations}
-              disabled={review.length === 0}
-              label="Library for every book"
-              libraryId={common?.library_id ?? null}
-              libraryPathId={common?.library_path_id ?? null}
-              onChange={(d) =>
-                setAll.mutate(
-                  {
-                    library_id: d.library_id,
-                    library_path_id: d.library_path_id,
-                  },
-                  {
-                    onError: (err) =>
-                      toastRequestError(
-                        err,
-                        "Failed to change where the books go",
-                      ),
-                  },
-                )
-              }
-            />
-          </div>
+    <>
+      <div className={cn(grid, "grid-cols-1 gap-y-2 py-3 text-sm")}>
+        <span className="font-medium @min-[40rem]:col-span-2 @min-[40rem]:pl-6">
+          {review.length > 0 || books.length === 0
+            ? "Set for all"
+            : allAdded
+              ? "Added to"
+              : "Adding to"}
+        </span>
+        <DestinationSelect
+          className="w-full min-w-0 bg-background px-2"
+          destinations={destinations}
+          disabled={books.length > 0 && review.length === 0}
+          label="Library for every book"
+          libraryId={common?.library_id ?? null}
+          libraryPathId={common?.library_path_id ?? null}
+          onChange={(d) =>
+            setAll.mutate(
+              {
+                library_id: d.library_id,
+                library_path_id: d.library_path_id,
+              },
+              {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to change where the books go"),
+              },
+            )
+          }
+        />
+      </div>
+      <div
+        className={cn(
+          grid,
+          "hidden bg-muted/50 text-xs font-medium text-muted-foreground @min-[40rem]:grid",
         )}
+      >
+        <div className="pl-6">Book</div>
+        <div>Files</div>
+        <div>Library</div>
+        <div className="text-right">Size</div>
+      </div>
+      {books.length > 0 && (
         <div aria-label="Books" className="divide-y" role="list">
-          <div
-            className={cn(
-              grid,
-              "hidden bg-muted/50 text-xs font-medium text-muted-foreground @min-[40rem]:grid",
-            )}
-          >
-            <div className="pl-6">Book</div>
-            <div>Files</div>
-            <div>Library</div>
-            <div className="text-right">Size</div>
-          </div>
           {books.map((b) => (
             <div key={b.id} role="listitem">
               <BookRow
@@ -648,14 +649,16 @@ const BooksBody = ({
             </div>
           ))}
         </div>
-      </div>
-    </section>
+      )}
+    </>
   );
 };
 
 // Memoized: transfers re-render the page several times a second.
-const Books = memo(BooksBody);
+const BookRows = memo(BookRowsBody);
 
+// Files still arriving, as rows below the Books they'll join, so a file
+// becomes a Book where it already is.
 const Arriving = ({
   files,
   sending,
@@ -665,43 +668,60 @@ const Arriving = ({
 }) => {
   const removeFile = useRemoveUploadFile();
   return (
-    <section className="space-y-3" id="upload-arriving">
-      <h2 className="font-semibold">Arriving</h2>
-      <ul className="divide-y rounded-md border bg-card text-sm">
-        {files.map((f) => {
-          const local = transferOf(f, sending);
-          const arrived = arrivedBytes(f, sending);
-          const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
-          return (
-            <li
-              className="flex items-center gap-3 px-3 py-2 md:px-4"
-              key={f.id}
-            >
+    <div aria-label="Still arriving" className="divide-y" role="list">
+      {files.map((f) => {
+        const local = transferOf(f, sending);
+        const arrived = arrivedBytes(f, sending);
+        const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
+        return (
+          <div
+            className={cn(grid, "grid-cols-[minmax(0,1fr)_auto] text-sm")}
+            key={f.id}
+            role="listitem"
+          >
+            {/* As tall as a Book's title and authors, so the row keeps its
+                height when it becomes one. */}
+            <div className="flex min-h-9 min-w-0 flex-col justify-center pl-6">
+              <p className="font-medium wrap-anywhere">{f.name}</p>
+              {f.status === "checking" ? null : local?.status === "failed" ? (
+                <p className="text-xs text-destructive" role="alert">
+                  {local.error}
+                </p>
+              ) : !local ? (
+                <p className="text-xs text-muted-foreground">
+                  Choose this file again to continue sending it.
+                </p>
+              ) : null}
+            </div>
+            <div className="col-span-2 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
               <TypeBadge type={f.file_type} />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium wrap-anywhere">{f.name}</p>
-                {f.status === "checking" ? (
-                  <p className="text-xs text-muted-foreground">Checking…</p>
-                ) : local?.status === "failed" ? (
-                  <p className="text-xs text-destructive" role="alert">
-                    {local.error}
-                  </p>
-                ) : !local ? (
-                  <p className="text-xs text-muted-foreground">
-                    Choose this file again to continue sending it.
-                  </p>
-                ) : null}
-              </div>
-              {f.status === "waiting" && (
-                <div className="w-20 space-y-1 text-right text-xs text-muted-foreground tabular-nums">
-                  {percent}%
+            </div>
+            <div className="col-span-2 flex h-8 min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
+              {f.status === "checking" ? (
+                <>
+                  <Loader2
+                    aria-hidden="true"
+                    className="size-3.5 animate-spin"
+                  />
+                  Checking…
+                </>
+              ) : (
+                <>
                   <Progress
                     aria-label={`Uploading ${f.name}`}
-                    className="h-1"
+                    className="h-1 grow"
                     value={percent}
                   />
-                </div>
+                  <span className="w-10 shrink-0 text-right whitespace-nowrap tabular-nums">
+                    {percent}%
+                  </span>
+                </>
               )}
+            </div>
+            <div className="hidden text-right text-xs text-muted-foreground tabular-nums @min-[40rem]:block">
+              {formatFileSize(f.size)}
+            </div>
+            <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
               <Button
                 aria-label={`Remove ${f.name} from the upload`}
                 onClick={() =>
@@ -715,12 +735,30 @@ const Arriving = ({
               >
                 <X />
               </Button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
+};
+
+// The library most of the added Books went to, the first to get that
+// many on a tie.
+const mostAddedTo = (books: UploadBook[]) => {
+  const counts = new Map<number, number>();
+  let most: number | undefined;
+  let mostCount = 0;
+  for (const b of books) {
+    if (b.status !== "added" || b.library_id === null) continue;
+    const count = (counts.get(b.library_id) ?? 0) + 1;
+    counts.set(b.library_id, count);
+    if (count > mostCount) {
+      most = b.library_id;
+      mostCount = count;
+    }
+  }
+  return most;
 };
 
 type ListedFile = {
@@ -806,6 +844,10 @@ const Review = ({
   const add = useAddUploadBooks();
   const finish = useFinishUpload();
   const discard = useDiscardUpload();
+  const navigate = useNavigate();
+  // A library page needs Books Read; without it, Done leaves the user here
+  // to start another Upload.
+  const canReadBooks = useCan("books:read");
   // The Upload a discard was asked for: the confirmation closes if the
   // page comes to show another.
   const [discarding, setDiscarding] = useState<number | null>(null);
@@ -973,12 +1015,23 @@ const Review = ({
           <Button
             className="shrink-0"
             disabled={finish.isPending}
-            onClick={() =>
-              finish.mutate(upload.id, {
-                onError: (err) =>
-                  toastRequestError(err, "Failed to finish the upload"),
-              })
-            }
+            onClick={async () => {
+              // Awaited, not mutate's callbacks: finishing ends the Upload,
+              // and this unmounts before those would run.
+              try {
+                await finish.mutateAsync(upload.id);
+              } catch (err) {
+                toastRequestError(err, "Failed to finish the upload");
+                return;
+              }
+              if (!canReadBooks) return;
+              // Back to the library the page was opened from, else the one
+              // most Books went to, else the default.
+              const to =
+                destinations.find((d) => d.library_id === libraryId)
+                  ?.library_id ?? mostAddedTo(books);
+              navigate(to ? `/libraries/${to}` : "/");
+            }}
           >
             Done
           </Button>
@@ -999,10 +1052,28 @@ const Review = ({
         )}
       </div>
 
-      {books.length > 0 && (
-        <Books books={books} destinations={destinations} upload={upload} />
+      {(books.length > 0 || arriving.length > 0) && (
+        <section className="@container space-y-3" id="upload-books">
+          <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
+            {books.length > 0 ? formatCount(books.length, "book") : "Books"}
+            {arriving.length > 0 && (
+              <span className="text-sm font-normal text-muted-foreground">
+                {formatCount(arriving.length, "file")} still arriving
+              </span>
+            )}
+          </h2>
+          <div className="divide-y rounded-md border bg-card">
+            <BookRows
+              books={books}
+              destinations={destinations}
+              upload={upload}
+            />
+            {arriving.length > 0 && (
+              <Arriving files={arriving} sending={sending} />
+            )}
+          </div>
+        </section>
       )}
-      {arriving.length > 0 && <Arriving files={arriving} sending={sending} />}
       {problems.length > 0 && (
         <NameList
           id="upload-problems"

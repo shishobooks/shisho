@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -91,15 +91,19 @@ const flush = () =>
 // Serves the page's requests: the Upload as the server has it, which
 // `answer` can change, and a change answered with that Upload unless
 // `answer` throws.
+const LibraryPage = () => <p>Library {useParams().libraryId}</p>;
+
 const renderPage = ({
   upload,
   uploadOptions = options,
   answer,
   state,
+  search = "?library=1",
 }: {
   upload: UploadResponse | null;
   uploadOptions?: UploadOptionsResponse;
   state?: unknown;
+  search?: string;
   answer?: (path: string, replace: (next: UploadResponse) => void) => void;
 }) => {
   let current = upload;
@@ -125,11 +129,10 @@ const renderPage = ({
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={[{ pathname: "/upload", search: "?library=1", state }]}
-      >
+      <MemoryRouter initialEntries={[{ pathname: "/upload", search, state }]}>
         <Routes>
           <Route element={<UploadPage />} path="/upload" />
+          <Route element={<LibraryPage />} path="/libraries/:libraryId" />
         </Routes>
       </MemoryRouter>
       <Toaster />
@@ -399,13 +402,87 @@ describe("UploadPage", () => {
       screen.getByRole("button", { name: "1 file couldn't be added" }),
     ).toBeInTheDocument();
 
+    // Done goes back to the library the page was opened from.
     await user.click(screen.getByRole("button", { name: "Done" }));
     await flush();
     expect(writes(request)).toEqual([
       ["POST", "/uploads/current/finish", { upload_id: 3, revision: 5 }],
     ]);
+    expect(screen.getByText("Library 1")).toBeInTheDocument();
+  });
+
+  it("goes to the library most Books went to when Done, if opened from none", async () => {
+    const upload = uploadOf(
+      [
+        book(1, { status: "added", book_id: 41 }),
+        book(2, { status: "added", book_id: 42, library_id: 2 }),
+        book(3, { status: "added", book_id: 43, library_id: 2 }),
+      ],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { upload_book_id: 2, status: "added" }),
+        file(3, { upload_book_id: 3, status: "added" }),
+      ],
+    );
+    const { user } = renderPage({ upload, search: "" });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await flush();
+    expect(screen.getByText("Library 2")).toBeInTheDocument();
+  });
+
+  it("stays on the page when Done if the role can't open a library", async () => {
+    setAuth({ permissions: ["uploads:write"] });
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 })],
+      [file(1, { upload_book_id: 1, status: "added" })],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await flush();
     expect(
       screen.getByRole("heading", { name: "Add books" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists files still arriving in the Books table, below the Books", async () => {
+    const upload = uploadOf(
+      [book(1)],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { name: "big.cbz", status: "waiting", file_type: "cbz" }),
+        file(3, { name: "new.epub", status: "checking" }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+
+    const table = screen.getByRole("list", { name: "Books" }).parentElement!;
+    const arriving = within(table).getByRole("list", {
+      name: "Still arriving",
+    });
+    expect(within(arriving).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(arriving).getByText("big.cbz")).toBeInTheDocument();
+    expect(within(arriving).getByText("Checking…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Arriving" })).toBeNull();
+  });
+
+  it("sets where Books go before any has arrived", async () => {
+    const upload = uploadOf(
+      [],
+      [file(1, { name: "big.cbz", status: "waiting", file_type: "cbz" })],
+    );
+    renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByRole("combobox", { name: "Library for every book" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("list", { name: "Still arriving" }),
     ).toBeInTheDocument();
   });
 
