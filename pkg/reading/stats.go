@@ -61,7 +61,7 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 		return nil, err
 	}
 
-	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, paceNorms(sessions), rng, loc)
+	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, newPaceNorms(sessions), rng, loc)
 
 	rereads := rereadIDs(readThroughs)
 	var finished []*models.ReadThrough
@@ -102,8 +102,10 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 
 // statsSession is what Reading Stats needs from one Reading Session.
 type statsSession struct {
-	StartedAt time.Time `bun:"started_at"`
-	EndedAt   time.Time `bun:"ended_at"`
+	ID            int       `bun:"id"`
+	ReadThroughID *int      `bun:"read_through_id"`
+	StartedAt     time.Time `bun:"started_at"`
+	EndedAt       time.Time `bun:"ended_at"`
 	// Day is the day of a Session that knows only its day, nil for one
 	// whose times are real.
 	Day            *string `bun:"session_day"`
@@ -128,7 +130,7 @@ func (svc *Service) statsSessions(ctx context.Context, userID int, rng dayRange)
 	var sessions []statsSession
 	q := svc.db.NewSelect().
 		TableExpr("reading_sessions AS rs").
-		ColumnExpr("rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
+		ColumnExpr("rs.id, rs.read_through_id, rs.started_at, rs.ended_at, rs.session_day, rs.duration, rs.kind, rs.source, rs.source_device_id, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage").
 		ColumnExpr("f.file_type, f.word_count, f.page_count, f.audiobook_duration_seconds").
 		Join("LEFT JOIN files AS f ON f.id = rs.file_id").

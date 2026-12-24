@@ -264,13 +264,19 @@ struct HistoryRow: View {
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
+                // Wraps rather than squeezing the days beside a pace.
+                FlowLayout(spacing: 6, lineSpacing: 2) {
                     Text(HistoryText.outcome(entry))
                         .font(.geist(.caption, weight: .semibold))
                         .foregroundStyle(StatusStyle.color(HistoryText.status(entry)))
                     Text(HistoryText.days(entry))
                         .font(.geist(.caption))
                         .foregroundStyle(Theme.mutedForeground)
+                    if let pace = StatsText.paceLine(entry.pace) {
+                        Text(pace)
+                            .font(.geist(.caption))
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
                     if entry.pending {
                         PendingMark()
                     }
@@ -283,7 +289,7 @@ struct HistoryRow: View {
         // Said in words, since a combined row drops its mark's label.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([entry.title, entry.authors, HistoryText.outcome(entry), HistoryText.days(entry),
-                             entry.pending ? String(localized: "Not synced yet") : ""]
+                             StatsText.paceLine(entry.pace) ?? "", entry.pending ? String(localized: "Not synced yet") : ""]
             .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }

@@ -1,7 +1,10 @@
 package reading
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
+	"net/http"
 	"testing"
 	"time"
 
@@ -209,7 +212,7 @@ func TestStats_PacePerKind(t *testing.T) {
 	require.NotNil(t, resp.Pace.ListeningSpeed)
 	assert.InDelta(t, 1.5, *resp.Pace.ListeningSpeed, 0.001)
 	assert.Zero(t, resp.Totals.WordsRead)
-	assert.Equal(t, ReadingStatsPace{}, f.stats("?year=2025").Pace, "nothing read in the year")
+	assert.Equal(t, ReadingPace{}, f.stats("?year=2025").Pace, "nothing read in the year")
 }
 
 // Shisho's own page readers, on the web and in the app, save a page-based
@@ -261,7 +264,8 @@ func TestStats_PaceCountsUntimedSessionsInFull(t *testing.T) {
 	assert.InDelta(t, 44_600+2_500, resp.Totals.WordsRead, 1)
 }
 
-func TestStats_PaceNeedsTenMinutesOfTimedReading(t *testing.T) {
+// Anything that counts toward pace shows one, however short.
+func TestStats_PaceCountsShortSessions(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)
 	book := createBook(t, f.db, "Dune")
@@ -271,7 +275,8 @@ func TestStats_PaceNeedsTenMinutesOfTimedReading(t *testing.T) {
 	f.session(timed(epub, day, 5, 0.40, 0.405))
 
 	resp := f.stats("?year=2026")
-	assert.Nil(t, resp.Pace.WordsPerMinute, "five minutes is too little to say")
+	require.NotNil(t, resp.Pace.WordsPerMinute)
+	assert.InDelta(t, 100, *resp.Pace.WordsPerMinute, 0.01)
 	assert.Equal(t, 500, resp.Totals.WordsRead)
 }
 
@@ -285,7 +290,7 @@ func TestStats_PaceLeavesOutFilesOfUnknownLength(t *testing.T) {
 	f.session(sessionSpec{start: day.Add(2 * time.Hour), end: day.Add(3 * time.Hour), measured: true, from: 0.1, to: 0.5})
 
 	resp := f.stats("?year=2026")
-	assert.Equal(t, ReadingStatsPace{}, resp.Pace, "a File not yet counted, and a Session whose File is gone")
+	assert.Equal(t, ReadingPace{}, resp.Pace, "a File not yet counted, and a Session whose File is gone")
 	assert.Zero(t, resp.Totals.WordsRead)
 }
 
@@ -340,16 +345,6 @@ func TestFenceNorm(t *testing.T) {
 	})
 }
 
-func TestPaceTally_TenMinutesDespiteRounding(t *testing.T) {
-	t.Parallel()
-	// 600 seconds reached by splitting a 1,109-second Session by day.
-	total, inRange := 1109.0, 600.0
-	seconds := total * (inRange / total)
-	require.Less(t, seconds, 600.0, "the split falls a hair short")
-	tally := paceTally{covered: 100, seconds: seconds}
-	assert.NotNil(t, tally.rate(paceNorm{upper: 1}, 60))
-}
-
 // Listening imported from Audible knows only its day (ADR 0039), so pace
 // counts it on that day: New Year's Eve stays in its year in Auckland,
 // where its placeholder time is already New Year's Day.
@@ -367,4 +362,139 @@ func TestStats_PaceCountsListeningThatKnowsOnlyItsDayOnItsDay(t *testing.T) {
 	require.NotNil(t, resp.Pace.ListeningSpeed)
 	assert.InDelta(t, 1.5, *resp.Pace.ListeningSpeed, 0.001)
 	assert.Nil(t, f.stats("?year=2027").Pace.ListeningSpeed, "not on the placeholder's day")
+}
+
+// on puts spec on rt.
+func on(rt *models.ReadThrough, spec sessionSpec) sessionSpec {
+	spec.readThrough = rt
+	return spec
+}
+
+// sessionPaces are the paces of rt's Sessions, in the order they started.
+func (f *statsFixture) sessionPaces(rt *models.ReadThrough) []*ReadingPace {
+	f.t.Helper()
+	rec := f.api.do(http.MethodGet, fmt.Sprintf("/read-throughs/%d/sessions", rt.ID), nil)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp ReadThroughSessionsResponse
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	paces := make([]*ReadingPace, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		paces = append(paces, item.Pace)
+	}
+	return paces
+}
+
+// The one rule for pace: a Session shows one exactly when it counts toward
+// its Read-through's and Reading Stats', and those are what the Sessions
+// that count add up to.
+func TestPace_SessionsShowWhatCounts(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	book := createBook(t, f.db, "Dune")
+	epub := f.lengthFile(book, models.FileTypeEPUB, 100_000)
+	rt := f.finished(book, "2026-03-02", "2026-03-02")
+	day := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	f.session(on(rt, timed(epub, day, 30, 0.000, 0.075)))
+	f.session(on(rt, timed(epub, day.Add(2*time.Hour), 45, 0.075, 0.183)))
+	f.session(on(rt, timed(epub, day.Add(4*time.Hour), 20, 0.183, 0.239)))
+	f.session(on(rt, timed(epub, day.Add(6*time.Hour), 60, 0.239, 0.371)))
+	f.session(on(rt, timed(epub, day.Add(8*time.Hour), 2, 0.371, 0.376)))
+	// A skip, a book left open, KOReader's guess at its time, and going back.
+	f.session(on(rt, timed(epub, day.Add(9*time.Hour), 2, 0.376, 0.776)))
+	f.session(on(rt, timed(epub, day.Add(10*time.Hour), 20, 0.776, 0.778)))
+	guess := on(rt, timed(epub, day.Add(11*time.Hour), 30, 0.778, 0.800))
+	guess.measured, guess.source = false, models.ReadingSourceKOReader
+	f.session(guess)
+	f.session(on(rt, timed(epub, day.Add(12*time.Hour), 20, 0.800, 0.700)))
+
+	paces := f.sessionPaces(rt)
+	require.Len(t, paces, 9)
+	for i, want := range []float64{250, 240, 280, 220, 250} {
+		require.NotNil(t, paces[i], "session %d", i)
+		require.NotNil(t, paces[i].WordsPerMinute)
+		assert.InDelta(t, want, *paces[i].WordsPerMinute, 0.01)
+		assert.Nil(t, paces[i].ListeningSpeed)
+	}
+	for i, why := range map[int]string{5: "a skip", 6: "left open", 7: "a guess", 8: "going back"} {
+		assert.Nil(t, paces[i], why)
+	}
+
+	average := 37_600.0 / 157
+	stats := f.stats("?year=2026")
+	require.NotNil(t, stats.Pace.WordsPerMinute)
+	assert.InDelta(t, average, *stats.Pace.WordsPerMinute, 0.01, "Reading Stats")
+
+	pace, ok := f.bookReading(book).Paces[rt.ID]
+	require.True(t, ok)
+	require.NotNil(t, pace.WordsPerMinute)
+	assert.InDelta(t, average, *pace.WordsPerMinute, 0.01, "the book page")
+
+	for _, path := range []string{"/history", "/stats/finished"} {
+		rec := f.api.do(http.MethodGet, path, nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp struct {
+			Items []ReadThroughEntry `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Len(t, resp.Items, 1, path)
+		require.NotNil(t, resp.Items[0].Pace, path)
+		require.NotNil(t, resp.Items[0].Pace.WordsPerMinute, path)
+		assert.InDelta(t, average, *resp.Items[0].Pace.WordsPerMinute, 0.01, path)
+	}
+
+	sessions := f.day("2026-03-02").Sessions
+	require.Len(t, sessions, 9)
+	require.NotNil(t, sessions[0].Pace, "the calendar's day")
+	assert.InDelta(t, 250, *sessions[0].Pace.WordsPerMinute, 0.01)
+	assert.Nil(t, sessions[5].Pace)
+}
+
+func TestPace_UnknownUntilFiveTimedSessions(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	book := createBook(t, f.db, "Dune")
+	m4b := f.lengthFile(book, models.FileTypeM4B, 36_000)
+	rt := f.finished(book, "2026-03-02", "2026-03-06")
+	day := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	add := func(i int) {
+		f.session(on(rt, timed(m4b, day.AddDate(0, 0, i), 60, float64(i)*0.15, float64(i+1)*0.15)))
+	}
+	for i := range 4 {
+		add(i)
+	}
+	assert.Equal(t, []*ReadingPace{nil, nil, nil, nil}, f.sessionPaces(rt))
+	assert.Empty(t, f.bookReading(book).Paces)
+
+	add(4)
+	paces := f.sessionPaces(rt)
+	require.Len(t, paces, 5)
+	for _, pace := range paces {
+		require.NotNil(t, pace, "the earlier ones get theirs too")
+		require.NotNil(t, pace.ListeningSpeed)
+		assert.InDelta(t, 1.5, *pace.ListeningSpeed, 0.001)
+	}
+	assert.Len(t, f.bookReading(book).Paces, 1)
+}
+
+// A Book both read and listened to has a pace for each.
+func TestPace_ReadThroughOfTwoKinds(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	book := createBook(t, f.db, "Dune")
+	epub := f.lengthFile(book, models.FileTypeEPUB, 100_000)
+	m4b := f.lengthFile(book, models.FileTypeM4B, 36_000)
+	rt := f.finished(book, "2026-03-02", "2026-03-06")
+	day := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		at := day.AddDate(0, 0, i)
+		f.session(on(rt, timed(epub, at, 60, float64(i)*0.15, float64(i+1)*0.15)))
+		f.session(on(rt, timed(m4b, at.Add(3*time.Hour), 60, float64(i)*0.15, float64(i+1)*0.15)))
+	}
+
+	pace := f.bookReading(book).Paces[rt.ID]
+	require.NotNil(t, pace.WordsPerMinute)
+	assert.InDelta(t, 250, *pace.WordsPerMinute, 0.01)
+	require.NotNil(t, pace.ListeningSpeed)
+	assert.InDelta(t, 1.5, *pace.ListeningSpeed, 0.001)
+	assert.Nil(t, pace.ComicPagesPerHour)
 }

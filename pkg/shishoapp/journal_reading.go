@@ -3,7 +3,9 @@ package shishoapp
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -407,10 +409,7 @@ func statsFor(resp *reading.ReadingStatsResponse) StatsResponse {
 			ReadingSeconds: resp.Totals.ReadingSeconds, ListeningSeconds: resp.Totals.ListeningSeconds,
 			WordsRead: resp.Totals.WordsRead, AverageRating: resp.Totals.AverageRating,
 		},
-		Pace: StatsPace{
-			WordsPerMinute: resp.Pace.WordsPerMinute, ComicPagesPerHour: resp.Pace.ComicPagesPerHour,
-			PDFPagesPerHour: resp.Pace.PDFPagesPerHour, ListeningSpeed: resp.Pace.ListeningSpeed,
-		},
+		Pace:    paceFor(resp.Pace),
 		Periods: []StatsPeriod{}, Genres: counts(resp.Genres), Tags: counts(resp.Tags), Authors: counts(resp.Authors),
 		Kinds: []StatsKindCount{}, Ratings: []StatsRatingCount{}, Places: []StatsPlace{},
 	}
@@ -430,6 +429,30 @@ func statsFor(resp *reading.ReadingStatsResponse) StatsResponse {
 	for _, p := range resp.Places {
 		out.Places = append(out.Places, StatsPlace{Source: p.Source, DeviceID: p.DeviceID, DeviceName: p.DeviceName,
 			ReadingSeconds: p.ReadingSeconds, ListeningSeconds: p.ListeningSeconds})
+	}
+	return out
+}
+
+func paceFor(in reading.ReadingPace) StatsPace {
+	return StatsPace{
+		WordsPerMinute: in.WordsPerMinute, ComicPagesPerHour: in.ComicPagesPerHour,
+		PDFPagesPerHour: in.PDFPagesPerHour, ListeningSpeed: in.ListeningSpeed,
+	}
+}
+
+func optionalPace(in *reading.ReadingPace) *StatsPace {
+	if in == nil {
+		return nil
+	}
+	pace := paceFor(*in)
+	return &pace
+}
+
+// readThroughPaces lists paces, by Read-through id, in the ids' order.
+func readThroughPaces(paces map[int]reading.ReadingPace) []StatsReadThroughPace {
+	out := make([]StatsReadThroughPace, 0, len(paces))
+	for _, id := range slices.Sorted(maps.Keys(paces)) {
+		out = append(out, StatsReadThroughPace{ReadThroughID: id, Pace: paceFor(paces[id])})
 	}
 	return out
 }
@@ -454,14 +477,21 @@ func (h *handler) stats(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 	var resp *reading.ReadingStatsResponse
+	var paces map[int]reading.ReadingPace
 	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
-		resp, err = h.reading.Stats(ctx, user, q.Year)
+		if resp, err = h.reading.Stats(ctx, user, q.Year); err != nil || q.Year != nil {
+			return err
+		}
+		paces, err = h.reading.ReadThroughPaces(ctx, user.ID)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	out := statsFor(resp)
+	if q.Year == nil {
+		out.ReadThroughPaces = readThroughPaces(paces)
+	}
 	out.FeedCursor = cursor
 	return errors.WithStack(c.JSON(http.StatusOK, out))
 }

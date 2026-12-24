@@ -331,6 +331,7 @@ fun HistoryRow(entry: HistoryEntry) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(historyOutcome(status), color = statusColor(status), style = Type.caption.semibold)
                 Text(historyDays(entry), color = Theme.mutedForeground, style = Type.caption)
+                resources().paceLine(entry.pace)?.let { Text(it, color = Theme.mutedForeground, style = Type.caption) }
                 if (entry.pending) PendingMark()
             }
         }
@@ -344,6 +345,7 @@ fun historySpoken(entry: HistoryEntry): String = listOfNotNull(
     entry.authors.takeIf(String::isNotEmpty),
     historyOutcome(HistoryRules.status(entry)),
     historyDays(entry),
+    resources().paceLine(entry.pace),
     text(R.string.not_synced_yet).takeIf { entry.pending },
 ).joinToString(", ")
 

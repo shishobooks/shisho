@@ -36,7 +36,9 @@ Time is split into days in your time zone, under **Preferences > Reading > Time 
 - **PDFs**: pages per hour, kept apart from comics since pages of text take far longer.
 - **Audiobooks**: how fast you get through the recording, where **1.5× real time** means 90 minutes of audio in an hour.
 
-Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it, and ten minutes of them in the range.
+Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it.
+
+Your reading history shows the pace of each Read-through and reading session by the same rules, so one without a pace is one that doesn't count toward Pace.
 
 ## Charts and Breakdowns
 

@@ -164,7 +164,15 @@ const busyStats = (year: number | null): ReadingStatsResponse => ({
 });
 
 const finishedRows = [
-  finishedRow(1, "Dune", { rating: 4.5 }),
+  finishedRow(1, "Dune", {
+    rating: 4.5,
+    pace: {
+      words_per_minute: null,
+      comic_pages_per_hour: null,
+      pdf_pages_per_hour: null,
+      listening_speed: 1.35,
+    },
+  }),
   finishedRow(2, "Gone", {
     read_through: readThrough(2, { book_id: null, book_title: "Gone" }),
     unlinked: true,
@@ -364,7 +372,7 @@ describe("ReadingStatsPage", () => {
     expect(pace).toHaveTextContent("Ebooks245 words per minute");
     expect(pace).toHaveTextContent("Comics85 pages per hour");
     expect(pace).toHaveTextContent("PDFs30 pages per hour");
-    expect(pace).toHaveTextContent("Audiobooks1.4× real time");
+    expect(pace).toHaveTextContent("Audiobooks1.42× real time");
     expect(screen.getByText("Bedside Kobo")).toBeInTheDocument();
     expect(screen.getByText("KOReader")).toBeInTheDocument();
     expect(screen.getByText(/time from them is estimated/)).toBeInTheDocument();
@@ -473,6 +481,8 @@ describe("ReadingStatsPage", () => {
     expect(rows[0]).toHaveTextContent("1h 30m");
     // The time counts listening too, so it isn't called reading.
     expect(rows[0]).toHaveTextContent("Time spent 1h 30m");
+    expect(rows[0]).toHaveTextContent("Pace 1.35×");
+    expect(rows[1]).not.toHaveTextContent("Pace");
 
     expect(within(rows[1]).queryByRole("link")).not.toBeInTheDocument();
     expect(within(rows[1]).getByText("Gone")).toBeInTheDocument();

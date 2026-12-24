@@ -28,14 +28,21 @@ data class Place(val name: PlaceName, val readingSeconds: Long, val listeningSec
     val seconds: Long get() = readingSeconds + listeningSeconds
 }
 
-/** A kind's pace on Reading Stats, rounded as the web shows it. */
+/** A kind's pace, rounded as the web shows it. */
 sealed interface PaceRow {
     data class WordsPerMinute(val words: Long) : PaceRow
     data class ComicPagesPerHour(val pages: Long) : PaceRow
     data class PdfPagesPerHour(val pages: Long) : PaceRow
 
-    /** Times real time, shown to one decimal at most. */
-    data class ListeningSpeed(val speed: Double) : PaceRow
+    /** Times real time, shown to two decimals at most. */
+    data class ListeningSpeed(val speed: Double) : PaceRow {
+        /** Rounds to 0, which isn't none, so it's said to be under [SMALLEST_SPEED]. */
+        val underSmallest: Boolean get() = speed < SMALLEST_SPEED / 2
+    }
+
+    companion object {
+        const val SMALLEST_SPEED = 0.01
+    }
 }
 
 /**
@@ -79,7 +86,7 @@ object StatsRules {
         }
     }.sortedByDescending { it.seconds }
 
-    /** Each kind's pace, only those with enough timed reading to say. */
+    /** Each kind's pace, only those with one. */
     fun pace(pace: StatsPace): List<PaceRow> = listOfNotNull(
         pace.wordsPerMinute?.let { PaceRow.WordsPerMinute(Math.round(it)) },
         pace.comicPagesPerHour?.let { PaceRow.ComicPagesPerHour(Math.round(it)) },

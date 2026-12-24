@@ -16,6 +16,9 @@ struct HistoryEntry: Identifiable, Hashable, Sendable {
     let endDay: String?
     /// Holds a change or reading the server hasn't confirmed.
     let pending: Bool
+    /// How fast it went, as the server last worked it out; nil without a
+    /// pace.
+    var pace: Shishoapp.StatsPace?
 }
 
 /// A List as the Add to List sheet offers it for one Book.
@@ -271,13 +274,24 @@ extension CatalogStore {
                 books[book.id] = book
             }
         }
+        let paces = try rows.isEmpty ? [:] : readThroughPaces(db)
         return rows.map { row in
             let book = (row["present"] as Int?).flatMap { books[$0] }
             let authors = (row["book_authors"] as String?).map { names($0).joined(separator: ", ") }
             return HistoryEntry(id: row["id"], book: book, title: book?.title ?? row["book_title"] ?? String(localized: "Unknown Book"),
                                 authors: book?.authors ?? authors ?? "", outcome: row["outcome"], paused: row["paused"],
-                                beginDay: row["begin_day"], endDay: row["end_day"], pending: row["pending"])
+                                beginDay: row["begin_day"], endDay: row["end_day"], pending: row["pending"], pace: paces[row["id"]])
         }
+    }
+
+    /// Each Read-through's pace, by its id. The server sends them with Reading
+    /// Stats for all time, which every sync fetches, so they come from that
+    /// copy. Empty before the first one, or from a server too old to send
+    /// them.
+    private static func readThroughPaces(_ db: Database) throws -> [Int: Shishoapp.StatsPace] {
+        guard let body = try Data.fetchOne(db, sql: "SELECT body FROM stats_cache WHERE range_key = 0"),
+              let stats = try? makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: body) else { return [:] }
+        return Dictionary(stats.readThroughPaces.map { ($0.readThroughId, $0.pace) }, uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: - Reading Stats

@@ -1,6 +1,47 @@
 import { describe, expect, it } from "vitest";
 
-import { placeRows, sessionSourceLabel } from "@/utils/readingStats";
+import {
+  formatPace,
+  placeRows,
+  sessionSourceLabel,
+} from "@/utils/readingStats";
+
+describe("formatPace", () => {
+  const none = {
+    words_per_minute: null,
+    comic_pages_per_hour: null,
+    pdf_pages_per_hour: null,
+    listening_speed: null,
+  };
+
+  it("shows a speed to the hundredth, without trailing zeros", () => {
+    expect(formatPace({ ...none, listening_speed: 1.347 })).toBe("1.35×");
+    expect(formatPace({ ...none, listening_speed: 1.5 })).toBe("1.5×");
+  });
+
+  it("shows both paces of a book read and listened to", () => {
+    expect(
+      formatPace({ ...none, words_per_minute: 249.6, listening_speed: 1.35 }),
+    ).toBe("250 words per minute · 1.35×");
+  });
+
+  it("says one word or page in the singular, as rounded", () => {
+    expect(formatPace({ ...none, words_per_minute: 1.2 })).toBe(
+      "1 word per minute",
+    );
+    expect(formatPace({ ...none, comic_pages_per_hour: 0.8 })).toBe(
+      "1 page per hour",
+    );
+    expect(formatPace({ ...none, pdf_pages_per_hour: 1.6 })).toBe(
+      "2 pages per hour",
+    );
+  });
+
+  it("shows nothing without a pace", () => {
+    expect(formatPace(none)).toBeNull();
+    expect(formatPace(null)).toBeNull();
+  });
+});
 
 describe("sessionSourceLabel", () => {
   it("names the web reader and the web player apart, and marks estimates", () => {

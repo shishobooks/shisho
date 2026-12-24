@@ -167,11 +167,14 @@ class ReadingWordingTest {
     }
 
     @Test
-    fun paceIsEachKindWithEnoughTimedReading() {
+    fun paceIsEachKindThatHasOne() {
         assertEquals(emptyList(), StatsRules.pace(StatsPace()))
         assertEquals(
             listOf(PaceRow.WordsPerMinute(251), PaceRow.ComicPagesPerHour(40), PaceRow.PdfPagesPerHour(12), PaceRow.ListeningSpeed(1.5)),
             StatsRules.pace(StatsPace(wordsPerMinute = 250.6, comicPagesPerHour = 40.2, pdfPagesPerHour = 11.5, listeningSpeed = 1.5)),
         )
+        // One that rounds to 0 isn't none.
+        assertTrue(PaceRow.ListeningSpeed(0.001).underSmallest)
+        assertFalse(PaceRow.ListeningSpeed(0.005).underSmallest)
     }
 }

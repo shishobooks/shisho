@@ -70,6 +70,30 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertFalse(confirmed[0].pending)
     }
 
+    func testHistoryShowsThePacesReadingStatsLastSaid() throws {
+        try store.apply(page("""
+        {"entries":[
+          {"kind":"read_through","id":7,"read_through":{"id":7,"book_id":1,"begin_day":"2027-01-01","end_day":"2027-01-09","outcome":"finished","paused":false}},
+          {"kind":"read_through","id":8,"read_through":{"id":8,"book_id":2,"begin_day":"2027-01-10","outcome":"underway","paused":false}}],
+         "cursor":3}
+        """))
+        func paces() throws -> [Int: Shishoapp.StatsPace?] {
+            Dictionary(uniqueKeysWithValues: try store.pool.read { try CatalogStore.history($0) }.map { ($0.id, $0.pace) })
+        }
+        // A server too old to send paces leaves them out.
+        try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data(#"{"time_zone":"UTC"}"#.utf8)),
+                            year: nil, fetchedAt: now)
+        XCTAssertEqual(try paces(), [7: nil, 8: nil])
+
+        try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
+        {"time_zone":"UTC","read_through_paces":[{"read_through_id":7,"pace":{"listening_speed":1.35}}]}
+        """.utf8)), year: nil, fetchedAt: now)
+        // A year's copy has none, and hides none.
+        try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data(#"{"time_zone":"UTC","read_through_paces":null}"#.utf8)),
+                            year: 2027, fetchedAt: now)
+        XCTAssertEqual(try paces(), [7: Shishoapp.StatsPace(listeningSpeed: 1.35), 8: nil])
+    }
+
     func testDeletingAReadThroughNotYetSentDropsItsChoice() throws {
         try store.record(.finish(book: 1), at: now)
         let id = try XCTUnwrap(store.pool.read { try CatalogStore.history($0) }.first?.id)
@@ -703,6 +727,19 @@ final class ReadingWordingTests: XCTestCase {
         XCTAssertEqual(HistoryText.days(entry("finished", "2026-03-01", "2026-03-09")), "Mar 1, 2026 to Mar 9, 2026")
         XCTAssertEqual(HistoryText.days(entry("finished", nil, "2026-03-09")), "Ended Mar 9, 2026, start date unknown")
         XCTAssertEqual(HistoryText.days(entry("abandoned", nil, nil)), "Dates unknown")
+    }
+
+    func testAPaceReadsAsTheWebsDoes() {
+        XCTAssertNil(StatsText.paceLine(nil))
+        XCTAssertNil(StatsText.paceLine(Shishoapp.StatsPace()))
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(listeningSpeed: 1.347)), "1.35×")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(listeningSpeed: 1.5)), "1.5×")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(listeningSpeed: 0.001)), "Under 0.01×")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(wordsPerMinute: 249.6, listeningSpeed: 1.35)), "250 words per minute · 1.35×")
+        XCTAssertEqual(StatsText.pace(Shishoapp.StatsPace(listeningSpeed: 1.42)).map(\.value), ["1.42× real time"])
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(wordsPerMinute: 1.2)), "1 word per minute")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(comicPagesPerHour: 0.8)), "1 page per hour")
+        XCTAssertEqual(StatsText.paceLine(Shishoapp.StatsPace(pdfPagesPerHour: 1.6)), "2 pages per hour")
     }
 
     func testADragIsAMoveAfterItsNewNeighbor() {

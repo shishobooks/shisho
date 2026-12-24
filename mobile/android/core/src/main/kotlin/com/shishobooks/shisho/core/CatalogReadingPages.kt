@@ -3,6 +3,7 @@ package com.shishobooks.shisho.core
 import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
+import com.shishobooks.shisho.api.shishoapp.StatsPace
 import com.shishobooks.shisho.api.shishoapp.StatsPeriod
 import com.shishobooks.shisho.api.shishoapp.StatsPlace
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
@@ -25,6 +26,8 @@ data class HistoryEntry(
     val endDay: String?,
     /** Holds a change or reading the server hasn't confirmed. */
     val pending: Boolean,
+    /** How fast it went, as the server last worked it out; null without a pace. */
+    val pace: StatsPace? = null,
 )
 
 /**
@@ -316,13 +319,25 @@ internal fun historyEntries(db: Db, sql: String, vararg arguments: Any?): List<H
         )
     }
     val books = bookSummaries(db, rows.mapNotNull { it.present }.toSet())
+    val paces = if (rows.isEmpty()) emptyMap() else readThroughPaces(db)
     return rows.map { row ->
         val book = row.present?.let { books[it] }
         HistoryEntry(
             id = row.id, book = book, title = book?.title ?: row.title, authors = book?.authors ?: row.authors?.let { names(it).joinToString(", ") } ?: "",
-            outcome = row.outcome, paused = row.paused, beginDay = row.beginDay, endDay = row.endDay, pending = row.pending,
+            outcome = row.outcome, paused = row.paused, beginDay = row.beginDay, endDay = row.endDay, pending = row.pending, pace = paces[row.id],
         )
     }
+}
+
+/**
+ * Each Read-through's pace, by its id. The server sends them with Reading
+ * Stats for all time, which every sync fetches, so they come from that copy.
+ * Empty before the first one, or from a server too old to send them.
+ */
+private fun readThroughPaces(db: Db): Map<Long, StatsPace> {
+    val body = db.first("SELECT body FROM stats_cache WHERE range_key = 0") { it.string(0) } ?: return emptyMap()
+    val stats = runCatching { ShishoJson.decodeFromString(StatsResponse.serializer(), body) }.getOrNull() ?: return emptyMap()
+    return stats.readThroughPaces.associate { it.readThroughId to it.pace }
 }
 
 // Reading Stats
