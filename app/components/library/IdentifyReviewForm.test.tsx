@@ -1752,6 +1752,77 @@ describe("IdentifyReviewForm component", () => {
       expect(payload.sources.identifiers).toBe("plugin");
     });
 
+    it("keeps the File's identifiers of other types and sends the set as the plugin's", async () => {
+      const user = createUser();
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({
+              identifiers: [
+                savedIdentifier("goodreads", "12345"),
+                savedIdentifier("asin", "B01OLD0000"),
+              ],
+            }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+
+      const payload = await submit(user);
+      expect(payload.fields.identifiers).toEqual([
+        { type: "asin", value: "B01ABC1234", source: "plugin" },
+        { type: "goodreads", value: "12345", source: "user" },
+      ]);
+      expect(payload.sources.identifiers).toBe("plugin");
+    });
+
+    it("lets a kept identifier be removed before accepting", async () => {
+      const user = createUser();
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({ identifiers: [savedIdentifier("goodreads", "12345")] }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+      await user.click(
+        screen.getByRole("button", { name: /remove goodreads/i }),
+      );
+
+      const payload = await submit(user);
+      expect(payload.fields.identifiers).toEqual([
+        { type: "asin", value: "B01ABC1234", source: "plugin" },
+      ]);
+      expect(payload.sources.identifiers).toBe("user");
+    });
+
+    it("shows no change when the File holds what a Scan stored from the result", () => {
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({
+              identifiers: [
+                savedIdentifier("asin", "B01ABC1234"),
+                savedIdentifier("isbn_13", "9780316769488"),
+              ],
+            }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+
+      expect(
+        screen.queryByRole("checkbox", { name: /apply identifiers/i }),
+      ).toBeNull();
+    });
+
     it("sends user for a retained entry and an added entry", async () => {
       const user = createUser();
       renderForm({

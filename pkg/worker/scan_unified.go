@@ -3886,12 +3886,15 @@ func isUnparseableFile(err error) bool {
 		!errors.Is(err, context.DeadlineExceeded)
 }
 
-// runMetadataEnrichers runs metadata enricher plugins on parsed metadata.
-// Each enricher's search() is called with the book title as query, and the first
-// result is used directly as ParsedMetadata (no conversion needed).
-// Enrichers are called in user-defined order; first non-empty value per field wins.
-// With only set, only that plugin runs, and only if it runs automatically in
-// the library.
+// runMetadataEnrichers fills parsed metadata from one enricher result. Each
+// automatic enricher that handles the File Type is searched with the book
+// title as query, and its highest-scoring result is its candidate, dropped
+// when its score is below the plugin's confidence threshold. The winner is the
+// candidate Identify would list first (mediafile.SortByConfidence): the
+// highest score, ties going to the library's plugin order, and an unscored
+// candidate only when no scored one passes. Only the winner's fields are used,
+// and the file's own metadata fills the rest. With only set, only that plugin
+// runs, and only if it runs automatically in the library.
 func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger, only *pluginIdentity) *mediafile.ParsedMetadata {
 	if w.pluginManager == nil || metadata == nil {
 		return metadata
@@ -3911,6 +3914,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 	log := logger.FromContext(ctx)
 
 	logWarn := scanWarn(ctx, log, jobLog)
+	logInfo := scanInfo(log, jobLog)
 
 	// Determine search query: use book title if available, fall back to parsed title
 	query := book.Title
@@ -3951,8 +3955,14 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		}
 	}
 
-	var enrichedMeta mediafile.ParsedMetadata
-	modified := false
+	// Each plugin's best result that passes its threshold, in plugin order.
+	type candidate struct {
+		rt       *plugins.Runtime
+		enricher *plugins.MetadataEnricherCap
+		metadata mediafile.ParsedMetadata
+	}
+	var candidates []candidate
+	belowThreshold := false
 
 	for _, rt := range runtimes {
 		// Check if enricher handles this file type
@@ -3998,31 +4008,47 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		// Take the highest-confidence result, not the first: providers rank
 		// their own results, so the exact match can come after weak ones.
 		// Ties and unscored results keep the plugin's order.
-		bestResult := slices.MaxFunc(searchResp.Results, func(a, b mediafile.ParsedMetadata) int {
-			return mediafile.CompareConfidence(a.Confidence, b.Confidence)
-		})
-		searchMeta := &bestResult
+		mediafile.SortByConfidence(searchResp.Results, func(r mediafile.ParsedMetadata) *float64 { return r.Confidence })
+		best := searchResp.Results[0]
 
 		// Check confidence threshold (if result provides a score)
-		if searchMeta.Confidence != nil {
+		if best.Confidence != nil {
 			key := rt.Scope() + "/" + rt.PluginID()
 			threshold := w.getConfidenceThresholdFromCache(thresholdCache[key])
-			if *searchMeta.Confidence < threshold {
-				logWarn("enricher result below confidence threshold, skipping", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
-					"confidence": fmt.Sprintf("%.0f%%", *searchMeta.Confidence*100),
+			if *best.Confidence < threshold {
+				logInfo("enricher result below confidence threshold, skipping", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
+					"confidence": formatConfidence(best.Confidence),
 					"threshold":  fmt.Sprintf("%.0f%%", threshold*100),
 					"book":       book.Title,
 				}))
+				belowThreshold = true
 				continue
 			}
-			log.Info("enricher auto-applying result", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
-				"confidence": fmt.Sprintf("%.0f%%", *searchMeta.Confidence*100),
-				"book":       book.Title,
-			}))
 		}
+		candidates = append(candidates, candidate{rt: rt, enricher: enricherCap, metadata: best})
+	}
+
+	// The file parser's DataSource stands unless a result is applied.
+	enrichedMeta := mediafile.ParsedMetadata{DataSource: metadata.DataSource}
+
+	mediafile.SortByConfidence(candidates, func(c candidate) *float64 { return c.metadata.Confidence })
+	if len(candidates) == 0 && belowThreshold {
+		logWarn("no enricher result passed its confidence threshold; identify the book to choose one", logger.Data{
+			"book": book.Title,
+			"file": file.Filepath,
+		})
+	}
+	if len(candidates) > 0 {
+		winner := candidates[0]
+		rt := winner.rt
+		logInfo("applying the best enricher result", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
+			"confidence": formatConfidence(winner.metadata.Confidence),
+			"book":       book.Title,
+			"file":       file.Filepath,
+		}))
 
 		// Get effective field settings for this library + plugin
-		declaredFields := enricherCap.Fields
+		declaredFields := winner.enricher.Fields
 		enabledFields, fErr := w.pluginService.GetEffectiveFieldSettings(ctx, libraryID, rt.Scope(), rt.PluginID(), declaredFields)
 		if fErr != nil {
 			logWarn("failed to get field settings", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
@@ -4036,7 +4062,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		}
 
 		// Filter to only declared and enabled fields, log warnings for undeclared
-		filteredMetadata := filterMetadataFields(searchMeta, declaredFields, enabledFields, rt.Scope(), rt.PluginID(), logWarn)
+		filteredMetadata := filterMetadataFields(&winner.metadata, declaredFields, enabledFields, rt.Scope(), rt.PluginID(), logWarn)
 
 		// Download cover from URL if coverData is empty and coverUrl is set
 		if filteredMetadata.CoverURL != "" && len(filteredMetadata.CoverData) == 0 {
@@ -4047,13 +4073,9 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 			plugins.DownloadCoverFromURL(ctx, filteredMetadata, allowedDomains, log)
 		}
 
-		// Merge: first non-empty wins per field, tracking source per field
 		enricherSource := models.PluginDataSource(rt.Scope(), rt.PluginID())
 		mergeEnrichedMetadata(&enrichedMeta, filteredMetadata, enricherSource)
-		if !modified {
-			enrichedMeta.DataSource = enricherSource
-		}
-		modified = true
+		enrichedMeta.DataSource = enricherSource
 	}
 
 	// Merge file-parsed metadata as fallback and apply page-based cover
@@ -4068,16 +4090,11 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 	enrichedMeta.WordCount = metadata.WordCount
 	enrichedMeta.WordCountFailed = metadata.WordCountFailed
 
-	// Use file parser's DataSource as fallback if no enricher modified anything
-	if !modified {
-		enrichedMeta.DataSource = metadata.DataSource
-	}
-
 	return &enrichedMeta
 }
 
 // mergeFileParserFallback merges file-parsed metadata into target as a
-// fallback for fields no enricher provided, then applies page-based-format
+// fallback for fields the winning enricher result lacks, then applies page-based-format
 // cover protection.
 //
 // For page-based formats (CBZ, PDF), plugin-provided image data
@@ -4099,7 +4116,7 @@ func mergeFileParserFallback(target, fileParsed *mediafile.ParsedMetadata, fileT
 		enricherCoverSource = target.FieldDataSources["cover"]
 	}
 
-	// Merge file-parsed metadata as fallback for fields no enricher provided.
+	// Merge file-parsed metadata as fallback for fields the winner lacks.
 	// This gives enrichers priority over file metadata (priority 2 > priority 3).
 	mergeEnrichedMetadata(target, fileParsed, fileParsed.DataSource)
 
@@ -4119,7 +4136,8 @@ func mergeFileParserFallback(target, fileParsed *mediafile.ParsedMetadata, fileT
 
 // mergeEnrichedMetadata applies fields from enrichment result to the target
 // only if the target field is currently empty/zero. Tracks which source
-// provided each field in target.FieldDataSources.
+// provided each field in target.FieldDataSources. A Scan calls it with the
+// winning enricher result and then the file's own metadata.
 func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source string) {
 	if target.FieldDataSources == nil {
 		target.FieldDataSources = make(map[string]string)
@@ -4209,9 +4227,9 @@ func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source 
 	}
 	// Identifiers are multi-valued by type, so we append new types from the enricher
 	// rather than using "first non-empty wins" like other fields. An earlier
-	// contributor keeps a type a later one also supplies. Each entry records
-	// its own contributor, and the field source stays with the first
-	// contributor because callers merge in descending priority order.
+	// contributor keeps a type a later one also supplies, so the winner's
+	// value of a type beats the file's. Each entry records its own
+	// contributor, and the field source stays with the first contributor.
 	if len(enrichment.Identifiers) > 0 {
 		existingTypes := make(map[string]bool, len(target.Identifiers))
 		for _, id := range target.Identifiers {
@@ -4892,6 +4910,14 @@ func (w *Worker) resetBookFileState(ctx context.Context, book *models.Book, file
 
 // getConfidenceThresholdFromCache returns the effective confidence threshold
 // using a pre-loaded plugin threshold value, falling back to global config or default.
+// formatConfidence renders a search result's score for the job log.
+func formatConfidence(confidence *float64) string {
+	if confidence == nil {
+		return "unscored"
+	}
+	return fmt.Sprintf("%.0f%%", *confidence*100)
+}
+
 func (w *Worker) getConfidenceThresholdFromCache(pluginThreshold *float64) float64 {
 	if pluginThreshold != nil {
 		return *pluginThreshold

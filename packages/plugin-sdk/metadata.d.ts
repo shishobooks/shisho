@@ -85,9 +85,12 @@ export interface ParsedMetadata {
   chapters?: ParsedChapter[];
   /**
    * Confidence score (0-1) indicating how well this result matches the search query.
-   * Scans apply the highest-scoring result if it meets the confidence
-   * threshold, and identify lists results highest first. Results without a
-   * score rank below scored ones and are never rejected by the threshold.
+   * Identify lists results from every enricher highest first, and a scan
+   * applies only the one result Identify would list first among those that
+   * meet their plugin's confidence threshold, so other plugins' results are
+   * not used for that file. Return complete results and honest scores.
+   * Results without a score rank below scored ones and are never rejected
+   * by the threshold.
    */
   confidence?: number;
 }

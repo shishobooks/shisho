@@ -6,7 +6,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -214,9 +213,7 @@ func aggregateEnricherSearches[T enricherRuntime](
 			})
 		}
 	}
-	slices.SortStableFunc(response.Results, func(a, b EnrichSearchResult) int {
-		return mediafile.CompareConfidence(b.Confidence, a.Confidence)
-	})
+	mediafile.SortByConfidence(response.Results, func(r EnrichSearchResult) *float64 { return r.Confidence })
 	return response
 }
 

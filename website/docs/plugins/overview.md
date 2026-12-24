@@ -78,7 +78,7 @@ From **Administration > Plugins**, select the gear button labeled **Advanced plu
    - **Never** makes that hook inactive.
 4. Select **Save Order**.
 
-For metadata enrichment, the first enricher in order that supplies an enabled field wins, and a result below the effective confidence threshold is skipped. Changing the order doesn't replace one enricher's value with another's on books already in the library; use **Refresh all metadata** on a book to apply the current order. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
+For metadata enrichment, a scan fills each file from one enricher's result: the highest-confidence result that meets its enricher's threshold, with ties going to the enricher higher in the order. Changing the order or a threshold doesn't replace values on books already in the library; use **Refresh all metadata** on a book to apply it. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
 
 ## Customize a Library
 

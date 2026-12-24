@@ -910,10 +910,12 @@ func TestScanWithPluginMetadataEnricher_Ordering(t *testing.T) {
 	assert.Equal(t, "plugin:test/enricher-first", *allBooks[0].DescriptionSource)
 }
 
-// TestScanWithPluginMetadataEnricher_CascadingFieldSources verifies that when
-// multiple enrichers provide different fields, each field's source accurately
-// reflects which enricher contributed it (per-field first-wins with correct sources).
-func TestScanWithPluginMetadataEnricher_CascadingFieldSources(t *testing.T) {
+// TestScanWithPluginMetadataEnricher_OnlyWinnerFieldSources verifies that when
+// several enrichers provide different fields, only the winning result's
+// fields are used, each with the winner as its source. The unscored results
+// tie, so the plugin order picks alpha, and beta's genres and tags, which
+// alpha lacks, are not merged in.
+func TestScanWithPluginMetadataEnricher_OnlyWinnerFieldSources(t *testing.T) {
 	t.Parallel()
 	pluginDir := t.TempDir()
 	tc := newTestContextWithPlugins(t, pluginDir)
@@ -973,7 +975,7 @@ func TestScanWithPluginMetadataEnricher_CascadingFieldSources(t *testing.T) {
 
 	installTestPlugin(t, tc, pluginDir, "enricher-alpha", enricher1Manifest, enricher1MainJS)
 
-	// Second enricher: provides genres and also tries to set description (should be ignored)
+	// Second enricher: provides genres and tags, and a description; it loses the tie, so none is used
 	enricher2Manifest := `{
   "manifestVersion": 1,
   "id": "enricher-beta",
@@ -1039,27 +1041,17 @@ func TestScanWithPluginMetadataEnricher_CascadingFieldSources(t *testing.T) {
 	require.NotNil(t, book.Description)
 	assert.Equal(t, "Description from Alpha", *book.Description)
 
-	// Genres should come from beta (alpha didn't provide genres)
-	require.Len(t, book.BookGenres, 2)
-
-	// Verify per-field sources
-	alphaSource := "plugin:test/enricher-alpha"
-	betaSource := "plugin:test/enricher-beta"
+	// Beta lost, so its genres and tags are not used even though alpha has none
+	assert.Empty(t, book.BookGenres, "the losing enricher's genres must not be merged in")
+	assert.Empty(t, book.BookTags, "the losing enricher's tags must not be merged in")
+	assert.Nil(t, book.GenreSource)
+	assert.Nil(t, book.TagSource)
 
 	// Description source should be alpha
+	alphaSource := "plugin:test/enricher-alpha"
 	require.NotNil(t, book.DescriptionSource)
 	assert.Equal(t, alphaSource, *book.DescriptionSource,
 		"DescriptionSource should reflect alpha enricher which provided it")
-
-	// Genre source should be beta
-	require.NotNil(t, book.GenreSource)
-	assert.Equal(t, betaSource, *book.GenreSource,
-		"GenreSource should reflect beta enricher which provided genres")
-
-	// Tag source should be beta
-	require.NotNil(t, book.TagSource)
-	assert.Equal(t, betaSource, *book.TagSource,
-		"TagSource should reflect beta enricher which provided tags")
 
 	// Publisher source should be alpha
 	file := book.Files[0]

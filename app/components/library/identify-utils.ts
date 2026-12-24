@@ -104,28 +104,30 @@ function dedupeIdentifiersByType(
 
 const identifierKey = (id: IdentifierEntry) => `${id.type}|${id.value.trim()}`;
 
+/** The proposed identifiers: the result's, plus the File's own of every type
+ * the result lacks. Where both have a type, the result's value is proposed.
+ * This is the set a Scan stores from a result, so Identify on that result
+ * shows no change. */
 export function resolveIdentifiers(
   current: IdentifierEntry[],
   incoming: IdentifierEntry[],
 ): { value: IdentifierEntry[]; status: FieldStatus } {
   const dedupedIncoming = dedupeIdentifiersByType(incoming);
+  const incomingTypes = new Set(dedupedIncoming.map((id) => id.type));
+  const proposed = [
+    ...dedupedIncoming,
+    ...current.filter((id) => !incomingTypes.has(id.type)),
+  ];
 
-  if (current.length === 0 && dedupedIncoming.length === 0) {
+  if (current.length === 0 && proposed.length === 0) {
     return { value: [], status: "unchanged" };
   }
   if (current.length === 0) {
-    return { value: dedupedIncoming, status: "new" };
+    return { value: proposed, status: "new" };
   }
-  if (dedupedIncoming.length === 0) {
-    return { value: current, status: "unchanged" };
-  }
-
-  // Overwrite: use incoming identifiers directly (replacing current).
   return {
-    value: dedupedIncoming,
-    status: identifierSetsEqual(current, dedupedIncoming)
-      ? "unchanged"
-      : "changed",
+    value: proposed,
+    status: identifierSetsEqual(current, proposed) ? "unchanged" : "changed",
   };
 }
 
@@ -160,9 +162,12 @@ export function identifierEntryIntent(
 
 /**
  * Field-level Identify source intent for the identifier collection: "plugin"
- * only when the final collection equals the Plugin Proposal as a set of
- * (type, trimmed value). Any other nonempty composition, and a clear, is
- * "user"; the server nulls the aggregate source on a clear either way.
+ * only when the final collection equals the proposed set as a set of
+ * (type, trimmed value). The proposed set is the result's identifiers plus
+ * the File's own of other types (resolveIdentifiers), so accepting it
+ * untouched is a Proposal Acceptance (ADR 0006). Any other nonempty
+ * composition, and a clear, is "user"; the server nulls the aggregate source
+ * on a clear either way.
  */
 export function identifierCollectionIntent(
   finalValue: IdentifierEntry[],

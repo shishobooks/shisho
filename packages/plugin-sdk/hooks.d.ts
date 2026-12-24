@@ -105,7 +105,11 @@ export interface FileParserHook {
 
 /** Metadata enricher hook. */
 export interface MetadataEnricherHook {
-  /** Search for candidate results from external sources. */
+  /**
+   * Search for candidate results from external sources. A scan fills a file
+   * from one result across all enrichers, the highest `confidence` that
+   * passes its threshold, so each result should be complete.
+   */
   search(context: SearchContext): SearchResponse;
 }
 

@@ -1321,7 +1321,7 @@ export function IdentifyReviewForm({
       }));
       sources.identifiers = identifierCollectionIntent(
         identifiers,
-        proposedIdentifiers,
+        defaults.identifiers.value,
       );
     }
     if (decisions.cover && coverSelection === "new") {
