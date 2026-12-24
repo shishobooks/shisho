@@ -15,7 +15,7 @@ A single media file (EPUB, KePub, MOBI, AZW3, M4B, MP3, CBZ, PDF, etc.) belongin
 _Avoid_: asset, media
 
 **Track**:
-One audio file on disk that is a piece of an audiobook **File**, such as one chapter or one CD track. A File's Tracks play in order as one audiobook, so a time in it counts from the start of its first Track. A single-file audiobook is a File of one Track. A Scan puts a Book's audio files of one File Type and the same narrators into one File, unless the user split that File into one per Track or combined Files themselves, which later Scans keep.
+One audio file on disk that is a piece of an audiobook **File**, such as one chapter or one CD track. A File's Tracks play in order as one audiobook, so a time in it counts from the start of its first Track. A single-file audiobook is a File of one Track. A Scan puts a Book's audio files of one File Type and the same narrators into one File, unless the user split that File into one per Track, combined Files, or reordered a File's Tracks themselves, which later Scans keep.
 _Avoid_: part, segment, chapter (a chapter is a place to navigate to, and need not line up with a Track)
 
 **File Type**:
@@ -127,7 +127,7 @@ Delivering a **File** as a File Type other than its own, done at delivery time a
 _Avoid_: transcoding, export
 
 **Input Conversion**:
-A plugin turning a file into a new **File** during a **Scan**, of another File Type or the same one. Unlike a **Conversion**, its result is stored in the library, beside the file it came from. That file stays unless an admin has Shisho delete originals once their new File is imported; the plugin itself never deletes one.
+A plugin turning a file into a new **File** during a **Scan**, or before the user reviews an **Upload**, of another File Type or the same one. Unlike a **Conversion**, its result is stored in the library once imported, beside the file it came from. That file stays unless an admin has Shisho delete originals once their new File is imported; the plugin itself never deletes one.
 _Avoid_: conversion (alone)
 
 **DRM-protected file**:
@@ -138,6 +138,10 @@ _Avoid_: locked file, encrypted file (a PDF protected only by a standard passwor
 
 **Scan**:
 The process of discovering and importing files from the filesystem into a library, extracting embedded metadata and resolving resources by name.
+
+**Upload**:
+One user's batch of files sent from their browser, rather than placed on the server's disk for a **Scan** to find. Shisho proposes the **Books**, **Files**, and **Tracks** they would make, the user corrects that, and nothing joins a **Library** until the user adds it. A user who can edit Books also chooses for each one whether plugins fill in its metadata on their own or the user goes through **Identify**. A user has at most one Upload open at a time, and one that added something is kept as a record of who added what (ADR 0040).
+_Avoid_: import (a Scan imports files, and a **History Import** brings in reading history), draft
 
 **Identify**:
 An interactive workflow where a user matches a book against an external source (via plugins) to enrich metadata.
@@ -279,6 +283,7 @@ _Avoid_: sample library, fixtures (those are test data)
 - A user has one set of default **Delivery Rules**, which follow Shisho's built-in rules until edited; a **Device** follows them, follows its Device type's preset, or has its own, except a **Shisho app** Device, which has none
 - An admin creates many **Invite Links**; an **Invite Link** adds at most one user
 - A **Book** has many **Share Links**; a **Share Link** belongs to exactly one **Book** and is created by one user
+- An **Upload** belongs to one user, and its **Books** may go to several **Libraries**
 - A user has at most one **Reading Status** and one **Rating** per **Book**, many **Read-throughs** per Book (at most one underway, and none underway while the Book is **Reference**), and one **To Read** queue
 - A user has at most one **Reading Position** per **File**, and many **Bookmarks** per audiobook File
 - A **Read-through** belongs to at most one **Book**; one that belongs to none is an **Unlinked Read-through**

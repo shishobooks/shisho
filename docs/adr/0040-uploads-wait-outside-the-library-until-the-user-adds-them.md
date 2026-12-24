@@ -1,0 +1,22 @@
+# Uploads wait outside the Library until the user adds them
+
+Until now a Book reached Shisho only by being placed in a Library's folder, where a **Scan** or the folder monitor found it, grouped it by folder, and enriched it with nobody watching. An **Upload** has a user in front of it, so it works differently. Files sent from the browser are held outside every Library path. Shisho reads them there and proposes the Books, Files, and Tracks they would make. Only when the user adds them do they move into the Library's folder and go through the same import a Scan uses, without its enrichment. Right after, Automatic applies the result a Scan would pick, and **Identify** lets the user go through the matches or edit by hand. The user chooses between them for each Book, and for a single File when needed. Someone who can upload but not edit Books always gets Automatic.
+
+## Considered options
+
+- **Save uploads into the Library's folder and let the folder monitor find them.** This needs almost no new code, but it is what made adding Books slow to begin with: a wait, a grouping the user can't see coming, and plugin values to undo afterwards. The monitor also has no way to tell a finished file from one still arriving.
+- **Import each file as it arrives and fix the grouping afterwards** with Move, Combine, and Merge. Wrong groupings are cheap to correct in a proposal and expensive once Files, covers, and Sidecars exist and organizing has renamed them.
+- **Edit metadata in the review, before anything is added.** Identify and the edit forms work on Books and Files that exist, so this would have meant a second metadata editor that behaves almost like the first.
+- **Hold files in a hidden folder inside the Library path**, which makes adding them an instant rename. Rejected because the user would have to choose the Library and path before uploading anything, and one Upload can go to several.
+
+## Consequences
+
+- **Uploads group by content, Scans by folder.** Someone may drop a folder of 30 unrelated EPUBs, which a Scan would make one Book. An Upload groups ebooks by title and author, with the rules that match a **History Import** to Books, and an audiobook joins an ebook's Book the same way. Audio files are grouped into one audiobook by File Type, narrators, and either folder or album tag. A shared folder never joins audio files whose album tags disagree. Where the result differs from what a Scan would make, it is kept as the user's own grouping (ADR 0035).
+- **Only enrichers wait for the user's choice.** Plugin file parsers and **Input Conversions** always run, and Input Conversions run before the review so that it shows the File they made. They use the enabled input converters and order of the Library the Book is going to, so choosing a Library where those differ converts the file again.
+- **The first File sets the Book's fields.** When an Upload brings several Files of one Book, those the user identifies go before automatic ones, and ebooks before audiobooks. A later File, or one added to a Book already in the Library, fills in its own fields, and automatic metadata never replaces a value a user or plugin gave the Book.
+- **The holding folder is a setting of its own**, because audiobooks are large and its default shares a disk with the database. Shisho turns a file away rather than fill that disk. Adding a file to a Library on another disk is a copy, made under a temporary name so that a Scan never finds half a file.
+- **Scans and the folder monitor leave a Book's paths alone while it's being added**, even after a restart. Otherwise one could import the File first, group it by folder, and enrich it before the user has gone through Identify.
+- **Files travel in pieces, over the tus protocol.** Proxies cap the size of one request, some at 1 MB, and an audiobook can take an hour to send. The browser shrinks its pieces when a proxy refuses one, and carries on where it stopped after a dropped connection.
+- **A finished Upload that added something is kept as a record** of who added what, with each file's original name, which organizing otherwise loses. Nothing shows it yet; it is kept from the start because it can't be reconstructed later.
+- **Uploading is a permission of its own.** Editors don't gain it on upgrade. The built-in Librarian role is an Editor who can also upload.
+- **Files placed on disk behave as before**, enrichment included.
