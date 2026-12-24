@@ -515,10 +515,15 @@ final class APIClient: Sendable {
         return info
     }
 
-    func signIn(username: String, password: String, deviceName: String) async throws -> Shishoapp.SignInResponse {
+    /// Signs in, sending earlierCredentials (`EarlierCredentials`) only when
+    /// there are some, since a server that doesn't list them refuses the
+    /// field.
+    func signIn(username: String, password: String, deviceName: String,
+                earlierCredentials: [String] = []) async throws -> Shishoapp.SignInResponse {
         let payload = Shishoapp.SignInPayload(
             username: username, password: password, installationId: Installation.id,
-            deviceName: deviceName, appVersion: Installation.appVersion
+            deviceName: deviceName, appVersion: Installation.appVersion,
+            earlierCredentials: earlierCredentials.isEmpty ? nil : earlierCredentials
         )
         do {
             return try APIClient.signInResponse(await data("mobile/sign-in", method: "POST", body: try JSONEncoder().encode(payload)))

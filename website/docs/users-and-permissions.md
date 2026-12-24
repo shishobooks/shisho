@@ -228,11 +228,11 @@ Each Device has its own [Delivery Rules](./supported-formats.md#delivery-rules),
 
 Under the rules, the Device's page previews how many of the books it reaches the Device receives, and how many it receives nothing of. For a Kobo, Shisho asks before saving a change that switches books on it between KePub and EPUB; see [Kobo Sync](./kobo-sync.md#moving-to-a-different-edition).
 
-To check one book, open the **Devices** tab on its page, which shows what each of your Devices receives of it, or why it receives nothing.
+To check one book, open the **Devices** tab on its page, which shows what each of your Devices receives of it, or why it receives nothing. A Shisho app Device that's signed out isn't listed.
 
 ### Delete a Device
 
-Deleting a Device under **Devices** cannot be undone. The Device stops working immediately, however it connects, and Shisho forgets what it has synced to the Device. To use the hardware again, add a new Device and set it up again.
+Deleting a Device under **Devices** cannot be undone. The Device stops working immediately, however it connects, and Shisho forgets what it has synced to the Device. To use the hardware again, add a new Device and set it up again. For a Shisho app Device, sign in from the app again instead: it gets a new Device, which takes over the old one's reading history.
 
 ### Manage Every User's Devices
 

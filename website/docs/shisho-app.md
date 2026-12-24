@@ -16,7 +16,7 @@ In the app, enter the server's address and the same username and password you us
 
 An account can have several addresses, such as one on your home network and one for away from home, listed under **Account > Addresses**. The app uses the first address in that list that answers as the same server, so put the home address first.
 
-Signing in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings, or its make and model when it has none. Signing out keeps the Device, marked **Signed out**, and signing in again on the same phone or tablet takes it back, even after deleting and reinstalling the app, so its reading history stays under one name in your stats.
+Signing in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings, or its make and model when it has none. Signing out keeps the Device, marked **Signed out**, and signing in again on the same phone or tablet takes it back. A Device with no reading history is deleted instead. On iPhone and iPad, signing in after deleting and reinstalling the app takes the Device back too; on Android, only when you signed out before deleting the app.
 
 A user who must change their password signs in on the web first: the app refuses the sign-in until the password is changed. The role needs Books Read.
 

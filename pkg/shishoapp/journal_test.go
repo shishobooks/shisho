@@ -144,8 +144,9 @@ func TestJournal_MalformedBatchIsRefused(t *testing.T) {
 }
 
 // Repeats are ignored by user, installation, and event id: after the user
-// deleted what the event produced, and after the installation signed out
-// and in again.
+// deleted what the event produced, and after the installation signed in
+// again as a new Device, as it does once the Device it signed out of
+// recorded nothing.
 func TestJournal_DedupesAcrossDeletesAndSignIns(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

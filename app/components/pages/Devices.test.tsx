@@ -379,7 +379,7 @@ describe("DeviceDetail", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent(
-      /signs this installation of the Shisho app out/,
+      /signs the Shisho app on "iPhone" out of your account and deletes this Device/,
     );
   });
 
@@ -389,7 +389,7 @@ describe("DeviceDetail", () => {
     renderAt("/user/devices/app-1");
 
     expect(await screen.findByTestId("device-status")).toHaveTextContent(
-      /^Signed out .*2026.*\. Signing in from the Shisho app on this device again picks this Device back up\.$/,
+      /^Signed out .*2026.*\. Signing in again from the Shisho app on “iPhone” picks this Device back up\.$/,
     );
 
     await user.click(screen.getByRole("button", { name: "Delete" }));

@@ -492,6 +492,117 @@ func TestSignIn_NamesTheDeviceOnSessionsADeleteLeftUnnamed(t *testing.T) {
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE source_device_id IS NULL`))
 }
 
+// A Device that recorded nothing has no history to keep together, such as
+// one a sign-in made that the app then abandoned, so signing out deletes
+// it.
+func TestSignOut_DeletesADeviceThatRecordedNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addUser()
+	credential := f.signIn()
+
+	rec := f.do(call{method: http.MethodDelete, path: "/mobile/device", credential: credential})
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM devices`))
+}
+
+// Signing in again while the installation's Device is still signed in
+// makes another Device and leaves the first one's credential working: it's
+// "Sign In Separately", or a sign-in the app then abandons, and the
+// account on the first one is still using it.
+func TestSignIn_WhileTheDeviceIsSignedInMakesAnother(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.audiobook()
+	userID := f.addUser()
+	now := time.Now()
+	f.accountSince(userID, now.Add(-time.Hour))
+	first := f.signIn()
+	f.journal(first, now, event("s1", JournalEventReadingSession, now, session(now.Add(-20*time.Minute), now.Add(-10*time.Minute))))
+
+	second := f.signIn()
+
+	assert.NotEqual(t, deviceIDFor(t, f, first), deviceIDFor(t, f, second))
+	rec := f.do(call{path: "/mobile/changes?cursor=0", credential: first})
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	// Abandoning the second signs out only the second.
+	rec = f.do(call{method: http.MethodDelete, path: "/mobile/device", credential: second})
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: first})
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// An app reinstalled without signing out sends the credential it kept from
+// before. The installation's Device it names comes back, signed in or not,
+// with a new credential, and an earlier credential of anyone else's Device
+// changes nothing.
+func TestSignIn_TakesBackTheDeviceAnEarlierCredentialNames(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.audiobook()
+	userID := f.addUser()
+	now := time.Now()
+	f.accountSince(userID, now.Add(-time.Hour))
+	before := f.signIn()
+	deviceID := deviceIDFor(t, f, before)
+	f.journal(before, now, event("s1", JournalEventReadingSession, now, session(now.Add(-20*time.Minute), now.Add(-10*time.Minute))))
+	otherInstallation := f.signInAs("install-2")
+
+	resp := f.signInWith("install-1", []string{"nobody's", otherInstallation, before})
+
+	assert.Equal(t, deviceID, resp.DeviceID)
+	assert.Equal(t, 2, f.count(`SELECT COUNT(*) FROM devices`))
+	rec := f.do(call{path: "/mobile/changes?cursor=0", credential: before})
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: otherInstallation})
+	assert.Equal(t, http.StatusOK, rec.Code)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential})
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// A sign-out that took its credential's word before a sign-in took the
+// Device back leaves the Device the sign-in now holds alone.
+func TestSignOutApp_LeavesADeviceASignInTookSince(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.audiobook()
+	userID := f.addUser()
+	now := time.Now()
+	f.accountSince(userID, now.Add(-time.Hour))
+	credential := f.signIn()
+	f.journal(credential, now, event("s1", JournalEventReadingSession, now, session(now.Add(-20*time.Minute), now.Add(-10*time.Minute))))
+	stale, err := f.h.devices.GetByCredential(f.ctx, credential)
+	require.NoError(t, err)
+	rec := f.do(call{method: http.MethodDelete, path: "/mobile/device", credential: credential})
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	again := f.signIn()
+
+	require.NoError(t, f.h.devices.SignOutApp(f.ctx, stale))
+
+	device, err := f.h.devices.Retrieve(f.ctx, userID, stale.ID)
+	require.NoError(t, err)
+	assert.Nil(t, device.SignedOutAt)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: again})
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// signInWith signs the reader in from installation, sending the earlier
+// credentials it kept.
+func (f *fixture) signInWith(installation string, earlier []string) SignInResponse {
+	f.t.Helper()
+	body, err := json.Marshal(SignInPayload{
+		Username: "reader", Password: testPassword, InstallationID: installation, DeviceName: "iPhone", AppVersion: "1.0.0 (1)",
+		EarlierCredentials: &earlier,
+	})
+	require.NoError(f.t, err)
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: string(body)})
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp SignInResponse
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	return resp
+}
+
 func deviceIDFor(t *testing.T, f *fixture, credential string) string {
 	t.Helper()
 	device, err := f.h.devices.GetByCredential(f.ctx, credential)

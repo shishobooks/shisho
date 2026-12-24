@@ -44,10 +44,22 @@ func init() {
 	}
 
 	down := func(ctx context.Context, db *bun.DB) error {
-		// Sessions named again keep their Device, which older code reads
-		// the same way.
-		_, err := db.ExecContext(ctx, `ALTER TABLE devices DROP COLUMN signed_out_at`)
-		return errors.WithStack(err)
+		return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			statements := []string{
+				// Older code would list a signed-out Device as signed in, so
+				// it goes as signing out used to delete it, and its Reading
+				// Sessions name none again. Sessions named again keep their
+				// Device, which older code reads the same way.
+				`DELETE FROM devices WHERE signed_out_at IS NOT NULL`,
+				`ALTER TABLE devices DROP COLUMN signed_out_at`,
+			}
+			for _, stmt := range statements {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return errors.WithStack(err)
+				}
+			}
+			return nil
+		})
 	}
 
 	Migrations.MustRegister(up, down)

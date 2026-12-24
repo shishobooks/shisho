@@ -35,16 +35,26 @@ type ServerInfo struct {
 }
 
 // SignInPayload signs an installation in with the user's username and
-// password, which creates a Shisho app Device for it.
+// password. It takes back the Shisho app Device an earlier credential
+// names, or else the installation's newest signed-out one, or else makes a
+// new one.
 type SignInPayload struct {
 	Username string `json:"username" mod:"trim" validate:"required,max=256"`
 	Password string `json:"password" validate:"required,max=1024"`
-	// InstallationID is the installation's own id, made when the app was
-	// installed and kept across signing out and back in.
+	// InstallationID is the installation's own id, kept across signing out
+	// and back in, and on iOS across reinstalling the app.
 	InstallationID string `json:"installation_id" mod:"trim" validate:"required,max=64"`
 	// DeviceName names the hardware, such as "iPhone", for the Device list.
 	DeviceName string `json:"device_name" mod:"trim" validate:"required,max=100"`
 	AppVersion string `json:"app_version" mod:"trim" validate:"required,max=64"`
+	// EarlierCredentials are credentials this server gave the installation
+	// that no account on it holds any more, such as after the app was
+	// deleted and installed again without signing out. The Device one of
+	// them names is taken back, signed in or not. Sent only to a server
+	// listing CapabilityEarlierCredentials, since one from before refuses
+	// a field it doesn't know; a pointer, so the apps leave it out
+	// otherwise.
+	EarlierCredentials *[]string `json:"earlier_credentials,omitempty" validate:"omitempty,max=16,dive,max=256"`
 }
 
 // SignInResponse is what the installation keeps for the account: the

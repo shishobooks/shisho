@@ -48,9 +48,14 @@ func TestKeepSignedOutAppDevices_NamesTheInstallationsDeviceOnItsSessions(t *tes
 	assert.Equal(t, sql.NullString{}, device(2), "an installation with no Device left")
 	assert.Equal(t, sql.NullString{String: "old", Valid: true}, device(3), "a session naming a Device keeps it")
 
+	_, err = db.ExecContext(ctx, `UPDATE devices SET signed_out_at = '2026-03-01' WHERE id = 'old'`)
+	require.NoError(t, err)
 	_, err = migrator.Rollback(ctx)
 	require.NoError(t, err)
 	var count int
 	require.NoError(t, db.NewRaw(`SELECT COUNT(*) FROM pragma_table_info('devices') WHERE name = 'signed_out_at'`).Scan(ctx, &count))
 	assert.Zero(t, count, "rolling back drops the column")
+	var left []string
+	require.NoError(t, db.NewRaw(`SELECT id FROM devices ORDER BY id`).Scan(ctx, &left))
+	assert.Equal(t, []string{"new", "theirs"}, left, "rolling back deletes signed-out Devices, as signing out did")
 }

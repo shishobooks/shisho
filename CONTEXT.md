@@ -103,7 +103,7 @@ Shisho's add-on for KOReader. It signs into a Shisho server as a KOReader **Devi
 _Avoid_: Shisho plugin, sync plugin (a plugin in Shisho runs on the server)
 
 **Shisho app**:
-Shisho's own app for phones and tablets. A user signs in with the same username and password as on the web, and an installation's first sign-in creates a **Device** of that user on that server. The installation keeps that Device across signing out and back in, and across deleting and reinstalling the app, so its reading history stays together. One installation can be signed into several servers and accounts at once and switches between them, but never shows them as one combined library.
+Shisho's own app for phones and tablets. A user signs in with the same username and password as on the web, and an installation's first sign-in creates a **Device** of that user on that server. Signing in again takes that Device back once it signed out, or, after the app was deleted and installed again, when the app kept its credential, so the installation's reading history stays together. A sign-in while the Device is still signed in, as for a second account of the same user, creates another. One installation can be signed into several servers and accounts at once and switches between them, but never shows them as one combined library.
 _Avoid_: mobile app, client, companion app
 
 **Server Address**:

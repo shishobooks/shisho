@@ -41,15 +41,14 @@ enum Installation {
     static let updateURL = URL(string: "https://apps.apple.com/app/id6840226801")!
 
     private static let installationIDKey = "installationID"
-    /// Set once the id in the settings is also in the Keychain. Settings
-    /// with it but a Keychain without the id came from a backup of another
-    /// phone, whose id isn't this one's.
-    private static let inKeychainKey = "installationIDInKeychain"
 
     /// The installation's own id, made the first time it's needed. The
     /// server takes this installation's Device back by it when it signs in
     /// again, so it's kept across signing out and back in, and in the
-    /// Keychain, across deleting and reinstalling the app.
+    /// Keychain, across deleting and reinstalling the app. A backup restored
+    /// onto another phone brings the settings' copy along, which is harmless:
+    /// the server takes back only a Device that signed out, or one an
+    /// earlier credential names, and credentials stay on their phone.
     static var id: String {
         id(vault: KeychainInstallationIDVault(), defaults: .standard)
     }
@@ -57,6 +56,11 @@ enum Installation {
     static func id(vault: some InstallationIDVault, defaults: UserDefaults) -> String {
         switch vault.read() {
         case .found(let kept):
+            // Copied to the settings too, which stand in while the Keychain
+            // can't be read, so the id doesn't change then.
+            if defaults.string(forKey: installationIDKey) != kept {
+                defaults.set(kept, forKey: installationIDKey)
+            }
             return kept
         case .unavailable:
             // Before the phone's first unlock since it started, or in a
@@ -70,12 +74,9 @@ enum Installation {
         case .missing:
             // An install from before the id was kept in the Keychain keeps
             // its id, so its Device is still its own.
-            let earlier = defaults.bool(forKey: inKeychainKey) ? nil : defaults.string(forKey: installationIDKey)
-            let id = earlier ?? newID()
+            let id = defaults.string(forKey: installationIDKey) ?? newID()
             defaults.set(id, forKey: installationIDKey)
-            if vault.write(id) {
-                defaults.set(true, forKey: inKeychainKey)
-            }
+            _ = vault.write(id)
             return id
         }
     }
@@ -97,5 +98,26 @@ enum Installation {
     /// this is the model; people can rename the Device on the web.
     @MainActor static var deviceName: String {
         DeviceModels.current ?? UIDevice.current.model
+    }
+}
+
+/// Credentials an earlier copy of the app kept that no account here holds
+/// any more, as after the app was deleted and installed again without
+/// signing out. A sign-in sends those its server gave, and the server takes
+/// back the Device one names, so its Reading Sessions stay together.
+enum EarlierCredentials {
+    /// What a server that takes them lists (`SignInPayload.earlierCredentials`).
+    /// One from before refuses the field.
+    static let capability = "earlier_credentials"
+
+    /// At most as many as the server takes.
+    static let limit = 16
+
+    /// The credentials of kept that the server with instanceID gave and no
+    /// account in accountIDs holds. One saved before credentials kept their
+    /// origin is never sent, as it may be another server's.
+    static func toSend(_ kept: [Keychain.KeptCredential], instanceID: String, accountIDs: Set<String>) -> [Keychain.KeptCredential] {
+        guard !instanceID.isEmpty else { return [] }
+        return Array(kept.filter { !accountIDs.contains($0.accountID) && $0.origin?.instanceID == instanceID }.prefix(limit))
     }
 }

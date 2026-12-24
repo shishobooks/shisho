@@ -3,8 +3,7 @@ import XCTest
 
 /// The installation id, which the server takes the installation's Device
 /// back by when it signs in again: kept in the Keychain so deleting and
-/// reinstalling the app keeps it, but not carried to another phone by a
-/// backup.
+/// reinstalling the app keeps it.
 final class InstallationTests: XCTestCase {
     /// A Keychain held in memory.
     private final class Vault: InstallationIDVault {
@@ -51,19 +50,17 @@ final class InstallationTests: XCTestCase {
         XCTAssertEqual(vault.kept, .found("earlier"))
     }
 
-    /// A backup brings the app's settings to another phone, but not its
-    /// Keychain item, so that phone gets an id of its own rather than taking
-    /// the first phone's Device.
-    func testABackupRestoredOnAnotherPhoneMakesANewID() throws {
-        let first = Vault()
+    /// A reinstall's id read while the Keychain could be read stands in
+    /// once it can't, rather than a new one.
+    func testAReinstallKeepsItsIDWhileTheKeychainCantBeRead() throws {
+        let vault = Vault()
+        vault.kept = .found("kept")
         let defaults = try defaults()
-        let id = Installation.id(vault: first, defaults: defaults)
+        XCTAssertEqual(Installation.id(vault: vault, defaults: defaults), "kept")
 
-        let restored = Vault()
-        let made = Installation.id(vault: restored, defaults: defaults)
+        vault.kept = .unavailable
 
-        XCTAssertNotEqual(made, id)
-        XCTAssertEqual(restored.kept, .found(made))
+        XCTAssertEqual(Installation.id(vault: vault, defaults: defaults), "kept")
     }
 
     /// Before the phone's first unlock since it started, the Keychain can't
@@ -90,5 +87,39 @@ final class InstallationTests: XCTestCase {
         let id = Installation.id(vault: vault, defaults: defaults)
 
         XCTAssertEqual(Installation.id(vault: vault, defaults: defaults), id)
+    }
+}
+
+/// Which kept credentials a sign-in sends: only those its own server gave,
+/// that no account here holds.
+final class EarlierCredentialsTests: XCTestCase {
+    private func kept(_ account: String, instance: String?) -> Keychain.KeptCredential {
+        Keychain.KeptCredential(accountID: account, credential: "credential-\(account)",
+                                origin: instance.map { Keychain.CredentialOrigin(instanceID: $0, deviceID: "device-\(account)") })
+    }
+
+    func testSendsOnlyThisServersCredentialsNoAccountHolds() {
+        let all = [
+            kept("gone", instance: "server"),
+            kept("here", instance: "server"),
+            kept("elsewhere", instance: "other"),
+            // Saved before credentials kept their origin, so it may be
+            // another server's.
+            kept("unknown", instance: nil),
+        ]
+
+        let sent = EarlierCredentials.toSend(all, instanceID: "server", accountIDs: ["here"])
+
+        XCTAssertEqual(sent.map(\.accountID), ["gone"])
+    }
+
+    func testSendsNoneToAServerWithoutAnInstanceID() {
+        XCTAssertEqual(EarlierCredentials.toSend([kept("gone", instance: "")], instanceID: "", accountIDs: []), [])
+    }
+
+    func testSendsNoMoreThanTheServerTakes() {
+        let all = (0..<20).map { kept("gone-\($0)", instance: "server") }
+
+        XCTAssertEqual(EarlierCredentials.toSend(all, instanceID: "server", accountIDs: []).count, EarlierCredentials.limit)
     }
 }

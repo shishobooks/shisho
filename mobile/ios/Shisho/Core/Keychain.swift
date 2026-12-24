@@ -43,6 +43,53 @@ enum Keychain {
         ]
     }
 
+    /// Where a credential came from: its server, by instance id, and the
+    /// Device it signs in as. It's kept with the credential so that once no
+    /// account here holds it, as after the app was deleted and installed
+    /// again, it goes back only to the server that gave it.
+    struct CredentialOrigin: Codable, Equatable, Sendable {
+        var instanceID: String
+        var deviceID: String
+    }
+
+    /// A credential in the Keychain, the account it was saved for, and,
+    /// when this version or a later one saved it, where it came from.
+    struct KeptCredential: Equatable, Sendable {
+        let accountID: String
+        let credential: String
+        let origin: CredentialOrigin?
+    }
+
+    /// Every credential in the Keychain, those of accounts no longer here
+    /// included.
+    static func keptCredentials() -> [KeptCredential] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ]
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
+              let found = items as? [[String: Any]]
+        else { return [] }
+        return found.compactMap { attributes in
+            guard let accountID = attributes[kSecAttrAccount as String] as? String,
+                  let credential = credential(for: accountID)
+            else { return nil }
+            let origin = (attributes[kSecAttrGeneric as String] as? Data)
+                .flatMap { try? JSONDecoder().decode(CredentialOrigin.self, from: $0) }
+            return KeptCredential(accountID: accountID, credential: credential, origin: origin)
+        }
+    }
+
+    /// Records where the account's credential came from, for one saved
+    /// before credentials kept it.
+    static func noteOrigin(_ origin: CredentialOrigin, for accountID: String) {
+        guard let data = try? JSONEncoder().encode(origin) else { return }
+        SecItemUpdate(baseQuery(accountID) as CFDictionary, [kSecAttrGeneric as String: data] as CFDictionary)
+    }
+
     static func credential(for accountID: String) -> String? {
         var query = baseQuery(accountID)
         query[kSecReturnData as String] = true
@@ -60,10 +107,13 @@ enum Keychain {
 
     /// Saves the credential, or throws when the Keychain refuses it, such
     /// as for a build with no signature to own the item.
-    static func setCredential(_ credential: String, for accountID: String) throws {
+    static func setCredential(_ credential: String, for accountID: String, from origin: CredentialOrigin? = nil) throws {
         removeCredential(for: accountID)
         var query = baseQuery(accountID)
         query[kSecValueData as String] = Data(credential.utf8)
+        if let origin, let data = try? JSONEncoder().encode(origin) {
+            query[kSecAttrGeneric as String] = data
+        }
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw WriteError(status: status) }

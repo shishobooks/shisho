@@ -113,17 +113,22 @@ func TestBookDevices_LeavesOutASignedOutAppDevice(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	b := f.book(f.library("Novels"), "Novel", models.FileTypeEPUB, "", "")
-	app, err := f.svc.deviceService.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
+	signedOut, err := f.svc.deviceService.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
 		Name: "iPhone", InstallationID: "install-1", AppVersion: "0.1.0 (1)",
 	})
 	require.NoError(t, err)
-	require.NoError(t, f.svc.deviceService.SignOutApp(ctx, app))
+	// As SignOutApp leaves a Device that recorded Reading Sessions.
+	_, err = f.db.ExecContext(ctx, `UPDATE devices SET signed_out_at = CURRENT_TIMESTAMP WHERE id = ?`, signedOut.ID)
+	require.NoError(t, err)
+	signedIn, err := f.svc.deviceService.SignInApp(ctx, f.user.ID, devices.AppDeviceOptions{
+		Name: "iPad", InstallationID: "install-2", AppVersion: "0.1.0 (1)",
+	})
+	require.NoError(t, err)
 
 	lines, err := f.svc.BookDevices(ctx, f.user, f.loadBook(b))
 	require.NoError(t, err)
-	for _, line := range lines {
-		assert.NotEqual(t, app.ID, line.DeviceID)
-	}
+	require.Len(t, lines, 1)
+	assert.Equal(t, signedIn.ID, lines[0].DeviceID)
 }
 
 // Files tied on the winning rule each get their own delivery.
