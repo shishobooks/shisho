@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -431,7 +431,7 @@ describe("IdentifyReviewForm component", () => {
     expect(screen.getByRole("combobox", { name: "Language" })).toBeVisible();
   });
 
-  it("focuses a row's control from its label only when the row is applied", async () => {
+  it("focuses a row's control from its label without checking the row", async () => {
     const user = createUser();
     // A low-priority title source turns the incoming title on by default.
     renderForm({
@@ -440,9 +440,14 @@ describe("IdentifyReviewForm component", () => {
     });
     await user.click(screen.getByRole("button", { name: /^all$/i }));
 
-    // Subtitle is unchanged, so its row is not applied and looks locked.
+    // Subtitle is unchanged, so its row starts unchecked.
+    const subtitleCheckbox = screen.getByRole("checkbox", {
+      name: /apply subtitle/i,
+    });
+    expect(subtitleCheckbox).toHaveAttribute("data-state", "unchecked");
     await user.click(screen.getByText("Subtitle", { selector: "label" }));
-    expect(screen.getByRole("textbox", { name: "Subtitle" })).not.toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Subtitle" })).toHaveFocus();
+    expect(subtitleCheckbox).toHaveAttribute("data-state", "unchecked");
 
     await user.click(screen.getByText("Title", { selector: "label" }));
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
@@ -858,6 +863,29 @@ describe("IdentifyReviewForm component", () => {
     const payload = applyMock.mock.calls[0][0];
     expect(payload.file_name).toBe("Plugin Title");
     expect(payload.sources.file_name).toBe("plugin");
+  });
+
+  // A Scan keeps the File's Name when the winning result has no title, so
+  // Identify on that result shows no Name change and never proposes a blank.
+  it("keeps the File's Name when the result has no title", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ files: [makeFile({ name: "Saved Edition" })] }),
+      fileId: 1,
+      result: makeResult({ title: "" }),
+    });
+
+    expect(screen.queryByText("Name")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    await user.click(
+      screen.getByRole("button", { name: /toggle file section/i }),
+    );
+    const nameRow = screen.getByText("Name").closest("div.grid");
+    expect(nameRow).not.toBeNull();
+    expect(
+      within(nameRow as HTMLElement).getByDisplayValue("Saved Edition"),
+    ).toBeInTheDocument();
   });
 
   it("marks the Name intent as user when the Name field is edited", async () => {
@@ -1752,6 +1780,107 @@ describe("IdentifyReviewForm component", () => {
       expect(payload.sources.identifiers).toBe("plugin");
     });
 
+    it("keeps the File's identifiers of other types and sends the set as the plugin's", async () => {
+      const user = createUser();
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({
+              identifiers: [
+                savedIdentifier("goodreads", "12345"),
+                savedIdentifier("asin", "B01OLD0000"),
+              ],
+            }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+
+      const payload = await submit(user);
+      expect(payload.fields.identifiers).toEqual([
+        { type: "asin", value: "B01ABC1234", source: "plugin" },
+        { type: "goodreads", value: "12345", source: "user" },
+      ]);
+      expect(payload.sources.identifiers).toBe("plugin");
+    });
+
+    it("lets a kept identifier be removed before accepting", async () => {
+      const user = createUser();
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({ identifiers: [savedIdentifier("goodreads", "12345")] }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+      await user.click(
+        screen.getByRole("button", { name: /remove goodreads/i }),
+      );
+
+      const payload = await submit(user);
+      expect(payload.fields.identifiers).toEqual([
+        { type: "asin", value: "B01ABC1234", source: "plugin" },
+      ]);
+      expect(payload.sources.identifiers).toBe("user");
+    });
+
+    it("checks an unchecked Identifiers row when a kept identifier is removed", async () => {
+      const user = createUser();
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({ identifiers: [savedIdentifier("goodreads", "12345")] }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+          title: "New Title",
+        }),
+      });
+      const checkbox = screen.getByRole("checkbox", {
+        name: /apply identifiers/i,
+      });
+      await user.click(checkbox);
+      expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+      await user.click(
+        screen.getByRole("button", { name: /remove goodreads/i }),
+      );
+      expect(checkbox).toHaveAttribute("data-state", "checked");
+
+      const payload = await submit(user);
+      expect(payload.fields.identifiers).toEqual([
+        { type: "asin", value: "B01ABC1234", source: "plugin" },
+      ]);
+    });
+
+    it("shows no change when the File holds what a Scan stored from the result", () => {
+      renderForm({
+        book: makeBook({
+          files: [
+            makeFile({
+              identifiers: [
+                savedIdentifier("asin", "B01ABC1234"),
+                savedIdentifier("isbn_13", "9780316769488"),
+              ],
+            }),
+          ],
+        }),
+        result: makeResult({
+          identifiers: [{ type: "asin", value: "B01ABC1234" }],
+        }),
+      });
+
+      expect(
+        screen.queryByRole("checkbox", { name: /apply identifiers/i }),
+      ).toBeNull();
+    });
+
     it("sends user for a retained entry and an added entry", async () => {
       const user = createUser();
       renderForm({
@@ -1870,7 +1999,7 @@ describe("IdentifyReviewForm component", () => {
     ).toBeInTheDocument();
   });
 
-  it("disables row inputs when the apply checkbox is unchecked", async () => {
+  it("checks an unchecked row once its value is edited, and not before", async () => {
     const user = createUser();
     renderForm({
       book: makeBook({
@@ -1880,18 +2009,408 @@ describe("IdentifyReviewForm component", () => {
       result: makeResult({ title: "New Title" }),
     });
 
-    // Find the Title row's input-disabled wrapper. The label "Title" is
-    // unique to the book Title row.
-    const titleLabel = screen.getByText("Title", { selector: "label" });
-    const titleRow = titleLabel.closest("div.grid");
-    expect(titleRow).not.toBeNull();
-    const wrapper = titleRow!.querySelector("[aria-disabled]");
-    expect(wrapper).not.toBeNull();
-    expect(wrapper).toHaveAttribute("aria-disabled", "false");
+    const checkbox = screen.getByRole("checkbox", { name: /apply title/i });
+    await user.click(checkbox);
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
 
-    // Uncheck the row checkbox — the wrapper flips to aria-disabled=true.
-    await user.click(screen.getByRole("checkbox", { name: /apply title/i }));
-    expect(wrapper).toHaveAttribute("aria-disabled", "true");
+    // Clicking in, moving the caret, and selecting or copying the text
+    // change nothing, so the row stays unchecked.
+    const input = screen.getByRole("textbox", { name: "Title" });
+    await user.click(input);
+    await user.dblClick(input);
+    await user.copy();
+    await user.keyboard("{End}{ArrowLeft}");
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.keyboard("!");
+    expect(checkbox).toHaveAttribute("data-state", "checked");
+
+    await user.click(getApplyButton());
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    expect(applyMock.mock.calls[0][0].fields.title).toBe("New Titl!e");
+  });
+
+  it("checks an unchecked Cover row when the new cover is picked", async () => {
+    const user = createUser();
+    renderForm({
+      // A page-based choice needs no image to load before it is offered.
+      book: makeBook({
+        files: [
+          makeFile({
+            file_type: FileTypeCBZ,
+            cover_image_filename: "book.cover.jpg",
+            cover_page: 0,
+            page_count: 10,
+          }),
+        ],
+      }),
+      result: makeResult({ cover_page: 2 }),
+    });
+
+    const checkbox = screen.getByRole("checkbox", { name: /apply cover/i });
+    await user.click(checkbox);
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+    // Keeping the current cover is not applying one, and the row stays in
+    // the Changed view so the new cover can still be picked.
+    await user.click(screen.getByRole("button", { name: /keep current/i }));
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(screen.getByRole("button", { name: /use new/i }));
+    expect(checkbox).toHaveAttribute("data-state", "checked");
+
+    await user.click(getApplyButton());
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    expect(applyMock.mock.calls[0][0].fields.cover_page).toBe(2);
+  });
+
+  it("says there is nothing to change when the result matches the book", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Same Title",
+        files: [makeFile({ name: "Same Title" })],
+      }),
+      result: makeResult({ title: "Same Title" }),
+    });
+
+    expect(screen.getByText(/^Nothing to change/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /show all fields/i }));
+    expect(screen.queryByText(/^Nothing to change/)).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: /apply title/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /apply name/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("waits for a URL cover to load before saying there is nothing to change", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class PendingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(_v: string) {
+        pending.push(() => this.onerror?.());
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = PendingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Same Title",
+          files: [
+            makeFile({
+              name: "Same Title",
+              cover_image_filename: "book.cover.jpg",
+            }),
+          ],
+        }),
+        result: makeResult({
+          title: "Same Title",
+          cover_url: "https://example.com/cover.jpg",
+        }),
+      });
+      // The new cover may still turn out bigger, a proposed change.
+      expect(screen.queryByText(/^Nothing to change/)).toBeNull();
+
+      act(() => pending.forEach((settle) => settle()));
+      expect(await screen.findByText(/^Nothing to change/)).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("opens the File section when a cover that loads late is proposed", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 600;
+      naturalHeight = 900;
+      set src(_v: string) {
+        pending.push(() => this.onload?.());
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = LoadingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Old Title",
+          title_source: DataSourceFilepath,
+          files: [makeFile({ name: "New Title" })],
+        }),
+        result: makeResult({
+          title: "New Title",
+          cover_url: "https://example.com/cover.jpg",
+        }),
+      });
+      // Nothing in the File section is proposed until the cover loads.
+      expect(
+        screen.queryByRole("button", { name: /toggle file section/i }),
+      ).toBeNull();
+
+      act(() => pending.forEach((load) => load()));
+
+      expect(
+        await screen.findByRole("checkbox", { name: /apply cover/i }),
+      ).toHaveAttribute("data-state", "checked");
+      expect(
+        screen.getByRole("button", { name: /toggle file section/i }),
+      ).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("doesn't re-check a cover the user unchecked when the book refreshes", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(v: string) {
+        // The plugin's cover is the bigger one, so it is proposed.
+        const size = v.startsWith("https://example.com") ? 2 : 1;
+        pending.push(() => {
+          this.naturalWidth = 600 * size;
+          this.naturalHeight = 900 * size;
+          this.onload?.();
+        });
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = LoadingImage;
+    const loadAll = () => act(() => pending.splice(0).forEach((l) => l()));
+    try {
+      const user = createUser();
+      const queryClient = new QueryClient();
+      const result = makeResult({
+        title: "New Title",
+        cover_url: "https://example.com/cover.jpg",
+      });
+      const tree = (updatedAt: string) => (
+        <QueryClientProvider client={queryClient}>
+          <Dialog open>
+            <IdentifyReviewForm
+              book={makeBook({
+                title: "Old Title",
+                title_source: DataSourceFilepath,
+                files: [
+                  makeFile({
+                    name: "New Title",
+                    cover_image_filename: "book.cover.jpg",
+                    updated_at: updatedAt,
+                  }),
+                ],
+              })}
+              onBack={vi.fn()}
+              onClose={vi.fn()}
+              result={result}
+            />
+          </Dialog>
+        </QueryClientProvider>
+      );
+      const view = render(tree("2024-01-01T00:00:00Z"));
+      loadAll();
+      const checkbox = await screen.findByRole("checkbox", {
+        name: /apply cover/i,
+      });
+      await user.click(checkbox);
+      expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+      // A refresh changes the file's cover URL, so its dimensions load again.
+      view.rerender(tree("2024-02-01T00:00:00Z"));
+      loadAll();
+
+      expect(
+        await screen.findByRole("checkbox", { name: /apply cover/i }),
+      ).toHaveAttribute("data-state", "unchecked");
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("doesn't count picking the page that is already the cover as a change", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Old Title",
+        title_source: DataSourceFilepath,
+        files: [
+          makeFile({
+            file_type: FileTypeCBZ,
+            name: "New Title",
+            cover_image_filename: "book.cover.jpg",
+            cover_page: 2,
+            page_count: 10,
+          }),
+        ],
+      }),
+      result: makeResult({ title: "New Title", cover_page: 2 }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const toggle = screen.getByRole("button", { name: /toggle file section/i });
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      await user.click(toggle);
+    }
+
+    await user.click(screen.getByRole("button", { name: /use new/i }));
+
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+  });
+
+  it("doesn't wait on a cover the plugin may not set", () => {
+    const OriginalImage = globalThis.Image;
+    class PendingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) {}
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = PendingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Same Title",
+          files: [
+            makeFile({
+              name: "Same Title",
+              cover_image_filename: "book.cover.jpg",
+            }),
+          ],
+        }),
+        result: makeResult({
+          title: "Same Title",
+          cover_url: "https://example.com/cover.jpg",
+          disabled_fields: ["cover"],
+        }),
+      });
+
+      expect(screen.getByText(/^Nothing to change/)).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("keeps the sections open when Restore suggestions puts the values back", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Same Title",
+        files: [makeFile({ name: "Same Title" })],
+      }),
+      result: makeResult({ title: "Same Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /show all fields/i }));
+    await user.type(screen.getByRole("textbox", { name: "Subtitle" }), "x");
+
+    await user.click(
+      screen.getByRole("button", { name: /restore suggestions/i }),
+    );
+
+    expect(screen.getByRole("textbox", { name: "Subtitle" })).toHaveValue("");
+    expect(
+      screen.getByRole("checkbox", { name: /apply name/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("checks an unchecked Abridged row when a value is picked", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ files: [makeFile({ abridged: true })] }),
+      result: makeResult({ abridged: true, title: "New Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const toggle = screen.getByRole("button", { name: /toggle file section/i });
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      await user.click(toggle);
+    }
+    const checkbox = screen.getByRole("checkbox", { name: /apply abridged/i });
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(screen.getByRole("combobox", { name: /abridged value/i }));
+    await user.click(screen.getByRole("option", { name: "Unabridged" }));
+
+    expect(checkbox).toHaveAttribute("data-state", "checked");
+  });
+
+  it("can't apply when every checked row is back to its saved value", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Old Title",
+        title_source: DataSourceFilepath,
+        files: [makeFile({ name: "New Title" })],
+      }),
+      result: makeResult({ title: "New Title" }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+
+    const input = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Old Title");
+
+    expect(getApplyButton()).toHaveTextContent(/^Apply changes$/);
+    expect(getApplyButton()).toBeDisabled();
+  });
+
+  it("offers nothing that does nothing when the result matches the book", () => {
+    renderForm({
+      book: makeBook({
+        title: "Same Title",
+        files: [makeFile({ name: "Same Title" })],
+      }),
+      result: makeResult({ title: "Same Title" }),
+    });
+
+    expect(screen.getByRole("checkbox", { name: "Apply all" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /restore suggestions/i }),
+    ).toBeDisabled();
+  });
+
+  it("leaves an unchecked row unchecked when its picker opens and closes without a choice", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ title_source: DataSourceFilepath }),
+      result: makeResult({ title: "New Title" }),
+    });
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const checkbox = screen.getByRole("checkbox", { name: /apply tags/i });
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(screen.getByRole("combobox", { name: "Tags" }));
+    await user.keyboard("{Escape}");
+    expect(checkbox).toHaveAttribute("data-state", "unchecked");
+  });
+
+  it("counts a checked row edited back to its saved value as no change", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({ title: "Old Title", title_source: DataSourceFilepath }),
+      result: makeResult({ title: "New Title" }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 2 changes$/);
+
+    const input = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Old Title");
+
+    expect(
+      screen.getByRole("checkbox", { name: /apply title/i }),
+    ).toHaveAttribute("data-state", "checked");
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+    expect(screen.getByText(/1 change proposed/)).toBeInTheDocument();
   });
 
   it("Restore suggestions resets the form", async () => {

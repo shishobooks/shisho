@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/aliases"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 )
 
@@ -117,4 +118,18 @@ func foldASCII(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// canonicalizeSearchResultIdentifiers puts each result's identifier types and
+// values in the form a Scan or an apply stores them, so the
+// review form doesn't show "978-0-316-76948-8" against a stored
+// "9780316769488" as a change.
+func canonicalizeSearchResultIdentifiers(results []EnrichSearchResult) {
+	for i := range results {
+		for j := range results[i].Identifiers {
+			id := &results[i].Identifiers[j]
+			id.Type = strings.TrimSpace(id.Type)
+			id.Value = identifiers.NormalizeValue(id.Type, id.Value)
+		}
+	}
 }

@@ -152,7 +152,9 @@ describe("IdentifierEditor", () => {
       />,
     );
 
-    await user.click(screen.getByLabelText(/Remove ISBN-13/i));
+    await user.click(
+      screen.getByRole("button", { name: "Remove ISBN-13 identifier" }),
+    );
     expect(onChange).toHaveBeenCalledWith([]);
   });
 

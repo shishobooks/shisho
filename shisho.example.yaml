@@ -159,7 +159,7 @@ plugin_data_dir: /config/plugins/data
 # Confidence threshold for automatic metadata enrichment during scans.
 # When a plugin returns a confidence score with search results, results
 # below this threshold are skipped. Range: 0 to 1 (0.85 = 85%).
-# Per-plugin thresholds can override this in plugin settings.
+# A plugin's own Confidence threshold overrides this.
 # Env: ENRICHMENT_CONFIDENCE_THRESHOLD
 # Default: 0.85
 enrichment_confidence_threshold: 0.85

@@ -24,6 +24,8 @@ type enrichDeps struct {
 	searchIndexer   searchIndexer
 	pageExtractor   pageExtractor
 	nameResolver    nameResolver
+
+	defaultConfidenceThreshold float64
 }
 
 // bookStore provides core book and file CRUD operations.

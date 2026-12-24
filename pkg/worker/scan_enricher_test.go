@@ -101,30 +101,34 @@ func TestMergeEnrichedMetadata_FileParserFillsEnricherGaps(t *testing.T) {
 	assert.Equal(t, fileSource, enrichedMeta.FieldDataSources["authors"])
 }
 
-// TestMergeEnrichedMetadata_EnricherToEnricherPriority verifies that when
-// two enrichers both provide the same field, the first enricher's value wins.
-func TestMergeEnrichedMetadata_EnricherToEnricherPriority(t *testing.T) {
+// TestMergeFileParserFallback_WinnerKeepsEveryFieldItSet verifies that the
+// file's metadata fills only what the winning result lacks: a Scan applies
+// one result, and the file never replaces any of its fields.
+func TestMergeFileParserFallback_WinnerKeepsEveryFieldItSet(t *testing.T) {
 	t.Parallel()
 
-	var enrichedMeta mediafile.ParsedMetadata
+	winnerSource := "plugin:test/winner"
+	enrichedMeta := mediafile.ParsedMetadata{}
+	mergeEnrichedMetadata(&enrichedMeta, &mediafile.ParsedMetadata{
+		Title:       "Winner Title",
+		Description: "Winner description",
+	}, winnerSource)
 
-	// First enricher provides title
-	enricher1Source := "plugin:test/enricher-first"
-	enricher1Result := &mediafile.ParsedMetadata{
-		Title: "First Enricher Title",
-	}
-	mergeEnrichedMetadata(&enrichedMeta, enricher1Result, enricher1Source)
+	mergeFileParserFallback(&enrichedMeta, &mediafile.ParsedMetadata{
+		Title:       "File Title",
+		Description: "File description",
+		Publisher:   "File Press",
+		DataSource:  models.DataSourceEPUBMetadata,
+	}, models.FileTypeEPUB)
 
-	// Second enricher also provides title
-	enricher2Source := "plugin:test/enricher-second"
-	enricher2Result := &mediafile.ParsedMetadata{
-		Title: "Second Enricher Title",
-	}
-	mergeEnrichedMetadata(&enrichedMeta, enricher2Result, enricher2Source)
-
-	// First enricher's title should win
-	assert.Equal(t, "First Enricher Title", enrichedMeta.Title)
-	assert.Equal(t, enricher1Source, enrichedMeta.FieldDataSources["title"])
+	assert.Equal(t, "Winner Title", enrichedMeta.Title)
+	assert.Equal(t, "Winner description", enrichedMeta.Description)
+	assert.Equal(t, "File Press", enrichedMeta.Publisher)
+	assert.Equal(t, map[string]string{
+		"title":       winnerSource,
+		"description": winnerSource,
+		"publisher":   models.DataSourceEPUBMetadata,
+	}, enrichedMeta.FieldDataSources)
 }
 
 // TestMergeEnrichedMetadata_IdentifiersMergeAdditively verifies that identifiers
@@ -162,28 +166,31 @@ func TestMergeEnrichedMetadata_IdentifiersMergeAdditively(t *testing.T) {
 	assert.Equal(t, enricherSource, enrichedMeta.FieldDataSources["identifiers"])
 }
 
-// TestMergeEnrichedMetadata_IdentifiersFromTwoEnrichers verifies that each
-// enricher's new types keep that enricher's source and the aggregate stays
-// with the first enricher.
-func TestMergeEnrichedMetadata_IdentifiersFromTwoEnrichers(t *testing.T) {
+// TestMergeFileParserFallback_KeepsFileIdentifiersOfOtherTypes verifies that
+// the winning result's identifiers are kept, with the file's own of every
+// other type beside them, each entry with its own source.
+func TestMergeFileParserFallback_KeepsFileIdentifiersOfOtherTypes(t *testing.T) {
 	t.Parallel()
 
 	var enrichedMeta mediafile.ParsedMetadata
 	mergeEnrichedMetadata(&enrichedMeta, &mediafile.ParsedMetadata{
-		Identifiers: []mediafile.ParsedIdentifier{{Type: "asin", Value: "B01FIRST00"}},
-	}, "plugin:test/first")
-	mergeEnrichedMetadata(&enrichedMeta, &mediafile.ParsedMetadata{
+		Identifiers: []mediafile.ParsedIdentifier{{Type: "asin", Value: "B01WINNER0"}},
+	}, "plugin:test/winner")
+	mergeFileParserFallback(&enrichedMeta, &mediafile.ParsedMetadata{
 		Identifiers: []mediafile.ParsedIdentifier{
-			{Type: "asin", Value: "B01SECOND0"},
+			{Type: "asin", Value: "B01FILE000"},
 			{Type: "goodreads", Value: "12345"},
+			{Type: "isbn_13", Value: "9780316769488"},
 		},
-	}, "plugin:test/second")
+		DataSource: models.DataSourceM4BMetadata,
+	}, models.FileTypeM4B)
 
 	assert.Equal(t, []mediafile.ParsedIdentifier{
-		{Type: "asin", Value: "B01FIRST00", Source: "plugin:test/first"},
-		{Type: "goodreads", Value: "12345", Source: "plugin:test/second"},
+		{Type: "asin", Value: "B01WINNER0", Source: "plugin:test/winner"},
+		{Type: "goodreads", Value: "12345", Source: models.DataSourceM4BMetadata},
+		{Type: "isbn_13", Value: "9780316769488", Source: models.DataSourceM4BMetadata},
 	}, enrichedMeta.Identifiers)
-	assert.Equal(t, "plugin:test/first", enrichedMeta.FieldDataSources["identifiers"])
+	assert.Equal(t, "plugin:test/winner", enrichedMeta.FieldDataSources["identifiers"])
 }
 
 // TestMergeEnrichedMetadata_IdentifierTypeConflict verifies that an earlier

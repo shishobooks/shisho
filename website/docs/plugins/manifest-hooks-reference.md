@@ -376,7 +376,9 @@ An audiobook (M4B or MP3) can be one audio file or several played in order, such
 
 There is no separate enrich hook. Each result contains candidate metadata directly.
 
-During automatic scans, Shisho uses each enricher's highest-`confidence` result; unscored results rank below scored ones, and ties keep the order you returned them in. A `confidence` below the effective threshold skips the enricher for that file, while an omitted `confidence` is never rejected by the threshold. Fields the manifest doesn't declare, and declared fields an administrator disabled, are removed. Enrichers run in the administrator's order, the first to supply a field wins, and file-parsed metadata fills the rest.
+During automatic scans, every enricher that runs for new files is searched, and Shisho takes each one's highest-`confidence` result; unscored results rank below scored ones, and ties keep the order you returned them in. A `confidence` below the effective threshold drops the enricher for that file, while an omitted `confidence` is never rejected by the threshold. Of what remains, the scan applies only the one result interactive identification would list first: the highest `confidence`, with ties going to the administrator's order. Fields the manifest doesn't declare, and declared fields an administrator disabled, are removed, and file-parsed metadata fills the rest. Other enrichers' results are not used for that file.
+
+So return complete results, and score them honestly. An enricher that supplies only a field or two adds nothing during a scan unless it scores highest, and when it does, the other enrichers' details are not used. Such an enricher still works through interactive identification.
 
 Interactive identification lists results from every enricher together, highest `confidence` first, with unscored results last. The user reviews candidate fields before applying them.
 

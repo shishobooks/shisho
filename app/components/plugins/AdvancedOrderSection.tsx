@@ -4,6 +4,9 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import ReadOnlyNotice from "@/components/library/ReadOnlyNotice";
+import { pluginControlNames } from "@/components/plugins/pluginControlNames";
+import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -26,30 +29,6 @@ import {
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
-
-// Each option's description shows only in the open list. The trigger shows
-// the label alone, or the description would set its width.
-const MODE_OPTIONS: {
-  description: string;
-  label: string;
-  value: PluginMode;
-}[] = [
-  {
-    description: "Also available for manual identification",
-    label: "For every new file",
-    value: "enabled",
-  },
-  {
-    description: "Skipped when new files are added",
-    label: "Only when manually identifying",
-    value: "manual_only",
-  },
-  {
-    description: "Plugin is inactive for this hook",
-    label: "Never",
-    value: "disabled",
-  },
-];
 
 const HOOK_TYPES: { label: string; value: PluginHookType }[] = [
   { label: "Metadata Enricher", value: "metadataEnricher" },
@@ -142,6 +121,14 @@ export const AdvancedOrderSection = () => {
     return plugin?.name ?? `${scope}/${pluginId}`;
   };
 
+  const controlNames = pluginControlNames(
+    displayOrder.map((item) => ({
+      id: item.plugin_id,
+      name: getPluginName(item.scope, item.plugin_id),
+      scope: item.scope,
+    })),
+  );
+
   if (isLoading) return <LoadingSpinner />;
   if (orderQuery.error && !order) {
     return (
@@ -151,6 +138,7 @@ export const AdvancedOrderSection = () => {
 
   return (
     <div className="space-y-4">
+      {!canWrite && <ReadOnlyNotice />}
       <div className="flex items-center gap-4">
         <Label className="text-sm" htmlFor="hook-type-select">
           Hook Type
@@ -187,105 +175,72 @@ export const AdvancedOrderSection = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {displayOrder.map((item, index) => (
-            <div
-              className={cn(
-                "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3",
-                item.mode === "disabled"
-                  ? "border-border/50 opacity-60"
-                  : item.mode === "manual_only"
-                    ? "border-border/70 opacity-80"
-                    : "border-border",
-              )}
-              key={`${item.scope}/${item.plugin_id}`}
-            >
-              <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:w-auto sm:flex-auto">
-                <span className="font-mono text-xs text-muted-foreground">
-                  {index + 1}
-                </span>
-                <span className="min-w-0 break-words text-sm">
-                  {getPluginName(item.scope, item.plugin_id)}
-                </span>
-                <Badge
-                  className="max-w-full whitespace-normal break-all"
-                  variant="secondary"
-                >
-                  {item.scope}
-                </Badge>
-              </div>
-              {canWrite && (
-                // On phones the controls take the line below the name, and the
-                // select's label wraps rather than being cut off.
+          {displayOrder.map((item, index) => {
+            const pluginName = getPluginName(item.scope, item.plugin_id);
+            const controlName = controlNames[index];
+            return (
+              <div
+                className={cn(
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3",
+                  item.mode === "disabled"
+                    ? "border-border/50 opacity-60"
+                    : item.mode === "manual_only"
+                      ? "border-border/70 opacity-80"
+                      : "border-border",
+                )}
+                key={`${item.scope}/${item.plugin_id}`}
+              >
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:w-auto sm:flex-auto">
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 break-words text-sm">
+                    {pluginName}
+                  </span>
+                  <Badge
+                    className="max-w-full whitespace-normal break-all"
+                    variant="secondary"
+                  >
+                    {item.scope}
+                  </Badge>
+                </div>
+                {/* On phones the controls take the line below the name, and
+                    the select's label wraps rather than being cut off. A role
+                    that can't change the order sees the select disabled. */}
                 <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
-                  <Select
-                    onValueChange={(value) =>
-                      handleModeChange(index, value as PluginMode)
-                    }
+                  <PluginModeSelect
+                    ariaLabel={`When ${controlName} runs`}
+                    disabled={!canWrite}
+                    isMetadataEnricher={selectedHookType === "metadataEnricher"}
+                    onChange={(mode) => handleModeChange(index, mode)}
                     value={item.mode}
-                  >
-                    <SelectTrigger
-                      aria-label="When this plugin runs"
-                      className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-2 whitespace-normal text-left text-xs sm:h-8 sm:w-auto sm:flex-none sm:whitespace-nowrap [&>span]:line-clamp-none sm:[&>span]:line-clamp-1 [&>svg]:ml-auto"
-                    >
-                      <span className="shrink-0 text-muted-foreground">
-                        Runs:
-                      </span>
-                      <SelectValue>
-                        {
-                          MODE_OPTIONS.find(
-                            (option) => option.value === item.mode,
-                          )?.label
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MODE_OPTIONS.filter(
-                        (option) =>
-                          option.value !== "manual_only" ||
-                          selectedHookType === "metadataEnricher",
-                      ).map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          <div>
-                            <div>{option.label}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {option.description}
-                            </div>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    aria-label="Move plugin up"
-                    disabled={index === 0}
-                    onClick={() => handleMove(index, "up")}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <ArrowUp aria-hidden="true" className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    aria-label="Move plugin down"
-                    disabled={index === displayOrder.length - 1}
-                    onClick={() => handleMove(index, "down")}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <ArrowDown aria-hidden="true" className="h-4 w-4" />
-                  </Button>
+                  />
+                  {canWrite && (
+                    <>
+                      <Button
+                        aria-label={`Move ${controlName} up`}
+                        disabled={index === 0}
+                        onClick={() => handleMove(index, "up")}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        <ArrowUp aria-hidden="true" className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        aria-label={`Move ${controlName} down`}
+                        disabled={index === displayOrder.length - 1}
+                        onClick={() => handleMove(index, "down")}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        <ArrowDown aria-hidden="true" className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
                 </div>
-              )}
-              {!canWrite && (
-                <div className="ml-auto text-xs">
-                  <span className="text-muted-foreground">Runs: </span>
-                  {
-                    MODE_OPTIONS.find((option) => option.value === item.mode)
-                      ?.label
-                  }
-                </div>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
 

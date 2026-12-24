@@ -3,6 +3,7 @@ package mediafile
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -64,7 +65,8 @@ type ParsedMetadata struct {
 	// DataSource should be a value of books.DataSource
 	DataSource string `json:"-"`
 	// FieldDataSources maps individual field names to the data source that provided them.
-	// Used when multiple enrichers contribute different fields (per-field first-wins tracking).
+	// A Scan fills them from the winning enricher result and then the file's own
+	// metadata, so each field records which of the two set it.
 	// Keys are field names: "title", "subtitle", "authors", "narrators", "series",
 	// "genres", "tags", "description", "publisher", "url", "releaseDate",
 	// "cover", "identifiers", "language", "abridged".
@@ -116,15 +118,27 @@ type ParsedMetadata struct {
 	// Chapters contains chapter information parsed from file metadata
 	Chapters []ParsedChapter `json:"chapters"`
 	// Confidence is an optional score (0-1) indicating how confident the plugin
-	// is that this result matches the search query. Scans apply each
-	// enricher's highest-scoring result if it meets the confidence threshold,
-	// and identify lists results highest first.
+	// is that this result matches the search query. Identify lists results
+	// highest first, and a Scan applies the one result it would list first
+	// among those that meet their plugin's confidence threshold.
 	Confidence *float64 `json:"confidence,omitempty"`
 }
 
-// CompareConfidence orders search result confidence scores ascending,
+// SortByConfidence orders search results by confidence, highest first. The
+// sort is stable, so equal scores keep the order the results came in, which
+// is the plugin order and then each plugin's own, and unscored results go
+// after every scored one. Identify lists results in this order, and a Scan
+// applies the first one that meets its plugin's threshold, so both rank with
+// this one rule.
+func SortByConfidence[T any](results []T, confidence func(T) *float64) {
+	slices.SortStableFunc(results, func(a, b T) int {
+		return compareConfidence(confidence(b), confidence(a))
+	})
+}
+
+// compareConfidence orders search result confidence scores ascending,
 // treating a missing score as lower than any present one.
-func CompareConfidence(a, b *float64) int {
+func compareConfidence(a, b *float64) int {
 	switch {
 	case a == nil && b == nil:
 		return 0

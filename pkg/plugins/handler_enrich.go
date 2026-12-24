@@ -6,7 +6,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -118,11 +117,63 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
+	canonicalizeSearchResultIdentifiers(response.Results)
+	h.setScanThresholds(ctx, book.LibraryID, response.Results, log)
 	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
 		return err
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+// setScanThresholds gives each result the confidence threshold scans apply to
+// its plugin in the library, leaving it out for plugins scans don't run there.
+func (h *handler) setScanThresholds(ctx context.Context, libraryID int, results []EnrichSearchResult, log logger.Logger) {
+	automatic, err := h.manager.GetOrderedRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Warn("could not load the plugin order for confidence thresholds", logger.Data{"error": err.Error()})
+		}
+		return
+	}
+	applyScanThresholds(ctx, automatic, h.service.GetPlugin, h.enrich.defaultConfidenceThreshold, results, log)
+}
+
+// applyScanThresholds sets each result's threshold from the plugins scans run
+// (automatic), the plugin's own or the server's. The threshold only explains
+// the results, so a failed lookup leaves it out rather than failing the
+// search, and so does a plugin uninstalled since the search began. A search
+// the client gave up on (a newer one replaced it) stops quietly.
+func applyScanThresholds[T enricherRuntime](
+	ctx context.Context,
+	automatic []T,
+	getPlugin func(ctx context.Context, scope, id string) (*models.Plugin, error),
+	serverDefault float64,
+	results []EnrichSearchResult,
+	log logger.Logger,
+) {
+	thresholds := make(map[string]float64, len(automatic))
+	for _, rt := range automatic {
+		if ctx.Err() != nil {
+			return
+		}
+		plugin, err := getPlugin(ctx, rt.Scope(), rt.PluginID())
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Warn("could not load a plugin's confidence threshold", LogData(rt.Scope(), rt.PluginID(), logger.Data{"error": err.Error()}))
+			}
+			continue
+		}
+		if plugin == nil {
+			continue
+		}
+		thresholds[pluginKey(rt.Scope(), rt.PluginID())] = EffectiveConfidenceThreshold(plugin.ConfidenceThreshold, serverDefault)
+	}
+	for i := range results {
+		if t, ok := thresholds[pluginKey(results[i].PluginScope, results[i].PluginID)]; ok {
+			results[i].ConfidenceThreshold = &t
+		}
+	}
 }
 
 // enricherRuntime is the subset of *Runtime that aggregateEnricherSearches
@@ -214,9 +265,7 @@ func aggregateEnricherSearches[T enricherRuntime](
 			})
 		}
 	}
-	slices.SortStableFunc(response.Results, func(a, b EnrichSearchResult) int {
-		return mediafile.CompareConfidence(b.Confidence, a.Confidence)
-	})
+	mediafile.SortByConfidence(response.Results, func(r EnrichSearchResult) *float64 { return r.Confidence })
 	return response
 }
 

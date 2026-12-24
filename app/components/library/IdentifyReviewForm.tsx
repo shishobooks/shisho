@@ -9,7 +9,15 @@ import {
   RefreshCcw,
   X,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { toast } from "sonner";
 
 import { EntityCombobox } from "@/components/common/EntityCombobox";
@@ -20,6 +28,7 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import WordCount from "@/components/common/WordCount";
 import CoverImage from "@/components/library/CoverImage";
 import { ExtractSubtitleButton } from "@/components/library/ExtractSubtitleButton";
+import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -438,6 +447,17 @@ function findFile(book: Book, fileId?: number): File | undefined {
 // Sub-components (inline, single-use)
 // ---------------------------------------------------------------------------
 
+// The Changed filter shows a row the review proposed even once it is edited
+// back to the saved value (Keep current, a removed identifier), so a row never
+// disappears from under the pointer, plus any row edited while showing All.
+function isProposedOrEdited(
+  initial: Record<FieldKey, FieldStatus>,
+  live: Record<FieldKey, FieldStatus>,
+  k: FieldKey,
+) {
+  return initial[k] !== "unchanged" || live[k] !== "unchanged";
+}
+
 function FieldRow({
   label,
   controlId,
@@ -487,28 +507,27 @@ function FieldRow({
       </div>
       <div className="min-w-0 space-y-2">
         <div className="flex h-6 items-center gap-2">
-          {/* The label names the control, but clicking it must not focus a
-              control in a row that is not applied, which looks locked. */}
           <Label
             className="text-sm font-semibold"
             htmlFor={controlId}
             id={labelId}
-            onClick={(e) => {
-              if (!decision) e.preventDefault();
-            }}
           >
             {label}
           </Label>
           <StatusBadge status={effectiveStatus} />
           <div className="ml-auto shrink-0">{inlineAction}</div>
         </div>
+        {/* An unchecked row's controls stay usable, and editing a value
+            checks the row (see editsField). */}
         <div
-          aria-disabled={!decision || disabled}
+          aria-disabled={disabled}
           className={cn(
             "space-y-2",
-            (!decision || disabled) && "pointer-events-none",
-            disabled && "opacity-50",
+            disabled && "pointer-events-none opacity-50",
           )}
+          // A field the plugin may not set takes no input, from the keyboard
+          // either: an edit there would never be applied.
+          inert={disabled}
         >
           {children}
         </div>
@@ -737,19 +756,17 @@ export function IdentifyReviewForm({
   );
 
   // ---- Name field (file.Name) ----
-  // Surfaced as a real per-field decision. The default proposed value is
-  // the plugin's title (plugins don't model file.Name separately). Source
-  // attribution: `"plugin"` when the saved value matches the proposal,
-  // `"user"` otherwise.
-  const initialName = result.title?.trim() ?? "";
+  // Surfaced as a real per-field decision. The proposal is the plugin's
+  // title (plugins don't model file.Name separately), and a result without a
+  // title keeps the File's Name, as a Scan does. Source attribution:
+  // `"plugin"` when the saved value matches the proposal, `"user"` otherwise.
+  const resolvedName = useMemo(
+    () => resolveScalar(file?.name, result.title),
+    [file?.name, result.title],
+  );
+  const initialName = resolvedName.value;
+  const initialNameStatus = resolvedName.status;
   const [name, setName] = useState(initialName);
-  const initialNameStatus: FieldStatus = useMemo(() => {
-    const cur = (file?.name ?? "").trim();
-    if (!cur && initialName) return "new";
-    if (cur && !initialName) return "unchanged";
-    if (cur === initialName) return "unchanged";
-    return "changed";
-  }, [file?.name, initialName]);
 
   // ---- Identifier types ----
   const availableIdentifierTypes = useMemo(
@@ -814,6 +831,13 @@ export function IdentifyReviewForm({
   const hasCoverChoice = isPageBasedCoverChoice
     ? !!newCoverPreviewUrl
     : !!newCoverDims && currentCover.settled;
+  // Until both covers have loaded, a URL cover may still turn out to be a
+  // proposed change.
+  const coverPending =
+    !isDisabled("cover") &&
+    !isPageBasedCoverChoice &&
+    !!newCoverPreviewUrl &&
+    !(newCover.settled && currentCover.settled);
   const preferCurrentCover = isPageBasedCoverChoice
     ? !!currentCoverUrl &&
       currentCoverPage !== null &&
@@ -926,8 +950,11 @@ export function IdentifyReviewForm({
         : "changed";
     };
 
+    // Picking the page that is already the cover changes nothing; the server
+    // skips it too.
+    const samePageCover = isPageBasedCoverChoice && preferCurrentCover;
     const coverStatus: FieldStatus =
-      hasCoverChoice && coverSelection === "new"
+      hasCoverChoice && coverSelection === "new" && !samePageCover
         ? currentCoverUrl
           ? "changed"
           : "new"
@@ -981,6 +1008,8 @@ export function IdentifyReviewForm({
     hasCoverChoice,
     coverSelection,
     currentCoverUrl,
+    isPageBasedCoverChoice,
+    preferCurrentCover,
   ]);
 
   // ---- Decision state ----
@@ -1015,37 +1044,6 @@ export function IdentifyReviewForm({
     seriesValidation?.index === index && seriesValidation.field === field;
   const titleValidationError =
     decisions.title && !title.trim() ? "Title cannot be blank" : undefined;
-
-  // The cover image dimensions load asynchronously, so `hasCoverChoice` and
-  // therefore `fieldStatus.cover` can flip from "unchanged" to "new"/"changed"
-  // after the dialog has already mounted. The initial `decisions.cover` was
-  // computed against the pre-load state (false), leaving the user with an
-  // unchecked cover row that should have defaulted ON. When the cover row
-  // becomes available and the user hasn't explicitly chosen yet, sync the
-  // decision to match the smart default.
-  const hasCoverChoiceRef = useRef(hasCoverChoice);
-  useEffect(() => {
-    if (
-      !hasCoverChoiceRef.current &&
-      hasCoverChoice &&
-      !isDisabled("cover") &&
-      userCoverSelection === null
-    ) {
-      const desired = defaultDecision({
-        scope: "file",
-        status: initialFieldStatus.cover,
-        fieldSource: undefined,
-      });
-      setDecisions((prev) =>
-        prev.cover === desired ? prev : { ...prev, cover: desired },
-      );
-    }
-    hasCoverChoiceRef.current = hasCoverChoice;
-    // isDisabled is recreated each render; the closure captures its current
-    // value at effect commit, which is what we want. Intentionally omitted
-    // from deps to avoid re-running on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasCoverChoice, initialFieldStatus.cover, userCoverSelection]);
 
   const setDecision = (k: FieldKey, v: boolean) => {
     if (isDisabled(k)) return;
@@ -1091,15 +1089,19 @@ export function IdentifyReviewForm({
     () =>
       filterMode === "all"
         ? bookApplicableKeys
-        : bookApplicableKeys.filter((k) => fieldStatus[k] !== "unchanged"),
-    [filterMode, bookApplicableKeys, fieldStatus],
+        : bookApplicableKeys.filter((k) =>
+            isProposedOrEdited(initialFieldStatus, fieldStatus, k),
+          ),
+    [filterMode, bookApplicableKeys, fieldStatus, initialFieldStatus],
   );
   const fileVisibleKeys = useMemo(
     () =>
       filterMode === "all"
         ? fileApplicableKeys
-        : fileApplicableKeys.filter((k) => fieldStatus[k] !== "unchanged"),
-    [filterMode, fileApplicableKeys, fieldStatus],
+        : fileApplicableKeys.filter((k) =>
+            isProposedOrEdited(initialFieldStatus, fieldStatus, k),
+          ),
+    [filterMode, fileApplicableKeys, fieldStatus, initialFieldStatus],
   );
   const allVisibleKeys: FieldKey[] = useMemo(
     () => [...bookVisibleKeys, ...fileVisibleKeys],
@@ -1109,6 +1111,14 @@ export function IdentifyReviewForm({
   const bookSelectedCount = bookVisibleKeys.filter((k) => decisions[k]).length;
   const fileSelectedCount = fileVisibleKeys.filter((k) => decisions[k]).length;
   const totalSelected = bookSelectedCount + fileSelectedCount;
+  // The footer and Apply count checked rows that still change something, the
+  // same rows the header's proposed count uses, so a row edited back to its
+  // saved value counts in neither.
+  const isSelectedChange = (k: FieldKey) =>
+    decisions[k] && fieldStatus[k] !== "unchanged";
+  const bookChangeCount = bookVisibleKeys.filter(isSelectedChange).length;
+  const fileChangeCount = fileVisibleKeys.filter(isSelectedChange).length;
+  const totalChanges = bookChangeCount + fileChangeCount;
   const totalVisible = allVisibleKeys.length;
 
   const bookCheckboxState = aggregateDecisions(
@@ -1130,6 +1140,43 @@ export function IdentifyReviewForm({
     fileApplicableKeys.every((k) => !initialDecisions[k]);
   const [bookCollapsed, setBookCollapsed] = useState(initialBookCollapsed);
   const [fileCollapsed, setFileCollapsed] = useState(initialFileCollapsed);
+
+  // The cover image dimensions load asynchronously, so `hasCoverChoice` and
+  // therefore `fieldStatus.cover` can flip from "unchanged" to "new"/"changed"
+  // after the dialog has already mounted. The initial `decisions.cover` was
+  // computed against the pre-load state (false), leaving the user with an
+  // unchecked cover row that should have defaulted ON. When the cover row
+  // becomes available and the user hasn't explicitly chosen yet, sync the
+  // decision to match the smart default.
+  // Only the first time: a background refresh of the book can reload the
+  // current cover and flip hasCoverChoice again, and by then the user may
+  // have unchecked the cover or collapsed the section on purpose.
+  const coverDefaultAppliedRef = useRef(hasCoverChoice);
+  useEffect(() => {
+    if (
+      !coverDefaultAppliedRef.current &&
+      hasCoverChoice &&
+      !isDisabled("cover") &&
+      userCoverSelection === null
+    ) {
+      const desired = defaultDecision({
+        scope: "file",
+        status: initialFieldStatus.cover,
+        fieldSource: undefined,
+      });
+      setDecisions((prev) =>
+        prev.cover === desired ? prev : { ...prev, cover: desired },
+      );
+      // The File section started collapsed if nothing in it was proposed
+      // before the cover loaded; open it so the new cover shows.
+      if (desired) setFileCollapsed(false);
+    }
+    if (hasCoverChoice) coverDefaultAppliedRef.current = true;
+    // isDisabled is recreated each render; the closure captures its current
+    // value at effect commit, which is what we want. Intentionally omitted
+    // from deps to avoid re-running on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCoverChoice, initialFieldStatus.cover, userCoverSelection]);
 
   // ---- File section hint ----
   const fileSectionHint = useMemo(() => {
@@ -1155,9 +1202,9 @@ export function IdentifyReviewForm({
 
   // ---- Restore suggestions ----
   const restoreSuggestions = () => {
+    // The sections stay open or closed as they are: collapsing them would
+    // hide the rows the user just restored.
     setDecisions(initialDecisions);
-    setBookCollapsed(initialBookCollapsed);
-    setFileCollapsed(initialFileCollapsed);
     setTitle(defaults.title.value);
     setSubtitle(defaults.subtitle.value);
     setDescription(defaults.description.value);
@@ -1234,8 +1281,9 @@ export function IdentifyReviewForm({
       return;
     }
     const fields: Record<string, unknown> = {};
-    // Intent compares the final value to the raw Plugin Proposal (ADR 0006).
-    // The server decides whether it is a no-op against stored metadata.
+    // Intent compares the final value to the raw Plugin Proposal (ADR 0006);
+    // for identifiers, the proposal also holds the File's kept entries. The
+    // server decides whether it is a no-op against stored metadata.
     const sources: SourceIntents = {};
     if (decisions.title) {
       fields.title = title;
@@ -1321,7 +1369,7 @@ export function IdentifyReviewForm({
       }));
       sources.identifiers = identifierCollectionIntent(
         identifiers,
-        proposedIdentifiers,
+        defaults.identifiers.value,
       );
     }
     if (decisions.cover && coverSelection === "new") {
@@ -1343,12 +1391,12 @@ export function IdentifyReviewForm({
 
     if (decisions.name) {
       payload.file_name = name;
-      sources[SourcesKeyFileName] = scalarSourceIntent(name, initialName);
+      sources[SourcesKeyFileName] = scalarSourceIntent(name, result.title);
     }
 
     try {
       const result = await applyMutation.mutateAsync(payload);
-      toast.success(`Updated ${formatCount(totalSelected, "field")}.`);
+      toast.success(`Updated ${formatCount(totalChanges, "field")}.`);
       // The apply succeeded, but a selected value can still be skipped
       // (a proposed cover that could not be downloaded or decoded). Say so,
       // or the user takes the success toast at face value.
@@ -1361,14 +1409,38 @@ export function IdentifyReviewForm({
     }
   };
 
+  // The controls below edit through these, so editing a value checks its
+  // row: opening a picker, selecting text, or tabbing past leaves it as it
+  // is. Loading and Restore suggestions use the plain setters.
+  const editsField =
+    <T,>(k: FieldKey, set: Dispatch<SetStateAction<T>>) =>
+    (value: SetStateAction<T>) => {
+      set(value);
+      setDecision(k, true);
+    };
+  const editTitle = editsField("title", setTitle);
+  const editSubtitle = editsField("subtitle", setSubtitle);
+  const editAuthors = editsField("authors", setAuthors);
+  const editSeriesEntries = editsField("series", setSeriesEntries);
+  const editGenres = editsField("genres", setGenres);
+  const editTags = editsField("tags", setTags);
+  const editDescription = editsField("description", setDescription);
+  const editName = editsField("name", setName);
+  const editNarrators = editsField("narrators", setNarrators);
+  const editPublisher = editsField("publisher", setPublisher);
+  const editLanguage = editsField("language", setLanguage);
+  const editReleaseDate = editsField("release_date", setReleaseDate);
+  const editUrl = editsField("url", setUrl);
+  const editIdentifiers = editsField("identifiers", setIdentifiers);
+  const editAbridged = editsField("abridged", setAbridged);
+
   // ---- Render rows ----
   const titleInlineAction =
     !isDisabled("title") && !isDisabled("subtitle") ? (
       <ExtractSubtitleButton
         onExtract={(t, s) => {
-          setTitle(t);
-          setSubtitle(s);
-          if (!decisions.subtitle) setDecision("subtitle", true);
+          editTitle(t);
+          editSubtitle(s);
         }}
         title={title}
       />
@@ -1378,7 +1450,7 @@ export function IdentifyReviewForm({
     !isDisabled("name") && title.trim() && title !== name ? (
       <Button
         className="h-6 px-2 text-xs"
-        onClick={() => setName(title)}
+        onClick={() => editName(title)}
         size="sm"
         type="button"
         variant="ghost"
@@ -1401,7 +1473,7 @@ export function IdentifyReviewForm({
   const isRowVisible = (k: FieldKey) => {
     if (filterMode === "all") return true;
     if (isDisabled(k)) return false;
-    return fieldStatus[k] !== "unchanged";
+    return isProposedOrEdited(initialFieldStatus, fieldStatus, k);
   };
 
   return (
@@ -1442,16 +1514,27 @@ export function IdentifyReviewForm({
       <div className="flex shrink-0 items-center gap-3.5 border-b bg-muted px-5 py-2.5">
         {/* The label wraps the checkbox so clicking its text toggles it. */}
         <Label
-          className="flex cursor-pointer items-center gap-3.5"
+          className={cn(
+            "flex items-center gap-3.5",
+            allVisibleKeys.length > 0 && "cursor-pointer",
+          )}
           variant="unstyled"
         >
           <Checkbox
             checked={globalCheckboxState}
+            disabled={allVisibleKeys.length === 0}
             onCheckedChange={(v) =>
               setSectionDecisions(allVisibleKeys, v === true)
             }
           />
-          <span className="text-xs font-medium">Apply all</span>
+          <span
+            className={cn(
+              "whitespace-nowrap text-xs font-medium",
+              allVisibleKeys.length === 0 && "opacity-50",
+            )}
+          >
+            Apply all
+          </span>
         </Label>
         <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground">
           <span className="font-semibold text-foreground">{totalSelected}</span>{" "}
@@ -1527,7 +1610,7 @@ export function IdentifyReviewForm({
                       aria-invalid={titleValidationError ? true : undefined}
                       disabled={isDisabled("title")}
                       id={`${fieldId}-title`}
-                      onChange={(e) => setTitle(e.target.value)}
+                      onChange={(e) => editTitle(e.target.value)}
                       value={title}
                     />
                     {titleValidationError && (
@@ -1556,7 +1639,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("subtitle")}
                     id={`${fieldId}-subtitle`}
-                    onChange={(e) => setSubtitle(e.target.value)}
+                    onChange={(e) => editSubtitle(e.target.value)}
                     value={subtitle}
                   />
                 </FieldRow>
@@ -1605,12 +1688,12 @@ export function IdentifyReviewForm({
                         return;
                       }
                       const role = isCbz ? AuthorRoleWriter : undefined;
-                      setAuthors([...authors, { name: n, role }]);
+                      editAuthors([...authors, { name: n, role }]);
                     }}
                     onRemove={(idx) =>
-                      setAuthors(authors.filter((_, i) => i !== idx))
+                      editAuthors(authors.filter((_, i) => i !== idx))
                     }
-                    onReorder={setAuthors}
+                    onReorder={editAuthors}
                     renderExtras={
                       isCbz
                         ? (author, idx) => (
@@ -1622,7 +1705,7 @@ export function IdentifyReviewForm({
                                     ...next[idx],
                                     role: value === "none" ? undefined : value,
                                   };
-                                  setAuthors(next);
+                                  editAuthors(next);
                                 }}
                                 value={author.role || "none"}
                               >
@@ -1713,17 +1796,17 @@ export function IdentifyReviewForm({
                         "__create" in next ? next.__create : next.name;
                       if (!name.trim()) return;
                       if (seriesEntries.some((s) => s.name === name)) return;
-                      setSeriesEntries([
+                      editSeriesEntries([
                         ...seriesEntries,
                         { name, number: "", numberEnd: "", unit: "" },
                       ]);
                     }}
                     onRemove={(index) => {
-                      setSeriesEntries(
+                      editSeriesEntries(
                         seriesEntries.filter((_, i) => i !== index),
                       );
                     }}
-                    onReorder={setSeriesEntries}
+                    onReorder={editSeriesEntries}
                     renderExtras={(entry, idx) => (
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Input
@@ -1742,7 +1825,7 @@ export function IdentifyReviewForm({
                           onChange={(e) => {
                             const updated = [...seriesEntries];
                             updated[idx].number = e.target.value;
-                            setSeriesEntries(updated);
+                            editSeriesEntries(updated);
                           }}
                           placeholder="Start"
                           type="number"
@@ -1762,7 +1845,7 @@ export function IdentifyReviewForm({
                           onChange={(e) => {
                             const updated = [...seriesEntries];
                             updated[idx].numberEnd = e.target.value;
-                            setSeriesEntries(updated);
+                            editSeriesEntries(updated);
                           }}
                           placeholder="End"
                           type="number"
@@ -1776,7 +1859,7 @@ export function IdentifyReviewForm({
                                 value === "unspecified"
                                   ? ""
                                   : (value as "volume" | "chapter");
-                              setSeriesEntries(updated);
+                              editSeriesEntries(updated);
                             }}
                             value={
                               entry.unit === "" ? "unspecified" : entry.unit
@@ -1834,7 +1917,7 @@ export function IdentifyReviewForm({
                     }}
                     label="Genre"
                     labelId={`${fieldId}-genres-label`}
-                    onChange={setGenres}
+                    onChange={editGenres}
                     onPendingChange={setGenresPending}
                     placeholder="Add genres..."
                     useSelectedItemCounts={function useGenreCounts(v) {
@@ -1868,7 +1951,7 @@ export function IdentifyReviewForm({
                     }}
                     label="Tag"
                     labelId={`${fieldId}-tags-label`}
-                    onChange={setTags}
+                    onChange={editTags}
                     onPendingChange={setTagsPending}
                     placeholder="Add tags..."
                     useSelectedItemCounts={function useTagCounts(v) {
@@ -1892,7 +1975,7 @@ export function IdentifyReviewForm({
                     className="min-h-[100px]"
                     disabled={isDisabled("description")}
                     id={`${fieldId}-description`}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => editDescription(e.target.value)}
                     value={description}
                   />
                   {(book.description ?? "").trim() &&
@@ -2028,7 +2111,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("name")}
                     id={`${fieldId}-name`}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => editName(e.target.value)}
                     value={name}
                   />
                 </FieldRow>
@@ -2078,13 +2161,13 @@ export function IdentifyReviewForm({
                         ) {
                           return;
                         }
-                        setNarrators([...narrators, n]);
+                        editNarrators([...narrators, n]);
                       }}
                       onRemove={(idx) =>
-                        setNarrators(narrators.filter((_, i) => i !== idx))
+                        editNarrators(narrators.filter((_, i) => i !== idx))
                       }
                       onReorder={(next) =>
-                        setNarrators(next.map((n) => n.name))
+                        editNarrators(next.map((n) => n.name))
                       }
                       status={undefined}
                     />
@@ -2117,7 +2200,7 @@ export function IdentifyReviewForm({
                         label="Publisher"
                         labelId={`${fieldId}-publisher-label`}
                         onChange={(next) =>
-                          setPublisher(
+                          editPublisher(
                             "__create" in next ? next.__create : next.name,
                           )
                         }
@@ -2128,7 +2211,7 @@ export function IdentifyReviewForm({
                       <Button
                         aria-label="Clear publisher"
                         className="shrink-0 cursor-pointer"
-                        onClick={() => setPublisher("")}
+                        onClick={() => editPublisher("")}
                         size="icon"
                         type="button"
                         variant="ghost"
@@ -2161,7 +2244,7 @@ export function IdentifyReviewForm({
                     label={formatMetadataFieldLabel("language")}
                     labelId={`${fieldId}-language-label`}
                     libraryId={book.library_id}
-                    onChange={setLanguage}
+                    onChange={editLanguage}
                     value={language}
                   />
                 </FieldRow>
@@ -2184,7 +2267,7 @@ export function IdentifyReviewForm({
                   <Input
                     disabled={isDisabled("release_date")}
                     id={`${fieldId}-release-date`}
-                    onChange={(e) => setReleaseDate(e.target.value)}
+                    onChange={(e) => editReleaseDate(e.target.value)}
                     placeholder="YYYY-MM-DD"
                     value={releaseDate}
                   />
@@ -2206,7 +2289,7 @@ export function IdentifyReviewForm({
                       className="flex-1"
                       disabled={isDisabled("url")}
                       id={`${fieldId}-url`}
-                      onChange={(e) => setUrl(e.target.value)}
+                      onChange={(e) => editUrl(e.target.value)}
                       value={url}
                     />
                     <Button
@@ -2259,7 +2342,7 @@ export function IdentifyReviewForm({
                   <IdentifierEditor
                     hideHeader
                     identifierTypes={availableIdentifierTypes}
-                    onChange={setIdentifiers}
+                    onChange={editIdentifiers}
                     value={identifiers}
                   />
                 </FieldRow>
@@ -2288,9 +2371,9 @@ export function IdentifyReviewForm({
                       protects the empty field from later Scans. */}
                   <div className="w-40">
                     <Select
-                      disabled={isDisabled("abridged") || !decisions.abridged}
+                      disabled={isDisabled("abridged")}
                       onValueChange={(value) =>
-                        setAbridged(
+                        editAbridged(
                           value === "abridged"
                             ? true
                             : value === "unabridged"
@@ -2333,11 +2416,39 @@ export function IdentifyReviewForm({
             )}
           </>
         )}
+
+        {allVisibleKeys.length === 0 &&
+          filterMode === "changed" &&
+          coverPending && <LoadingSpinner />}
+        {allVisibleKeys.length === 0 &&
+          filterMode === "changed" &&
+          !coverPending && (
+            // A dialog keeps a one-line note rather than an EmptyState.
+            <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                Nothing to change: {pluginDisplayName}'s result matches what
+                this book already has.
+              </p>
+              {/* Nothing starts selected, so both sections start collapsed. */}
+              <Button
+                onClick={() => {
+                  setFilterMode("all");
+                  setBookCollapsed(false);
+                  setFileCollapsed(false);
+                }}
+                size="sm"
+                variant="outline"
+              >
+                Show all fields
+              </Button>
+            </div>
+          )}
       </div>
 
-      <DialogFooter className="flex-row items-center justify-between gap-3 sm:justify-between">
+      <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3 sm:justify-between">
         <Button
           className="text-xs"
+          disabled={!hasChanges}
           onClick={restoreSuggestions}
           size="sm"
           type="button"
@@ -2346,16 +2457,15 @@ export function IdentifyReviewForm({
           <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
           Restore suggestions
         </Button>
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-3">
           <span className="hidden text-xs text-muted-foreground sm:block">
             <strong className="font-semibold text-foreground">
-              {formatCount(bookSelectedCount, "book change")}
+              {formatCount(bookChangeCount, "book change")}
             </strong>{" "}
             ·{" "}
             <strong className="font-semibold text-foreground">
-              {formatCount(fileSelectedCount, "file change")}
-            </strong>{" "}
-            selected
+              {formatCount(fileChangeCount, "file change")}
+            </strong>
           </span>
           <Button
             disabled={applyMutation.isPending}
@@ -2369,7 +2479,7 @@ export function IdentifyReviewForm({
           <Button
             disabled={
               applyMutation.isPending ||
-              totalSelected === 0 ||
+              totalChanges === 0 ||
               titleValidationError !== undefined ||
               seriesValidationError !== undefined ||
               genresPending ||
@@ -2387,10 +2497,10 @@ export function IdentifyReviewForm({
                 <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                 Applying…
               </>
-            ) : totalSelected === 0 ? (
+            ) : totalChanges === 0 ? (
               "Apply changes"
             ) : (
-              `Apply ${formatCount(totalSelected, "change")}`
+              `Apply ${formatCount(totalChanges, "change")}`
             )}
           </Button>
         </div>

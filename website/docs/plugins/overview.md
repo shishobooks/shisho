@@ -46,8 +46,8 @@ The status controls whether the plugin is loaded at all. Hook modes, described b
 Select an installed plugin to open its detail page. The page can show:
 
 - **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
-- **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch.
-- **Auto-identify confidence threshold**, which overrides the server default for that enricher
+- **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch. Turning a field off doesn't let another enricher fill it: when this enricher's result is the one a scan uses, that field keeps the file's own value.
+- **Confidence threshold**, which overrides the server's confidence threshold for that enricher
 - **Delete originals after converting**, for a converter whose copies can replace the files they are made from (see below)
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).
@@ -78,7 +78,7 @@ From **Administration > Plugins**, select the gear button labeled **Advanced plu
    - **Never** makes that hook inactive.
 4. Select **Save Order**.
 
-For metadata enrichment, the first enricher in order that supplies an enabled field wins, and a result below the effective confidence threshold is skipped. Changing the order doesn't replace one enricher's value with another's on books already in the library; use **Refresh all metadata** on a book to apply the current order. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
+For metadata enrichment, a scan fills each file from one enricher's result, and the order breaks ties between equally confident results. Changing the order or a threshold doesn't replace values on books already in the library; use **Refresh all metadata** on a book to apply it. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
 
 ## Customize a Library
 

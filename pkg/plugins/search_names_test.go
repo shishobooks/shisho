@@ -145,3 +145,29 @@ func TestCanonicalizeSearchResultNames_LookupFailureFailsTheSearch(t *testing.T)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "database is locked")
 }
+
+// Identifiers come back in the form a Scan or an apply stores them, so the
+// review form compares like with like: a File holding exactly what a Scan
+// stored from a result shows no identifier change.
+func TestCanonicalizeSearchResultIdentifiers(t *testing.T) {
+	t.Parallel()
+	results := []EnrichSearchResult{
+		{ParsedMetadata: mediafile.ParsedMetadata{Identifiers: []mediafile.ParsedIdentifier{
+			{Type: " isbn_13 ", Value: "978-0-316-76948-8"},
+			{Type: "asin", Value: "b01abc1234"},
+			{Type: "uuid", Value: "urn:uuid:2D049387-8F5A-4C3E-9B1A-6F2E1D0C9A7B"},
+			{Type: "goodreads", Value: " 12345 "},
+		}}},
+		{ParsedMetadata: mediafile.ParsedMetadata{}},
+	}
+
+	canonicalizeSearchResultIdentifiers(results)
+
+	assert.Equal(t, []mediafile.ParsedIdentifier{
+		{Type: "isbn_13", Value: "9780316769488"},
+		{Type: "asin", Value: "B01ABC1234"},
+		{Type: "uuid", Value: "2d049387-8f5a-4c3e-9b1a-6f2e1d0c9a7b"},
+		{Type: "goodreads", Value: "12345"},
+	}, results[0].Identifiers)
+	assert.Empty(t, results[1].Identifiers)
+}

@@ -516,6 +516,8 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 		SearchIndexer:   search.NewService(db),
 		PageExtractor:   pageExtractor,
 		NameResolver:    aliases.NewService(db),
+
+		DefaultConfidenceThreshold: cfg.EnrichmentConfidenceThreshold,
 	}
 	pluginIdentifyGroup := e.Group("/plugins")
 	pluginIdentifyGroup.Use(authMiddleware.Authenticate)

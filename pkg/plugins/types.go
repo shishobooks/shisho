@@ -166,6 +166,10 @@ type EnrichSearchResult struct {
 	PluginID                 string   `json:"plugin_id"`
 	PluginName               string   `json:"plugin_name"`
 	DisabledFields           []string `json:"disabled_fields,omitempty"`
+	// ConfidenceThreshold is the threshold scans apply to this result's
+	// plugin in the Book's library, so the review can say a Scan skips a
+	// result scored below it. Omitted when scans don't run the plugin there.
+	ConfidenceThreshold *float64 `json:"confidence_threshold,omitempty"`
 }
 
 // PluginSearchError reports a plugin whose search() hook failed so the

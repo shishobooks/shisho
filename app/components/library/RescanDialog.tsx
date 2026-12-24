@@ -34,19 +34,19 @@ const modes: { value: ResyncMode; label: string; description: string }[] = [
     value: ResyncModeScan,
     label: "Scan for new metadata",
     description:
-      "Pick up new metadata without overwriting manual edits. Use when file metadata has been updated externally.",
+      "Pick up new metadata without overwriting manual edits or values a plugin already set, including ones applied in Identify. Use when file metadata has been updated externally.",
   },
   {
     value: ResyncModeRefresh,
     label: "Refresh all metadata",
     description:
-      "Re-scan as if this were the first time. Use after installing or updating plugins to re-enrich metadata.",
+      "Re-scan as if this were the first time, so the files and the chosen plugin result can replace manual edits and earlier plugin values. Use after changing plugins, their order, or their settings.",
   },
   {
     value: ResyncModeReset,
     label: "Reset to file metadata",
     description:
-      "Clear all metadata and re-scan as if this were a brand new file, without plugins. Manual edits and enricher data will be removed.",
+      "Clear all metadata and re-scan as if this were a brand new file, without plugins. Manual edits and plugin values will be removed.",
   },
 ];
 

@@ -113,7 +113,7 @@ test.describe("Advanced plugin settings on a phone", () => {
       name: "Advanced plugin settings",
     });
     const modes = dialog.getByRole("combobox", {
-      name: "When this plugin runs",
+      name: /^When .+ runs$/,
     });
     await expect(modes).toHaveCount(2);
     await modes.first().click();

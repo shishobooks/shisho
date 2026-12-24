@@ -119,6 +119,9 @@ func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
 		// real on-disk install rather than a stub.
 		PageExtractor: books.NewPluginPageExtractor(cbzpages.NewCache(t.TempDir()), pdfpages.NewCache(t.TempDir(), 150, 85)),
 		NameResolver:  aliases.NewService(tc.db),
+		// The server default from the worker's config, as pkg/server passes
+		// it, so Identify and scans read one setting.
+		DefaultConfidenceThreshold: tc.worker.config.EnrichmentConfidenceThreshold,
 	})
 	return e
 }

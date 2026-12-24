@@ -49,7 +49,7 @@ Namespaces only change how tags are displayed. Tag names stay as they are in Shi
 
 Identifiers belong to files. A file can have one value for each identifier type, including ISBN-10, ISBN-13, ASIN, UUID, Goodreads, Google, and types added by plugins.
 
-During a scan, identifiers from metadata plugins and identifiers embedded in the file are combined by type. When both supply the same type, the plugin's value is kept. Manual and sidecar identifiers are left alone.
+During a scan, identifiers from the plugin result the scan uses and identifiers embedded in the file are combined by type. When both supply the same type, the plugin's value is kept. Manual and sidecar identifiers are left alone.
 
 ## Aliases and Resource Merges
 
@@ -83,7 +83,7 @@ What you apply in Identify decides how later scans treat each value:
 - **A proposed value changed before applying** counts as a manual edit, which normal scans protect, the same as a change made through **Edit**. For **Authors**, **Series**, **Genres**, **Tags**, **Narrators**, and **Identifiers**, adding, removing, or changing any entry, or reordering authors or narrators, makes the whole list a manual edit.
 - **A value that already matches what is saved** changes nothing.
 
-Applying the proposed **Identifiers** unchanged replaces the file's whole set, so an identifier only the file had, such as an embedded UUID, is removed and stays removed until **Refresh all metadata** adds it back.
+The proposed **Identifiers** are the result's, plus the file's own of every type the result doesn't have. When you are fixing a wrong match, remove any kept identifier that belongs to the other book before applying, or later searches may find that book again.
 
 If the proposed cover can't be downloaded, extracted, or decoded, the current cover stays, the other checked fields are still applied, and a warning says the cover was skipped.
 
@@ -108,6 +108,8 @@ During a normal scan, Shisho resolves conflicting values in this order:
 5. Filepath-derived values
 
 Manual values are protected during normal scans. They are not permanently immutable: **Refresh all metadata** and **Reset to file metadata** can overwrite or remove them.
+
+Plugin metadata comes from one result per file. Every metadata plugin that runs for new files searches, and the scan uses the result **Identify** would list first: the highest confidence among results that meet their plugin's [confidence threshold](./plugins/overview.md#configure-a-plugin), with ties going to the plugin order. Fields that result doesn't have keep the file's own values; details only another plugin had are not used. To take fields from a second plugin, apply its result in **Identify**. The scan's job log names the plugin used for each file and its score, and warns when results came back but none met its threshold, so you know which books to identify yourself; a result below its threshold can still be applied there.
 
 Two refinements apply during normal scans:
 

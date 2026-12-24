@@ -484,6 +484,61 @@ describe("IdentifyBookDialog search sequencing", () => {
     expect(await screen.findByText("Epic Series 1-3")).toBeInTheDocument();
   });
 
+  it("says when scans skip a result below its plugin's confidence threshold", async () => {
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalled());
+    deferredFor("Query A").resolve({
+      results: [
+        ...response("Low result", {
+          confidence: 0.6,
+          confidence_threshold: 0.85,
+        }).results,
+        ...response("High result", {
+          confidence: 0.9,
+          confidence_threshold: 0.85,
+        }).results,
+      ],
+      total_plugins: 1,
+    });
+
+    expect(
+      await screen.findByText(
+        /Scans skip this result: it's below test's 85% confidence threshold/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Scans skip this result/)).toHaveLength(1);
+  });
+
+  it("says nothing about a threshold for a plugin scans don't run", async () => {
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalled());
+    deferredFor("Query A").resolve(
+      response("Manual-only result", { confidence: 0.3 }),
+    );
+
+    expect(await screen.findByText("30%")).toBeInTheDocument();
+    expect(screen.queryByText(/Scans skip this result/)).toBeNull();
+  });
+
+  it("keeps a score just under the threshold from reading as equal to it", async () => {
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalled());
+    deferredFor("Query A").resolve(
+      response("Close result", {
+        confidence: 0.849,
+        confidence_threshold: 0.85,
+      }),
+    );
+
+    expect(await screen.findByText("84.9%")).toBeInTheDocument();
+    expect(
+      screen.getByText(/below test's 85.0% confidence threshold/),
+    ).toBeInTheDocument();
+  });
+
   it("credits an author once with every role they hold in a plugin search result", async () => {
     renderDialog(makeBook({ title: "Query A" }));
 

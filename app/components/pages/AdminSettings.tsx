@@ -271,8 +271,8 @@ const AdminSettings = () => {
               value={config.plugin_data_dir}
             />
             <ConfigRow
-              description="Confidence threshold for automatic metadata enrichment during scans. Results below this score are skipped. Per-plugin thresholds override this value."
-              label="Enrichment Confidence Threshold"
+              description="Scans skip plugin results below this score, and fill each file from the most confident result that remains. A plugin's own confidence threshold overrides this value."
+              label="Confidence Threshold"
               value={`${Math.round(config.enrichment_confidence_threshold * 100)}%`}
             />
           </div>

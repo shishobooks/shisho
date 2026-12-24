@@ -18,6 +18,8 @@ An ordinary Scan now settles a field like this:
 
 The priority ranking does not change. Refresh all metadata and Reset to file metadata bypass all three rules, as they bypass source priority and Sidecars today. Identify writes the selected values whatever their sources, so picking a better match later still replaces an earlier one.
 
+**The plugin values a Scan offers come from one result (amendment, December 2026, ADR 0041).** These rules used to settle each field against a merge of every enricher's result, filled from the first plugin in the order that had it. A Scan now applies only the winning result, and the rules above decide which of its fields are stored. A File filled from two plugins through Identify keeps both plugins' values through later Scans, since rule 2 protects each.
+
 ## Considered options
 
 - **Leave the rules and document that the library-wide scan only fills empty fields.** Rejected: it fails the reason the scan exists, and the `sidecar` relabel quietly locks fields against every future plugin.

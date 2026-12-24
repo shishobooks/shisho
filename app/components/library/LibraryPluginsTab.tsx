@@ -4,6 +4,8 @@ import { toast } from "sonner";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import { pluginControlNames } from "@/components/plugins/pluginControlNames";
+import { PluginModeSelect } from "@/components/plugins/PluginModeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -48,6 +50,7 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
   >(null);
 
   const displayPlugins = localPlugins ?? data?.plugins ?? [];
+  const controlNames = pluginControlNames(displayPlugins);
   const isCustomized =
     localPlugins !== null ? true : (data?.customized ?? false);
 
@@ -203,32 +206,15 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
               </div>
               {(isCustomized || localPlugins) && (
                 <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-                  <Select
-                    onValueChange={(value) =>
-                      handleModeChange(
-                        index,
-                        value as LibraryPluginOrderPlugin["mode"],
-                      )
-                    }
+                  <PluginModeSelect
+                    ariaLabel={`When ${controlNames[index]} runs`}
+                    isMetadataEnricher={selectedHookType === "metadataEnricher"}
+                    onChange={(mode) => handleModeChange(index, mode)}
                     value={plugin.mode}
-                  >
-                    <SelectTrigger
-                      aria-label={`Mode for ${plugin.name}`}
-                      className="w-[140px] h-8 text-xs"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="enabled">Enabled</SelectItem>
-                      {selectedHookType === "metadataEnricher" && (
-                        <SelectItem value="manual_only">Manual Only</SelectItem>
-                      )}
-                      <SelectItem value="disabled">Disabled</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  />
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
-                      aria-label="Move plugin up"
+                      aria-label={`Move ${controlNames[index]} up`}
                       disabled={index === 0}
                       onClick={() => handleMove(index, "up")}
                       size="sm"
@@ -237,7 +223,7 @@ const LibraryPluginsTab = ({ libraryId, onHasChangesChange }: Props) => {
                       <ArrowUp className="h-4 w-4" />
                     </Button>
                     <Button
-                      aria-label="Move plugin down"
+                      aria-label={`Move ${controlNames[index]} down`}
                       disabled={index === displayPlugins.length - 1}
                       onClick={() => handleMove(index, "down")}
                       size="sm"
