@@ -1,8 +1,10 @@
 package uploads
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -328,9 +330,20 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		defer release()
 	}
 	var failed error
+	// Temporary copies are hidden files, which cleaning up a Book's folder
+	// deletes, so each is taken back before any File is removed.
+	for _, f := range files {
+		if err := s.takeBackTemp(f); err != nil {
+			failed = err
+		}
+	}
 	for _, f := range files {
 		if err := s.takeBack(ctx, f); err != nil {
 			failed = err
+			continue
+		}
+		if _, err := os.Stat(s.heldPath(f)); err != nil {
+			failed = errors.Errorf("%s wasn't taken back", f.Name)
 			continue
 		}
 		f.PlacedPath, f.FileID, f.UpdatedAt = nil, nil, s.now()
@@ -353,10 +366,89 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 	return failed
 }
 
+// takeBackTemp returns a file's temporary copy to upload_dir. While it's
+// there it's the whole file, and the placed name is a copy of it cut short
+// or the same file linked, which is removed. A file there that isn't one of
+// these, as one another program put there, is left alone.
+func (s *Service) takeBackTemp(f *models.UploadFile) error {
+	if f.PlacedPath == nil {
+		return nil
+	}
+	held, final, temp := s.heldPath(f), *f.PlacedPath, tempPath(*f.PlacedPath)
+	if _, err := os.Stat(temp); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(held); err == nil {
+		return errors.Errorf("%s and %s both exist", temp, held)
+	}
+	ours, err := copyOf(final, temp)
+	if err != nil {
+		return err
+	}
+	if err := fileutils.MoveFile(temp, held); err != nil {
+		return err
+	}
+	if ours {
+		if err := os.Remove(final); err != nil && !os.IsNotExist(err) {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
+}
+
+// copyOf reports whether path is the file at whole, linked, or a copy of
+// its first bytes.
+func copyOf(path, whole string) (bool, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	wholeInfo, err := os.Stat(whole)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	if os.SameFile(info, wholeInfo) {
+		return true, nil
+	}
+	if info.Size() > wholeInfo.Size() {
+		return false, nil
+	}
+	a, err := os.Open(path)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	defer a.Close()
+	b, err := os.Open(whole)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	defer b.Close()
+	bufA, bufB := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, errA := io.ReadFull(a, bufA)
+		if n > 0 {
+			if _, err := io.ReadFull(b, bufB[:n]); err != nil {
+				return false, errors.WithStack(err)
+			}
+			if !bytes.Equal(bufA[:n], bufB[:n]) {
+				return false, nil
+			}
+		}
+		if errors.Is(errA, io.EOF) || errors.Is(errA, io.ErrUnexpectedEOF) {
+			return true, nil
+		}
+		if errA != nil {
+			return false, errors.WithStack(errA)
+		}
+	}
+}
+
 // takeBack returns one file of a Book that couldn't be finished to
 // upload_dir, removing the File it was imported as, wherever organizing
-// moved it. While its temporary copy is there, that copy is the whole file:
-// the placed name is then a copy cut short, or a file Shisho didn't make.
+// moved it. A temporary copy is taken back first, by takeBackTemp.
 func (s *Service) takeBack(ctx context.Context, f *models.UploadFile) error {
 	held := s.heldPath(f)
 	fileID := f.FileID
@@ -379,27 +471,13 @@ func (s *Service) takeBack(ctx context.Context, f *models.UploadFile) error {
 	if f.PlacedPath == nil {
 		return nil
 	}
-	final, temp := *f.PlacedPath, tempPath(*f.PlacedPath)
-	for _, path := range []string{temp, final} {
-		if _, err := os.Stat(path); err != nil {
-			continue
-		}
-		if _, err := os.Stat(held); err == nil {
-			return errors.Errorf("%s and %s both exist", path, held)
-		}
-		if err := fileutils.MoveFile(path, held); err != nil {
-			return err
-		}
-		if path == temp {
-			// A copy cut short when Shisho stopped, or the same file linked
-			// before the temporary name was removed: never larger.
-			if info, err := os.Stat(final); err == nil && info.Size() <= f.Size {
-				if err := os.Remove(final); err != nil {
-					return errors.WithStack(err)
-				}
-			}
-		}
+	if _, err := os.Stat(held); err == nil {
+		// Taken back already, by its File's removal or from its
+		// temporary copy.
 		return nil
 	}
-	return nil
+	if _, err := os.Stat(*f.PlacedPath); err != nil {
+		return nil
+	}
+	return fileutils.MoveFile(*f.PlacedPath, held)
 }

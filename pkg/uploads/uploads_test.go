@@ -583,6 +583,76 @@ func TestUpload_StoppingWhilePlacingKeepsTheWholeFile(t *testing.T) {
 	assert.Equal(t, whole, added)
 }
 
+// Taking back a Book whose first file was imported cleans up its folder,
+// which must not take the hidden copy of a later file with it.
+func TestUpload_StoppingBeforeALaterFileIsPlacedKeepsIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	service := f.service()
+	placed := 0
+	service.SetBeforeImport(func(path string) {
+		placed++
+		if placed < 2 {
+			return
+		}
+		// Stopped with the second file still under its temporary name.
+		temp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".shisho-upload")
+		// Not require: this runs on the goroutine adding the Book.
+		if err := os.Rename(path, temp); err != nil {
+			t.Error(err)
+		}
+		service.Stop()
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	service.Wait()
+
+	f.start()
+	resp = f.current()
+	assert.Equal(t, models.UploadBookStatusReview, book(t, resp, "Dune").Status)
+	assert.Empty(t, treeOf(t, f.libDir))
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Len(t, books[0].Files, 2)
+}
+
+func TestUpload_TakingBackLeavesFilesShishoDidntMake(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	service := f.service()
+	var theirs string
+	service.SetBeforeImport(func(placed string) {
+		// Another program wrote this name while Shisho was copying.
+		temp := filepath.Join(filepath.Dir(placed), "."+filepath.Base(placed)+".shisho-upload")
+		assert.NoError(t, os.Rename(placed, temp))
+		assert.NoError(t, os.WriteFile(placed, []byte("not the upload"), 0o600))
+		theirs = placed
+		service.Stop()
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	service.Wait()
+
+	f.start()
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Dune").Status)
+	kept, err := os.ReadFile(theirs)
+	require.NoError(t, err)
+	assert.Equal(t, "not the upload", string(kept))
+}
+
 func TestUpload_StartingClearsFilesNoUploadHolds(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -597,13 +667,20 @@ func TestUpload_StartingClearsFilesNoUploadHolds(t *testing.T) {
 	// Shisho stopped after ending the Upload and before deleting its files.
 	_, err := f.db.NewDelete().Model((*models.Upload)(nil)).Where("id = ?", resp.ID).Exec(f.ctx)
 	require.NoError(t, err)
-	// A file someone else put in upload_dir is never touched.
-	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.UploadDirectory(), "notes.txt"), []byte("mine"), 0o600))
+	// Files someone else put in upload_dir are never touched, even with a
+	// name like Shisho's, or beside a record that names another file.
+	dir := f.cfg.UploadDirectory()
+	lookalike := "0123456789abcdef0123456789abcdef.epub"
+	other := "fedcba9876543210fedcba9876543210.epub"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, lookalike), []byte("mine"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, other), []byte("mine"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, other+".info"), []byte(`{"ID":"`+lookalike+`"}`), 0o600))
 	f.service().Stop()
 
 	f.start()
 	f.service().Recover(f.ctx)
-	assert.Equal(t, []string{"notes.txt"}, f.heldFiles())
+	assert.ElementsMatch(t, []string{"notes.txt", lookalike, other, other + ".info"}, f.heldFiles())
 }
 
 // A failed read fails the request with a 500 rather than one of the

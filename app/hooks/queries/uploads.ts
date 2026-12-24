@@ -193,10 +193,11 @@ export const useAddUploadBooks = () =>
   );
 
 // Finishing ends an Upload with nothing left to add; discarding drops what's
-// still in the review. Both keep the Books added.
+// still in the review. Both keep the Books added. Each is sent for the
+// Upload the user saw when they asked, so a newer one is never ended.
 const useEndUpload = (method: "POST" | "DELETE", path: string) =>
-  useUploadChange<void, void>(
-    (_, at) => API.request(method, path, at),
+  useUploadChange<number, void>(
+    (uploadId, at) => API.request(method, path, { ...at, upload_id: uploadId }),
     () => null,
   );
 

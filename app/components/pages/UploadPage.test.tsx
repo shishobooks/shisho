@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { QueryKey as UploadsQueryKey } from "@/hooks/queries/uploads";
 import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import type {
@@ -134,6 +135,7 @@ const renderPage = ({
     </QueryClientProvider>,
   );
   return {
+    client,
     request,
     user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
   };
@@ -341,5 +343,24 @@ describe("UploadPage", () => {
     expect(
       screen.getByRole("heading", { name: "Add books" }),
     ).toBeInTheDocument();
+  });
+
+  it("closes the discard confirmation when the page comes to show another Upload", async () => {
+    const upload = uploadOf([book(1)], [file(1, { upload_book_id: 1 })]);
+    const { client, request, user } = renderPage({ upload });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Discard upload" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // Another tab discarded it and started another.
+    act(() => {
+      client.setQueryData([UploadsQueryKey.CurrentUpload], {
+        ...upload,
+        id: 4,
+      });
+    });
+    await flush();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(writes(request)).toEqual([]);
   });
 });

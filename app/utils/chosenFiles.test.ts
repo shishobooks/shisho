@@ -66,6 +66,18 @@ describe("pairWithUpload", () => {
     expect(unpaired).toHaveLength(3);
   });
 
+  it("pairs folders as Shisho stores them", () => {
+    const upload = uploadOf([
+      { id: 1, name: "a.epub", folder: "Shelf/Inner", size: 3 },
+    ]);
+    const { paired } = pairWithUpload(
+      upload,
+      [chosen("a.epub", 3, " Shelf/./Inner /")],
+      () => false,
+    );
+    expect(paired.map((p) => p.uploadFileId)).toEqual([1]);
+  });
+
   it("pairs each file of the Upload once", () => {
     const upload = uploadOf([{ id: 1, name: "a.epub", size: 3 }]);
     const { paired, unpaired } = pairWithUpload(

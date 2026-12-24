@@ -61,15 +61,14 @@ export function useSSE() {
 
     const es = new EventSource("/api/events");
 
-    // The stream drops when the server restarts, as it does for an upgrade,
-    // and the browser reopens it once the server is back.
-    // What changed while it was down was never sent, so the Upload, whose
-    // Books are added and checked in the background, is asked for again.
-    let opened = false;
+    // What changed before the stream opened was never sent: the Upload may
+    // have been fetched before it first opened, and the stream drops when
+    // the server restarts, as it does for an upgrade, until the browser
+    // reopens it. The Upload, whose Books are added and checked in the
+    // background, is asked for again each time it opens.
     es.onopen = () => {
       void checkServerBuild();
-      if (opened) void invalidateCurrentUpload(queryClient);
-      opened = true;
+      void invalidateCurrentUpload(queryClient);
     };
 
     es.onerror = () => {

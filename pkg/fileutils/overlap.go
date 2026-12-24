@@ -12,6 +12,12 @@ func PathsOverlap(a, b string) bool {
 	return a == b || isWithin(a, b) || isWithin(b, a)
 }
 
+// PathInside reports whether path is dir or inside it, following links.
+func PathInside(path, dir string) bool {
+	path, dir = resolvePath(path), resolvePath(dir)
+	return path == dir || isWithin(path, dir)
+}
+
 // resolvePath is path made absolute with its links followed. A folder that
 // doesn't exist yet, as upload_dir before the first upload, is resolved
 // from the nearest folder above it that does.

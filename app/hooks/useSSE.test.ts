@@ -283,7 +283,7 @@ describe("useSSE", () => {
     expect(es.listeners["job.status_changed"]).toHaveLength(1);
   });
 
-  it("asks for the Upload again when the stream comes back, since what changed meanwhile was never sent", () => {
+  it("asks for the Upload again each time the stream opens, since what changed before was never sent", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     renderHook(() => useSSE(), {
       wrapper: createWrapper(true, queryClient),
@@ -295,8 +295,8 @@ describe("useSSE", () => {
       ).length;
 
     act(() => es.onopen?.());
-    expect(uploadRefetches()).toBe(0);
-    act(() => es.onopen?.());
     expect(uploadRefetches()).toBe(1);
+    act(() => es.onopen?.());
+    expect(uploadRefetches()).toBe(2);
   });
 });

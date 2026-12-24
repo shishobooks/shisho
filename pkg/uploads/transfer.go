@@ -111,11 +111,13 @@ func (s *Service) StartTransfer(ctx context.Context, user *models.User, fileID i
 	// can't both count the same free space.
 	s.admitting.Lock()
 	defer s.admitting.Unlock()
-	free, err := s.freeSpace(s.dir())
+	// What's still to arrive is read before the free space: bytes that
+	// arrive in between are then counted twice, never missed.
+	pending, err := s.pendingBytes(ctx)
 	if err != nil {
 		return err
 	}
-	pending, err := s.pendingBytes(ctx)
+	free, err := s.freeSpace(s.dir())
 	if err != nil {
 		return err
 	}

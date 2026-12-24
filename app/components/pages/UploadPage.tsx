@@ -692,7 +692,9 @@ const Review = ({
   const add = useAddUploadBooks();
   const finish = useFinishUpload();
   const discard = useDiscardUpload();
-  const [discarding, setDiscarding] = useState(false);
+  // The Upload a discard was asked for: the confirmation closes if the
+  // page comes to show another.
+  const [discarding, setDiscarding] = useState<number | null>(null);
 
   const arriving = upload.files.filter(
     (f) => f.status === "waiting" || f.status === "checking",
@@ -747,7 +749,7 @@ const Review = ({
             className="shrink-0"
             disabled={finish.isPending}
             onClick={() =>
-              finish.mutate(undefined, {
+              finish.mutate(upload.id, {
                 onError: (err) =>
                   toastRequestError(err, "Failed to finish the upload"),
               })
@@ -759,7 +761,7 @@ const Review = ({
           adding === 0 && (
             <Button
               className="shrink-0"
-              onClick={() => setDiscarding(true)}
+              onClick={() => setDiscarding(upload.id)}
               size="sm"
               variant="outline"
             >
@@ -894,17 +896,17 @@ const Review = ({
         }
         isPending={discard.isPending}
         onConfirm={() =>
-          discard.mutate(undefined, {
+          discard.mutate(upload.id, {
             onSuccess: () => {
-              setDiscarding(false);
+              setDiscarding(null);
               transfers.clear();
             },
             onError: (err) =>
               toastRequestError(err, "Failed to discard the upload"),
           })
         }
-        onOpenChange={setDiscarding}
-        open={discarding}
+        onOpenChange={(open) => setDiscarding(open ? upload.id : null)}
+        open={discarding === upload.id}
         title="Discard this upload?"
         variant="destructive"
       />

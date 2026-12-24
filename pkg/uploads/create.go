@@ -175,34 +175,49 @@ func newStorageID(name string) (string, error) {
 // endIfDone ends the user's open Upload when it has nothing left to arrive
 // or add, and returns ErrUploadOpen when it has.
 func (s *Service) endIfDone(ctx context.Context, user *models.User) error {
-	existing, err := s.openUpload(ctx, s.db, user.ID)
-	if errors.Is(err, ErrNoUpload) {
-		return nil
+	for {
+		existing, err := s.openUpload(ctx, s.db, user.ID)
+		if errors.Is(err, ErrNoUpload) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		done, err := s.endLockedIfDone(ctx, user, existing.ID)
+		if err != nil || done {
+			return err
+		}
+		// Another request replaced the Upload first: check the new one.
 	}
-	if err != nil {
-		return err
-	}
-	unlock := s.lock(existing.ID)
+}
+
+// endLockedIfDone is endIfDone for one Upload, under its lock. It returns
+// false when the user's open Upload is no longer that one.
+func (s *Service) endLockedIfDone(ctx context.Context, user *models.User, uploadID int) (bool, error) {
+	unlock := s.lock(uploadID)
 	defer unlock()
 	// Read again under the lock, which a change may have held.
-	existing, err = s.openUpload(ctx, s.db, user.ID)
+	existing, err := s.openUpload(ctx, s.db, user.ID)
 	if errors.Is(err, ErrNoUpload) {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	if existing.ID != uploadID {
+		return false, nil
 	}
 	if _, adding := s.adding.Load(existing.ID); adding {
-		return ErrUploadOpen
+		return false, ErrUploadOpen
 	}
 	pending, err := s.hasPending(ctx, existing.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if pending {
-		return ErrUploadOpen
+		return false, ErrUploadOpen
 	}
-	return s.end(ctx, existing)
+	return true, s.end(ctx, existing)
 }
 
 // hasPending reports whether an Upload still has a file to arrive or be

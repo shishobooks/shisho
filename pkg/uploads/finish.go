@@ -2,6 +2,7 @@ package uploads
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,9 +151,7 @@ func (s *Service) ensureRecovered(ctx context.Context) {
 }
 
 func (s *Service) recover(ctx context.Context) error {
-	if err := s.clearUnheld(ctx); err != nil {
-		return err
-	}
+	s.clearUnheld(ctx)
 	var books []*models.UploadBook
 	err := s.db.NewSelect().Model(&books).
 		Join("JOIN uploads AS u ON u.id = ub.upload_id").
@@ -196,35 +195,52 @@ func (s *Service) recover(ctx context.Context) error {
 
 // clearUnheld deletes files Shisho made in upload_dir for files no Upload
 // lists anymore, as when Shisho stopped between ending an Upload and
-// deleting what it held. Only names Shisho gives held files are deleted.
-func (s *Service) clearUnheld(ctx context.Context) error {
+// deleting what it held. A file is deleted only beside the record of its
+// transfer, which names it, so nothing Shisho didn't make is touched.
+func (s *Service) clearUnheld(ctx context.Context) {
+	log := logger.FromContext(ctx)
+	if reason, err := s.DisabledReason(ctx); err != nil || reason != nil {
+		// upload_dir may hold files Shisho didn't make.
+		return
+	}
 	// Listed before the rows are read: a file's row is written before the
 	// file, so a file listed here whose row is missing has no Upload.
 	entries, err := os.ReadDir(s.dir())
-	if os.IsNotExist(err) {
-		return nil
-	}
 	if err != nil {
-		return errors.WithStack(err)
+		if !os.IsNotExist(err) {
+			log.Warn("failed to list upload_dir", logger.Data{"error": err.Error()})
+		}
+		return
 	}
 	var storageIDs []string
 	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("storage_id").Scan(ctx, &storageIDs)
 	if err != nil {
-		return errors.WithStack(err)
+		log.Warn("failed to list uploaded files", logger.Data{"error": err.Error()})
+		return
 	}
 	held := make(map[string]bool, len(storageIDs))
 	for _, id := range storageIDs {
 		held[id] = true
 	}
 	for _, e := range entries {
-		id := strings.TrimSuffix(e.Name(), ".info")
-		if e.IsDir() || !storageIDPattern.MatchString(id) || held[id] {
+		id, isInfo := strings.CutSuffix(e.Name(), ".info")
+		if e.IsDir() || !isInfo || !storageIDPattern.MatchString(id) || held[id] {
 			continue
 		}
-		path := filepath.Join(s.dir(), e.Name())
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			logger.FromContext(ctx).Warn("failed to delete an uploaded file", logger.Data{"path": path, "error": err.Error()})
+		infoPath := filepath.Join(s.dir(), e.Name())
+		raw, err := os.ReadFile(infoPath)
+		if err != nil {
+			continue
+		}
+		var info struct{ ID string }
+		if json.Unmarshal(raw, &info) != nil || info.ID != id {
+			continue
+		}
+		// The file before its record, so a file is never left without one.
+		for _, path := range []string{filepath.Join(s.dir(), id), infoPath} {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				log.Warn("failed to delete an uploaded file", logger.Data{"path": path, "error": err.Error()})
+			}
 		}
 	}
-	return nil
 }

@@ -90,6 +90,16 @@ const sameChange = (modifiedAt: string | null, file: File) =>
   Math.floor(Date.parse(modifiedAt) / 1000) ===
     Math.floor(file.lastModified / 1000);
 
+// A folder path as Shisho stores it (cleanFolder in pkg/uploads): forward
+// slashes, each part trimmed, empty, "." and ".." parts dropped.
+const storedFolder = (folder: string) =>
+  folder
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part !== "" && part !== "." && part !== "..")
+    .join("/");
+
 /**
  * Pairs chosen files with the Upload's files still to arrive that this tab
  * doesn't hold: by name, folder, size, and modification time, or without
@@ -114,10 +124,11 @@ export const pairWithUpload = (
         f.name === c.file.name &&
         f.size === c.file.size &&
         sameChange(f.modified_at, c.file) &&
-        (!withFolder || f.folder === c.folder),
+        (!withFolder || f.folder === storedFolder(c.folder)),
     );
   for (const c of chosen) {
-    const match = find(c, true) ?? (c.folder === "" ? find(c, false) : null);
+    const match =
+      find(c, true) ?? (storedFolder(c.folder) === "" ? find(c, false) : null);
     if (match) {
       taken.add(match.id);
       paired.push({ file: c.file, uploadFileId: match.id });

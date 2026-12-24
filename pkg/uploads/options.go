@@ -27,7 +27,7 @@ func OverlapReason(uploadDir string, paths []*models.LibraryPath) *string {
 // cacheReason is why uploading is off when uploadDir is in cacheDir, whose
 // folders Shisho clears, anywhere but the "uploads" folder it defaults to.
 func cacheReason(uploadDir, cacheDir string) *string {
-	if cacheDir == "" || !fileutils.IsWithin(uploadDir, cacheDir) || fileutils.IsWithin(uploadDir, filepath.Join(cacheDir, "uploads")) {
+	if cacheDir == "" || !fileutils.PathInside(uploadDir, cacheDir) || fileutils.PathInside(uploadDir, filepath.Join(cacheDir, "uploads")) {
 		return nil
 	}
 	reason := fmt.Sprintf("Uploading is off because the upload folder (%s) is in cache_dir (%s), which Shisho clears. Set upload_dir to a folder outside cache_dir, or leave it unset.", uploadDir, cacheDir)
