@@ -36,8 +36,9 @@ import (
 )
 
 func main() {
-	// SIGHUP too, as when the terminal closes, so the page never outlives it.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	// Ctrl-\ and a closed terminal (SIGHUP) too, so the page never outlives
+	// this.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	err := run(ctx, os.Args[1:])
 	stop()
 	if err != nil {
@@ -53,6 +54,9 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 1 {
 		return errors.New("usage: iosota [-port PORT] path/to/App.app")
 	}
+	if *port < 1 || *port > 65535 {
+		return errors.Errorf("%d isn't a port: give one from 1 to 65535", *port)
+	}
 	appPath := filepath.Clean(flags.Arg(0))
 	app, err := readApp(ctx, appPath)
 	if err != nil {
@@ -65,6 +69,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	status, err := exec.CommandContext(ctx, tailscale, "status", "--json").Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return errors.Errorf("tailscale status: %v: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
 		return errors.Wrap(err, "tailscale status")
 	}
 	host, err := certHost(status)
@@ -121,7 +129,9 @@ func readApp(ctx context.Context, appPath string) (appInfo, error) {
 		if err != nil {
 			return app, errors.Errorf("read %s from %s: %s", key, appPath, bytes.TrimSpace(out))
 		}
-		*value = strings.TrimSpace(string(out))
+		if *value = strings.TrimSpace(string(out)); *value == "" {
+			return app, errors.Errorf("%s has an empty %s", appPath, key)
+		}
 	}
 	return app, nil
 }
@@ -194,10 +204,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 func newHandler(app appInfo, ipa, base string, downloaded func()) (http.Handler, error) {
 	// Named for the build, so a phone never installs an older one it cached.
 	ipaPath := "/" + app.Build + ".ipa"
-	manifest, err := renderManifest(app, base+ipaPath)
-	if err != nil {
-		return nil, err
-	}
+	manifest := renderManifest(app, base+ipaPath)
 	var page bytes.Buffer
 	if err := pageTemplate.Execute(&page, struct {
 		Name, Version string
@@ -258,14 +265,11 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 
 // renderManifest is the property list an itms-services link names, which
 // tells iOS what to install and where to get it.
-func renderManifest(app appInfo, ipaURL string) ([]byte, error) {
+func renderManifest(app appInfo, ipaURL string) []byte {
 	escape := func(s string) string {
 		var b bytes.Buffer
 		_ = xml.EscapeText(&b, []byte(s))
 		return b.String()
-	}
-	if app.BundleID == "" || app.Build == "" {
-		return nil, errors.New("the app has no bundle id or build number")
 	}
 	return []byte(xml.Header + `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
@@ -280,7 +284,7 @@ func renderManifest(app appInfo, ipaURL string) ([]byte, error) {
 <key>title</key><string>` + escape(app.Name) + `</string>
 </dict>
 </dict></array></dict></plist>
-`), nil
+`)
 }
 
 // serve runs handler on this Mac alone, with `tailscale serve` giving it
@@ -313,19 +317,32 @@ func serve(ctx context.Context, tailscale string, handler http.Handler, base str
 	// signaled as a process group.
 	share.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	share.Cancel = func() error { return syscall.Kill(-share.Process.Pid, syscall.SIGINT) }
-	share.WaitDelay = 5 * time.Second
+	share.WaitDelay = 2 * time.Second
 	if err := share.Start(); err != nil {
 		return errors.Wrap(err, "tailscale serve")
 	}
 	stopped := make(chan error, 1)
-	go func() { stopped <- share.Wait() }()
+	go func() {
+		err := share.Wait()
+		// Whatever the script started that ignored the interrupt.
+		_ = syscall.Kill(-share.Process.Pid, syscall.SIGKILL)
+		stopped <- err
+	}()
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	announced := false
+	started := time.Now()
+	announced, warned := false, false
 	for {
-		if !announced && answers(ctx, client, base, id) {
-			announced = true
-			ready()
+		if !announced {
+			err := answers(ctx, client, base, id)
+			switch {
+			case err == nil:
+				announced = true
+				ready()
+			case !warned && ctx.Err() == nil && time.Since(started) > slowStart:
+				warned = true
+				fmt.Fprintf(os.Stderr, "Still waiting for %s to answer: %v\n", base, err)
+			}
 		}
 		select {
 		case err := <-stopped:
@@ -341,17 +358,24 @@ func serve(ctx context.Context, tailscale string, handler http.Handler, base str
 // runHeader names the run that answered a request.
 const runHeader = "X-Shisho-Install"
 
-// answers says whether base reaches the run with id.
-func answers(ctx context.Context, client *http.Client, base, id string) bool {
+// slowStart is how long the page may take to answer before serve says why it
+// doesn't yet. The first run on a Mac waits for its certificate.
+const slowStart = 30 * time.Second
+
+// answers is nil once base reaches the run with id, or why it doesn't.
+func answers(ctx context.Context, client *http.Client, base, id string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
 	if err != nil {
-		return false
+		return errors.WithStack(err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return false
+		return errors.WithStack(err)
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, response.Body)
-	return response.StatusCode == http.StatusOK && response.Header.Get(runHeader) == id
+	if response.Header.Get(runHeader) != id {
+		return errors.Errorf("something else answers there (%s)", response.Status)
+	}
+	return nil
 }

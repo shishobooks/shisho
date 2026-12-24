@@ -412,7 +412,7 @@ fi
 [tasks."ios:ota"]
 description = "Build Shisho Dev and serve a page on the tailnet that installs it on an iPhone or iPad away from this Mac, until Ctrl-C"
 usage = '''
-flag "--port <port>" help="The HTTPS port for the page, on this Mac's Tailscale name" default="8443"
+flag "--port <port>" help="The HTTPS port for the page, on this Mac's Tailscale name. The default is 8443"
 '''
 depends = ["ios:generate"]
 run = '''
@@ -420,8 +420,8 @@ run = '''
 set -euo pipefail
 derived=mobile/ios/build/DerivedData
 xcodebuild -project mobile/ios/Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS' \
-  -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$(date +%y%m%d.%H%M)" -allowProvisioningUpdates -quiet build
-go run ./tools/iosota -port "$usage_port" "$derived/Build/Products/Debug-iphoneos/Shisho.app"
+  -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$(date +%y%m%d.%H%M%S)" -allowProvisioningUpdates -quiet build
+go run ./tools/iosota ${usage_port:+-port "$usage_port"} "$derived/Build/Products/Debug-iphoneos/Shisho.app"
 '''
 
 # TestFlight's builds (.github/workflows/testflight.yml). The archive isn't

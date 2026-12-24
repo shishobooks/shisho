@@ -97,8 +97,7 @@ func TestManifestEscapesTheAppsName(t *testing.T) {
 
 	app := testApp()
 	app.Name = "Books & <More>"
-	manifest, err := renderManifest(app, "https://mac.example.ts.net:8443/1.ipa")
-	require.NoError(t, err)
+	manifest := renderManifest(app, "https://mac.example.ts.net:8443/1.ipa")
 	assert.Contains(t, string(manifest), "Books &amp; &lt;More&gt;")
 	decoder := xml.NewDecoder(strings.NewReader(string(manifest)))
 	for {
@@ -106,6 +105,14 @@ func TestManifestEscapesTheAppsName(t *testing.T) {
 			assert.Equal(t, "EOF", err.Error())
 			break
 		}
+	}
+}
+
+func TestRunRefusesAPortThatIsNotOne(t *testing.T) {
+	t.Parallel()
+
+	for _, port := range []string{"0", "70000"} {
+		require.ErrorContains(t, run(t.Context(), []string{"-port", port, "Shisho.app"}), "isn't a port")
 	}
 }
 
@@ -117,19 +124,20 @@ func TestAnswersOnlyForThisRun(t *testing.T) {
 		w.Header().Set(runHeader, "127.0.0.1:1")
 	}))
 	t.Cleanup(server.Close)
-	assert.True(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:1"))
-	assert.False(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:2"))
+	require.NoError(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:1"))
+	require.ErrorContains(t, answers(t.Context(), server.Client(), server.URL, "127.0.0.1:2"), "something else")
 }
 
 // The Mac app's tailscale is a script around the real tool, and both stop
-// with the run, or the address would stay shared.
+// with the run, even one that ignores the interrupt, or the address would
+// stay shared.
 func TestServeStopsWhatTheTailscaleScriptStarted(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	script := filepath.Join(dir, "tailscale")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n/bin/sh -c 'echo $$ > "+pidFile+"; exec sleep 60'\nexit $?\n"), 0o700))
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n/bin/sh -c 'trap \"\" INT; echo $$ > "+pidFile+"; exec sleep 60'\nexit $?\n"), 0o700))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

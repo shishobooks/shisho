@@ -343,6 +343,9 @@ final class PagerController: UIViewController, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         touchDownAt = touch.timestamp
+        // Any touch is the reader reading, even a scroll too short to reach
+        // another screen. The tap hears of every one, so it's counted once.
+        if recognizer is UITapGestureRecognizer { source?.pagerSawInput() }
         return true
     }
 
@@ -372,7 +375,6 @@ final class PagerController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        source?.pagerSawInput()
         let point = recognizer.location(in: stage)
         // Judged now, for this touch: a later one can't change it, nor can
         // it make half of a double tap.
@@ -433,7 +435,6 @@ final class PagerController: UIViewController, UIGestureRecognizerDelegate {
         let dx = recognizer.translation(in: stage).x
         switch recognizer.state {
         case .began:
-            source?.pagerSawInput()
             dragBegan()
         case .changed:
             dragChanged(dx)
