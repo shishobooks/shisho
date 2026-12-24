@@ -5,6 +5,8 @@ import SwiftUI
 /// above the tab bar on every one, and the Account sheet any tab opens.
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    /// The phone's own window, which CarPlay doesn't keep active.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         // A TabView with its own bar hidden keeps both tabs alive, each with
@@ -52,6 +54,16 @@ struct MainTabs: View {
         }
         // Gone with the tabs, as on signing out while typing.
         .onDisappear { model.keyboardShowing = false }
+        // A tab tapped by a swipe out of the app, or back in (TabTapGuard).
+        // From the start too: signed out in the background, the app came
+        // back to sign-in, without the tabs here to hear it.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            switch phase {
+            case .active: model.tabBarBack()
+            case .background: model.tabBarLeaving(background: true)
+            default: model.tabBarLeaving(background: false)
+            }
+        }
         .sheet(isPresented: Binding(get: { model.showingAccount }, set: { model.showingAccount = $0 })) {
             AccountSheet()
         }
@@ -138,12 +150,7 @@ struct AppTabBar: View {
     private func item(_ tab: AppTab, _ title: String, icon: Lucide, identifier: String, badge: Int = 0) -> some View {
         let selected = model.tab == tab
         return Button {
-            if selected {
-                // Back to the first screen, or, on it, back to its top.
-                model.reselect(tab)
-            } else {
-                model.tab = tab
-            }
+            model.tapTab(tab)
         } label: {
             VStack(spacing: 3) {
                 Icon(icon, size: 24, relativeTo: nil)
