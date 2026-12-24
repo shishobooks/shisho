@@ -40,7 +40,7 @@ const modes: { value: ResyncMode; label: string; description: string }[] = [
     value: ResyncModeRefresh,
     label: "Refresh all metadata",
     description:
-      "Re-scan as if this were the first time. Wherever the files or the chosen plugin result have a value, it replaces manual edits and earlier plugin values. Use after changing plugins, their order, or their settings.",
+      "Re-scan as if this were the first time, so the files and the chosen plugin result can replace manual edits and earlier plugin values. Use after changing plugins, their order, or their settings.",
   },
   {
     value: ResyncModeReset,

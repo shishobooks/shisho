@@ -2169,6 +2169,139 @@ describe("IdentifyReviewForm component", () => {
     }
   });
 
+  it("doesn't re-check a cover the user unchecked when the book refreshes", async () => {
+    const OriginalImage = globalThis.Image;
+    const pending: (() => void)[] = [];
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(v: string) {
+        // The plugin's cover is the bigger one, so it is proposed.
+        const size = v.startsWith("https://example.com") ? 2 : 1;
+        pending.push(() => {
+          this.naturalWidth = 600 * size;
+          this.naturalHeight = 900 * size;
+          this.onload?.();
+        });
+      }
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = LoadingImage;
+    const loadAll = () => act(() => pending.splice(0).forEach((l) => l()));
+    try {
+      const user = createUser();
+      const queryClient = new QueryClient();
+      const result = makeResult({
+        title: "New Title",
+        cover_url: "https://example.com/cover.jpg",
+      });
+      const tree = (updatedAt: string) => (
+        <QueryClientProvider client={queryClient}>
+          <Dialog open>
+            <IdentifyReviewForm
+              book={makeBook({
+                title: "Old Title",
+                title_source: DataSourceFilepath,
+                files: [
+                  makeFile({
+                    name: "New Title",
+                    cover_image_filename: "book.cover.jpg",
+                    updated_at: updatedAt,
+                  }),
+                ],
+              })}
+              onBack={vi.fn()}
+              onClose={vi.fn()}
+              result={result}
+            />
+          </Dialog>
+        </QueryClientProvider>
+      );
+      const view = render(tree("2024-01-01T00:00:00Z"));
+      loadAll();
+      const checkbox = await screen.findByRole("checkbox", {
+        name: /apply cover/i,
+      });
+      await user.click(checkbox);
+      expect(checkbox).toHaveAttribute("data-state", "unchecked");
+
+      // A refresh changes the file's cover URL, so its dimensions load again.
+      view.rerender(tree("2024-02-01T00:00:00Z"));
+      loadAll();
+
+      expect(
+        await screen.findByRole("checkbox", { name: /apply cover/i }),
+      ).toHaveAttribute("data-state", "unchecked");
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("doesn't count picking the page that is already the cover as a change", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        title: "Old Title",
+        title_source: DataSourceFilepath,
+        files: [
+          makeFile({
+            file_type: FileTypeCBZ,
+            name: "New Title",
+            cover_image_filename: "book.cover.jpg",
+            cover_page: 2,
+            page_count: 10,
+          }),
+        ],
+      }),
+      result: makeResult({ title: "New Title", cover_page: 2 }),
+    });
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+    await user.click(screen.getByRole("button", { name: /^all$/i }));
+    const toggle = screen.getByRole("button", { name: /toggle file section/i });
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      await user.click(toggle);
+    }
+
+    await user.click(screen.getByRole("button", { name: /use new/i }));
+
+    expect(getApplyButton()).toHaveTextContent(/^Apply 1 change$/);
+  });
+
+  it("doesn't wait on a cover the plugin may not set", () => {
+    const OriginalImage = globalThis.Image;
+    class PendingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) {}
+    }
+    // @ts-expect-error - jsdom Image stub
+    globalThis.Image = PendingImage;
+    try {
+      renderForm({
+        book: makeBook({
+          title: "Same Title",
+          files: [
+            makeFile({
+              name: "Same Title",
+              cover_image_filename: "book.cover.jpg",
+            }),
+          ],
+        }),
+        result: makeResult({
+          title: "Same Title",
+          cover_url: "https://example.com/cover.jpg",
+          disabled_fields: ["cover"],
+        }),
+      });
+
+      expect(screen.getByText(/^Nothing to change/)).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
   it("keeps the sections open when Restore suggestions puts the values back", async () => {
     const user = createUser();
     renderForm({

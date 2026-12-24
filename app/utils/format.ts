@@ -546,9 +546,13 @@ export function confidenceLabels(confidence: number, threshold?: number) {
     confidence < threshold &&
     confidencePercent(confidence) >= confidencePercent(threshold)
   ) {
+    const score = `${(Math.floor(confidence * 1000) / 10).toFixed(1)}%`;
+    const shownThreshold = `${(Math.ceil(threshold * 1000) / 10).toFixed(1)}%`;
+    // Still equal at a tenth of a percent (0.8499999999999999 against 0.85):
+    // say it's under.
     return {
-      score: `${(Math.floor(confidence * 1000 + 1e-9) / 10).toFixed(1)}%`,
-      threshold: `${(Math.ceil(threshold * 1000 - 1e-9) / 10).toFixed(1)}%`,
+      score: score === shownThreshold ? `<${shownThreshold}` : score,
+      threshold: shownThreshold,
     };
   }
   return {

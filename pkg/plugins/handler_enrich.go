@@ -127,27 +127,47 @@ func (h *handler) searchMetadata(c echo.Context) error {
 }
 
 // setScanThresholds gives each result the confidence threshold scans apply to
-// its plugin in the library, the plugin's own or the server's, leaving it out
-// for plugins scans don't run there. The threshold only explains the results,
-// so a failed lookup leaves it out rather than failing the search, and so does
-// a plugin uninstalled since the search began.
+// its plugin in the library, leaving it out for plugins scans don't run there.
 func (h *handler) setScanThresholds(ctx context.Context, libraryID int, results []EnrichSearchResult, log logger.Logger) {
 	automatic, err := h.manager.GetOrderedRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
 	if err != nil {
-		log.Warn("could not load the plugin order for confidence thresholds", logger.Data{"error": err.Error()})
+		if ctx.Err() == nil {
+			log.Warn("could not load the plugin order for confidence thresholds", logger.Data{"error": err.Error()})
+		}
 		return
 	}
+	applyScanThresholds(ctx, automatic, h.service.GetPlugin, h.enrich.defaultConfidenceThreshold, results, log)
+}
+
+// applyScanThresholds sets each result's threshold from the plugins scans run
+// (automatic), the plugin's own or the server's. The threshold only explains
+// the results, so a failed lookup leaves it out rather than failing the
+// search, and so does a plugin uninstalled since the search began. A search
+// the client gave up on (a newer one replaced it) stops quietly.
+func applyScanThresholds[T enricherRuntime](
+	ctx context.Context,
+	automatic []T,
+	getPlugin func(ctx context.Context, scope, id string) (*models.Plugin, error),
+	serverDefault float64,
+	results []EnrichSearchResult,
+	log logger.Logger,
+) {
 	thresholds := make(map[string]float64, len(automatic))
 	for _, rt := range automatic {
-		plugin, pErr := h.service.GetPlugin(ctx, rt.Scope(), rt.PluginID())
-		if pErr != nil {
-			log.Warn("could not load a plugin's confidence threshold", LogData(rt.Scope(), rt.PluginID(), logger.Data{"error": pErr.Error()}))
+		if ctx.Err() != nil {
+			return
+		}
+		plugin, err := getPlugin(ctx, rt.Scope(), rt.PluginID())
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Warn("could not load a plugin's confidence threshold", LogData(rt.Scope(), rt.PluginID(), logger.Data{"error": err.Error()}))
+			}
 			continue
 		}
 		if plugin == nil {
 			continue
 		}
-		thresholds[pluginKey(rt.Scope(), rt.PluginID())] = EffectiveConfidenceThreshold(plugin.ConfidenceThreshold, h.enrich.defaultConfidenceThreshold)
+		thresholds[pluginKey(rt.Scope(), rt.PluginID())] = EffectiveConfidenceThreshold(plugin.ConfidenceThreshold, serverDefault)
 	}
 	for i := range results {
 		if t, ok := thresholds[pluginKey(results[i].PluginScope, results[i].PluginID)]; ok {

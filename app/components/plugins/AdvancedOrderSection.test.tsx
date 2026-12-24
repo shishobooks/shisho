@@ -154,6 +154,21 @@ describe("AdvancedOrderSection save", () => {
     ]);
   });
 
+  it("shows a stored manual-only mode on a non-enricher hook as Never", async () => {
+    setAuth({ permissions: ["config:read", "config:write", "books:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/plugins/order/fileParser"
+        ? [{ scope: "shisho", plugin_id: "parser", mode: "manual_only" }]
+        : [],
+    );
+
+    renderSection();
+
+    expect(
+      await screen.findByRole("combobox", { name: "When shisho/parser runs" }),
+    ).toHaveTextContent("Never");
+  });
+
   it("shows only the mode's name in its select, not the description", async () => {
     setAuth({ permissions: ["config:read", "config:write", "books:read"] });
     vi.spyOn(API, "request").mockImplementation(async (_method, path) =>

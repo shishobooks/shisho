@@ -28,6 +28,7 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import WordCount from "@/components/common/WordCount";
 import CoverImage from "@/components/library/CoverImage";
 import { ExtractSubtitleButton } from "@/components/library/ExtractSubtitleButton";
+import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -833,6 +834,7 @@ export function IdentifyReviewForm({
   // Until both covers have loaded, a URL cover may still turn out to be a
   // proposed change.
   const coverPending =
+    !isDisabled("cover") &&
     !isPageBasedCoverChoice &&
     !!newCoverPreviewUrl &&
     !(newCover.settled && currentCover.settled);
@@ -948,8 +950,11 @@ export function IdentifyReviewForm({
         : "changed";
     };
 
+    // Picking the page that is already the cover changes nothing; the server
+    // skips it too.
+    const samePageCover = isPageBasedCoverChoice && preferCurrentCover;
     const coverStatus: FieldStatus =
-      hasCoverChoice && coverSelection === "new"
+      hasCoverChoice && coverSelection === "new" && !samePageCover
         ? currentCoverUrl
           ? "changed"
           : "new"
@@ -1003,6 +1008,8 @@ export function IdentifyReviewForm({
     hasCoverChoice,
     coverSelection,
     currentCoverUrl,
+    isPageBasedCoverChoice,
+    preferCurrentCover,
   ]);
 
   // ---- Decision state ----
@@ -1141,10 +1148,13 @@ export function IdentifyReviewForm({
   // unchecked cover row that should have defaulted ON. When the cover row
   // becomes available and the user hasn't explicitly chosen yet, sync the
   // decision to match the smart default.
-  const hasCoverChoiceRef = useRef(hasCoverChoice);
+  // Only the first time: a background refresh of the book can reload the
+  // current cover and flip hasCoverChoice again, and by then the user may
+  // have unchecked the cover or collapsed the section on purpose.
+  const coverDefaultAppliedRef = useRef(hasCoverChoice);
   useEffect(() => {
     if (
-      !hasCoverChoiceRef.current &&
+      !coverDefaultAppliedRef.current &&
       hasCoverChoice &&
       !isDisabled("cover") &&
       userCoverSelection === null
@@ -1161,7 +1171,7 @@ export function IdentifyReviewForm({
       // before the cover loaded; open it so the new cover shows.
       if (desired) setFileCollapsed(false);
     }
-    hasCoverChoiceRef.current = hasCoverChoice;
+    if (hasCoverChoice) coverDefaultAppliedRef.current = true;
     // isDisabled is recreated each render; the closure captures its current
     // value at effect commit, which is what we want. Intentionally omitted
     // from deps to avoid re-running on every render.
@@ -2407,6 +2417,9 @@ export function IdentifyReviewForm({
           </>
         )}
 
+        {allVisibleKeys.length === 0 &&
+          filterMode === "changed" &&
+          coverPending && <LoadingSpinner />}
         {allVisibleKeys.length === 0 &&
           filterMode === "changed" &&
           !coverPending && (

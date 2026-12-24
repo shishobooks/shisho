@@ -398,5 +398,8 @@ describe("confidenceLabels", () => {
       score: "85.2%",
       threshold: "85.4%",
     });
+    // What a plugin summing 0.3 + 0.35 + 0.2 gets.
+    const sum = confidenceLabels(0.3 + 0.35 + 0.2, 0.85);
+    expect(sum.score).not.toBe(sum.threshold);
   });
 });
