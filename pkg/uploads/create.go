@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,18 +34,7 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 		return UploadResponse{}, &DisabledError{Reason: *reason}
 	}
 
-	if existing, err := s.openUpload(ctx, s.db, user.ID); err == nil {
-		pending, err := s.hasPending(ctx, existing.ID)
-		if err != nil {
-			return UploadResponse{}, err
-		}
-		if pending {
-			return UploadResponse{}, ErrUploadOpen
-		}
-		if err := s.end(ctx, existing); err != nil {
-			return UploadResponse{}, err
-		}
-	} else if !errors.Is(err, ErrNoUpload) {
+	if err := s.endIfDone(ctx, user); err != nil {
 		return UploadResponse{}, err
 	}
 
@@ -171,12 +161,48 @@ func cleanFolder(folder string) string {
 
 // newStorageID names a held file: random, so it says nothing of the user
 // or the file, with the file's extension so it can be read by its type.
+// storageIDPattern matches the names newStorageID makes.
+var storageIDPattern = regexp.MustCompile(`^[0-9a-f]{32}(\.[^/]+)?$`)
+
 func newStorageID(name string) (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", errors.WithStack(err)
 	}
 	return hex.EncodeToString(b) + strings.ToLower(models.FileExtensionForPath(name)), nil
+}
+
+// endIfDone ends the user's open Upload when it has nothing left to arrive
+// or add, and returns ErrUploadOpen when it has.
+func (s *Service) endIfDone(ctx context.Context, user *models.User) error {
+	existing, err := s.openUpload(ctx, s.db, user.ID)
+	if errors.Is(err, ErrNoUpload) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	unlock := s.lock(existing.ID)
+	defer unlock()
+	// Read again under the lock, which a change may have held.
+	existing, err = s.openUpload(ctx, s.db, user.ID)
+	if errors.Is(err, ErrNoUpload) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, adding := s.adding.Load(existing.ID); adding {
+		return ErrUploadOpen
+	}
+	pending, err := s.hasPending(ctx, existing.ID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return ErrUploadOpen
+	}
+	return s.end(ctx, existing)
 }
 
 // hasPending reports whether an Upload still has a file to arrive or be

@@ -81,11 +81,20 @@ export const describeFiles = (chosen: ChosenFile[]): CreateUploadFile[] =>
       : undefined,
   }));
 
+// Whether a chosen file was last changed when the Upload's copy was, to the
+// second, when both are known. A file changed since is another file, whose
+// bytes can't continue the ones sent.
+const sameChange = (modifiedAt: string | null, file: File) =>
+  !modifiedAt ||
+  !file.lastModified ||
+  Math.floor(Date.parse(modifiedAt) / 1000) ===
+    Math.floor(file.lastModified / 1000);
+
 /**
  * Pairs chosen files with the Upload's files still to arrive that this tab
- * doesn't hold: by name, folder, and size, or by name and size alone for a
- * file chosen again on its own after a reload. Each Upload file pairs with
- * one chosen file at most.
+ * doesn't hold: by name, folder, size, and modification time, or without
+ * the folder for a file chosen again on its own after a reload. Each Upload
+ * file pairs with one chosen file at most.
  */
 export const pairWithUpload = (
   upload: UploadResponse,
@@ -104,10 +113,11 @@ export const pairWithUpload = (
         !taken.has(f.id) &&
         f.name === c.file.name &&
         f.size === c.file.size &&
+        sameChange(f.modified_at, c.file) &&
         (!withFolder || f.folder === c.folder),
     );
   for (const c of chosen) {
-    const match = find(c, true) ?? find(c, false);
+    const match = find(c, true) ?? (c.folder === "" ? find(c, false) : null);
     if (match) {
       taken.add(match.id);
       paired.push({ file: c.file, uploadFileId: match.id });

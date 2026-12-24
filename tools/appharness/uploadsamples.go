@@ -32,7 +32,7 @@ const uploadSampleDRM = `<?xml version="1.0"?>
 // writeUploadSamples writes files to drop on the upload page into dir: a
 // folder of unrelated ebooks, one title as an EPUB and a PDF in different
 // folders, comics, a file of bigSize bytes or so, and files Shisho skips or
-// can't add (DRM-protected, damaged, LIT, hidden).
+// can't add (DRM-protected, damaged, LIT, audio, hidden).
 func writeUploadSamples(ctx context.Context, dir string, bigSize int) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -105,6 +105,8 @@ func writeUploadSamples(ctx context.Context, dir string, bigSize int) (err error
 	})
 	write(cant, "Damaged.epub", []byte("this is not an EPUB"))
 	write(cant, "Old Book.lit", []byte("a LIT file"))
+	// Refused by its name before it's sent, so any bytes do.
+	write(cant, "Chapter 1.mp3", []byte("an audiobook track"))
 	write(cant, ".hidden.epub", []byte("skipped before it's sent"))
 	return nil
 }

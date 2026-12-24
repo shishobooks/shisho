@@ -10,6 +10,7 @@ const uploadOf = (
     folder?: string;
     size: number;
     status?: string;
+    modified_at?: string;
   }[],
 ): UploadResponse =>
   ({
@@ -20,11 +21,17 @@ const uploadOf = (
       folder: f.folder ?? "",
       size: f.size,
       status: f.status ?? "waiting",
+      modified_at: f.modified_at ?? null,
     })),
   }) as unknown as UploadResponse;
 
-const chosen = (name: string, size: number, folder = ""): ChosenFile => ({
-  file: new File([new Uint8Array(size)], name),
+const chosen = (
+  name: string,
+  size: number,
+  folder = "",
+  lastModified?: number,
+): ChosenFile => ({
+  file: new File([new Uint8Array(size)], name, { lastModified }),
   folder,
 });
 
@@ -68,5 +75,37 @@ describe("pairWithUpload", () => {
     );
     expect(paired.map((p) => p.uploadFileId)).toEqual([1]);
     expect(unpaired).toHaveLength(1);
+  });
+
+  it("leaves a file changed since, or one from another folder", () => {
+    const changedAt = Date.UTC(2026, 0, 2, 3, 4, 5);
+    const upload = uploadOf([
+      {
+        id: 1,
+        name: "a.epub",
+        size: 3,
+        modified_at: new Date(changedAt).toISOString(),
+      },
+      { id: 2, name: "b.epub", folder: "Shelf", size: 3 },
+    ]);
+    const { paired, unpaired } = pairWithUpload(
+      upload,
+      [
+        chosen("a.epub", 3, "", changedAt + 60_000),
+        // A file in a hidden folder the server skipped.
+        chosen("b.epub", 3, ".trash"),
+      ],
+      () => false,
+    );
+    expect(paired).toEqual([]);
+    expect(unpaired).toHaveLength(2);
+
+    expect(
+      pairWithUpload(
+        upload,
+        [chosen("a.epub", 3, "", changedAt + 400)],
+        () => false,
+      ).paired.map((p) => p.uploadFileId),
+    ).toEqual([1]);
   });
 });

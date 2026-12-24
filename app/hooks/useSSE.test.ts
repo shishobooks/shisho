@@ -7,6 +7,7 @@ import { AuthContext } from "@/components/contexts/Auth/context";
 import { QueryKey as BooksQueryKey } from "@/hooks/queries/books";
 import { QueryKey as JobsQueryKey } from "@/hooks/queries/jobs";
 import { QueryKey as ReadingQueryKey } from "@/hooks/queries/reading";
+import { QueryKey as UploadsQueryKey } from "@/hooks/queries/uploads";
 import { authValue, setAuth } from "@/testing/auth";
 
 import { useSSE } from "./useSSE";
@@ -16,6 +17,7 @@ class MockEventSource {
   static instances: MockEventSource[] = [];
   url: string;
   onerror: (() => void) | null = null;
+  onopen: (() => void) | null = null;
   listeners: Record<string, ((event: MessageEvent) => void)[]> = {};
   close = vi.fn();
 
@@ -279,5 +281,22 @@ describe("useSSE", () => {
     const es = MockEventSource.instances[0];
     expect(es.listeners["job.created"]).toHaveLength(1);
     expect(es.listeners["job.status_changed"]).toHaveLength(1);
+  });
+
+  it("asks for the Upload again when the stream comes back, since what changed meanwhile was never sent", () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    renderHook(() => useSSE(), {
+      wrapper: createWrapper(true, queryClient),
+    });
+    const es = MockEventSource.instances[0];
+    const uploadRefetches = () =>
+      invalidateSpy.mock.calls.filter(
+        ([filters]) => filters?.queryKey?.[0] === UploadsQueryKey.CurrentUpload,
+      ).length;
+
+    act(() => es.onopen?.());
+    expect(uploadRefetches()).toBe(0);
+    act(() => es.onopen?.());
+    expect(uploadRefetches()).toBe(1);
   });
 });

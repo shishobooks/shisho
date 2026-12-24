@@ -238,7 +238,7 @@ describe("UploadPage", () => {
     await user.click(screen.getByRole("button", { name: "Add 2 books" }));
     await flush();
     expect(writes(request)).toEqual([
-      ["POST", "/uploads/current/add", { revision: 5 }],
+      ["POST", "/uploads/current/add", { upload_id: 3, revision: 5 }],
     ]);
   });
 
@@ -304,7 +304,7 @@ describe("UploadPage", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     await flush();
     expect(writes(request)).toEqual([
-      ["POST", "/uploads/current/finish", undefined],
+      ["POST", "/uploads/current/finish", { upload_id: 3, revision: 5 }],
     ]);
     expect(
       screen.getByRole("heading", { name: "Add books" }),
@@ -336,7 +336,7 @@ describe("UploadPage", () => {
     );
     await flush();
     expect(writes(request)).toEqual([
-      ["DELETE", "/uploads/current", undefined],
+      ["DELETE", "/uploads/current", { upload_id: 3, revision: 5 }],
     ]);
     expect(
       screen.getByRole("heading", { name: "Add books" }),

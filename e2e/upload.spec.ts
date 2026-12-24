@@ -46,7 +46,13 @@ test.describe("Uploading books", () => {
       baseURL: getApiBaseURL(browser.browserType().name()),
     });
     await api.post("/api/auth/login", { data: { username, password } });
-    await api.delete("/api/uploads/current");
+    const current = await api.get("/api/uploads/current");
+    if (current.status() === 200) {
+      const { id, revision } = await current.json();
+      await api.delete("/api/uploads/current", {
+        data: { upload_id: id, revision },
+      });
+    }
     await api.delete(`/api/libraries/${libraryId}`);
     await api.delete("/api/test/ereader");
     await api.delete("/api/test/users");
@@ -77,14 +83,21 @@ test.describe("Uploading books", () => {
         resolve();
       });
     });
-    // Dropped anywhere on the library page.
+    // Dropped anywhere on the library page, as the file on disk chosen
+    // again below, so with its modified time.
     const dropped = await page.evaluateHandle(
-      ({ name, bytes }) => {
+      ({ name, bytes, lastModified }) => {
         const data = new DataTransfer();
-        data.items.add(new File([new Uint8Array(bytes)], name));
+        data.items.add(
+          new File([new Uint8Array(bytes)], name, { lastModified }),
+        );
         return data;
       },
-      { name: path.basename(bookFile), bytes: [...fs.readFileSync(bookFile)] },
+      {
+        name: path.basename(bookFile),
+        bytes: [...fs.readFileSync(bookFile)],
+        lastModified: fs.statSync(bookFile).mtimeMs,
+      },
     );
     const main = page.locator("main");
     await main.dispatchEvent("dragenter", { dataTransfer: dropped });

@@ -126,8 +126,9 @@ cache_dir: /config/cache
 
 # Directory that holds books uploaded from the web app until they're added to
 # a library. Uploads held here survive restarts, and clearing caches leaves
-# them alone. It must not be inside a library folder, nor contain one: if it
-# overlaps one, uploading stays off until it's moved.
+# them alone. It must not be inside a library folder, nor contain one, and
+# must not be anywhere else in cache_dir: otherwise uploading stays off until
+# it's moved.
 # Env: UPLOAD_DIR
 # Default: {cache_dir}/uploads
 # upload_dir: /config/cache/uploads

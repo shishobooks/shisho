@@ -107,6 +107,10 @@ func (s *Service) StartTransfer(ctx context.Context, user *models.User, fileID i
 	} else if started {
 		return nil
 	}
+	// Transfers are admitted one at a time, across every user, so two
+	// can't both count the same free space.
+	s.admitting.Lock()
+	defer s.admitting.Unlock()
 	free, err := s.freeSpace(s.dir())
 	if err != nil {
 		return err

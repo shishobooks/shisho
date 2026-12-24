@@ -6,6 +6,7 @@ import { useRef, useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import LibraryLayout from "@/components/library/LibraryLayout";
+import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,7 @@ import {
   useSetUploadDestination,
   useUploadOptions,
 } from "@/hooks/queries/uploads";
+import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useCanUpload, useSendChosenFiles } from "@/hooks/useUploadEntry";
 import { toastRequestError } from "@/libraries/api";
@@ -236,9 +238,8 @@ const Start = ({
         setOver(true);
       }}
       onDrop={(e) => {
+        // Taken here: the page's drop target takes drops anywhere else.
         e.preventDefault();
-        // The library page's drop target takes drops anywhere else.
-        e.stopPropagation();
         setOver(false);
         void filesFromDrop(e.dataTransfer).then(run);
       }}
@@ -344,7 +345,10 @@ const BookRow = ({
                 {book.title}
               </span>
               {book.authors.length > 0 && (
-                <span className="block truncate text-xs text-muted-foreground">
+                <span
+                  className="block truncate text-xs text-muted-foreground"
+                  title={book.authors.join(", ")}
+                >
                   {book.authors.join(", ")}
                 </span>
               )}
@@ -594,50 +598,57 @@ const Added = ({
   books: UploadBook[];
   upload: UploadResponse;
   destinations: UploadDestination[];
-}) => (
-  <section className="space-y-3" id="upload-added">
-    <h2 className="text-lg font-semibold">In your library</h2>
-    <ul className="divide-y rounded-md border bg-card text-sm">
-      {books.map((b) => {
-        const library = destinations.find((d) => d.library_id === b.library_id);
-        const files = upload.files.filter((f) => f.upload_book_id === b.id);
-        return (
-          <li
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4"
-            key={b.id}
-          >
-            <Check
-              aria-hidden="true"
-              className="size-4 text-green-700 dark:text-green-400"
-            />
-            <div className="min-w-0 flex-1">
-              {b.book_id && b.library_id ? (
-                <Link
-                  className="font-medium hover:underline"
-                  to={`/libraries/${b.library_id}/books/${b.book_id}`}
-                >
-                  {b.title}
-                </Link>
-              ) : (
-                <span className="font-medium">{b.title}</span>
-              )}
-              {library && (
-                <p className="text-xs text-muted-foreground">
-                  {library.library_name}
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {files.map((f) => (
-                <TypeBadge key={f.id} type={f.file_type} />
-              ))}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  </section>
-);
+}) => {
+  const canReadBooks = useCan("books:read");
+  return (
+    <section className="space-y-3" id="upload-added">
+      <h2 className="text-lg font-semibold">In your library</h2>
+      <ul className="divide-y rounded-md border bg-card text-sm">
+        {books.map((b) => {
+          const library = destinations.find(
+            (d) => d.library_id === b.library_id,
+          );
+          const files = upload.files.filter(
+            (f) => f.upload_book_id === b.id && f.status === "added",
+          );
+          return (
+            <li
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4"
+              key={b.id}
+            >
+              <Check
+                aria-hidden="true"
+                className="size-4 text-green-700 dark:text-green-400"
+              />
+              <div className="min-w-0 flex-1">
+                {canReadBooks && b.book_id && b.library_id ? (
+                  <Link
+                    className="font-medium hover:underline"
+                    to={`/libraries/${b.library_id}/books/${b.book_id}`}
+                  >
+                    {b.title}
+                  </Link>
+                ) : (
+                  <span className="font-medium">{b.title}</span>
+                )}
+                {library && (
+                  <p className="text-xs text-muted-foreground">
+                    {library.library_name}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {files.map((f) => (
+                  <TypeBadge key={f.id} type={f.file_type} />
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+};
 
 const NameList = ({
   id,
@@ -669,10 +680,12 @@ const Review = ({
   upload,
   libraryId,
   destinations,
+  disabledReason,
 }: {
   upload: UploadResponse;
   libraryId: number;
   destinations: UploadDestination[];
+  disabledReason: string | null;
 }) => {
   const sending = useTransfers();
   const send = useSendChosenFiles(libraryId);
@@ -710,8 +723,8 @@ const Review = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold">
             {done ? "Upload complete" : "Add books"}
           </h1>
@@ -731,6 +744,7 @@ const Review = ({
         </div>
         {done ? (
           <Button
+            className="shrink-0"
             disabled={finish.isPending}
             onClick={() =>
               finish.mutate(undefined, {
@@ -744,6 +758,7 @@ const Review = ({
         ) : (
           adding === 0 && (
             <Button
+              className="shrink-0"
               onClick={() => setDiscarding(true)}
               size="sm"
               variant="outline"
@@ -753,6 +768,12 @@ const Review = ({
           )
         )}
       </div>
+
+      {disabledReason && (
+        <Alert>
+          <AlertDescription>{disabledReason}</AlertDescription>
+        </Alert>
+      )}
 
       {!done && (
         <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
@@ -896,8 +917,8 @@ const UploadPage = () => {
   const { libraryId } = useParams();
   const id = Number(libraryId);
   const canUpload = useCanUpload();
-  const options = useUploadOptions(canUpload);
-  const current = useCurrentUpload(canUpload);
+  const options = useUploadOptions();
+  const current = useCurrentUpload();
   const failed = [current, options].find((q) => q.error && !q.data);
 
   let body;
@@ -910,11 +931,7 @@ const UploadPage = () => {
   } else if (failed) {
     body = <QueryError fallback="Failed to load the upload" query={failed} />;
   } else if (!options.data || current.data === undefined) {
-    body = (
-      <div className="flex min-h-[300px] items-center justify-center">
-        <Loader2 aria-hidden="true" className="size-6 animate-spin" />
-      </div>
-    );
+    body = <LoadingSpinner />;
   } else if (current.data === null) {
     body = (
       <>
@@ -926,6 +943,7 @@ const UploadPage = () => {
     body = (
       <Review
         destinations={options.data.destinations}
+        disabledReason={options.data.disabled_reason}
         libraryId={id}
         upload={current.data}
       />

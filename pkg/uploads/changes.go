@@ -11,7 +11,7 @@ import (
 // change runs one of the user's changes to their open Upload, refusing it
 // when it was made against an outdated copy, then saves it as a new
 // revision and answers with the Upload as it now is.
-func (s *Service) change(ctx context.Context, user *models.User, revision int, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
+func (s *Service) change(ctx context.Context, user *models.User, at ChangePayload, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
@@ -24,7 +24,7 @@ func (s *Service) change(ctx context.Context, user *models.User, revision int, f
 	if err != nil {
 		return UploadResponse{}, err
 	}
-	if upload.Revision != revision {
+	if upload.ID != at.UploadID || upload.Revision != at.Revision {
 		return UploadResponse{}, ErrStale
 	}
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -61,7 +61,7 @@ func (s *Service) SetBookDestination(ctx context.Context, user *models.User, boo
 	if _, _, err := s.destination(ctx, user, payload.LibraryID, payload.LibraryPathID); err != nil {
 		return UploadResponse{}, err
 	}
-	return s.change(ctx, user, payload.Revision, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		book, err := reviewBook(ctx, tx, upload, bookID)
 		if err != nil {
 			return err
@@ -78,7 +78,7 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 	if _, _, err := s.destination(ctx, user, payload.LibraryID, payload.LibraryPathID); err != nil {
 		return UploadResponse{}, err
 	}
-	return s.change(ctx, user, payload.Revision, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		upload.LibraryID, upload.LibraryPathID = &payload.LibraryID, &payload.LibraryPathID
 		if _, err := tx.NewUpdate().Model(upload).Column("library_id", "library_path_id").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
@@ -97,7 +97,7 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 // RemoveBook takes a Book in the review out of the Upload, with its files.
 func (s *Service) RemoveBook(ctx context.Context, user *models.User, bookID int, payload ChangePayload) (UploadResponse, error) {
 	var removed []*models.UploadFile
-	resp, err := s.change(ctx, user, payload.Revision, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		book, err := reviewBook(ctx, tx, upload, bookID)
 		if err != nil {
 			return err
@@ -135,7 +135,7 @@ func (s *Service) RemoveBook(ctx context.Context, user *models.User, bookID int,
 // is taken out too.
 func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int, payload ChangePayload) (UploadResponse, error) {
 	var removed *models.UploadFile
-	resp, err := s.change(ctx, user, payload.Revision, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		file := &models.UploadFile{}
 		err := tx.NewSelect().Model(file).Where("uf.id = ?", fileID).Where("uf.upload_id = ?", upload.ID).Scan(ctx)
 		if isNoRows(err) {

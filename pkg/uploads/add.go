@@ -28,7 +28,7 @@ func (e *addError) Error() string { return e.reason }
 // time in the background, while the rest keep arriving.
 func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error) {
 	queued := 0
-	resp, err := s.change(ctx, user, payload.Revision, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		res, err := tx.NewUpdate().Model((*models.UploadBook)(nil)).
 			Set("status = ?", models.UploadBookStatusQueued).
 			Set("error = NULL").
@@ -184,7 +184,11 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		return errors.WithStack(err)
 	}
 
+	// Each file is placed and imported before the next is placed, so a
+	// file still to come is never in the folder an import looks through for
+	// supplements.
 	taken := map[string]bool{}
+	bookID := 0
 	for _, f := range files {
 		final := filepath.Join(folder, uniqueName(placedName(f), taken))
 		f.PlacedPath, f.UpdatedAt = &final, s.now()
@@ -199,10 +203,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			return err
 		}
 		s.removeHeld(f)
-	}
 
-	bookID := 0
-	for _, f := range files {
 		if s.beforeImport != nil {
 			s.beforeImport(*f.PlacedPath)
 		}
@@ -354,7 +355,8 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 
 // takeBack returns one file of a Book that couldn't be finished to
 // upload_dir, removing the File it was imported as, wherever organizing
-// moved it.
+// moved it. While its temporary copy is there, that copy is the whole file:
+// the placed name is then a copy cut short, or a file Shisho didn't make.
 func (s *Service) takeBack(ctx context.Context, f *models.UploadFile) error {
 	held := s.heldPath(f)
 	fileID := f.FileID
@@ -377,13 +379,27 @@ func (s *Service) takeBack(ctx context.Context, f *models.UploadFile) error {
 	if f.PlacedPath == nil {
 		return nil
 	}
-	for _, path := range []string{*f.PlacedPath, tempPath(*f.PlacedPath)} {
-		if _, err := os.Stat(path); err == nil {
-			if _, err := os.Stat(held); err == nil {
-				return errors.Errorf("%s and %s both exist", path, held)
-			}
-			return fileutils.MoveFile(path, held)
+	final, temp := *f.PlacedPath, tempPath(*f.PlacedPath)
+	for _, path := range []string{temp, final} {
+		if _, err := os.Stat(path); err != nil {
+			continue
 		}
+		if _, err := os.Stat(held); err == nil {
+			return errors.Errorf("%s and %s both exist", path, held)
+		}
+		if err := fileutils.MoveFile(path, held); err != nil {
+			return err
+		}
+		if path == temp {
+			// A copy cut short when Shisho stopped, or the same file linked
+			// before the temporary name was removed: never larger.
+			if info, err := os.Stat(final); err == nil && info.Size() <= f.Size {
+				if err := os.Remove(final); err != nil {
+					return errors.WithStack(err)
+				}
+			}
+		}
+		return nil
 	}
 	return nil
 }

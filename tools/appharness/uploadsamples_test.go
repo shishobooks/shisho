@@ -40,6 +40,7 @@ func TestUploadSamplesHoldEveryCaseToTry(t *testing.T) {
 		"Can't be added/Locked.epub",
 		"Can't be added/Damaged.epub",
 		"Can't be added/Old Book.lit",
+		"Can't be added/Chapter 1.mp3",
 		"Can't be added/.hidden.epub",
 	} {
 		assert.Contains(t, files, want)

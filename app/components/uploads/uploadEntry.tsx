@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import {
   invalidateAddedBooks,
-  invalidateCurrentUpload,
+  refreshCurrentUpload,
   useCurrentUpload,
 } from "@/hooks/queries/uploads";
 import {
@@ -18,6 +18,7 @@ import {
   rememberUploadLibrary,
   uploadPath,
   useCanUpload,
+  useOpenUpload,
   useSendChosenFiles,
 } from "@/hooks/useUploadEntry";
 import {
@@ -31,7 +32,7 @@ import { formatCount, formatFileSize } from "@/utils/format";
 /** Add books, or Continue upload while one is open. */
 export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
   const canUpload = useCanUpload();
-  const current = useCurrentUpload(canUpload);
+  const open = useOpenUpload();
   if (!canUpload) return null;
   return (
     <Button asChild size="sm" variant="outline">
@@ -42,7 +43,7 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
         to={uploadPath(libraryId)}
       >
         <Upload aria-hidden="true" className="h-4 w-4" />
-        {current.data ? "Continue upload" : "Add books"}
+        {open ? "Continue upload" : "Add books"}
       </Link>
     </Button>
   );
@@ -54,7 +55,7 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
  */
 export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
   const canUpload = useCanUpload();
-  const current = useCurrentUpload(canUpload);
+  const open = useOpenUpload();
   const send = useSendChosenFiles(libraryId);
   const sendRef = useRef(send);
   useLayoutEffect(() => {
@@ -82,9 +83,11 @@ export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
     };
     const onDrop = (e: DragEvent) => {
       if (!draggingFiles(e)) return;
-      e.preventDefault();
       depth = 0;
       setOver(false);
+      // A drop zone of the page took it, as the upload page's does.
+      if (e.defaultPrevented) return;
+      e.preventDefault();
       void filesFromDrop(e.dataTransfer).then(async (chosen) => {
         if (await sendRef.current(chosen)) navigate(uploadPath(libraryId));
       });
@@ -103,7 +106,7 @@ export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
   if (!over) return null;
   return (
     <div className="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-xl font-semibold">
-      {current.data ? "Finish your current upload first" : "Drop to add books"}
+      {open ? "Finish your current upload first" : "Drop to add books"}
     </div>
   );
 };
@@ -114,8 +117,7 @@ export const UploadDropTarget = ({ libraryId }: { libraryId: number }) => {
  * around Shisho with how far they've got.
  */
 export const UploadTracker = () => {
-  const canUpload = useCanUpload();
-  const current = useCurrentUpload(canUpload);
+  const current = useCurrentUpload();
   const queryClient = useQueryClient();
   const sending = useTransfers();
   const { pathname } = useLocation();
@@ -123,7 +125,7 @@ export const UploadTracker = () => {
   const upload = current.data;
 
   useEffect(() => {
-    transfers.setOnSent(() => void invalidateCurrentUpload(queryClient));
+    transfers.setOnSent(() => refreshCurrentUpload(queryClient));
     return () => transfers.setOnSent(undefined);
   }, [queryClient]);
 

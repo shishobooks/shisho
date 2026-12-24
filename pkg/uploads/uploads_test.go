@@ -53,6 +53,8 @@ type fixture struct {
 type fixtureOptions struct {
 	notOrganized bool
 	uploadDir    string
+	// uploadDirInCache, when set, puts upload_dir at this path in cache_dir.
+	uploadDirInCache string
 }
 
 func newFixture(t *testing.T, opts fixtureOptions) *fixture {
@@ -63,6 +65,9 @@ func newFixture(t *testing.T, opts fixtureOptions) *fixture {
 	cfg.TestMode = false
 	cfg.CacheDir = t.TempDir()
 	cfg.UploadDir = opts.uploadDir
+	if opts.uploadDirInCache != "" {
+		cfg.UploadDir = filepath.Join(cfg.CacheDir, opts.uploadDirInCache)
+	}
 	f := &fixture{t: t, ctx: ctx, db: db, cfg: cfg, libDir: t.TempDir()}
 	f.lib = &models.Library{
 		Name:                  "Books",
@@ -243,10 +248,15 @@ func (f *fixture) sendAll(resp uploads.UploadResponse, sources ...source) upload
 	return f.current()
 }
 
+// at is the payload for a change made against resp.
+func at(resp uploads.UploadResponse) uploads.ChangePayload {
+	return uploads.ChangePayload{UploadID: resp.ID, Revision: resp.Revision}
+}
+
 // add adds every Book ready and waits for them.
 func (f *fixture) add() uploads.UploadResponse {
 	f.t.Helper()
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.ChangePayload{Revision: f.current().Revision})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
 	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
 	f.service().Wait()
 	return f.current()
@@ -370,7 +380,19 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 		assert.NotContains(t, path, ".shisho-upload")
 	}
 
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", nil)
+	// Search finds them as it finds Books a Scan imports.
+	var indexed struct {
+		Title    string `bun:"title"`
+		Filepath string `bun:"filepath"`
+	}
+	require.NoError(t, f.db.NewRaw("SELECT title, filepath FROM books_fts WHERE book_id = ?", byTitle["Dune"].ID).Scan(f.ctx, &indexed))
+	assert.Equal(t, "Dune", indexed.Title)
+	assert.Equal(t, byTitle["Dune"].Filepath, indexed.Filepath)
+	var authors int
+	require.NoError(t, f.db.NewRaw("SELECT count(*) FROM persons_fts WHERE name = ?", "Frank Herbert").Scan(f.ctx, &authors))
+	assert.Equal(t, 1, authors)
+
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	rec = f.do(f.user, http.MethodGet, "/api/uploads/current", nil)
 	assert.Equal(t, http.StatusNoContent, rec.Code)
@@ -452,9 +474,17 @@ func TestUpload_ScanWhileAddingNeverImportsTwice(t *testing.T) {
 	}
 	f.sendAll(f.create(sources...), sources...)
 	scans := 0
-	f.service().SetBeforeImport(func(string) {
-		scans++
+	f.service().SetBeforeImport(func(placed string) {
+		require.FileExists(t, placed)
 		f.scan()
+		// The Scan left the file just placed to the Upload: only the
+		// files the Upload imported before it are in the Library.
+		var files int
+		for _, b := range f.libraryBooks() {
+			files += len(b.Files)
+		}
+		assert.Equal(t, scans, files, "the Scan imported %s", filepath.Base(placed))
+		scans++
 	})
 	f.add()
 	assert.Equal(t, 2, scans)
@@ -494,7 +524,7 @@ func TestUpload_StoppingWhileAddingReturnsTheBookToTheReview(t *testing.T) {
 			service.Stop()
 		}
 	})
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.ChangePayload{Revision: resp.Revision})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	service.Wait()
 	require.Len(t, f.libraryBooks(), 1, "the first file was imported before Shisho stopped")
@@ -516,6 +546,93 @@ func TestUpload_StoppingWhileAddingReturnsTheBookToTheReview(t *testing.T) {
 	assert.Len(t, f.libraryBooks()[0].Files, 2)
 }
 
+// Where hard links don't work, placing a file copies it from its temporary
+// name, so Shisho can stop with the copy cut short.
+func TestUpload_StoppingWhilePlacingKeepsTheWholeFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+	}
+	whole, err := os.ReadFile(sources[0].path)
+	require.NoError(t, err)
+	resp := f.sendAll(f.create(sources...), sources...)
+	service := f.service()
+	service.SetBeforeImport(func(placed string) {
+		temp := filepath.Join(filepath.Dir(placed), "."+filepath.Base(placed)+".shisho-upload")
+		assert.NoError(t, os.Rename(placed, temp))
+		assert.NoError(t, os.WriteFile(placed, whole[:len(whole)/2], 0o600))
+		service.Stop()
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	service.Wait()
+
+	f.start()
+	resp = f.current()
+	assert.Equal(t, models.UploadBookStatusReview, book(t, resp, "Dune").Status)
+	assert.Empty(t, treeOf(t, f.libDir))
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	require.Len(t, books[0].Files, 1)
+	added, err := os.ReadFile(books[0].Files[0].Filepath)
+	require.NoError(t, err)
+	assert.Equal(t, whole, added)
+}
+
+func TestUpload_StartingClearsFilesNoUploadHolds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	held := f.heldFiles()
+	require.NotEmpty(t, held)
+	// Shisho stopped after ending the Upload and before deleting its files.
+	_, err := f.db.NewDelete().Model((*models.Upload)(nil)).Where("id = ?", resp.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	// A file someone else put in upload_dir is never touched.
+	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.UploadDirectory(), "notes.txt"), []byte("mine"), 0o600))
+	f.service().Stop()
+
+	f.start()
+	f.service().Recover(f.ctx)
+	assert.Equal(t, []string{"notes.txt"}, f.heldFiles())
+}
+
+// A failed read fails the request with a 500 rather than one of the
+// answers an Upload's routes give for a missing or outdated Upload.
+func TestUpload_StorageFailuresSurface(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	resp := f.create(source{path: path})
+	_, err := f.db.ExecContext(f.ctx, "DROP TABLE upload_books")
+	require.NoError(t, err)
+
+	for _, req := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "/api/uploads/current", nil},
+		{http.MethodPost, "/api/uploads/current/add", at(resp)},
+		{http.MethodPost, "/api/uploads/current/books/1/remove", at(resp)},
+		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
+		{http.MethodDelete, "/api/uploads/current", at(resp)},
+	} {
+		rec := f.do(f.user, req.method, req.path, req.body)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s %s: %s", req.method, req.path, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "internal_server_error", "%s %s", req.method, req.path)
+	}
+}
+
 func TestUpload_ABookThatCantBeAddedStaysWithWhy(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -530,7 +647,7 @@ func TestUpload_ABookThatCantBeAddedStaysWithWhy(t *testing.T) {
 	}
 	resp := f.sendAll(f.create(sources...), sources...)
 	neuromancer := book(t, resp, "Neuromancer")
-	rec := f.do(f.user, http.MethodPatch, fmt.Sprintf("/api/uploads/current/books/%d", neuromancer.ID), uploads.SetDestinationPayload{Revision: resp.Revision, LibraryID: f.lib.ID, LibraryPathID: second.ID})
+	rec := f.do(f.user, http.MethodPatch, fmt.Sprintf("/api/uploads/current/books/%d", neuromancer.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: second.ID})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NoError(t, os.Remove(gone))
 
@@ -543,9 +660,9 @@ func TestUpload_ABookThatCantBeAddedStaysWithWhy(t *testing.T) {
 	require.Len(t, f.libraryBooks(), 1)
 
 	// Finishing waits for it; discarding drops it and keeps Dune.
-	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", nil)
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-	rec = f.do(f.user, http.MethodDelete, "/api/uploads/current", nil)
+	rec = f.do(f.user, http.MethodDelete, "/api/uploads/current", at(f.current()))
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Len(t, f.libraryBooks(), 1)
 	assert.Empty(t, f.heldFiles())
@@ -561,16 +678,23 @@ func TestUpload_ChangesAgainstAnOutdatedCopyAreRefused(t *testing.T) {
 	}
 	resp := f.sendAll(f.create(sources...), sources...)
 	dune := book(t, resp, "Dune")
-	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", dune.ID), uploads.ChangePayload{Revision: resp.Revision})
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", dune.ID), at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	after := decode[uploads.UploadResponse](t, rec)
 	assert.Equal(t, models.UploadBookStatusRemoved, book(t, after, "Dune").Status)
 	assert.Equal(t, models.UploadFileStatusRemoved, file(t, after, "Dune.epub").Status)
 
 	neuromancer := book(t, resp, "Neuromancer")
-	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", neuromancer.ID), uploads.ChangePayload{Revision: resp.Revision})
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", neuromancer.ID), at(resp))
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Neuromancer").Status)
+
+	// A tab still showing an earlier Upload can't end this one.
+	earlier := at(f.current())
+	earlier.UploadID++
+	rec = f.do(f.user, http.MethodDelete, "/api/uploads/current", earlier)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, resp.ID, f.current().ID)
 }
 
 func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
@@ -588,13 +712,23 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 		"Tus-Resumable": "1.0.0", "Upload-Offset": "0", echo.HeaderContentType: "application/offset+octet-stream",
 	})
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	rec = f.do(admin, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", fr.ID), uploads.ChangePayload{})
+	rec = f.do(admin, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", fr.ID), at(resp))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
+	// Every route needs Uploads Write.
+	var routes []*echo.Route
+	for _, route := range f.handler.(*echo.Echo).Routes() {
+		if strings.HasPrefix(route.Path, "/api/uploads") && route.Method != echo.RouteNotFound {
+			routes = append(routes, route)
+		}
+	}
+	require.Len(t, routes, 13)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
-		assert.Equal(t, http.StatusForbidden, f.do(user, http.MethodGet, "/api/uploads/current", nil).Code, role)
-		assert.Equal(t, http.StatusForbidden, f.do(user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{}).Code, role)
+		for _, route := range routes {
+			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":storageId", fr.StorageID).Replace(route.Path)
+			assert.Equal(t, http.StatusForbidden, f.do(user, route.Method, path, nil).Code, "%s %s %s", role, route.Method, route.Path)
+		}
 	}
 
 	// A second Upload waits for the first.
@@ -619,7 +753,7 @@ func TestUpload_DestinationsNeedLibraryAccess(t *testing.T) {
 	src := t.TempDir()
 	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
 	resp := f.sendAll(f.create(source{path: path}), source{path: path})
-	rec = f.do(limited, http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{Revision: resp.Revision, LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	rec = f.do(limited, http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 
 	// Access lost before adding: the Book stays in the review with why.
@@ -653,6 +787,22 @@ func TestUpload_RefusesAFileThatWouldFillTheDisk(t *testing.T) {
 	rec := f.startTransfer(neuromancer.ID)
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), "free space")
+}
+
+func TestUpload_OffWhenTheUploadFolderIsACacheShishoClears(t *testing.T) {
+	t.Parallel()
+	for dir, off := range map[string]bool{"uploads": false, "elsewhere": true, filepath.Join("downloads", "uploads"): true} {
+		f := newFixture(t, fixtureOptions{uploadDirInCache: dir})
+		rec := f.do(f.user, http.MethodGet, "/api/uploads/options", nil)
+		require.Equal(t, http.StatusOK, rec.Code)
+		options := decode[uploads.UploadOptionsResponse](t, rec)
+		if !off {
+			assert.Nil(t, options.DisabledReason, dir)
+			continue
+		}
+		require.NotNil(t, options.DisabledReason, dir)
+		assert.Contains(t, *options.DisabledReason, "cache_dir", dir)
+	}
 }
 
 func TestUpload_OffWhenTheUploadFolderOverlapsALibrary(t *testing.T) {
@@ -689,7 +839,7 @@ func TestUpload_EndsAfterAWeekIdle(t *testing.T) {
 		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
 	}
 	resp := f.sendAll(f.create(sources...), sources...)
-	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", book(t, resp, "Neuromancer").ID), uploads.ChangePayload{Revision: resp.Revision})
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", book(t, resp, "Neuromancer").ID), at(resp))
 	require.Equal(t, http.StatusOK, rec.Code)
 	f.add()
 	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{Files: []uploads.CreateUploadFile{{Name: "Hyperion.epub", Size: 10}}})

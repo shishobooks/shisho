@@ -15,6 +15,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/search"
 )
 
 // The worker is how an Upload reads its files and adds them (ADR 0040): it
@@ -78,8 +79,8 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string) (
 }
 
 // OrganizeUploadedBook names and places a Book an Upload added the way a
-// Scan would in a Library that organizes its files, and queues the hashes
-// a Scan queues for new Files.
+// Scan would in a Library that organizes its files, indexes it for search,
+// and queues the hashes a Scan queues for new Files.
 func (w *Worker) OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error {
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
 	if err != nil {
@@ -96,6 +97,14 @@ func (w *Worker) OrganizeUploadedBook(ctx context.Context, bookID int, organize 
 		for _, f := range book.Files {
 			w.ignoreMonitorPath(f.Filepath)
 		}
+	}
+	if w.searchService != nil {
+		// Importing a new file leaves its indexing to the caller, as the
+		// monitor does for a Book it creates. With no earlier relations,
+		// every one the Book has is indexed.
+		log := logger.FromContext(ctx)
+		w.indexBookRelations(ctx, book, bookRelationsSnapshot{}, func(msg string, data logger.Data) { log.Warn(msg, data) })
+		w.searchService.ReindexAffected(ctx, &search.Affected{BookIDs: []int{book.ID}})
 	}
 	if err := EnsureHashGenerationJob(ctx, w.jobService, book.LibraryID); err != nil {
 		logger.FromContext(ctx).Warn("failed to ensure hash generation job", logger.Data{"error": err.Error()})

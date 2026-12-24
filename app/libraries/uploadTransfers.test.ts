@@ -19,6 +19,10 @@ class FakeServer implements HttpStack {
   offsets = new Map<string, number>();
   pieces: number[] = [];
   refused = 0;
+  // Answers a file's pieces with this instead, while it returns one.
+  answer?: (id: string) => { status: number; body?: string } | undefined;
+  // Files whose pieces wait for their release before any answer.
+  held = new Map<string, Promise<void>>();
 
   constructor(
     private limit: number,
@@ -37,10 +41,11 @@ class FakeServer implements HttpStack {
     const respond = (
       status: number,
       header: Record<string, string> = {},
+      body = "",
     ): HttpResponse => ({
       getStatus: () => status,
       getHeader: (name) => header[name],
-      getBody: () => "",
+      getBody: () => body,
       getUnderlyingObject: () => null,
     });
     return {
@@ -61,6 +66,9 @@ class FakeServer implements HttpStack {
             "Upload-Length": String(this.lengths.get(id) ?? 0),
           });
         }
+        await this.held.get(id);
+        const answer = this.answer?.(id);
+        if (answer) return respond(answer.status, {}, answer.body);
         const size = body instanceof Blob ? body.size : (body?.byteLength ?? 0);
         if (size > this.limit) {
           this.refused++;
@@ -244,5 +252,143 @@ describe("Transfers", () => {
       status: "failed",
       error: "There isn't enough free space on the server for this file.",
     });
+  });
+
+  it("keeps trying while a proxy answers for a restarting server", async () => {
+    const file = new File([new Uint8Array(5000)], "book1.epub");
+    const server = new FakeServer(16 * MiB, { "s1.epub": file.size });
+    let failures = 8;
+    server.answer = () => (failures-- > 0 ? { status: 502 } : undefined);
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: async () => {},
+      storage: memoryStorage(),
+    });
+
+    transfers.send(uploadOf([{ id: 1, size: file.size }]), [
+      { file, uploadFileId: 1 },
+    ]);
+    await waitUntilSent(transfers);
+    expect(transfers.getSnapshot()[0].status).toBe("sent");
+    expect(server.pieces).toEqual([5000]);
+    expect(transfers.currentPieceSize()).toBe(FIRST_PIECE_SIZE);
+  });
+
+  it("says in plain words why the server refused a file, and takes it again when chosen again", async () => {
+    const file = new File([new Uint8Array(10)], "book1.epub");
+    const server = new FakeServer(16 * MiB, { "s1.epub": 10 });
+    server.answer = () => ({
+      status: 422,
+      body: JSON.stringify({
+        error: {
+          code: "invalid_state",
+          message: "This file is no longer waiting to arrive.",
+        },
+      }),
+    });
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: async () => {},
+      storage: memoryStorage(),
+    });
+    const upload = uploadOf([{ id: 1, size: 10 }]);
+
+    transfers.send(upload, [{ file, uploadFileId: 1 }]);
+    await waitUntilSent(transfers);
+    expect(transfers.getSnapshot()[0]).toMatchObject({
+      status: "failed",
+      error: "This file is no longer waiting to arrive.",
+    });
+    expect(transfers.has(1)).toBe(false);
+
+    server.answer = undefined;
+    transfers.send(upload, [{ file, uploadFileId: 1 }]);
+    await waitUntilSent(transfers);
+    expect(transfers.getSnapshot()[0].status).toBe("sent");
+  });
+
+  it("starts the next file when the files being sent are taken out", async () => {
+    const files = [1, 2, 3].map(
+      (id) => new File([new Uint8Array(100)], `book${id}.epub`),
+    );
+    const server = new FakeServer(16 * MiB, {
+      "s1.epub": 100,
+      "s2.epub": 100,
+      "s3.epub": 100,
+    });
+    // The first two never get an answer.
+    server.held.set("s1.epub", new Promise(() => {}));
+    server.held.set("s2.epub", new Promise(() => {}));
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: async () => {},
+      storage: memoryStorage(),
+    });
+    const upload = uploadOf(files.map((_, i) => ({ id: i + 1, size: 100 })));
+    transfers.send(
+      upload,
+      files.map((file, i) => ({ file, uploadFileId: i + 1 })),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(transfers.getSnapshot().map((t) => t.status)).toEqual([
+      "sending",
+      "sending",
+      "queued",
+    ]);
+
+    transfers.sync({ ...upload, files: upload.files.slice(2) });
+    await waitUntilSent(transfers);
+    expect(server.offsets.get("s3.epub")).toBe(100);
+  });
+
+  it("tries the size that works after a late refusal of a larger piece", async () => {
+    const first = new File([new Uint8Array(2 * MiB)], "book1.epub");
+    const second = new File([new Uint8Array(2 * MiB)], "book2.epub");
+    // A proxy that takes only the smallest pieces.
+    const server = new FakeServer(SMALLEST_PIECE_SIZE, {
+      "s1.epub": first.size,
+      "s2.epub": second.size,
+    });
+    let release = () => {};
+    server.held.set(
+      "s2.epub",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: async () => {},
+      storage: memoryStorage(),
+    });
+    transfers.send(
+      uploadOf([
+        { id: 1, size: first.size },
+        { id: 2, size: second.size },
+      ]),
+      [
+        { file: first, uploadFileId: 1 },
+        { file: second, uploadFileId: 2 },
+      ],
+    );
+    // The first file finds the smallest size while the second's first
+    // piece, sent at the largest, waits for its refusal.
+    for (
+      let i = 0;
+      i < 100 && server.offsets.get("s1.epub") !== first.size;
+      i++
+    ) {
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(transfers.currentPieceSize()).toBe(SMALLEST_PIECE_SIZE);
+    server.held.delete("s2.epub");
+    release();
+    await waitUntilSent(transfers);
+    expect(transfers.getSnapshot()[1].status).toBe("sent");
+    expect(server.offsets.get("s2.epub")).toBe(second.size);
   });
 });

@@ -11,7 +11,12 @@
 import { useSyncExternalStore } from "react";
 import * as tus from "tus-js-client";
 
-import { API, ShishoAPIError } from "@/libraries/api";
+import {
+  API,
+  requestErrorMessage,
+  ShishoAPIError,
+  shishoErrorBody,
+} from "@/libraries/api";
 import type { UploadFileResponse, UploadResponse } from "@/types";
 
 export const TRANSFER_BASE_PATH = "/api/uploads/transfers/";
@@ -28,6 +33,8 @@ const DROPS_BEFORE_SHRINKING = 2;
 // restarts or the network is off.
 const RETRY_DELAYS = [0, 1000, 3000, 5000];
 const OFFLINE_RETRY_MS = 5000;
+// How often progress re-renders the page, which can list thousands of files.
+const PROGRESS_MS = 250;
 
 /** The piece size to try after a piece of `size` was refused. */
 export const smallerPieceSize = (size: number) =>
@@ -79,6 +86,27 @@ const statusOf = (err: unknown) => {
   return 0;
 };
 
+// Whether a refusal may pass, as while the server restarts behind a proxy.
+const passing = (status: number) =>
+  status === 0 || status === 423 || status >= 500;
+
+// Why a piece was refused, as the server said it, read like any other
+// request error.
+const refusalOf = (err: unknown) => {
+  const res = err instanceof tus.DetailedError ? err.originalResponse : null;
+  let body: unknown;
+  try {
+    body = JSON.parse(res?.getBody() ?? "");
+  } catch {
+    body = undefined;
+  }
+  const { code, message } = shishoErrorBody(body);
+  return requestErrorMessage(
+    new ShishoAPIError(message ?? "", code, res?.getStatus() ?? 0),
+    "Shisho couldn't take this file.",
+  );
+};
+
 /**
  * The files of the user's open Upload that this tab is sending, with how
  * much of each has arrived.
@@ -119,9 +147,13 @@ export class Transfers {
     );
   }
 
-  /** Whether this tab holds the file to send for an Upload file. */
+  /**
+   * Whether this tab holds the file to send for an Upload file. A file that
+   * failed isn't held, so choosing it again tries it again.
+   */
   has(uploadFileId: number) {
-    return this.entries.has(uploadFileId);
+    const entry = this.entries.get(uploadFileId);
+    return entry !== undefined && entry.transfer.status !== "failed";
   }
 
   /**
@@ -176,14 +208,19 @@ export class Transfers {
         changed = true;
       }
     }
+    const ids = new Set(upload.files.map((f) => f.id));
     for (const [id, entry] of this.entries) {
-      if (!upload.files.some((f) => f.id === id)) {
+      if (!ids.has(id)) {
         this.stop(entry);
         this.entries.delete(id);
         changed = true;
       }
     }
-    if (changed) this.changed();
+    if (changed) {
+      this.changed();
+      // Stopping a transfer frees its turn.
+      this.pump();
+    }
   }
 
   /** Stops every transfer, as when the Upload is discarded. */
@@ -196,7 +233,7 @@ export class Transfers {
     for (const entry of this.entries.values()) this.stop(entry);
     this.entries.clear();
     if (this.uploadId !== null && uploadId === null) {
-      this.options.storage?.removeItem(pieceSizeKey(this.uploadId));
+      this.storage()?.removeItem(pieceSizeKey(this.uploadId));
     }
     this.uploadId = uploadId;
     const saved =
@@ -252,6 +289,17 @@ export class Transfers {
     this.changed();
   }
 
+  private progressTimer?: ReturnType<typeof setTimeout>;
+
+  // Progress shows a few times a second, not on every event.
+  private progress(entry: Entry, sent: number) {
+    entry.transfer = { ...entry.transfer, sent };
+    this.progressTimer ??= setTimeout(() => {
+      this.progressTimer = undefined;
+      this.changed();
+    }, PROGRESS_MS);
+  }
+
   private async start(entry: Entry) {
     const uploadId = this.uploadId;
     this.update(entry, { status: "sending", error: undefined });
@@ -264,7 +312,10 @@ export class Transfers {
       // Shisho answered and refused it, as for too little free space.
       // Anything else, a proxy's error page or no answer, is tried again.
       if (err instanceof ShishoAPIError && err.code !== undefined) {
-        this.update(entry, { status: "failed", error: err.message });
+        this.update(entry, {
+          status: "failed",
+          error: requestErrorMessage(err, "Shisho couldn't take this file."),
+        });
       } else {
         // The server couldn't be reached: try again shortly.
         this.update(entry, { status: "queued" });
@@ -280,10 +331,11 @@ export class Transfers {
 
   private sendPieces(entry: Entry, drops: number) {
     const uploadId = this.uploadId;
+    const pieceSize = this.pieceSize;
     const upload = new tus.Upload(entry.file, {
       uploadUrl: TRANSFER_BASE_PATH + entry.storageId,
       uploadSize: entry.transfer.size,
-      chunkSize: this.pieceSize,
+      chunkSize: pieceSize,
       retryDelays: RETRY_DELAYS,
       storeFingerprintForResuming: false,
       headers: { "X-Version": __APP_VERSION__ },
@@ -293,12 +345,9 @@ export class Transfers {
       ...(this.options.fileReader && { fileReader: this.options.fileReader }),
       // A piece too large for a proxy is refused the same way each time,
       // so it's sent again smaller rather than retried.
-      onShouldRetry: (err) => {
-        const status = statusOf(err);
-        return status === 0 || status === 423 || status >= 500;
-      },
+      onShouldRetry: (err) => passing(statusOf(err)),
       onProgress: (sent) => {
-        if (this.uploadId === uploadId) this.update(entry, { sent });
+        if (this.uploadId === uploadId) this.progress(entry, sent);
       },
       onSuccess: () => {
         if (this.uploadId !== uploadId) return;
@@ -312,7 +361,9 @@ export class Transfers {
         entry.upload = undefined;
         const status = statusOf(err);
         if (status === 413) {
-          if (this.shrink()) {
+          // Another transfer may have sent smaller pieces since this one
+          // started; this one tries that size before any smaller.
+          if (pieceSize > this.pieceSize || this.shrink()) {
             this.sendPieces(entry, 0);
           } else {
             this.update(entry, {
@@ -324,22 +375,24 @@ export class Transfers {
           }
           return;
         }
-        if (status === 0) {
+        if (passing(status)) {
           // The connection keeps dropping, as some proxies do for a body
           // over their limit rather than refusing it: send smaller pieces.
-          const shrunk = drops + 1 >= DROPS_BEFORE_SHRINKING && this.shrink();
+          // A proxy's error while the server restarts passes too, so it's
+          // tried again without shrinking.
+          // Being offline drops nothing a proxy refused.
+          const dropped = status === 0 && navigator.onLine !== false;
+          const shrunk =
+            dropped && drops + 1 >= DROPS_BEFORE_SHRINKING && this.shrink();
           entry.timer = setTimeout(
-            () => this.sendPieces(entry, shrunk ? 0 : drops + 1),
+            () => this.sendPieces(entry, shrunk || !dropped ? 0 : drops + 1),
             OFFLINE_RETRY_MS,
           );
           return;
         }
         // The file is no longer waiting to arrive, as when it was taken out
         // or the Upload ended in another tab.
-        this.update(entry, {
-          status: "failed",
-          error: err instanceof Error ? err.message : String(err),
-        });
+        this.update(entry, { status: "failed", error: refusalOf(err) });
         this.onSent?.();
         this.pump();
       },
@@ -365,12 +418,21 @@ export const transfers = new Transfers();
 export const useTransfers = () =>
   useSyncExternalStore(transfers.subscribe, transfers.getSnapshot);
 
+// Each snapshot's transfers by file, so a page of thousands of files finds
+// each one at once.
+const sendingById = new WeakMap<Transfer[], Map<number, Transfer>>();
+
 /**
  * How much of each Upload file has arrived: this tab's progress where it's
  * sending the file, else what the server holds.
  */
 export const arrivedBytes = (file: UploadFileResponse, sending: Transfer[]) => {
   if (file.status !== "waiting") return file.size;
-  const local = sending.find((t) => t.uploadFileId === file.id);
+  let byId = sendingById.get(sending);
+  if (!byId) {
+    byId = new Map(sending.map((t) => [t.uploadFileId, t]));
+    sendingById.set(sending, byId);
+  }
+  const local = byId.get(file.id);
   return Math.max(local?.sent ?? 0, file.received_bytes ?? 0);
 };

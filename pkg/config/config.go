@@ -59,8 +59,9 @@ type Config struct {
 
 	// UploadDir holds files uploaded from the web app until they're added
 	// to a Library (ADR 0040). It must be outside every Library path, and
-	// none may be inside it; when one overlaps, uploading is off. Unset, it
-	// is an "uploads" folder in CacheDir (UploadDirectory).
+	// none may be inside it, and it can't be elsewhere in CacheDir, whose
+	// folders are cleared; otherwise uploading is off. Unset, it is an
+	// "uploads" folder in CacheDir (UploadDirectory).
 	UploadDir string `koanf:"upload_dir" json:"upload_dir"`
 
 	// PDF viewer rendering settings

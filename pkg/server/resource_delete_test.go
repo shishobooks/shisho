@@ -33,6 +33,7 @@ type resourceDeleteFixture struct {
 	t         *testing.T
 	ctx       context.Context
 	db        *bun.DB
+	cfg       *config.Config
 	handler   http.Handler
 	authSvc   *auth.Service
 	searchSvc *search.Service
@@ -44,12 +45,13 @@ func newResourceDeleteFixture(t *testing.T) *resourceDeleteFixture {
 	t.Helper()
 	db := testdb.New(t)
 	cfg := newPermissionTestConfig(t)
-	srv, err := New(cfg, db, worker.New(&config.Config{WorkerProcesses: 1}, db, nil, nil, nil, nil, nil, nil), nil, nil, nil, downloadcache.NewCache(t.TempDir(), 1<<30), nil, nil, nil)
+	srv, err := New(cfg, db, worker.New(&config.Config{WorkerProcesses: 1, CacheDir: cfg.CacheDir}, db, nil, nil, nil, nil, nil, nil), nil, nil, nil, downloadcache.NewCache(t.TempDir(), 1<<30), nil, nil, nil)
 	require.NoError(t, err)
 	f := &resourceDeleteFixture{
 		t:         t,
 		ctx:       context.Background(),
 		db:        db,
+		cfg:       cfg,
 		handler:   srv.Handler,
 		authSvc:   auth.NewService(db, cfg.JWTSecret, cfg.SessionDuration()),
 		searchSvc: search.NewService(db),

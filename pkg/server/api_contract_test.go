@@ -203,6 +203,13 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 		fmt.Fprintf(&manyStretches, "B0CONTRACT,3.93.2,Yes,FullTitle,36000000,0,Download,2026-03-01,%d,1000,Offline,UTC,1.00,Many,2026-03-01,%d,Audible\n", i+1000, i)
 	}
 	tooManyBody, tooManyHeader := importUpload(t, "Listening History.csv", []byte(manyStretches.String()))
+	// An Upload with one file still to arrive.
+	var upload struct {
+		ID       int `json:"id"`
+		Revision int `json:"revision"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10}]}`, http.StatusCreated)), &upload))
+	uploadAt := fmt.Sprintf(`{"upload_id":%d,"revision":%d}`, upload.ID, upload.Revision)
 
 	tests := []struct {
 		name   string
@@ -834,6 +841,30 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			name:   "tag namespace counts for a library that does not exist",
 			method: http.MethodGet, path: "/api/tags/namespaces?library_id=999999",
 			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "library with a folder holding the upload folder",
+			method: http.MethodPost, path: "/api/libraries",
+			body:   fmt.Sprintf(`{"name":"Overlapping","library_paths":[%q]}`, filepath.Dir(f.cfg.UploadDirectory())),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "upload change made against an earlier revision",
+			method: http.MethodPost, path: "/api/uploads/current/add",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d}`, upload.ID, upload.Revision+1),
+			status: http.StatusConflict, code: "conflict",
+		},
+		{
+			name:   "removing a file the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/files/999999/remove",
+			body:   uploadAt,
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "adding an upload's books before any arrive",
+			method: http.MethodPost, path: "/api/uploads/current/add",
+			body:   uploadAt,
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
 		},
 		{
 			name:   "library update with a tag namespace holding a colon",

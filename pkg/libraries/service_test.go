@@ -423,6 +423,42 @@ func TestUpdateLibrary_CleansLibraryPaths(t *testing.T) {
 	assert.Equal(t, []string{"/tmp/replacement"}, storedLibraryPaths(t, db, library.ID))
 }
 
+// A path kept through an update keeps its row, so what points at it, like
+// an Upload's destination, still does.
+func TestUpdateLibrary_KeepsPathsThatStay(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	library := &models.Library{
+		Name:             "Test Library",
+		CoverAspectRatio: "book",
+		LibraryPaths:     []*models.LibraryPath{{Filepath: "/tmp/kept"}, {Filepath: "/tmp/dropped"}},
+	}
+	require.NoError(t, svc.CreateLibrary(ctx, library))
+	var before []*models.LibraryPath
+	require.NoError(t, db.NewSelect().Model(&before).Where("library_id = ? AND filepath = ?", library.ID, "/tmp/kept").Scan(ctx))
+	require.Len(t, before, 1)
+
+	library.LibraryPaths = []*models.LibraryPath{{Filepath: "/tmp/kept/"}, {Filepath: "/tmp/added"}}
+	require.NoError(t, svc.UpdateLibrary(ctx, library, UpdateLibraryOptions{UpdateLibraryPaths: true}))
+
+	var after []*models.LibraryPath
+	require.NoError(t, db.NewSelect().Model(&after).Where("library_id = ?", library.ID).Order("filepath").Scan(ctx))
+	require.Len(t, after, 2)
+	assert.Equal(t, "/tmp/added", after[0].Filepath)
+	assert.Equal(t, "/tmp/kept", after[1].Filepath)
+	assert.Equal(t, before[0].ID, after[1].ID)
+	assert.Equal(t, before[0].CreatedAt.Unix(), after[1].CreatedAt.Unix())
+	ids := []int{}
+	for _, path := range library.LibraryPaths {
+		ids = append(ids, path.ID)
+	}
+	assert.ElementsMatch(t, []int{after[0].ID, after[1].ID}, ids, "the library holds the stored rows")
+}
+
 // A non-nil empty LibraryIDs means the caller reaches no library, so the
 // list is empty. Only a nil filter lists every library.
 func TestListLibraries_EmptyLibraryIDsListsNothing(t *testing.T) {

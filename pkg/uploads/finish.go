@@ -2,6 +2,9 @@ package uploads
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -12,7 +15,7 @@ import (
 // End ends the user's open Upload. Finishing (discard false) needs nothing
 // left to arrive or add; discarding drops whatever is still in the review.
 // Neither can while Books are being added, and both keep the Books added.
-func (s *Service) End(ctx context.Context, user *models.User, discard bool) error {
+func (s *Service) End(ctx context.Context, user *models.User, at ChangePayload, discard bool) error {
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
@@ -20,6 +23,14 @@ func (s *Service) End(ctx context.Context, user *models.User, discard bool) erro
 	}
 	unlock := s.lock(upload.ID)
 	defer unlock()
+	// Read again under the lock, which a change may have held.
+	upload, err = s.openUpload(ctx, s.db, user.ID)
+	if err != nil {
+		return err
+	}
+	if upload.ID != at.UploadID || upload.Revision != at.Revision {
+		return ErrStale
+	}
 	if _, adding := s.adding.Load(upload.ID); adding {
 		return ErrAdding
 	}
@@ -139,6 +150,9 @@ func (s *Service) ensureRecovered(ctx context.Context) {
 }
 
 func (s *Service) recover(ctx context.Context) error {
+	if err := s.clearUnheld(ctx); err != nil {
+		return err
+	}
 	var books []*models.UploadBook
 	err := s.db.NewSelect().Model(&books).
 		Join("JOIN uploads AS u ON u.id = ub.upload_id").
@@ -175,6 +189,41 @@ func (s *Service) recover(ctx context.Context) error {
 					return err
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// clearUnheld deletes files Shisho made in upload_dir for files no Upload
+// lists anymore, as when Shisho stopped between ending an Upload and
+// deleting what it held. Only names Shisho gives held files are deleted.
+func (s *Service) clearUnheld(ctx context.Context) error {
+	// Listed before the rows are read: a file's row is written before the
+	// file, so a file listed here whose row is missing has no Upload.
+	entries, err := os.ReadDir(s.dir())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	var storageIDs []string
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("storage_id").Scan(ctx, &storageIDs)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	held := make(map[string]bool, len(storageIDs))
+	for _, id := range storageIDs {
+		held[id] = true
+	}
+	for _, e := range entries {
+		id := strings.TrimSuffix(e.Name(), ".info")
+		if e.IsDir() || !storageIDPattern.MatchString(id) || held[id] {
+			continue
+		}
+		path := filepath.Join(s.dir(), e.Name())
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			logger.FromContext(ctx).Warn("failed to delete an uploaded file", logger.Data{"path": path, "error": err.Error()})
 		}
 	}
 	return nil

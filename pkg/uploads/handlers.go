@@ -225,7 +225,11 @@ func (h *handler) end(c echo.Context, discard bool) error {
 	if err != nil {
 		return err
 	}
-	if err := h.service.End(c.Request().Context(), user, discard); err != nil {
+	var params ChangePayload
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := h.service.End(c.Request().Context(), user, params, discard); err != nil {
 		return refused(err)
 	}
 	return errors.WithStack(c.NoContent(http.StatusNoContent))

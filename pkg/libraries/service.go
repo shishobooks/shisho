@@ -213,34 +213,7 @@ func (svc *Service) UpdateLibrary(ctx context.Context, library *models.Library, 
 		}
 
 		if opts.UpdateLibraryPaths {
-			// Delete all existing library paths.
-			_, err := tx.
-				NewDelete().
-				Model((*models.LibraryPath)(nil)).
-				Where("library_id = ?", library.ID).
-				Exec(ctx)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-
-			library.LibraryPaths = cleanLibraryPaths(library.LibraryPaths)
-			for _, path := range library.LibraryPaths {
-				path.LibraryID = library.ID
-				path.CreatedAt = now
-				path.UpdatedAt = now
-			}
-
-			// Insert new library paths.
-			if len(library.LibraryPaths) > 0 {
-				_, err := tx.
-					NewInsert().
-					Model(&library.LibraryPaths).
-					Returning("*").
-					Exec(ctx)
-				if err != nil {
-					return errors.WithStack(err)
-				}
-			}
+			return updateLibraryPaths(ctx, tx, library, now)
 		}
 
 		return nil
@@ -249,6 +222,53 @@ func (svc *Service) UpdateLibrary(ctx context.Context, library *models.Library, 
 		return errors.WithStack(err)
 	}
 
+	return nil
+}
+
+// updateLibraryPaths stores a library's paths. A path that stays keeps its
+// row, so what points at it, like an Upload's destination, still does.
+func updateLibraryPaths(ctx context.Context, tx bun.Tx, library *models.Library, now time.Time) error {
+	var existing []*models.LibraryPath
+	err := tx.NewSelect().Model(&existing).Where("library_id = ?", library.ID).Scan(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	byPath := make(map[string]*models.LibraryPath, len(existing))
+	for _, path := range existing {
+		byPath[path.Filepath] = path
+	}
+
+	paths := cleanLibraryPaths(library.LibraryPaths)
+	var added []*models.LibraryPath
+	for i, path := range paths {
+		if kept, ok := byPath[path.Filepath]; ok {
+			paths[i] = kept
+			delete(byPath, path.Filepath)
+			continue
+		}
+		path.LibraryID = library.ID
+		path.CreatedAt = now
+		path.UpdatedAt = now
+		added = append(added, path)
+	}
+
+	if len(byPath) > 0 {
+		var removed []int
+		for _, path := range byPath {
+			removed = append(removed, path.ID)
+		}
+		_, err := tx.NewDelete().Model((*models.LibraryPath)(nil)).Where("id IN (?)", bun.List(removed)).Exec(ctx)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	if len(added) > 0 {
+		_, err := tx.NewInsert().Model(&added).Returning("*").Exec(ctx)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	library.LibraryPaths = paths
 	return nil
 }
 

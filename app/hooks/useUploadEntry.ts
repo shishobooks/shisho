@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
 import { transfers } from "@/libraries/uploadTransfers";
+import type { UploadResponse } from "@/types";
 import {
   describeFiles,
   pairWithUpload,
@@ -35,17 +36,35 @@ export const useCanUpload = () => {
 };
 
 /**
+ * Whether an Upload has nothing left to arrive or to add, so starting
+ * another finishes it.
+ */
+export const uploadIsDone = (upload: UploadResponse) =>
+  !upload.files.some(
+    (f) => f.status === "waiting" || f.status === "checking",
+  ) &&
+  !upload.books.some(
+    (b) =>
+      b.status === "review" || b.status === "queued" || b.status === "adding",
+  );
+
+/** The user's Upload still going, if any: one that's done doesn't count. */
+export const useOpenUpload = () => {
+  const current = useCurrentUpload();
+  return current.data && !uploadIsDone(current.data) ? current.data : null;
+};
+
+/**
  * Sends files the user chose: a new Upload of them, or, while one is open,
  * the files of it the user chose again to continue them. Anything else
  * chosen while one is open is refused.
  */
 export const useSendChosenFiles = (libraryId?: number) => {
-  const current = useCurrentUpload(useCanUpload());
+  const open = useOpenUpload();
   const create = useCreateUpload();
   return async (chosen: ChosenFile[]) => {
     if (chosen.length === 0) return false;
     if (libraryId !== undefined) lastLibraryId = libraryId;
-    const open = current.data;
     if (open) {
       const { paired, unpaired } = pairWithUpload(open, chosen, (id) =>
         transfers.has(id),
@@ -56,6 +75,7 @@ export const useSendChosenFiles = (libraryId?: number) => {
       }
       return paired.length > 0;
     }
+    // Creating finishes an Upload that's done.
     try {
       const created = await create.mutateAsync({
         library_id: libraryId,

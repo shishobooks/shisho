@@ -18,7 +18,10 @@ import {
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { invalidateSkippedFiles } from "@/hooks/queries/skippedFiles";
 import { invalidateUnopenedFiles } from "@/hooks/queries/unopenedFiles";
-import { invalidateCurrentUpload } from "@/hooks/queries/uploads";
+import {
+  invalidateCurrentUpload,
+  refreshCurrentUpload,
+} from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
@@ -60,8 +63,13 @@ export function useSSE() {
 
     // The stream drops when the server restarts, as it does for an upgrade,
     // and the browser reopens it once the server is back.
+    // What changed while it was down was never sent, so the Upload, whose
+    // Books are added and checked in the background, is asked for again.
+    let opened = false;
     es.onopen = () => {
       void checkServerBuild();
+      if (opened) void invalidateCurrentUpload(queryClient);
+      opened = true;
     };
 
     es.onerror = () => {
@@ -238,7 +246,7 @@ export function useSSE() {
     // The user's Upload changed on the server: a file was checked, a Book
     // added, or another tab changed it.
     const handleUploadChanged = () => {
-      void invalidateCurrentUpload(queryClient);
+      refreshCurrentUpload(queryClient);
     };
 
     let logInvalidateTimeout: ReturnType<typeof setTimeout> | undefined;

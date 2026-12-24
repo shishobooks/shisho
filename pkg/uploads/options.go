@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/fileutils"
@@ -23,10 +24,23 @@ func OverlapReason(uploadDir string, paths []*models.LibraryPath) *string {
 	return nil
 }
 
+// cacheReason is why uploading is off when uploadDir is in cacheDir, whose
+// folders Shisho clears, anywhere but the "uploads" folder it defaults to.
+func cacheReason(uploadDir, cacheDir string) *string {
+	if cacheDir == "" || !fileutils.IsWithin(uploadDir, cacheDir) || fileutils.IsWithin(uploadDir, filepath.Join(cacheDir, "uploads")) {
+		return nil
+	}
+	reason := fmt.Sprintf("Uploading is off because the upload folder (%s) is in cache_dir (%s), which Shisho clears. Set upload_dir to a folder outside cache_dir, or leave it unset.", uploadDir, cacheDir)
+	return &reason
+}
+
 // DisabledReason says why uploading is off, or nil when it's on: upload_dir
 // can't be inside a Library path or hold one, or a Scan would import files
-// still being reviewed.
+// still being reviewed, and it can't be in a cache Shisho clears.
 func (s *Service) DisabledReason(ctx context.Context) (*string, error) {
+	if reason := cacheReason(s.dir(), s.cfg.CacheDir); reason != nil {
+		return reason, nil
+	}
 	var paths []*models.LibraryPath
 	if err := s.db.NewSelect().Model(&paths).Order("lp.id").Scan(ctx); err != nil {
 		return nil, errors.WithStack(err)

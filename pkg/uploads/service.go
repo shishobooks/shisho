@@ -104,6 +104,8 @@ type Service struct {
 
 	locksMu sync.Mutex
 	locks   map[int]*sync.Mutex
+	// admitting is held while a transfer's space is checked and reserved.
+	admitting sync.Mutex
 	// adding holds the Uploads whose Books are being added.
 	adding sync.Map
 
