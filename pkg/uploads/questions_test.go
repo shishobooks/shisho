@@ -480,6 +480,8 @@ func TestUpload_CorrectsWhichBookAFileIsIn(t *testing.T) {
 	for _, b := range resp.Books {
 		if b.ID == sagaBook {
 			assert.Equal(t, seeded.ID, *b.TargetBookID)
+			// Chosen by the user, so nothing is asked about it.
+			assert.Nil(t, b.Question)
 		}
 	}
 	resp = f.add()
@@ -899,4 +901,63 @@ func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
 	b = book(t, resp, "Dune")
 	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
 	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+}
+
+func TestUpload_AsksAboutTheBookItsCopyIsIn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	src := t.TempDir()
+	path := dune(t, src)
+	// Two Books titled Dune; the second holds a copy of the file.
+	f.seed(filepath.Join(f.libDir, "Dune Audio"), "Dune", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Dune Audio.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another"})
+	})
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(f.libDir, "Dune Copy"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.libDir, "Dune Copy", "Dune.epub"), data, 0o644))
+	f.scan()
+	books := f.libraryBooks()
+	require.Len(t, books, 2)
+	var holder *models.Book
+	for _, b := range books {
+		if filepath.Base(b.Filepath) == "Dune Copy" {
+			holder = b
+		}
+	}
+	require.NotNil(t, holder)
+
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	resp = f.answerCopy(resp, file(t, resp, "Dune.epub").ID, models.UploadCopyAnswerAdd)
+	b := book(t, resp, "Dune")
+	require.NotNil(t, b.MatchBookID)
+	assert.Equal(t, holder.ID, *b.MatchBookID)
+}
+
+func TestUpload_AddsToAnotherBookThanTheOneAskedAbout(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	other := f.seed(filepath.Join(f.libDir, "Neuromancer"), "Neuromancer", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})
+	})
+	path := testgen.GenerateEPUB(t, t.TempDir(), "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	b := book(t, resp, "Dune")
+	require.True(t, b.Asking)
+
+	// Only a Book the user can reach.
+	missing := other.ID + 1000
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/answer", b.ID), uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerExisting, MatchBookID: seeded.ID, BookID: &missing})
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	resp = f.change(fmt.Sprintf("/books/%d/answer", b.ID), uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerExisting, MatchBookID: seeded.ID, BookID: &other.ID})
+	b = book(t, resp, "Dune")
+	assert.False(t, b.Asking)
+	require.NotNil(t, b.TargetBookID)
+	assert.Equal(t, other.ID, *b.TargetBookID)
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	assert.Len(t, f.libraryBook(other.ID).Files, 2)
+	assert.Len(t, f.libraryBook(seeded.ID).Files, 1)
 }

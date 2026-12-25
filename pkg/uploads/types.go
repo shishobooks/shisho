@@ -54,6 +54,9 @@ type AnswerPayload struct {
 	// MatchBookID is the Book in a library the question was about, so an
 	// answer to a question Shisho has asked differently since isn't saved.
 	MatchBookID int `json:"match_book_id" validate:"required,min=1"`
+	// BookID is another Book in a library the user chose to add the files
+	// to instead, with the answer "existing".
+	BookID *int `json:"book_id,omitempty" validate:"omitempty,min=1" tstype:"number"`
 }
 
 // CopyAnswerPayload answers whether an exact copy is added.

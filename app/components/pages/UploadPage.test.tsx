@@ -1002,6 +1002,115 @@ describe("UploadPage questions and corrections", () => {
     expect(screen.getByText(/with 2 EPUBs and PDF/)).toBeInTheDocument();
   });
 
+  it("adds to another book than the one asked about", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+            asking: true,
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    const saga = {
+      id: 60,
+      title: "Saga",
+      library_id: 1,
+      authors: [],
+      files: [],
+    };
+    const { request, user } = renderPage({
+      upload,
+      get: (path) =>
+        path === "/books" ? { items: [dune, saga], total: 2 } : [],
+    });
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Another book…" }));
+    await flush();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByLabelText(/Dune/)).toBeNull();
+    await user.click(within(dialog).getByLabelText(/Saga/));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add to this book" }),
+    );
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/books/1/answer",
+        {
+          upload_id: 3,
+          revision: 5,
+          answer: "existing",
+          match_book_id: 41,
+          book_id: 60,
+        },
+      ],
+    ]);
+  });
+
+  it("says which other book an answer chose", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            target_book_id: 60,
+            answer: "existing",
+            question: "in_library",
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [dune, { ...dune, id: 60, title: "Saga", file_types: [] }],
+    };
+    renderPage({ upload });
+    await flush();
+    expect(screen.getByText("Adding to Saga in Books")).toBeInTheDocument();
+  });
+
+  it("names a converted copy as it's added, and says its original is the copy", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { title: "Harbor Lights" })],
+        [
+          file(1, {
+            name: "Harbor Lights.qaw",
+            upload_book_id: 1,
+            file_type: "qaw",
+            convertible: true,
+            converted_file_type: "epub",
+            converted_name: "Harbor Lights.epub",
+            converted_from: "QAW",
+            copy_of_file_id: 9,
+            copy_of_book_id: 41,
+            asking_copy: true,
+          }),
+        ],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    renderPage({ upload });
+    await flush();
+    const question = screen
+      .getByText(/which it was converted from/)
+      .closest("li") as HTMLElement;
+    expect(
+      within(question).getByRole("heading", { name: /Harbor Lights\.epub/ }),
+    ).toBeInTheDocument();
+    expect(question).toHaveTextContent(
+      "Harbor Lights.qaw, which it was converted from, is already in Books, in Dune. Add another copy?",
+    );
+  });
+
   it("counts new Books apart from files joining Books already there", async () => {
     const upload = {
       ...uploadOf(
@@ -1023,6 +1132,9 @@ describe("UploadPage questions and corrections", () => {
     expect(
       screen.getByRole("button", { name: "Add 2 books and 1 file" }),
     ).toBeEnabled();
+    expect(
+      screen.getByRole("heading", { name: "2 books and 1 file" }),
+    ).toBeInTheDocument();
   });
 
   it("says when nothing was added", async () => {

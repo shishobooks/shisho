@@ -30,7 +30,7 @@ If Shisho grouped a file wrongly, open the file's menu to move it to another boo
 
 Shisho asks about:
 
-- **A book you already have.** When a book looks like one in the library you chose, or in another library you can access, choose whether to add its files to that book or make a new book.
+- **A book you already have.** When a book looks like one in the library you chose, or in another library you can access, choose whether to add its files to that book, to another book you pick, or to a new book.
 - **An exact copy of a file in a library.** Choose whether to leave it out or add another copy. A file chosen twice in one upload is added once.
 
 Books can be added once every question is answered.

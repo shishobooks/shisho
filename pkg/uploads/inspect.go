@@ -439,8 +439,9 @@ func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Up
 		LibraryID:     &lib.LibraryID,
 		LibraryPathID: libraryPathOf(lib),
 		TargetBookID:  &bookID,
-		MatchBookID:   &bookID,
-		Answer:        ptr(models.UploadBookAnswerExisting),
+		// Chosen by the user, so it isn't asked about, though an answer
+		// says a Book deleted since is gone.
+		Answer: ptr(models.UploadBookAnswerExisting),
 	}
 	if _, err := db.NewInsert().Model(book).Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)

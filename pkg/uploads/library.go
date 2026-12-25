@@ -108,6 +108,24 @@ func findMatch(ctx context.Context, db bun.IDB, user *models.User, book *models.
 			return 0, nil
 		}
 	}
+	// The Book a file is an exact copy of a File of, when several match.
+	var copied []int
+	for _, f := range files {
+		if f.CopyOfFileID != nil {
+			copied = append(copied, *f.CopyOfFileID)
+		}
+	}
+	if len(copied) > 0 && len(ids) > 1 {
+		var holders []int
+		err := db.NewSelect().Model((*models.File)(nil)).Column("book_id").
+			Where("id IN (?)", bun.List(copied)).Where("book_id IN (?)", bun.List(ids)).Scan(ctx, &holders)
+		if err != nil {
+			return 0, errors.WithStack(err)
+		}
+		if kept := slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return !slices.Contains(holders, id) }); len(kept) > 0 {
+			ids = kept
+		}
+	}
 	if book.LibraryID != nil {
 		var here []int
 		err := db.NewSelect().Model((*models.Book)(nil)).Column("id").

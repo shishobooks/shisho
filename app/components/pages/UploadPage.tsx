@@ -1544,7 +1544,7 @@ const Review = ({
       {(books.length > 0 || arriving.length > 0) && (
         <section className="@container space-y-3" id="upload-books">
           <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
-            {books.length > 0 ? formatCount(books.length, "book") : "Books"}
+            {describeAdding(upload, books) || "Books"}
             {arriving.length > 0 && (
               <span className="text-sm font-normal text-muted-foreground">
                 {formatCount(arriving.length, "file")} still arriving

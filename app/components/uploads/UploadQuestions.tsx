@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import {
   addedType,
   includedFiles,
@@ -169,16 +170,21 @@ const CopyQuestion = ({
       id={question.id}
       pending={answer.isPending}
       prompt={
-        copyOf ? (
-          <>
-            This exact file is already in {copyOf.library_name}, in{" "}
-            <BookLink book={copyOf} />. Add another copy?
-          </>
-        ) : (
-          "This exact file is already in one of your libraries. Add another copy?"
-        )
+        <>
+          {file.converted_name
+            ? `${file.name}, which it was converted from, is`
+            : "This exact file is"}{" "}
+          {copyOf ? (
+            <>
+              already in {copyOf.library_name}, in <BookLink book={copyOf} />.
+            </>
+          ) : (
+            "already in one of your libraries."
+          )}{" "}
+          Add another copy?
+        </>
       }
-      title={file.name}
+      title={file.converted_name ?? file.name}
       types={[addedType(file)]}
     />
   );
@@ -206,25 +212,36 @@ const BookQuestion = ({
   libraryName: (id: number | null) => string | undefined;
 }) => {
   const answer = useAnswerUploadBook();
+  const [picking, setPicking] = useState(false);
   const { book } = question;
   const match = libraryBook(upload, book.match_book_id);
+  // Another Book than the one asked about, when the user chose one.
+  const other =
+    book.answer === "existing" &&
+    book.target_book_id !== null &&
+    book.target_book_id !== book.match_book_id
+      ? libraryBook(upload, book.target_book_id)
+      : undefined;
   const here = libraryName(book.library_id) ?? "this library";
   const files = includedFiles(upload, book.id);
   const types = [...new Set(files.map(addedType))];
-  const run = (value: "existing" | "new") => () =>
+  const save = (value: "existing" | "new", otherBookId?: number) =>
     answer.mutate(
       {
         bookId: book.id,
         answer: value,
         // A book question is always about a match.
         matchBookId: book.match_book_id ?? 0,
+        otherBookId,
       },
       { onError: (err) => toastRequestError(err, "Failed to save the answer") },
     );
+  const run = (value: "existing" | "new") => () => save(value);
   const elsewhere = book.question === "other_library";
   const there = match?.library_name ?? "a library";
-  const answered =
-    book.answer === "existing"
+  const answered = other
+    ? `Adding to ${other.title} in ${other.library_name}`
+    : book.answer === "existing"
       ? `Adding to the book in ${there}`
       : book.answer === "new"
         ? elsewhere
@@ -236,43 +253,64 @@ const BookQuestion = ({
       ? "this file"
       : `these ${formatCount(files.length, "file")}`;
   return (
-    <QuestionRow
-      answered={book.asking ? null : answered}
-      choices={[
-        {
-          label: elsewhere ? "Add to it there" : "Add to that book",
-          chosen: book.answer === "existing",
-          run: run("existing"),
-        },
-        {
-          label: elsewhere ? "Make a new book here" : "Make a new book",
-          chosen: book.answer === "new",
-          run: run("new"),
-        },
-      ]}
-      id={question.id}
-      pending={answer.isPending}
-      prompt={
-        match ? (
-          elsewhere ? (
-            <>
-              You have <BookLink book={match} /> in {there}
-              {typesText(match)}. Add {theseFiles} to it there, or make a new
-              book in {here}?
-            </>
+    <>
+      <QuestionRow
+        answered={book.asking ? null : answered}
+        choices={[
+          {
+            label: elsewhere ? "Add to it there" : "Add to that book",
+            chosen: book.answer === "existing" && !other,
+            run: run("existing"),
+          },
+          {
+            label: elsewhere ? "Make a new book here" : "Make a new book",
+            chosen: book.answer === "new",
+            run: run("new"),
+          },
+          {
+            label: "Another book…",
+            chosen: !!other,
+            run: () => setPicking(true),
+          },
+        ]}
+        id={question.id}
+        pending={answer.isPending}
+        prompt={
+          match ? (
+            elsewhere ? (
+              <>
+                You have <BookLink book={match} /> in {there}
+                {typesText(match)}. Add {theseFiles} to it there, or make a new
+                book in {here}?
+              </>
+            ) : (
+              <>
+                {there} has <BookLink book={match} />
+                {typesText(match)}. Add {theseFiles} to that book?
+              </>
+            )
           ) : (
-            <>
-              {there} has <BookLink book={match} />
-              {typesText(match)}. Add {theseFiles} to that book?
-            </>
+            "A library has this book. Add these files to it?"
           )
-        ) : (
-          "A library has this book. Add these files to it?"
-        )
-      }
-      title={book.title}
-      types={types}
-    />
+        }
+        title={book.title}
+        types={types}
+      />
+      {picking && (
+        <PickBookDialog
+          action="Add to this book"
+          books={[]}
+          description={`Choose the book in your libraries to add ${theseFiles} to.`}
+          excludeBookId={book.match_book_id ?? undefined}
+          onOpenChange={setPicking}
+          onPick={(picked) => {
+            if ("bookId" in picked) save("existing", picked.bookId);
+          }}
+          open={picking}
+          title="Add to another book"
+        />
+      )}
+    </>
   );
 };
 

@@ -207,11 +207,14 @@ export const useAnswerUploadBook = () =>
     bookId: number;
     answer: UploadBookAnswer;
     matchBookId: number;
-  }>(({ bookId, answer, matchBookId }, at) =>
+    /** Another library Book to add the files to than the one asked about. */
+    otherBookId?: number;
+  }>(({ bookId, answer, matchBookId, otherBookId }, at) =>
     API.request("POST", `/uploads/current/books/${bookId}/answer`, {
       ...at,
       answer,
       match_book_id: matchBookId,
+      ...(otherBookId === undefined ? {} : { book_id: otherBookId }),
     }),
   );
 

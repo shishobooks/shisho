@@ -23,7 +23,8 @@ func uploadFile(ctx context.Context, db bun.IDB, upload *models.Upload, fileID i
 }
 
 // Answer says whether a Book is the Book in a library Shisho found it to
-// be: "existing" adds its files to that Book, "new" makes a new Book.
+// be: "existing" adds its files to that Book, or to another the user
+// chose, and "new" makes a new Book.
 func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, payload AnswerPayload) (UploadResponse, error) {
 	resp, err := s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		book, err := reviewBook(ctx, tx, upload, bookID)
@@ -51,11 +52,16 @@ func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, pay
 		book.Answer, book.UpdatedAt = &payload.Answer, s.now()
 		book.TargetBookID = nil
 		if payload.Answer == models.UploadBookAnswerExisting {
-			found, err := libraryBooks(ctx, tx, []int{*book.MatchBookID})
+			// The Book asked about, or another the user chose instead.
+			chosen := *book.MatchBookID
+			if payload.BookID != nil {
+				chosen = *payload.BookID
+			}
+			found, err := libraryBooks(ctx, tx, []int{chosen})
 			if err != nil {
 				return err
 			}
-			match, ok := found[*book.MatchBookID]
+			match, ok := found[chosen]
 			if !ok || !user.HasLibraryAccess(match.LibraryID) {
 				return ErrLibraryBookNotFound
 			}
