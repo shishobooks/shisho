@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1062,6 +1063,51 @@ func TestUpload_PutsBackFilesFromEveryState(t *testing.T) {
 	f.service().Wait()
 	assert.Equal(t, models.UploadFileStatusReady, file(t, f.current(), "Neuromancer.epub").Status)
 	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Neuromancer").Status)
+}
+
+// cancelAfterCommit cancels a request once its change is saved, as a
+// browser that reloads then does.
+type cancelAfterCommit struct {
+	armed  atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (h *cancelAfterCommit) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
+	return ctx
+}
+
+func (h *cancelAfterCommit) AfterQuery(_ context.Context, event *bun.QueryEvent) {
+	if event.Err == nil && strings.TrimSpace(event.Query) == "COMMIT" && h.armed.CompareAndSwap(true, false) {
+		h.cancel()
+	}
+}
+
+// A file put back after it had all arrived is checked even when the
+// request is canceled once the change is saved: the browser has nothing
+// left to send that would start the check.
+func TestUpload_ChecksAFilePutBackWhenTheRequestStops(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	resp := f.create(source{path: path})
+	dune := file(t, resp, "Dune.epub")
+	release := f.service().HoldChecks()
+	f.send(dune, path, 4096)
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", dune.ID), at(f.current()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	release()
+	f.service().Wait()
+
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	hook := &cancelAfterCommit{cancel: cancel}
+	testdb.AddQueryHook(t, f.db, hook)
+	hook.armed.Store(true)
+	_, _ = f.service().RestoreFile(ctx, f.user, dune.ID, at(f.current()))
+	require.Error(t, ctx.Err(), "precondition: the request stopped")
+	f.service().Wait()
+	assert.Equal(t, models.UploadFileStatusReady, file(t, f.current(), "Dune.epub").Status)
 }
 
 func TestUpload_PutsBackWhatWasTakenOut(t *testing.T) {

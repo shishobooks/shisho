@@ -576,11 +576,25 @@ describe("UploadPage", () => {
   it("shows the review when the Upload Add books was finishing has more to do", async () => {
     // Another tab put a file back, so finishing it was refused.
     const upload = uploadOf([book(1)], [file(1, { upload_book_id: 1 })]);
-    renderPage({ upload, state: { finishing: upload.id } });
+    const { client } = renderPage({ upload, state: { finishing: upload.id } });
     await flush();
 
     expect(
       screen.getByRole("button", { name: "Add 1 book" }),
+    ).toBeInTheDocument();
+
+    // Once it's done again, it's this Upload's summary, still open.
+    act(() => {
+      client.setQueryData([UploadsQueryKey.CurrentUpload], {
+        ...upload,
+        revision: 6,
+        books: [{ ...upload.books[0], status: "added", book_id: 42 }],
+        files: [{ ...upload.files[0], status: "added" }],
+      });
+    });
+    await flush();
+    expect(
+      screen.getByRole("heading", { name: "Upload complete" }),
     ).toBeInTheDocument();
   });
 

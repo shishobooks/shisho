@@ -1,13 +1,11 @@
 // Longest tail shown before it's cut from the start.
 const MAX_TAIL = 40;
-// How much of its start a shortened tail keeps when another ends alike.
-const KEPT_START = 16;
 
 /**
  * Short labels for folder paths shown side by side, such as one library's
  * folders: the folders every path shares are dropped, keeping at least each
- * path's last one, and a tail still too long keeps its end, or its start
- * and end when another tail ends the same way. Show the whole
+ * path's last one, and a tail still too long keeps its end, unless another
+ * tail would end the same way. Show the whole
  * path somewhere too, as a tooltip.
  */
 export const pathTails = (paths: string[]): Map<string, string> => {
@@ -30,14 +28,10 @@ export const pathTails = (paths: string[]): Map<string, string> => {
   );
   const tails = new Map<string, string>();
   paths.forEach((path, i) => {
-    // Tails that end alike keep their starts, where the paths differ, too.
+    // Shortened tails that end alike would look the same, so they're shown
+    // whole.
     const alike = ends.filter((end) => end === ends[i]).length > 1;
-    tails.set(
-      path,
-      alike && whole[i].length > MAX_TAIL
-        ? `${whole[i].slice(0, KEPT_START)}…${whole[i].slice(-(MAX_TAIL - KEPT_START - 1))}`
-        : ends[i],
-    );
+    tails.set(path, alike ? whole[i] : ends[i]);
   });
   return tails;
 };

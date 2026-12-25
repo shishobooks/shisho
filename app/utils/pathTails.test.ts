@@ -35,7 +35,13 @@ describe("pathTails", () => {
     const a = tails.get(`/mnt/a/${name}`) ?? "";
     const b = tails.get(`/mnt/b/${name}`) ?? "";
     expect(a).not.toBe(b);
-    expect(a.length).toBeLessThanOrEqual(40);
-    expect(b.length).toBeLessThanOrEqual(40);
+  });
+
+  it("shows tails whole when shortening can't keep them apart", () => {
+    const name = "y".repeat(60);
+    const a = `/mnt/collection-prefix-A/${name}`;
+    const b = `/mnt/collection-prefix-B/${name}`;
+    const tails = pathTails([a, b]);
+    expect(tails.get(a)).not.toBe(tails.get(b));
   });
 });

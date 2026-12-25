@@ -128,7 +128,8 @@ func (s *session) pin(kind Kind, id int) {
 
 // Resolve runs resolve, a find-or-create, and pins what it returns. When a
 // cleanup ran after resolve began and before the pin, the row may be gone,
-// so resolve runs again. Outside a session it runs resolve once.
+// so resolve runs again, as it does when resolve fails while a cleanup
+// ran. Outside a session it runs resolve once.
 func Resolve[T any](ctx context.Context, kind Kind, resolve func() (T, error), idOf func(T) int) (T, error) {
 	s, ok := ctx.Value(sessionKey{}).(*session)
 	if !ok {
@@ -142,7 +143,15 @@ func Resolve[T any](ctx context.Context, kind Kind, resolve func() (T, error), i
 		s.reg.mu.Unlock()
 		v, err := resolve()
 		if err != nil {
-			return v, err
+			// A cleanup meanwhile may be why, as when it deleted a row
+			// between finding and reading it: resolved again then.
+			s.reg.mu.Lock()
+			clean := s.reg.cleanups == seen
+			s.reg.mu.Unlock()
+			if clean {
+				return v, err
+			}
+			continue
 		}
 		s.reg.mu.Lock()
 		s.pin(kind, idOf(v))

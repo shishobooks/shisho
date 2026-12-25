@@ -2,6 +2,7 @@ package orphanguard
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -95,4 +96,28 @@ func TestPinCached_RefusesWhatACleanupMayHaveDeleted(t *testing.T) {
 
 	// Outside an import there's nothing to keep it from.
 	assert.True(t, PinCached(context.Background(), Person, 6, 0))
+}
+
+func TestResolve_AgainWhenACleanupMadeItFail(t *testing.T) {
+	t.Parallel()
+	db := &bun.DB{}
+	ctx, end := Begin(context.Background(), db)
+	defer end()
+
+	calls := 0
+	got, err := Resolve(ctx, Person, func() (int, error) {
+		calls++
+		if calls == 1 {
+			// A cleanup deleted the row between finding it and reading it.
+			require.NoError(t, Exclude(db, Person, func([]int) error { return nil }))
+			return 0, errors.New("not found")
+		}
+		return 2, nil
+	}, func(id int) int { return id })
+	require.NoError(t, err)
+	assert.Equal(t, 2, got)
+
+	// An error no cleanup explains is returned.
+	_, err = Resolve(ctx, Person, func() (int, error) { return 0, errors.New("broken") }, func(id int) int { return id })
+	require.Error(t, err)
 }

@@ -185,6 +185,7 @@ type entityCache[T any] struct {
 	kind    orphanguard.Kind
 	entries sync.Map // map[string]cached[T]
 	mu      sync.Map // map[string]*sync.Mutex, so one name is resolved once
+	counted sync.Map // map[string]struct{}, the names counted
 	count   atomic.Int64
 	idOf    func(T) int
 	nameOf  func(T) string
@@ -233,7 +234,10 @@ func (e *entityCache[T]) getOrCreate(ctx context.Context, name string, libraryID
 	}
 	entry := cached[T]{value: v, at: at}
 	e.entries.Store(key, entry)
-	e.count.Add(1)
+	// A name found again after a cleanup counts once.
+	if _, again := e.counted.LoadOrStore(key, struct{}{}); !again {
+		e.count.Add(1)
+	}
 	if aliases != nil {
 		if names, err := aliases(e.idOf(v)); err == nil {
 			// Under its canonical name and every alias, so later lookups

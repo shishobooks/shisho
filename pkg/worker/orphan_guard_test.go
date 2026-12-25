@@ -142,4 +142,7 @@ func TestScanCache_FindsAgainWhatACleanupMayHaveDeleted(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n, "%s found again", table)
 	}
+	// Found again, each still counts once.
+	assert.Equal(t, 1, cache.PersonCount())
+	assert.Equal(t, 1, cache.SeriesCount())
 }

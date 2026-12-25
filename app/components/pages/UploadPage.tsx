@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -180,7 +181,7 @@ const DestinationSelect = ({
             <span>
               {d.library_name}
               {tails.has(d.library_path_id) && (
-                <span className="ml-1.5 font-mono text-muted-foreground">
+                <span className="ml-1.5 font-mono text-muted-foreground wrap-anywhere">
                   {tails.get(d.library_path_id)}
                 </span>
               )}
@@ -1138,7 +1139,22 @@ const UploadPage = () => {
   const options = useUploadOptions();
   const current = useCurrentUpload();
   // Add books is finishing this Upload, which had nothing left to do.
-  const { finishing } = (useLocation().state as UploadPageState) ?? {};
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { finishing } = (location.state as UploadPageState) ?? {};
+  // Refused, as when another tab put a file back, it isn't being finished
+  // anymore: forgotten, so its summary shows once it's done again.
+  const resumed =
+    current.data?.id === finishing &&
+    !!current.data &&
+    !uploadIsDone(current.data);
+  useEffect(() => {
+    if (!resumed) return;
+    navigate(
+      { pathname: location.pathname, search: location.search },
+      { replace: true, state: null, preventScrollReset: true },
+    );
+  }, [resumed, navigate, location.pathname, location.search]);
   const failed = [current, options].find((q) => q.error && !q.data);
 
   let body;
