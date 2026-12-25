@@ -116,7 +116,21 @@ const uploadOf = (files: { id: number; size: number }[]): UploadResponse => ({
     title: null,
     file_id: null,
     received_bytes: null,
+    supplement: false,
+    copy_of_file_id: null,
+    copy_of_upload_file_id: null,
+    copy_answer: null,
+    convertible: false,
+    converted_file_type: null,
+    converted_size: null,
+    can_be_main: true,
+    asking_copy: false,
+    copy_of_book_id: null,
   })),
+  book_id: null,
+  library_books: [],
+  questions_left: 0,
+  pending: true,
 });
 
 // Reads a browser File as tus-js-client's browser build does.

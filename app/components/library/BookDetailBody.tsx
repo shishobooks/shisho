@@ -9,6 +9,7 @@ import {
   ScanSearch,
   Share2,
   Trash2,
+  Upload,
 } from "lucide-react";
 import React, { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -59,6 +60,12 @@ import { useBookRelatedTabs } from "@/hooks/useBookRelatedTabs";
 import { useCan } from "@/hooks/useCan";
 import { useFileDownload } from "@/hooks/useFileDownload";
 import { useLeaveDeletedBook } from "@/hooks/useLeaveDeletedBook";
+import {
+  uploadPath,
+  useOffersUploads,
+  useOpenUpload,
+  useStartUpload,
+} from "@/hooks/useUploadEntry";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 import type {
@@ -158,6 +165,11 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
     useCan(anyOf("shares:read", "shares:write")) && !isShareLink;
   // The sharing settings link in the Share dialog opens a Config Write page.
   const canManageSharing = useCan("config:write");
+  // Add files starts an Upload of files for this Book. While another is
+  // open, it's Continue upload, as on the library page.
+  const offersUploads = useOffersUploads(!isShareLink) && !isShareLink;
+  const uploadOpen = useOpenUpload(!isShareLink) !== null;
+  const startUpload = useStartUpload(!isShareLink);
   // Author and series pages need People Read and Series Read. Without them
   // the names render as plain text instead of links to an error page.
   const linkPeople = useCan("people:read") && !isShareLink;
@@ -336,6 +348,18 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
       },
     ],
     [
+      {
+        label: "Add files",
+        icon: Upload,
+        visible: offersUploads && !uploadOpen,
+        onSelect: () => startUpload(book.library_id, book.id),
+      },
+      {
+        label: "Continue upload",
+        icon: Upload,
+        visible: offersUploads && uploadOpen,
+        onSelect: () => navigate(uploadPath(book.library_id)),
+      },
       {
         label: "Rescan book",
         icon: RefreshCw,

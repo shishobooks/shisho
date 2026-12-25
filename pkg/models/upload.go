@@ -26,16 +26,18 @@ const (
 )
 
 // Upload file statuses: listed and still arriving, arrived and being
-// checked, ready to be added, unable to be added (see Problem), taken out by
-// the user, or added to a Library.
+// checked, ready to be added, being converted again for another Library,
+// unable to be added (see Problem), taken out by the user, or added to a
+// Library.
 const (
-	//tygo:emit export type UploadFileStatus = typeof UploadFileStatusWaiting | typeof UploadFileStatusChecking | typeof UploadFileStatusReady | typeof UploadFileStatusProblem | typeof UploadFileStatusRemoved | typeof UploadFileStatusAdded;
-	UploadFileStatusWaiting  = "waiting"
-	UploadFileStatusChecking = "checking"
-	UploadFileStatusReady    = "ready"
-	UploadFileStatusProblem  = "problem"
-	UploadFileStatusRemoved  = "removed"
-	UploadFileStatusAdded    = "added"
+	//tygo:emit export type UploadFileStatus = typeof UploadFileStatusWaiting | typeof UploadFileStatusChecking | typeof UploadFileStatusReady | typeof UploadFileStatusConverting | typeof UploadFileStatusProblem | typeof UploadFileStatusRemoved | typeof UploadFileStatusAdded;
+	UploadFileStatusWaiting    = "waiting"
+	UploadFileStatusChecking   = "checking"
+	UploadFileStatusReady      = "ready"
+	UploadFileStatusConverting = "converting"
+	UploadFileStatusProblem    = "problem"
+	UploadFileStatusRemoved    = "removed"
+	UploadFileStatusAdded      = "added"
 )
 
 // Why an uploaded file can't be added.
@@ -46,6 +48,22 @@ const (
 	UploadFileProblemUnsupported = "unsupported"
 	// UploadFileProblemAudio is an audio file, which can't be uploaded yet.
 	UploadFileProblemAudio = "audio"
+)
+
+// Answers to whether an Upload's Book is one already in a library: add its
+// files to that Book, or make a new Book.
+const (
+	//tygo:emit export type UploadBookAnswer = typeof UploadBookAnswerExisting | typeof UploadBookAnswerNew;
+	UploadBookAnswerExisting = "existing"
+	UploadBookAnswerNew      = "new"
+)
+
+// Answers to whether an exact copy of a file already in a library, or
+// chosen twice, is added.
+const (
+	//tygo:emit export type UploadCopyAnswer = typeof UploadCopyAnswerLeaveOut | typeof UploadCopyAnswerAdd;
+	UploadCopyAnswerLeaveOut = "leave_out"
+	UploadCopyAnswerAdd      = "add"
 )
 
 // Upload is one user's batch of files sent from their browser (ADR 0040).
@@ -68,6 +86,8 @@ type Upload struct {
 	// LibraryID and LibraryPathID are where new Books start.
 	LibraryID     *int `json:"library_id" tstype:"number | null,required"`
 	LibraryPathID *int `json:"library_path_id" tstype:"number | null,required"`
+	// BookID is the Book "Add files" was chosen on, which every file joins.
+	BookID *int `json:"book_id" tstype:"number | null,required"`
 }
 
 // UploadBook is a Book an Upload proposes, and where it goes.
@@ -88,6 +108,13 @@ type UploadBook struct {
 	// Folder is the folder made for the Book while it's added.
 	Folder *string `json:"-"`
 	BookID *int    `json:"book_id" tstype:"number | null,required"`
+	// TargetBookID is the Book in a library its files join, null for a new
+	// Book.
+	TargetBookID *int `json:"target_book_id" tstype:"number | null,required"`
+	// MatchBookID is the Book in a library Shisho found this one to be,
+	// which it asks about, and Answer is the user's.
+	MatchBookID *int    `json:"match_book_id" tstype:"number | null,required"`
+	Answer      *string `json:"answer" tstype:"UploadBookAnswer | null,required"`
 }
 
 // UploadFile is one file of an Upload: while the Upload is open, a file
@@ -119,4 +146,26 @@ type UploadFile struct {
 	Sha256      *string    `json:"-"`
 	PlacedPath  *string    `json:"-"`
 	FileID      *int       `json:"file_id" tstype:"number | null,required"`
+	// Supplement marks a file its Book keeps beside its main files.
+	Supplement bool `bun:",notnull" json:"supplement"`
+	// CopyOfFileID is the library's File this is an exact copy of, and
+	// CopyOfUploadFileID the earlier file of the Upload it is. CopyAnswer
+	// is the user's answer, set for them on a file chosen twice.
+	CopyOfFileID       *int    `json:"copy_of_file_id" tstype:"number | null,required"`
+	CopyOfUploadFileID *int    `json:"copy_of_upload_file_id" tstype:"number | null,required"`
+	CopyAnswer         *string `json:"copy_answer" tstype:"UploadCopyAnswer | null,required"`
+	// Convertible marks a file only an input converter makes a Book's
+	// file of. What its Book's Library's converters made is held under
+	// ConvertedStorageID; ConvertedWith names those converters in order, so
+	// a Library with the same ones doesn't convert it again.
+	Convertible        bool    `bun:",notnull" json:"convertible"`
+	ConvertedStorageID *string `json:"-"`
+	ConvertedFileType  *string `json:"converted_file_type" tstype:"string | null,required"`
+	ConvertedSize      *int64  `json:"converted_size" tstype:"number | null,required"`
+	ConvertedWith      *string `json:"-"`
+	// OriginalPlacedPath is where a converted file's original was put
+	// beside its copy while its Book was added, and OriginalFileID the
+	// File it became.
+	OriginalPlacedPath *string `json:"-"`
+	OriginalFileID     *int    `json:"-"`
 }

@@ -870,6 +870,24 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
 		},
 		{
+			name:   "answering about a copy that isn't one",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/copy", upload.Files[0].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"answer":"add"}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Shisho isn't asking about this.",
+		},
+		{
+			name:   "moving an upload's file nowhere",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[0].ID),
+			body:   uploadAt,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "This file can't be moved there.",
+		},
+		{
+			name:   "moving an upload's file to a book that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[0].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"book_id":999999}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
+		},
+		{
 			name:   "adding an upload's books before any arrive",
 			method: http.MethodPost, path: "/api/uploads/current/add",
 			body:   uploadAt,

@@ -82,11 +82,18 @@ export const AddBooksButton = ({ libraryId }: { libraryId: number }) => {
 /**
  * Files or folders dropped anywhere on a library page start an Upload, or
  * continue the open one's files chosen again, and open the upload page.
+ * From "Add files", the files go to bookId.
  */
-export const UploadDropTarget = ({ libraryId }: { libraryId?: number }) => {
+export const UploadDropTarget = ({
+  libraryId,
+  bookId,
+}: {
+  libraryId?: number;
+  bookId?: number;
+}) => {
   const canUpload = useOffersUploads();
   const open = useOpenUpload();
-  const send = useSendChosenFiles(libraryId);
+  const send = useSendChosenFiles(libraryId, bookId);
   const sendRef = useRef(send);
   useLayoutEffect(() => {
     sendRef.current = send;
@@ -119,7 +126,9 @@ export const UploadDropTarget = ({ libraryId }: { libraryId?: number }) => {
       if (e.defaultPrevented) return;
       e.preventDefault();
       void filesFromDrop(e.dataTransfer).then(async (chosen) => {
-        if (await sendRef.current(chosen)) navigate(uploadPath(libraryId));
+        if (await sendRef.current(chosen)) {
+          navigate(uploadPath(libraryId, bookId));
+        }
       });
     };
     window.addEventListener("dragenter", onEnter);
@@ -132,7 +141,7 @@ export const UploadDropTarget = ({ libraryId }: { libraryId?: number }) => {
       window.removeEventListener("dragleave", onLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [canUpload, libraryId, navigate]);
+  }, [canUpload, libraryId, bookId, navigate]);
   if (!over) return null;
   return (
     <div className="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-xl font-semibold">

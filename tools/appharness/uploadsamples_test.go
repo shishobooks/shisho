@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -17,7 +18,10 @@ import (
 func TestUploadSamplesHoldEveryCaseToTry(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	require.NoError(t, writeUploadSamples(context.Background(), dir, 2<<20))
+	library := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(library, "Paper Compass"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(library, "Paper Compass", "novel.epub"), []byte("the seeded file"), 0o600))
+	require.NoError(t, writeUploadSamples(context.Background(), dir, library, 2<<20))
 
 	var files []string
 	sizes := map[string]int64{}
@@ -42,10 +46,44 @@ func TestUploadSamplesHoldEveryCaseToTry(t *testing.T) {
 		"Can't be added/Old Book.lit",
 		"Can't be added/Chapter 1.mp3",
 		"Can't be added/.hidden.epub",
+		"With a map and notes/The Tide Atlas.epub",
+		"With a map and notes/Map.pdf",
+		"With a map and notes/Notes.lit",
+		"To convert/Harbor Lights.qaw",
+		"Already in a library/Orchard Ledger.epub",
+		"Already in a library/Paper Compass.epub",
 	} {
 		assert.Contains(t, files, want)
 	}
 	assert.Greater(t, sizes["Large/The Long Voyage.epub"], int64(2<<20))
+	copied, err := os.ReadFile(filepath.Join(dir, "Already in a library", "Paper Compass.epub"))
+	require.NoError(t, err)
+	assert.Equal(t, "the seeded file", string(copied))
+}
+
+func TestUploadSamplesCopyNothingWithoutASeededLibrary(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, writeUploadSamples(context.Background(), dir, "", 1<<10))
+	assert.NoFileExists(t, filepath.Join(dir, "Already in a library", "Paper Compass.epub"))
+	assert.FileExists(t, filepath.Join(dir, "Already in a library", "Orchard Ledger.epub"))
+}
+
+func TestQAConverterIsTheWorkersTestConverter(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	plugins := t.TempDir()
+	require.NoError(t, writeQAConverter(root, plugins))
+
+	want, err := os.ReadFile(filepath.Join(root, "pkg", "worker", "testdata", "plugins", "qa-wrap", "main.js"))
+	require.NoError(t, err)
+	got, err := os.ReadFile(filepath.Join(plugins, "local", "qa-wrap", "main.js"))
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+	manifest, err := os.ReadFile(filepath.Join(plugins, "local", "qa-wrap", "manifest.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(manifest), `"replacesSource": true`)
 }
 
 func TestBodyLimitProxyRefusesLargeBodiesAsNginxDoes(t *testing.T) {

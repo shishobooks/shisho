@@ -9,7 +9,7 @@ import { QueryKey as UploadsQueryKey } from "@/hooks/queries/uploads";
 import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import type {
-  UploadBook,
+  UploadBookResponse,
   UploadFileResponse,
   UploadOptionsResponse,
   UploadResponse,
@@ -53,10 +53,27 @@ const file = (
   title: null,
   file_id: null,
   received_bytes: null,
+  supplement: false,
+  copy_of_file_id: null,
+  copy_of_upload_file_id: null,
+  copy_answer: null,
+  convertible: false,
+  converted_file_type: null,
+  converted_size: null,
+  can_be_main: true,
+  asking_copy: false,
+  copy_of_book_id: null,
   ...overrides,
 });
 
-const book = (id: number, overrides: Partial<UploadBook> = {}): UploadBook => ({
+// A Book as the test sets it; uploadOf works out whether it's addable, as
+// the server does, unless the test says.
+type BookFixture = Omit<UploadBookResponse, "addable"> & { addable?: boolean };
+
+const book = (
+  id: number,
+  overrides: Partial<UploadBookResponse> = {},
+): BookFixture => ({
   id,
   title: `Book ${id}`,
   authors: ["Ann Author"],
@@ -65,11 +82,32 @@ const book = (id: number, overrides: Partial<UploadBook> = {}): UploadBook => ({
   library_path_id: 11,
   error: null,
   book_id: null,
+  target_book_id: null,
+  match_book_id: null,
+  answer: null,
+  question: null,
+  asking: false,
+  left_out: false,
+  converting: false,
+  blocked: null,
   ...overrides,
 });
 
+const included = (
+  b: BookFixture,
+  files: UploadFileResponse[],
+  statuses: string[],
+) =>
+  files.some(
+    (f) =>
+      f.upload_book_id === b.id &&
+      statuses.includes(f.status) &&
+      f.copy_answer !== "leave_out",
+  );
+
+// An Upload of books and files, with what the server works out of them.
 const uploadOf = (
-  books: UploadBook[],
+  books: BookFixture[],
   files: UploadFileResponse[],
 ): UploadResponse => ({
   id: 3,
@@ -79,8 +117,36 @@ const uploadOf = (
   finished_at: null,
   library_id: 1,
   library_path_id: 11,
-  books,
+  book_id: null,
+  books: books.map((b) => ({
+    ...b,
+    addable:
+      b.addable ??
+      (b.status === "review" &&
+        (b.library_path_id !== null || b.target_book_id !== null) &&
+        !b.left_out &&
+        !b.converting &&
+        b.blocked === null &&
+        !b.asking &&
+        included(b, files, ["ready"])),
+  })),
   files,
+  library_books: [],
+  questions_left: 0,
+  pending:
+    files.some(
+      (f) =>
+        ["waiting", "checking", "converting"].includes(f.status) ||
+        (f.status === "ready" && f.upload_book_id === null),
+    ) ||
+    books.some(
+      (b) =>
+        b.status === "queued" ||
+        b.status === "adding" ||
+        (b.status === "review" &&
+          !b.left_out &&
+          included(b, files, ["ready", "converting"])),
+    ),
 });
 
 const flush = () =>
@@ -99,11 +165,14 @@ const renderPage = ({
   answer,
   state,
   search = "?library=1",
+  get,
 }: {
   upload: UploadResponse | null;
   uploadOptions?: UploadOptionsResponse;
   state?: unknown;
   search?: string;
+  /** Answers another GET the page makes. */
+  get?: (path: string) => unknown;
   answer?: (path: string, replace: (next: UploadResponse) => void) => void;
 }) => {
   let current = upload;
@@ -114,6 +183,7 @@ const renderPage = ({
       if (path === "/uploads/current" && method === "GET") {
         return current ?? undefined;
       }
+      if (method === "GET" && get) return get(path);
       answer?.(path, (next) => {
         current = next;
       });
@@ -590,6 +660,7 @@ describe("UploadPage", () => {
         revision: 6,
         books: [{ ...upload.books[0], status: "added", book_id: 42 }],
         files: [{ ...upload.files[0], status: "added" }],
+        pending: false,
       });
     });
     await flush();
@@ -647,5 +718,316 @@ describe("UploadPage", () => {
     await flush();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(writes(request)).toEqual([]);
+  });
+});
+
+describe("UploadPage questions and corrections", () => {
+  beforeEach(() => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    setAuth({ permissions: ["books:read", "uploads:write"] });
+  });
+
+  afterEach(() => {
+    toast.dismiss();
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const dune = {
+    id: 41,
+    title: "Dune",
+    authors: ["Frank Herbert"],
+    library_id: 1,
+    library_name: "Books",
+    file_types: ["epub"],
+  };
+
+  it("waits for every answer before adding, and links to the first question", async () => {
+    const scrolled = vi
+      .spyOn(HTMLElement.prototype, "scrollIntoView")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: false })),
+    );
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 0;
+    });
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+            asking: true,
+          }),
+          book(2),
+        ],
+        [file(1, { upload_book_id: 1 }), file(2, { upload_book_id: 2 })],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "1 question for you" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add \d/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "1 question left" }));
+    await flush();
+    expect(scrolled.mock.contexts[0]).toHaveAttribute(
+      "id",
+      "upload-question-book-1",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Add to that book" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/books/1/answer",
+        { upload_id: 3, revision: 5, answer: "existing", match_book_id: 41 },
+      ],
+    ]);
+  });
+
+  it("shrinks an answered question to one line that can be changed", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            target_book_id: 41,
+            answer: "existing",
+            question: "other_library",
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [{ ...dune, library_name: "Annex", library_id: 2 }],
+    };
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "1 question answered" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Adding to the book in Annex")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeEnabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Change answer for Dune" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Make a new book here" }),
+    );
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/books/1/answer",
+        { upload_id: 3, revision: 5, answer: "new", match_book_id: 41 },
+      ],
+    ]);
+  });
+
+  it("asks about a copy, and lists copies left out with a way to add them", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { title: "Dune" }), book(2, { title: "Saga" })],
+        [
+          file(1, {
+            name: "Dune.epub",
+            upload_book_id: 1,
+            copy_of_file_id: 9,
+            copy_of_book_id: 41,
+            asking_copy: true,
+          }),
+          file(2, {
+            name: "Saga.epub",
+            upload_book_id: 2,
+            copy_of_upload_file_id: 3,
+            copy_answer: "leave_out",
+          }),
+          file(3, { name: "Saga copy.epub", upload_book_id: 2 }),
+        ],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByText(/This exact file is already in Books, in/),
+    ).toBeInTheDocument();
+    const leftOut = screen
+      .getByRole("heading", { name: "Left out" })
+      .closest("section")!;
+    expect(
+      within(leftOut).getByText("Chosen more than once in this upload"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(leftOut).getByRole("button", { name: "Add Saga.epub anyway" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Leave it out" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/files/2/copy",
+        { upload_id: 3, revision: 5, answer: "add" },
+      ],
+      [
+        "POST",
+        "/uploads/current/files/1/copy",
+        { upload_id: 3, revision: 5, answer: "leave_out" },
+      ],
+    ]);
+  });
+
+  it("corrects a file's Book and role from its menu", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" }), book(2, { title: "Saga" })],
+      [
+        file(1, { name: "Dune.epub", upload_book_id: 1 }),
+        file(2, { name: "Dune.pdf", upload_book_id: 1, file_type: "pdf" }),
+        file(3, { name: "Saga.epub", upload_book_id: 2 }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+
+    await user.click(screen.getByRole("button", { name: "More for Dune.pdf" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Make a separate book" }),
+    );
+    await flush();
+    await user.click(screen.getByRole("button", { name: "More for Dune.pdf" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make supplement" }));
+    await flush();
+    await user.click(screen.getByRole("button", { name: "More for Dune.pdf" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Move to another book" }),
+    );
+    await flush();
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByLabelText(/Saga/));
+    await user.click(within(dialog).getByRole("button", { name: "Move file" }));
+    await flush();
+
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/files/2/move",
+        { upload_id: 3, revision: 5, separate: true },
+      ],
+      [
+        "POST",
+        "/uploads/current/files/2/role",
+        { upload_id: 3, revision: 5, supplement: true },
+      ],
+      [
+        "POST",
+        "/uploads/current/files/2/move",
+        { upload_id: 3, revision: 5, upload_book_id: 2 },
+      ],
+    ]);
+  });
+
+  it("keeps a file Shisho can't open as a supplement of a Book chosen for it", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [
+        file(1, { name: "Dune.epub", upload_book_id: 1 }),
+        file(2, {
+          name: "Notes.lit",
+          status: "problem",
+          problem: "unsupported",
+          file_type: "lit",
+          can_be_main: false,
+        }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+    await user.click(
+      screen.getByRole("button", { name: "Add Notes.lit as a supplement" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByLabelText(/Dune/));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add as supplement" }),
+    );
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/files/2/move",
+        { upload_id: 3, revision: 5, upload_book_id: 1 },
+      ],
+    ]);
+  });
+
+  it("says a Book is converting, or why its library can't add it", async () => {
+    const upload = uploadOf(
+      [
+        book(1, { title: "Story", converting: true }),
+        book(2, {
+          title: "Tale",
+          blocked: "Books can't convert .qaw files. Choose a library that can.",
+        }),
+        book(3, { title: "Dune" }),
+      ],
+      [
+        file(1, {
+          name: "Story.qaw",
+          upload_book_id: 1,
+          status: "converting",
+          file_type: "qaw",
+          convertible: true,
+        }),
+        file(2, {
+          name: "Tale.qaw",
+          upload_book_id: 2,
+          file_type: "qaw",
+          convertible: true,
+        }),
+        file(3, { upload_book_id: 3 }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(screen.getByText(/Converting for Books/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Books can't convert .qaw files. Choose a library that can.",
+      ),
+    ).toBeInTheDocument();
+    // Neither holds up the Book that can be added.
+    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeEnabled();
+  });
+
+  it("starts an Upload of files for a Book from Add files", async () => {
+    renderPage({
+      upload: null,
+      search: "?library=1&book=41",
+      get: (path) =>
+        path === "/books/41" ? { id: 41, title: "Dune" } : undefined,
+    });
+    await flush();
+    expect(
+      screen.getByRole("heading", { name: "Add files to Dune" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Every file you choose is added to this book/),
+    ).toBeInTheDocument();
   });
 });

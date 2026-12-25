@@ -1,0 +1,295 @@
+package uploads
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/uptrace/bun"
+)
+
+// review is what an Upload's Books and files make of each other: which
+// files each Book adds, what Shisho asks about them, and which Books can be
+// added. The page, Add books, and finishing all read it, so they agree.
+type review struct {
+	upload *models.Upload
+	books  []*models.UploadBook
+	files  []*models.UploadFile
+	byBook map[int][]*models.UploadFile
+	// matchLibrary is the Library of each Book in a library that a Book of
+	// the Upload is or goes to.
+	matchLibrary map[int]int
+	libraryNames map[int]string
+	supported    func(fileType string) bool
+}
+
+func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upload) (*review, error) {
+	books, err := s.uploadBooks(ctx, db, upload.ID)
+	if err != nil {
+		return nil, err
+	}
+	files, err := s.uploadFiles(ctx, db, upload.ID)
+	if err != nil {
+		return nil, err
+	}
+	r := &review{
+		upload:       upload,
+		books:        books,
+		files:        files,
+		byBook:       map[int][]*models.UploadFile{},
+		matchLibrary: map[int]int{},
+		libraryNames: map[int]string{},
+		supported:    s.importer.UploadFileTypeSupported,
+	}
+	for _, f := range files {
+		if f.UploadBookID != nil {
+			r.byBook[*f.UploadBookID] = append(r.byBook[*f.UploadBookID], f)
+		}
+	}
+	var matches []int
+	for _, b := range books {
+		for _, id := range []*int{b.MatchBookID, b.TargetBookID} {
+			if id != nil {
+				matches = append(matches, *id)
+			}
+		}
+	}
+	if len(matches) > 0 {
+		var rows []struct {
+			ID        int `bun:"id"`
+			LibraryID int `bun:"library_id"`
+		}
+		if err := db.NewSelect().Model((*models.Book)(nil)).Column("id", "library_id").
+			Where("id IN (?)", bun.List(matches)).Scan(ctx, &rows); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, row := range rows {
+			r.matchLibrary[row.ID] = row.LibraryID
+		}
+	}
+	var libs []*models.Library
+	if err := db.NewSelect().Model(&libs).Column("id", "name").Scan(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	for _, l := range libs {
+		r.libraryNames[l.ID] = l.Name
+	}
+	return r, nil
+}
+
+func (r *review) book(id int) *models.UploadBook {
+	for _, b := range r.books {
+		if b.ID == id {
+			return b
+		}
+	}
+	return nil
+}
+
+// libraryOf is the Library a Book's files go to: its target's, else the
+// one chosen for it, 0 when neither is known.
+func (r *review) libraryOf(b *models.UploadBook) int {
+	if b.TargetBookID != nil {
+		return r.matchLibrary[*b.TargetBookID]
+	}
+	if b.LibraryID != nil {
+		return *b.LibraryID
+	}
+	return 0
+}
+
+// inBook reports whether f is one of its Book's files: arrived and not
+// taken out.
+func inBook(f *models.UploadFile) bool {
+	switch f.Status {
+	case models.UploadFileStatusReady, models.UploadFileStatusConverting, models.UploadFileStatusAdded:
+		return true
+	}
+	return false
+}
+
+func leftOut(f *models.UploadFile) bool {
+	// A copy of a library File since deleted isn't one anymore.
+	return f.CopyAnswer != nil && *f.CopyAnswer == models.UploadCopyAnswerLeaveOut &&
+		(f.CopyOfFileID != nil || f.CopyOfUploadFileID != nil)
+}
+
+// included are the files a Book adds: its files, without copies left out.
+func (r *review) included(bookID int) []*models.UploadFile {
+	var out []*models.UploadFile
+	for _, f := range r.byBook[bookID] {
+		if inBook(f) && !leftOut(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// canBeMain reports whether f can be a Book's main file: Shisho opens its
+// type, or a converter makes it one Shisho opens.
+func (r *review) canBeMain(f *models.UploadFile) bool {
+	return f.Convertible || (f.FileType != nil && r.supported(*f.FileType))
+}
+
+// bookLeftOut reports whether every file of a Book in the review is left out
+// as a copy, so there's nothing of it to add.
+func (r *review) bookLeftOut(b *models.UploadBook) bool {
+	if b.Status != models.UploadBookStatusReview {
+		return false
+	}
+	has := false
+	for _, f := range r.byBook[b.ID] {
+		if f.Status == models.UploadFileStatusReady || f.Status == models.UploadFileStatusConverting {
+			has = true
+			if !leftOut(f) {
+				return false
+			}
+		}
+	}
+	return has
+}
+
+// askingCopy reports whether f is an exact copy of a library's File the
+// user hasn't said whether to add.
+func (r *review) askingCopy(f *models.UploadFile) bool {
+	if f.CopyOfFileID == nil || f.CopyAnswer != nil || f.Status != models.UploadFileStatusReady || f.UploadBookID == nil {
+		return false
+	}
+	b := r.book(*f.UploadBookID)
+	return b != nil && b.Status == models.UploadBookStatusReview
+}
+
+// answered reports whether the user has said where a Book's files go: to
+// the Book in a library they chose, which still exists, or a new one.
+func answered(b *models.UploadBook) bool {
+	if b.Answer == nil {
+		return false
+	}
+	return *b.Answer == models.UploadBookAnswerNew || b.TargetBookID != nil
+}
+
+// question is what Shisho asks about a Book, answered or not, and whether
+// it's still asking. It asks only once the Book has a file that isn't
+// itself waiting on a question about a copy.
+func (r *review) question(b *models.UploadBook) (*string, bool) {
+	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.bookLeftOut(b) {
+		return nil, false
+	}
+	if b.Answer == nil {
+		ready := false
+		for _, f := range r.included(b.ID) {
+			if !r.askingCopy(f) {
+				ready = true
+			}
+		}
+		if !ready {
+			return nil, false
+		}
+	}
+	kind := QuestionOtherLibrary
+	if lib, ok := r.matchLibrary[*b.MatchBookID]; ok && b.LibraryID != nil && lib == *b.LibraryID {
+		kind = QuestionInLibrary
+	}
+	return &kind, !answered(b)
+}
+
+// converting reports whether a file of a Book is being converted.
+func (r *review) converting(b *models.UploadBook) bool {
+	for _, f := range r.included(b.ID) {
+		if f.Status == models.UploadFileStatusConverting {
+			return true
+		}
+	}
+	return false
+}
+
+// blocked says why a Book in the review can't be added as it is, nil when
+// it can: a file its Library can't convert, or a new Book with only
+// supplements.
+func (r *review) blocked(b *models.UploadBook) *string {
+	if b.Status != models.UploadBookStatusReview {
+		return nil
+	}
+	files := r.included(b.ID)
+	main := false
+	for _, f := range files {
+		// A supplement is added as it is, converted or not.
+		if f.Status == models.UploadFileStatusReady && f.Convertible && f.ConvertedStorageID == nil && !f.Supplement {
+			name := "This library"
+			if n := r.libraryNames[r.libraryOf(b)]; n != "" {
+				name = n
+			}
+			reason := fmt.Sprintf("%s can't convert .%s files. Choose a library that can.", name, *f.FileType)
+			return &reason
+		}
+		if !f.Supplement {
+			main = true
+		}
+	}
+	if len(files) > 0 && !main && b.TargetBookID == nil {
+		reason := "A new book needs a main file. Make one of these its main file, or move them to another book."
+		return &reason
+	}
+	return nil
+}
+
+// questionsLeft counts the questions to answer before Books are added.
+func (r *review) questionsLeft() int {
+	n := 0
+	for _, b := range r.books {
+		if _, asking := r.question(b); asking {
+			n++
+		}
+	}
+	for _, f := range r.files {
+		if r.askingCopy(f) {
+			n++
+		}
+	}
+	return n
+}
+
+// addable reports whether Add books adds a Book now: it's in the review,
+// has somewhere to go and a file that has arrived, nothing about it is
+// being converted, and nothing stops it.
+func (r *review) addable(b *models.UploadBook) bool {
+	if b.Status != models.UploadBookStatusReview || (b.LibraryPathID == nil && b.TargetBookID == nil) || r.bookLeftOut(b) || r.converting(b) || r.blocked(b) != nil {
+		return false
+	}
+	if _, asking := r.question(b); asking {
+		return false
+	}
+	for _, f := range r.included(b.ID) {
+		if f.Status == models.UploadFileStatusReady {
+			return true
+		}
+	}
+	return false
+}
+
+// pending reports whether the Upload has a file to arrive, be checked, or
+// be sorted into a Book, or a Book to add.
+func (r *review) pending() bool {
+	for _, f := range r.files {
+		switch f.Status {
+		case models.UploadFileStatusWaiting, models.UploadFileStatusChecking, models.UploadFileStatusConverting:
+			return true
+		case models.UploadFileStatusReady:
+			if f.UploadBookID == nil {
+				return true
+			}
+		}
+	}
+	for _, b := range r.books {
+		switch b.Status {
+		case models.UploadBookStatusQueued, models.UploadBookStatusAdding:
+			return true
+		case models.UploadBookStatusReview:
+			if !r.bookLeftOut(b) && len(r.included(b.ID)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

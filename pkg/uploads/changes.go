@@ -61,15 +61,30 @@ func (s *Service) SetBookDestination(ctx context.Context, user *models.User, boo
 	if _, _, err := s.destination(ctx, user, payload.LibraryID, payload.LibraryPathID); err != nil {
 		return UploadResponse{}, err
 	}
-	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	resp, err := s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		book, err := reviewBook(ctx, tx, upload, bookID)
 		if err != nil {
 			return err
 		}
 		book.LibraryID, book.LibraryPathID, book.UpdatedAt = &payload.LibraryID, &payload.LibraryPathID, s.now()
-		_, err = tx.NewUpdate().Model(book).Column("library_id", "library_path_id", "updated_at").WherePK().Exec(ctx)
-		return errors.WithStack(err)
+		if _, err = tx.NewUpdate().Model(book).Column("library_id", "library_path_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
 	})
+	return s.afterChange(ctx, user, resp, err, []int{bookID})
+}
+
+// afterChange converts again the files of bookIDs whose Library changed,
+// and answers with the Upload as it then is.
+func (s *Service) afterChange(ctx context.Context, user *models.User, resp UploadResponse, err error, bookIDs []int) (UploadResponse, error) {
+	if err != nil {
+		return resp, err
+	}
+	if err := s.reconvert(ctx, &resp.Upload, bookIDs); err != nil {
+		return resp, err
+	}
+	return s.Current(ctx, user)
 }
 
 // SetDestination sends every Book in the review, and the Books still to
@@ -78,20 +93,36 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 	if _, _, err := s.destination(ctx, user, payload.LibraryID, payload.LibraryPathID); err != nil {
 		return UploadResponse{}, err
 	}
-	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	var changed []int
+	resp, err := s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		upload.LibraryID, upload.LibraryPathID = &payload.LibraryID, &payload.LibraryPathID
 		if _, err := tx.NewUpdate().Model(upload).Column("library_id", "library_path_id").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
-		_, err := tx.NewUpdate().Model((*models.UploadBook)(nil)).
+		err := tx.NewSelect().Model((*models.UploadBook)(nil)).Column("id").
+			Where("upload_id = ?", upload.ID).
+			Where("status = ?", models.UploadBookStatusReview).
+			Scan(ctx, &changed)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
 			Set("library_id = ?", payload.LibraryID).
 			Set("library_path_id = ?", payload.LibraryPathID).
 			Set("updated_at = ?", s.now()).
 			Where("upload_id = ?", upload.ID).
 			Where("status = ?", models.UploadBookStatusReview).
 			Exec(ctx)
-		return errors.WithStack(err)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		touched := map[int]bool{}
+		for _, id := range changed {
+			touched[id] = true
+		}
+		return s.rematch(ctx, tx, upload, user, touched)
 	})
+	return s.afterChange(ctx, user, resp, err, changed)
 }
 
 // RemoveBook takes a Book in the review out of the Upload, with its files.
@@ -111,7 +142,7 @@ func (s *Service) RemoveBook(ctx context.Context, user *models.User, bookID int,
 			Set("status = ?", models.UploadFileStatusRemoved).
 			Set("updated_at = ?", s.now()).
 			Where("upload_book_id = ?", book.ID).
-			Where("status = ?", models.UploadFileStatusReady).
+			Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
 			Exec(ctx)
 		return errors.WithStack(err)
 	})
@@ -134,7 +165,7 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 		switch file.Status {
 		case models.UploadFileStatusRemoved, models.UploadFileStatusAdded:
 			return ErrNotInReview
-		case models.UploadFileStatusReady:
+		case models.UploadFileStatusReady, models.UploadFileStatusConverting:
 			if file.UploadBookID != nil {
 				if _, err := reviewBook(ctx, tx, upload, *file.UploadBookID); err != nil {
 					return err
@@ -145,25 +176,27 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 		if _, err := tx.NewUpdate().Model(file).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
-		if file.UploadBookID == nil {
-			return nil
+		if file.UploadBookID != nil {
+			left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
+				Where("upload_book_id = ?", *file.UploadBookID).
+				Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
+				Count(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if left == 0 {
+				_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
+					Set("status = ?", models.UploadBookStatusRemoved).
+					Set("updated_at = ?", s.now()).
+					Where("id = ?", *file.UploadBookID).
+					Exec(ctx)
+				if err != nil {
+					return errors.WithStack(err)
+				}
+			}
 		}
-		left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
-			Where("upload_book_id = ?", *file.UploadBookID).
-			Where("status = ?", models.UploadFileStatusReady).
-			Count(ctx)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if left > 0 {
-			return nil
-		}
-		_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
-			Set("status = ?", models.UploadBookStatusRemoved).
-			Set("updated_at = ?", s.now()).
-			Where("id = ?", *file.UploadBookID).
-			Exec(ctx)
-		return errors.WithStack(err)
+		// Files waiting for the rest of their folder may not be anymore.
+		return s.regroup(ctx, tx, upload, user)
 	})
 }
 
@@ -173,6 +206,7 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 // fully arrived carries on from what had arrived.
 func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int, payload ChangePayload) (UploadResponse, error) {
 	var arrived *models.UploadFile
+	var back []int
 	resp, err := s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		file := &models.UploadFile{}
 		err := tx.NewSelect().Model(file).Where("uf.id = ?", fileID).Where("uf.upload_id = ?", upload.ID).Scan(ctx)
@@ -222,12 +256,21 @@ func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int
 			return errors.WithStack(err)
 		}
 		if file.Status == models.UploadFileStatusReady {
-			return s.regroup(ctx, tx, upload)
+			if err := s.regroup(ctx, tx, upload, user); err != nil {
+				return err
+			}
+			// Taken out while converting, it's converted again.
+			if err := tx.NewSelect().Model((*models.UploadFile)(nil)).Column("upload_book_id").Where("id = ?", file.ID).Scan(ctx, &file.UploadBookID); err != nil {
+				return errors.WithStack(err)
+			}
+			if file.Convertible && file.UploadBookID != nil {
+				back = []int{*file.UploadBookID}
+			}
 		}
 		return nil
 	})
 	if arrived == nil {
-		return resp, err
+		return s.afterChange(ctx, user, resp, err, back)
 	}
 	// It had all arrived, but not been checked, when it was taken out.
 	// Marked even when the request is canceled or its answer fails once

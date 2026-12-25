@@ -36,7 +36,7 @@ func (s *Service) End(ctx context.Context, user *models.User, at ChangePayload, 
 		return ErrAdding
 	}
 	if !discard {
-		pending, err := s.hasPending(ctx, upload.ID)
+		pending, err := s.hasPending(ctx, upload)
 		if err != nil {
 			return err
 		}
@@ -171,13 +171,18 @@ func (s *Service) recover(ctx context.Context) error {
 	err = s.db.NewSelect().Model(&files).
 		Join("JOIN uploads AS u ON u.id = uf.upload_id").
 		Where("u.status = ?", models.UploadStatusOpen).
-		Where("uf.status IN (?)", bun.List([]string{models.UploadFileStatusWaiting, models.UploadFileStatusChecking})).
+		Where("uf.status IN (?)", bun.List([]string{models.UploadFileStatusWaiting, models.UploadFileStatusChecking, models.UploadFileStatusConverting})).
 		Scan(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	converting := map[int][]int{}
 	for _, f := range files {
 		switch f.Status {
+		case models.UploadFileStatusConverting:
+			if f.UploadBookID != nil {
+				converting[f.UploadID] = append(converting[f.UploadID], *f.UploadBookID)
+			}
 		case models.UploadFileStatusChecking:
 			id := f.ID
 			s.background(func(ctx context.Context) { s.check(ctx, id) })
@@ -188,6 +193,16 @@ func (s *Service) recover(ctx context.Context) error {
 					return err
 				}
 			}
+		}
+	}
+	// Converting when Shisho stopped: converted again.
+	for uploadID, bookIDs := range converting {
+		upload := &models.Upload{ID: uploadID}
+		if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if err := s.reconvert(ctx, upload, bookIDs); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -212,15 +227,21 @@ func (s *Service) clearUnheld(ctx context.Context) {
 		}
 		return
 	}
-	var storageIDs []string
-	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("storage_id").Scan(ctx, &storageIDs)
+	var rows []struct {
+		StorageID          string  `bun:"storage_id"`
+		ConvertedStorageID *string `bun:"converted_storage_id"`
+	}
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("storage_id", "converted_storage_id").Scan(ctx, &rows)
 	if err != nil {
 		log.Warn("failed to list uploaded files", logger.Data{"error": err.Error()})
 		return
 	}
-	held := make(map[string]bool, len(storageIDs))
-	for _, id := range storageIDs {
-		held[id] = true
+	held := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		held[row.StorageID] = true
+		if row.ConvertedStorageID != nil {
+			held[*row.ConvertedStorageID] = true
+		}
 	}
 	for _, e := range entries {
 		id, isInfo := strings.CutSuffix(e.Name(), ".info")

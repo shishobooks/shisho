@@ -11,8 +11,11 @@ import (
 // information: files are held under Shisho's own ids.
 type CreateUploadPayload struct {
 	// LibraryID is the library the user came from, where new Books start.
-	LibraryID *int               `json:"library_id,omitempty" tstype:"number"`
-	Files     []CreateUploadFile `json:"files" validate:"required,min=1,max=10000,dive"`
+	LibraryID *int `json:"library_id,omitempty" tstype:"number"`
+	// BookID is the Book "Add files" was chosen on: every file goes to it,
+	// and files Shisho can't open become its supplements.
+	BookID *int               `json:"book_id,omitempty" tstype:"number"`
+	Files  []CreateUploadFile `json:"files" validate:"required,min=1,max=10000,dive"`
 }
 
 // CreateUploadFile is one file the browser will send.
@@ -43,11 +46,80 @@ type SetDestinationPayload struct {
 	LibraryPathID int `json:"library_path_id" validate:"required,min=1"`
 }
 
+// AnswerPayload answers whether a Book is the one Shisho found in a
+// library.
+type AnswerPayload struct {
+	ChangePayload `tstype:",extends"`
+	Answer        string `json:"answer" validate:"required,oneof=existing new" tstype:"UploadBookAnswer"`
+	// MatchBookID is the Book in a library the question was about, so an
+	// answer to a question Shisho has asked differently since isn't saved.
+	MatchBookID int `json:"match_book_id" validate:"required,min=1"`
+}
+
+// CopyAnswerPayload answers whether an exact copy is added.
+type CopyAnswerPayload struct {
+	ChangePayload `tstype:",extends"`
+	Answer        string `json:"answer" validate:"required,oneof=leave_out add" tstype:"UploadCopyAnswer"`
+}
+
+// MovePayload moves a file to another Book: one of the Upload's
+// (UploadBookID), one in a library (BookID), or a new Book of its own
+// (Separate). A file Shisho can't open goes as a supplement.
+type MovePayload struct {
+	ChangePayload `tstype:",extends"`
+	UploadBookID  *int `json:"upload_book_id,omitempty" tstype:"number"`
+	BookID        *int `json:"book_id,omitempty" tstype:"number"`
+	Separate      bool `json:"separate,omitempty"`
+}
+
+// RolePayload makes a file a supplement of its Book, or a main file.
+type RolePayload struct {
+	ChangePayload `tstype:",extends"`
+	Supplement    bool `json:"supplement"`
+}
+
+// What Shisho asks about a Book: whether it's the Book it found in the
+// Library the Book is going to, or in another the user can access.
+const (
+	//tygo:emit export type UploadBookQuestion = typeof QuestionInLibrary | typeof QuestionOtherLibrary;
+	QuestionInLibrary    = "in_library"
+	QuestionOtherLibrary = "other_library"
+)
+
 // UploadResponse is an Upload with its Books and files.
 type UploadResponse struct {
 	models.Upload `tstype:",extends"`
-	Books         []*models.UploadBook `json:"books" tstype:"UploadBook[]"`
+	Books         []UploadBookResponse `json:"books"`
 	Files         []UploadFileResponse `json:"files"`
+	// LibraryBooks are the Books in libraries that the Upload's questions
+	// are about and its files are going to.
+	LibraryBooks []UploadLibraryBook `json:"library_books"`
+	// QuestionsLeft counts the questions to answer before Books can be
+	// added.
+	QuestionsLeft int `json:"questions_left"`
+	// Pending is true while a file is still to arrive, be checked or
+	// converted, or join a Book, or a Book is still to be added: until
+	// then the Upload isn't done.
+	Pending bool `json:"pending"`
+}
+
+// UploadBookResponse is one of an Upload's Books.
+type UploadBookResponse struct {
+	models.UploadBook `tstype:",extends"`
+	// Question is what Shisho asks about the Book, answered or not, null
+	// when it asks nothing.
+	Question *string `json:"question" tstype:"UploadBookQuestion | null,required"`
+	// Asking is true while the question is unanswered.
+	Asking bool `json:"asking"`
+	// LeftOut is true when every file it had is left out as a copy, so
+	// there's nothing of it to add.
+	LeftOut bool `json:"left_out"`
+	// Converting is true while a file of it is converted for its Library.
+	Converting bool `json:"converting"`
+	// Blocked says why it can't be added as it is, null when it can.
+	Blocked *string `json:"blocked" tstype:"string | null,required"`
+	// Addable is true when Add books adds it now.
+	Addable bool `json:"addable"`
 }
 
 // UploadFileResponse is one file of an Upload.
@@ -56,6 +128,24 @@ type UploadFileResponse struct {
 	// ReceivedBytes is how much of a file still arriving the server holds,
 	// null before its transfer started. The browser continues from there.
 	ReceivedBytes *int64 `json:"received_bytes" tstype:"number | null,required"`
+	// CanBeMain is false for a file Shisho can only keep as a supplement.
+	CanBeMain bool `json:"can_be_main"`
+	// AskingCopy is true for an exact copy of a library's File the user
+	// hasn't said whether to add.
+	AskingCopy bool `json:"asking_copy"`
+	// CopyOfBookID is the Book whose File it's an exact copy of.
+	CopyOfBookID *int `json:"copy_of_book_id" tstype:"number | null,required"`
+}
+
+// UploadLibraryBook is a Book in a library an Upload refers to.
+type UploadLibraryBook struct {
+	ID          int      `json:"id"`
+	Title       string   `json:"title"`
+	Authors     []string `json:"authors"`
+	LibraryID   int      `json:"library_id"`
+	LibraryName string   `json:"library_name"`
+	// FileTypes are its main Files' types, in order.
+	FileTypes []string `json:"file_types"`
 }
 
 // UploadOptionsResponse is what the upload page needs before an Upload:
