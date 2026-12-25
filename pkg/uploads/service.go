@@ -62,6 +62,10 @@ var (
 	ErrLibraryBookNotFound = errors.New("no such book in the user's libraries")
 	ErrCantBeMain          = errors.New("the file can only be a supplement")
 	ErrCantMove            = errors.New("the file can't be moved there")
+	// ErrMislabeled is a file whose contents aren't the type its name
+	// says, such as a .cbz that is really a RAR, which only an input
+	// converter makes a Book's file of.
+	ErrMislabeled = errors.New("the file's contents aren't the type its name says")
 )
 
 // DisabledError is uploading turned off, with why.
@@ -74,8 +78,8 @@ func (e *DisabledError) Error() string { return e.Reason }
 type Importer interface {
 	// ParseUpload reads a held file's metadata, with the title a Book of it
 	// would get, from name when the metadata has none. A DRM-protected file
-	// returns mediafile.ErrDRMProtected, and any other error means Shisho
-	// can't read it.
+	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
+	// and any other error means Shisho can't read it.
 	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
 	// UploadFileTypeSupported reports whether Shisho can open a file of
 	// fileType as a Book's file.
@@ -84,7 +88,9 @@ type Importer interface {
 	// into the Book opts names or else the one a Scan would put it in.
 	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
 	// UploadConverters names the input converters of a Library that read
-	// files of fileType, in their order there, empty when none does.
+	// files of fileType, in their order there, empty when none does. For a
+	// built-in type, only those that declare MIME types count, since such
+	// a file is converted only when it's mislabeled.
 	UploadConverters(ctx context.Context, libraryID int, fileType string) ([]string, error)
 	// ConvertUpload offers the file at source to a Library's input
 	// converters in order, as a Scan does, and moves what the first to

@@ -55,6 +55,81 @@ func (c *inputConverter) readsMIME(mimeType string) bool {
 	return mtype != nil && slices.ContainsFunc(c.cap.MIMETypes, mtype.Is)
 }
 
+// runOutcome is what came of offering a file to one input converter.
+type runOutcome int
+
+const (
+	// runMade: it made output, a file of a type it declares in targetDir.
+	runMade runOutcome = iota
+	// runNoMIME: the file's MIME type couldn't be detected (err).
+	runNoMIME
+	// runWrongMIME: the plugin declares MIME types, and mimeType isn't one.
+	runWrongMIME
+	// runFailed: it failed (err), plugins.ErrConverterTimedOut when it ran
+	// out of time.
+	runFailed
+	// runNothingToDo: the file needs no converting.
+	runNothingToDo
+	// runDeclined: it declined the file, with reason when it gave one.
+	runDeclined
+	// runStrayOutput: what it named (output) isn't a file in targetDir.
+	runStrayOutput
+	// runUndeclaredType: it made output, of a type it doesn't declare.
+	runUndeclaredType
+)
+
+// converterRun is what one input converter made of a file, or why it made
+// nothing.
+type converterRun struct {
+	outcome  runOutcome
+	output   string
+	mimeType string
+	reason   string
+	err      error
+}
+
+// runConverter offers the file at path to c, which writes what it makes in
+// targetDir, and checks what it made: only a file in targetDir, never one it
+// names elsewhere on the server, directly or through a link, and only of a
+// type it declares. A Scan and an Upload both convert through it, so they
+// take the same files from a converter.
+func (w *Worker) runConverter(ctx context.Context, c *inputConverter, path, targetDir string) converterRun {
+	if len(c.cap.MIMETypes) > 0 {
+		mtype, err := mimetype.DetectFile(path)
+		if err != nil {
+			return converterRun{outcome: runNoMIME, err: err}
+		}
+		if !slices.ContainsFunc(c.cap.MIMETypes, mtype.Is) {
+			return converterRun{outcome: runWrongMIME, mimeType: mtype.String()}
+		}
+	}
+	result, err := w.pluginManager.RunInputConverter(ctx, c.rt, path, targetDir)
+	if err != nil {
+		return converterRun{outcome: runFailed, err: err}
+	}
+	if result.NothingToDo {
+		return converterRun{outcome: runNothingToDo}
+	}
+	if !result.Success || result.TargetPath == "" {
+		return converterRun{outcome: runDeclined, reason: result.Reason}
+	}
+	output, err := filepath.EvalSymlinks(result.TargetPath)
+	if err == nil {
+		var realTargetDir string
+		realTargetDir, err = filepath.EvalSymlinks(targetDir)
+		if err == nil && !fileutils.IsWithin(output, realTargetDir) {
+			err = os.ErrPermission
+		}
+	}
+	if info, statErr := os.Lstat(output); err != nil || statErr != nil || !info.Mode().IsRegular() {
+		return converterRun{outcome: runStrayOutput, output: result.TargetPath}
+	}
+	if !c.producesType(output) {
+		return converterRun{outcome: runUndeclaredType, output: output}
+	}
+	return converterRun{outcome: runMade, output: output}
+}
+
 // newInputConverters returns the input converters among runtimes, in order.
 func newInputConverters(runtimes []*plugins.Runtime) []*inputConverter {
 	converters := make([]*inputConverter, 0, len(runtimes))
@@ -449,32 +524,6 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		Outcome:          models.PluginConversionDeclined,
 	}
 
-	if len(c.cap.MIMETypes) > 0 {
-		mtype, err := mimetype.DetectFile(path)
-		if err != nil {
-			p.log.warn("converter: failed to detect MIME type", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
-			return "", false
-		}
-		match := false
-		for _, allowed := range c.cap.MIMETypes {
-			if mtype.Is(allowed) {
-				match = true
-				break
-			}
-		}
-		if !match {
-			// The plugin declines what it doesn't declare.
-			p.log.info("converter declined file: its MIME type isn't one the plugin declares", plugins.LogData(record.Scope, pluginID, logger.Data{
-				"path":       path,
-				"mime_type":  mtype.String(),
-				"mime_types": c.cap.MIMETypes,
-			}))
-			record.Reason = new("Its MIME type, " + mtype.String() + ", isn't one the plugin reads.")
-			p.saveUnconverted(ctx, record)
-			return "", false
-		}
-	}
-
 	targetDir, err := os.MkdirTemp("", "shisho-convert-*")
 	if err != nil {
 		p.log.warn("converter: failed to create temp dir", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
@@ -482,67 +531,65 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 	defer os.RemoveAll(targetDir)
 
-	result, err := p.w.pluginManager.RunInputConverter(ctx, c.rt, path, targetDir)
-	if errors.Is(err, plugins.ErrConverterTimedOut) {
-		p.saveTimedOut(ctx, c, record, stat, err)
+	run := p.w.runConverter(ctx, c, path, targetDir)
+	switch run.outcome {
+	case runNoMIME:
+		p.log.warn("converter: failed to detect MIME type", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": run.err.Error()}))
 		return "", false
-	}
-	if err != nil {
-		p.log.warn("converter failed", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
+	case runWrongMIME:
+		// The plugin declines what it doesn't declare.
+		p.log.info("converter declined file: its MIME type isn't one the plugin declares", plugins.LogData(record.Scope, pluginID, logger.Data{
+			"path":       path,
+			"mime_type":  run.mimeType,
+			"mime_types": c.cap.MIMETypes,
+		}))
+		record.Reason = new("Its MIME type, " + run.mimeType + ", isn't one the plugin reads.")
+		p.saveUnconverted(ctx, record)
+		return "", false
+	case runFailed:
+		if errors.Is(run.err, plugins.ErrConverterTimedOut) {
+			p.saveTimedOut(ctx, c, record, stat, run.err)
+			return "", false
+		}
+		p.log.warn("converter failed", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": run.err.Error()}))
 		p.endTimeouts(ctx, c, path)
 		return "", false
-	}
-
-	// A file with nothing to do is the common case, such as each ordinary CBZ
-	// a comic converter is offered, so it adds no log line.
-	if result.NothingToDo {
+	case runNothingToDo:
+		// A file with nothing to do is the common case, such as each
+		// ordinary CBZ a comic converter is offered, so it adds no log line.
 		record.Outcome = models.PluginConversionNothingToDo
 		p.saveUnconverted(ctx, record)
 		return "", false
-	}
-
-	if !result.Success || result.TargetPath == "" {
+	case runDeclined:
 		// More about why may be in the plugin's shisho.log lines just
 		// before this.
 		data := plugins.LogData(record.Scope, pluginID, logger.Data{"path": path})
-		if result.Reason != "" {
-			data["reason"] = result.Reason
-			record.Reason = &result.Reason
+		if run.reason != "" {
+			data["reason"] = run.reason
+			record.Reason = &run.reason
 		}
 		p.log.info("converter declined file", data)
 		p.saveUnconverted(ctx, record)
 		return "", false
-	}
-
-	// Only a file the converter wrote in its own directory is moved, never
-	// one it names elsewhere on the server, directly or through a link.
-	output, err := filepath.EvalSymlinks(result.TargetPath)
-	if err == nil {
-		var realTargetDir string
-		realTargetDir, err = filepath.EvalSymlinks(targetDir)
-		if err == nil && !fileutils.IsWithin(output, realTargetDir) {
-			err = os.ErrPermission
-		}
-	}
-	if info, statErr := os.Lstat(output); err != nil || statErr != nil || !info.Mode().IsRegular() {
+	case runStrayOutput:
 		p.log.warn("converter output is not a file in its target directory, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"path":   path,
-			"output": result.TargetPath,
+			"output": run.output,
 		}))
 		p.endTimeouts(ctx, c, path)
 		return "", false
-	}
-
-	if !c.producesType(output) {
+	case runUndeclaredType:
 		p.log.warn("converter output has a type the plugin doesn't declare, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"path":         path,
-			"output":       filepath.Base(output),
+			"output":       filepath.Base(run.output),
 			"target_types": c.cap.Targets(),
 		}))
-		record.Reason = new("The plugin made " + filepath.Base(output) + ", which isn't a type it declares.")
+		record.Reason = new("The plugin made " + filepath.Base(run.output) + ", which isn't a type it declares.")
 		p.saveUnconverted(ctx, record)
 		return "", false
+	case runMade:
 	}
+	output := run.output
 
 	// A converter that declares several types is offered the source until
 	// each is made, so this one may return a type an earlier one made.

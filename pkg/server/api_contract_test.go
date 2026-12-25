@@ -211,8 +211,15 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			ID int `json:"id"`
 		} `json:"files"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10}]}`, http.StatusCreated)), &upload))
+	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10},{"name":"Old.lit","size":10}]}`, http.StatusCreated)), &upload))
 	uploadAt := fmt.Sprintf(`{"upload_id":%d,"revision":%d}`, upload.ID, upload.Revision)
+	// The LIT file as it is once it has arrived: one Shisho can't open.
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).
+		Set("status = ?", models.UploadFileStatusProblem).
+		Set("problem = ?", models.UploadFileProblemUnsupported).
+		Where("id = ?", upload.Files[1].ID).
+		Exec(f.ctx)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
@@ -880,6 +887,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[0].ID),
 			body:   uploadAt,
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: "This file can't be moved there.",
+		},
+		{
+			name:   "making a file Shisho can't open a book of its own",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[1].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"separate":true}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Shisho can't open this file, so it can only be a supplement.",
 		},
 		{
 			name:   "moving an upload's file to a book that doesn't exist",

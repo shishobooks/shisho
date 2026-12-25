@@ -513,6 +513,24 @@ func (f *fixture) installConverter(id string, replaces, deletes bool) {
 	require.NoError(f.t, f.pm.LoadPlugin(f.ctx, "local", id))
 }
 
+// installTestPlugin installs the worker's test converter name as it is,
+// from its testdata.
+func (f *fixture) installTestPlugin(name string) {
+	f.t.Helper()
+	dir := filepath.Join(f.pluginDir, "local", name)
+	require.NoError(f.t, os.MkdirAll(dir, 0o755))
+	for _, file := range []string{"manifest.json", "main.js"} {
+		data, err := os.ReadFile(filepath.Join("..", "worker", "testdata", "plugins", name, file))
+		require.NoError(f.t, err)
+		require.NoError(f.t, os.WriteFile(filepath.Join(dir, file), data, 0o644))
+	}
+	require.NoError(f.t, f.plugins.InstallPlugin(f.ctx, &models.Plugin{
+		Scope: "local", ID: name, Name: name, Version: "1.0.0", Status: models.PluginStatusActive, InstalledAt: time.Now(),
+	}))
+	require.NoError(f.t, f.plugins.AppendToOrder(f.ctx, models.PluginHookInputConverter, "local", name))
+	require.NoError(f.t, f.pm.LoadPlugin(f.ctx, "local", name))
+}
+
 // conversions counts the calls the qa-wrap converter had.
 func (f *fixture) conversions() int {
 	f.t.Helper()
@@ -744,4 +762,73 @@ func TestUpload_NeverAddsToABookInALibraryTheUserCantAccess(t *testing.T) {
 	resp := f.sendAll(f.create(source{path: path}), source{path: path})
 	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", file(t, resp, "Dune.epub").ID), uploads.MovePayload{ChangePayload: at(resp), BookID: &hidden.ID})
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	misnamed := testgen.WriteRARFixture(t, testgen.RAR5Comic, src, "Comic.cbz")
+
+	// With nothing to convert it, it can't be opened.
+	f := newFixture(t, fixtureOptions{plugins: true})
+	resp := f.sendAll(f.create(source{path: misnamed}), source{path: misnamed})
+	assert.Equal(t, models.UploadFileStatusProblem, file(t, resp, "Comic.cbz").Status)
+
+	// A converter that reads RARs makes it a CBZ, as a Scan does.
+	f = newFixture(t, fixtureOptions{plugins: true, notOrganized: true})
+	f.installTestPlugin("qa-comic")
+	resp = f.sendAll(f.create(source{path: misnamed}), source{path: misnamed})
+	comic := file(t, resp, "Comic.cbz")
+	require.Equal(t, models.UploadFileStatusReady, comic.Status, "%v", comic.Problem)
+	assert.True(t, comic.Convertible)
+	require.NotNil(t, comic.ConvertedFileType)
+	assert.Equal(t, models.FileTypeCBZ, *comic.ConvertedFileType)
+	resp = f.add()
+	b := book(t, resp, resp.Books[0].Title)
+	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
+	require.NotNil(t, b.BookID)
+	added := f.libraryBook(*b.BookID)
+	mains := 0
+	for _, lf := range added.Files {
+		if lf.FileRole != models.FileRoleSupplement {
+			mains++
+			assert.Equal(t, models.FileTypeCBZ, lf.FileType)
+		}
+	}
+	assert.Equal(t, 1, mains)
+}
+
+func TestUpload_StopsAskingAboutABookInALibraryTheUserLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	seeded := f.seed(filepath.Join(annex.LibraryPaths[0].Filepath, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	path := testgen.GenerateEPUB(t, t.TempDir(), "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	b := book(t, resp, "Dune")
+	require.True(t, b.Asking)
+	f.answer(resp, b.ID, models.UploadBookAnswerExisting)
+
+	// Access to the Annex goes: nothing is asked about its Book, or shown
+	// of it, and the files make a new Book once adding says why.
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.current()
+	assert.Nil(t, book(t, resp, "Dune").Question)
+	assert.Equal(t, 0, resp.QuestionsLeft)
+	for _, lb := range resp.LibraryBooks {
+		assert.NotEqual(t, seeded.ID, lb.ID)
+	}
+	resp = f.add()
+	b = book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, b.Status)
+	require.NotNil(t, b.Error)
+	assert.Contains(t, *b.Error, "You can no longer add to the book you chose.")
+	resp = f.add()
+	b = book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusAdded, b.Status)
+	assert.NotEqual(t, seeded.ID, *b.BookID)
 }

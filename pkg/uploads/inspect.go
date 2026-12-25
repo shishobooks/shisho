@@ -68,9 +68,11 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 	convertible := false
 	parseErr := sumErr
 	if parseErr == nil {
-		if s.importer.UploadFileTypeSupported(fileType) {
+		supported := s.importer.UploadFileTypeSupported(fileType)
+		if supported {
 			metadata, parseErr = s.importer.ParseUpload(ctx, path, file.Name, fileType)
-		} else {
+		}
+		if !supported || errors.Is(parseErr, ErrMislabeled) {
 			// Only an input converter makes it a Book's file, so it's
 			// converted now with the Library it's going to's converters,
 			// and what they made is read instead.
@@ -88,6 +90,10 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 					s.removeConverted(conv.storageID)
 					conv = nil
 				}
+			} else if convertible {
+				// Another of the user's Libraries converts it, once it's
+				// going there.
+				metadata, parseErr = nil, nil
 			}
 		}
 	}

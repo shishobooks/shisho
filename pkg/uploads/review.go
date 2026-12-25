@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
@@ -20,6 +21,9 @@ type review struct {
 	// matchLibrary is the Library of each Book in a library that a Book of
 	// the Upload is or goes to.
 	matchLibrary map[int]int
+	// unreachable holds those Books in libraries the Upload's user can no
+	// longer access, which Shisho doesn't ask about.
+	unreachable  map[int]bool
 	libraryNames map[int]string
 	supported    func(fileType string) bool
 }
@@ -39,6 +43,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		files:        files,
 		byBook:       map[int][]*models.UploadFile{},
 		matchLibrary: map[int]int{},
+		unreachable:  map[int]bool{},
 		libraryNames: map[int]string{},
 		supported:    s.importer.UploadFileTypeSupported,
 	}
@@ -64,8 +69,17 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 			Where("id IN (?)", bun.List(matches)).Scan(ctx, &rows); err != nil {
 			return nil, errors.WithStack(err)
 		}
+		// Through db, which may be the transaction holding the one
+		// connection.
+		user, err := auth.LoadUser(ctx, db, auth.LoadUserOptions{ID: &upload.UserID})
+		if err != nil && !isNoRows(err) {
+			return nil, err
+		}
 		for _, row := range rows {
 			r.matchLibrary[row.ID] = row.LibraryID
+			if user == nil || !user.HasLibraryAccess(row.LibraryID) {
+				r.unreachable[row.ID] = true
+			}
 		}
 	}
 	var libs []*models.Library
@@ -173,7 +187,7 @@ func answered(b *models.UploadBook) bool {
 // it's still asking. It asks only once the Book has a file that isn't
 // itself waiting on a question about a copy.
 func (r *review) question(b *models.UploadBook) (*string, bool) {
-	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.bookLeftOut(b) {
+	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) {
 		return nil, false
 	}
 	if b.Answer == nil {

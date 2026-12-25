@@ -218,7 +218,8 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			return s.targetGone(ctx, book)
 		}
 		if !user.HasLibraryAccess(target.LibraryID) {
-			return &addError{reason: "You can no longer add books to this library."}
+			// Its question isn't asked anymore, so it's no longer chosen.
+			return s.forgetTarget(ctx, book, "You can no longer add to the book you chose. These files will make a new book unless you choose another.")
 		}
 		lib = target.Library
 	} else {
@@ -597,11 +598,17 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 // targetGone returns a Book whose library Book was deleted to the review,
 // asking again where its files go.
 func (s *Service) targetGone(ctx context.Context, book *models.UploadBook) error {
+	return s.forgetTarget(ctx, book, "The book you chose to add these files to is gone. They'll make a new book unless you choose another.")
+}
+
+// forgetTarget returns a Book whose files can't go to the library's Book
+// chosen for them to the review with reason, as a new Book.
+func (s *Service) forgetTarget(ctx context.Context, book *models.UploadBook, reason string) error {
 	book.TargetBookID, book.MatchBookID, book.Answer, book.UpdatedAt = nil, nil, nil, s.now()
 	if _, err := s.db.NewUpdate().Model(book).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx); err != nil {
 		return errors.WithStack(err)
 	}
-	return &addError{reason: "The book you chose to add these files to is gone. They'll make a new book unless you choose another."}
+	return &addError{reason: reason}
 }
 
 // makeFolder makes the Book's own folder in the Library path, named as an
