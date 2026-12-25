@@ -25,6 +25,7 @@ const baseConfig: ConfigResponse = {
   job_retention_days: 30,
   update_check_enabled: true,
   cache_dir: "/config/cache",
+  upload_dir: "/config/cache/uploads",
   pdf_render_dpi: 200,
   pdf_render_quality: 85,
   plugin_dir: "/config/plugins/installed",
