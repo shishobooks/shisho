@@ -101,11 +101,25 @@ func (r *review) book(id int) *models.UploadBook {
 	return nil
 }
 
+// targetLost reports whether the Book in a library a Book was to join is
+// in one the user can no longer access, which makes it a new Book.
+func (r *review) targetLost(b *models.UploadBook) bool {
+	return b.TargetBookID != nil && r.unreachable[*b.TargetBookID]
+}
+
+// target is the Book in a library a Book's files join, nil for a new Book.
+func (r *review) target(b *models.UploadBook) *int {
+	if r.targetLost(b) {
+		return nil
+	}
+	return b.TargetBookID
+}
+
 // libraryOf is the Library a Book's files go to: its target's, else the
 // one chosen for it, 0 when neither is known.
 func (r *review) libraryOf(b *models.UploadBook) int {
-	if b.TargetBookID != nil {
-		return r.matchLibrary[*b.TargetBookID]
+	if target := r.target(b); target != nil {
+		return r.matchLibrary[*target]
 	}
 	if b.LibraryID != nil {
 		return *b.LibraryID
@@ -167,7 +181,8 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 // askingCopy reports whether f is an exact copy of a library's File the
 // user hasn't said whether to add.
 func (r *review) askingCopy(f *models.UploadFile) bool {
-	if f.CopyOfFileID == nil || f.CopyAnswer != nil || f.Status != models.UploadFileStatusReady || f.UploadBookID == nil {
+	// Still asked while it converts again for another Library.
+	if f.CopyOfFileID == nil || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
 		return false
 	}
 	b := r.book(*f.UploadBookID)
@@ -241,7 +256,7 @@ func (r *review) blocked(b *models.UploadBook) *string {
 			main = true
 		}
 	}
-	if len(files) > 0 && !main && b.TargetBookID == nil {
+	if len(files) > 0 && !main && r.target(b) == nil {
 		reason := "A new book needs a main file. Make one of these its main file, or move them to another book."
 		return &reason
 	}
@@ -268,7 +283,7 @@ func (r *review) questionsLeft() int {
 // has somewhere to go and a file that has arrived, nothing about it is
 // being converted, and nothing stops it.
 func (r *review) addable(b *models.UploadBook) bool {
-	if b.Status != models.UploadBookStatusReview || (b.LibraryPathID == nil && b.TargetBookID == nil) || r.bookLeftOut(b) || r.converting(b) || r.blocked(b) != nil {
+	if b.Status != models.UploadBookStatusReview || (b.LibraryPathID == nil && r.target(b) == nil) || r.bookLeftOut(b) || r.converting(b) || r.blocked(b) != nil {
 		return false
 	}
 	if _, asking := r.question(b); asking {

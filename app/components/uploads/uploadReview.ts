@@ -6,6 +6,7 @@ import type {
   UploadLibraryBook,
   UploadResponse,
 } from "@/types";
+import { formatCount, formatList } from "@/utils/format";
 
 /**
  * Whether a file is a copy the user chose to leave out. A copy of a library
@@ -49,8 +50,38 @@ export const hasCopyQuestion = (
   f: UploadFileResponse,
 ) =>
   f.copy_of_file_id !== null &&
-  f.status === "ready" &&
+  // Still asked while it converts again for another library.
+  (f.status === "ready" || f.status === "converting") &&
   upload.books.some((b) => b.id === f.upload_book_id && b.status === "review");
+
+/**
+ * The library's Book a Book's files are in or join, null for a new Book not
+ * yet added, as when the one chosen is in a library the user lost.
+ */
+export const libraryBookId = (book: UploadBookResponse): number | null =>
+  book.target_lost ? null : (book.book_id ?? book.target_book_id);
+
+/**
+ * What adding Books makes, as "2 books and 1 file": the new Books, and the
+ * files that join Books already in a library. Empty when it's nothing.
+ */
+export const describeAdding = (
+  upload: UploadResponse,
+  books: UploadBookResponse[],
+): string => {
+  const joining = books.filter(
+    (b) => !b.target_lost && b.target_book_id !== null,
+  );
+  const files = joining.reduce(
+    (n, b) => n + includedFiles(upload, b.id).length,
+    0,
+  );
+  const made = books.length - joining.length;
+  return formatList([
+    ...(made > 0 ? [formatCount(made, "book")] : []),
+    ...(files > 0 ? [formatCount(files, "file")] : []),
+  ]);
+};
 
 export type Question =
   | { kind: "copy"; id: string; file: UploadFileResponse; asking: boolean }

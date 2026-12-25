@@ -199,10 +199,6 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		// Deleted since it was chosen, which clears the choice.
 		return s.targetGone(ctx, book)
 	}
-	if err := s.recheck(ctx, user, book, files); err != nil {
-		return err
-	}
-
 	var (
 		lib    *models.Library
 		target *models.Book
@@ -218,9 +214,19 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			return s.targetGone(ctx, book)
 		}
 		if !user.HasLibraryAccess(target.LibraryID) {
-			// Its question isn't asked anymore, so it's no longer chosen.
-			return s.forgetTarget(ctx, book, "You can no longer add to the book you chose. These files will make a new book unless you choose another.")
+			// In a library the user lost, which the page says makes a new
+			// Book of it.
+			if err := s.clearTarget(ctx, book); err != nil {
+				return err
+			}
+			target = nil
 		}
+	}
+	if err := s.recheck(ctx, user, book, files); err != nil {
+		return err
+	}
+
+	if target != nil {
 		lib = target.Library
 	} else {
 		if book.LibraryID == nil || book.LibraryPathID == nil {
@@ -598,17 +604,18 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 // targetGone returns a Book whose library Book was deleted to the review,
 // asking again where its files go.
 func (s *Service) targetGone(ctx context.Context, book *models.UploadBook) error {
-	return s.forgetTarget(ctx, book, "The book you chose to add these files to is gone. They'll make a new book unless you choose another.")
+	if err := s.clearTarget(ctx, book); err != nil {
+		return err
+	}
+	return &addError{reason: "The book you chose to add these files to is gone. They'll make a new book unless you choose another."}
 }
 
-// forgetTarget returns a Book whose files can't go to the library's Book
-// chosen for them to the review with reason, as a new Book.
-func (s *Service) forgetTarget(ctx context.Context, book *models.UploadBook, reason string) error {
+// clearTarget makes a Book a new one, no longer asked about or joining a
+// library's Book.
+func (s *Service) clearTarget(ctx context.Context, book *models.UploadBook) error {
 	book.TargetBookID, book.MatchBookID, book.Answer, book.UpdatedAt = nil, nil, nil, s.now()
-	if _, err := s.db.NewUpdate().Model(book).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx); err != nil {
-		return errors.WithStack(err)
-	}
-	return &addError{reason: reason}
+	_, err := s.db.NewUpdate().Model(book).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // makeFolder makes the Book's own folder in the Library path, named as an

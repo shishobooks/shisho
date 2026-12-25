@@ -120,6 +120,9 @@ type UploadBookResponse struct {
 	Blocked *string `json:"blocked" tstype:"string | null,required"`
 	// Addable is true when Add books adds it now.
 	Addable bool `json:"addable"`
+	// TargetLost is true when the Book in a library it was to join is in
+	// one the user can no longer access, so it's added as a new Book.
+	TargetLost bool `json:"target_lost"`
 }
 
 // UploadFileResponse is one file of an Upload.
@@ -135,6 +138,15 @@ type UploadFileResponse struct {
 	AskingCopy bool `json:"asking_copy"`
 	// CopyOfBookID is the Book whose File it's an exact copy of.
 	CopyOfBookID *int `json:"copy_of_book_id" tstype:"number | null,required"`
+	// ConvertedName is the name a converted file is added under, null when
+	// it isn't converted.
+	ConvertedName *string `json:"converted_name" tstype:"string | null,required"`
+	// ConvertedFrom is what a converted file was, as a type's label, such
+	// as RAR for a .cbz that's really a RAR. Null when it isn't converted.
+	ConvertedFrom *string `json:"converted_from" tstype:"string | null,required"`
+	// KeepsOriginal is true when a converted file's original is added
+	// beside it as a supplement.
+	KeepsOriginal bool `json:"keeps_original"`
 }
 
 // UploadLibraryBook is a Book in a library an Upload refers to.

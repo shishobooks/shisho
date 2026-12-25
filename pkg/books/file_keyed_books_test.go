@@ -104,7 +104,7 @@ func TestDeleteFileAndCleanup_RekeysBookKeyedByDeletedFile(t *testing.T) {
 	fileA := f.addFile(book, a, true)
 	f.addFile(book, b, true)
 
-	_, err := f.svc.DeleteFileAndCleanup(f.ctx, fileA.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	_, err := f.svc.DeleteFileAndCleanup(f.ctx, fileA.ID, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 	assert.Equal(t, b, f.reloadBook(book).Filepath)
 }
@@ -314,7 +314,7 @@ func TestDeleteFileAndCleanup_Organized_KeepsLibraryRoot(t *testing.T) {
 	book := f.addBook("A", f.libDir)
 	file := f.addFile(book, filepath.Join(f.libDir, "a.epub"), true)
 
-	_, err := f.svc.DeleteFileAndCleanup(f.ctx, file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	_, err := f.svc.DeleteFileAndCleanup(f.ctx, file.ID, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 	assert.DirExists(t, f.libDir)
 }

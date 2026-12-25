@@ -184,10 +184,17 @@ const CopyQuestion = ({
   );
 };
 
-const typesText = (book: UploadLibraryBook) =>
-  book.file_types.length > 0
-    ? ` with ${formatList(book.file_types.map(fileTypeLabel))}`
-    : "";
+// " with 2 EPUBs and PDF": each type once, with how many there are.
+const typesText = (book: UploadLibraryBook) => {
+  const counts = new Map<string, number>();
+  for (const type of book.file_types) {
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([type, n]) =>
+    n > 1 ? `${n} ${fileTypeLabel(type)}s` : fileTypeLabel(type),
+  );
+  return parts.length > 0 ? ` with ${formatList(parts)}` : "";
+};
 
 const BookQuestion = ({
   question,

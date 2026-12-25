@@ -2101,6 +2101,7 @@ type DeleteBookAndFilesResult struct {
 // If library.OrganizeFileStructure is true and the book owns its directory, the
 // entire directory is deleted.
 // Otherwise, each file is deleted individually with its cover and sidecar.
+// Either way, the folders the book leaves empty go too (removeEmptiedFolders).
 func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library *models.Library) (*DeleteBookAndFilesResult, error) {
 	result := &DeleteBookAndFilesResult{}
 
@@ -2161,7 +2162,65 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 		return nil, err
 	}
 
+	libraryPaths, err := svc.listLibraryPaths(ctx, book.LibraryID)
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{book.Filepath}
+	for _, file := range book.Files {
+		dirs = append(dirs, filepath.Dir(file.Filepath))
+	}
+	removeEmptiedFolders(dirs, libraryPaths)
+
 	return result, nil
+}
+
+// removeEmptiedFolders removes, best effort, the folders that deleting a
+// Book's files left empty: each of dirs, then each parent up to the library
+// path it is under, as a scan does once a Book's files are gone from disk. A
+// folder holding only fileutils.DirectoryCleanupPatterns files counts as
+// empty, and a library root is never removed. A dir already gone, like a Book
+// folder removed whole or a deleted file a Book was keyed by, starts the
+// climb at its nearest folder still on disk.
+func removeEmptiedFolders(dirs []string, libraryPaths []*models.LibraryPath) {
+	var starts []string
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if dir = filepath.Clean(dir); !slices.Contains(starts, dir) {
+			starts = append(starts, dir)
+		}
+	}
+	// Deepest first, so a folder has lost its emptied subfolders by its turn.
+	sep := string(filepath.Separator)
+	slices.SortFunc(starts, func(a, b string) int {
+		return strings.Count(b, sep) - strings.Count(a, sep)
+	})
+
+	patterns := fileutils.DirectoryCleanupPatterns()
+	for _, dir := range starts {
+		// The innermost library path containing dir, so a climb never
+		// removes a library path nested in another.
+		root := ""
+		for _, lp := range libraryPaths {
+			lpPath := filepath.Clean(lp.Filepath)
+			if fileutils.IsWithin(dir, lpPath) && len(lpPath) > len(root) {
+				root = lpPath
+			}
+		}
+		if root == "" {
+			_, _ = fileutils.CleanupEmptyDirectory(dir, patterns...)
+			continue
+		}
+		for dir != root {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+		_ = fileutils.CleanupEmptyParentDirectories(dir, root, patterns...)
+	}
 }
 
 // deleteFileFromDisk deletes a file and its associated cover and sidecar from
@@ -2272,9 +2331,9 @@ type DeleteFileAndCleanupResult struct {
 // If this was the last main file in the book, it checks if any supplement files can be
 // promoted to main (based on supportedTypes). If a promotable supplement exists, the oldest
 // one is promoted. If no promotable supplements exist, the book and remaining files are deleted.
-// Directory cleanup removes only fileutils.DirectoryCleanupPatterns (OS junk,
-// covers, and sidecars) with an empty book directory.
-func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, library *models.Library, supportedTypes map[string]struct{}) (*DeleteFileAndCleanupResult, error) {
+// When the book is deleted, the folders it leaves empty go too
+// (removeEmptiedFolders).
+func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, supportedTypes map[string]struct{}) (*DeleteFileAndCleanupResult, error) {
 	result := &DeleteFileAndCleanupResult{}
 
 	// Load file with book
@@ -2396,15 +2455,19 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 	}
 	result.BookDeleted = true
 
-	// Clean up book directory if organized structure, never a library root
+	// Remove the folders the Book leaves empty, never a library root.
 	libraryPaths, err := svc.listLibraryPaths(ctx, file.LibraryID)
 	if err != nil {
 		return nil, err
 	}
-	if library.OrganizeFileStructure && file.Book != nil && file.Book.Filepath != "" && !isLibraryRoot(file.Book.Filepath, libraryPaths) {
-		// Clean up book directory (removes covers, sidecars, and OS junk files)
-		_, _ = fileutils.CleanupEmptyDirectory(file.Book.Filepath, fileutils.DirectoryCleanupPatterns()...)
+	dirs := []string{filepath.Dir(file.Filepath)}
+	if file.Book != nil {
+		dirs = append(dirs, file.Book.Filepath)
 	}
+	for i := range supplements {
+		dirs = append(dirs, filepath.Dir(supplements[i].Filepath))
+	}
+	removeEmptiedFolders(dirs, libraryPaths)
 
 	return result, nil
 }

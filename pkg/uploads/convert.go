@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gabriel-vasile/mimetype"
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/fileutils"
@@ -31,10 +32,12 @@ type conversion struct {
 }
 
 // convertedWith names the converters that made a file: the Library's that
-// read its type, in order, and the one whose output it is.
+// read its type, in order, and the one whose output it is. From is what
+// the original was, as a type's label.
 type convertedWith struct {
 	Order []string `json:"order"`
 	By    string   `json:"by"`
+	From  string   `json:"from,omitempty"`
 }
 
 func (c *conversion) apply(f *models.UploadFile) {
@@ -199,8 +202,20 @@ func (s *Service) convert(ctx context.Context, f *models.UploadFile, libraryID i
 		storageID: storageID,
 		fileType:  models.FileTypeForPath(output),
 		size:      info.Size(),
-		with:      convertedWith{Order: order, By: by},
+		with:      convertedWith{Order: order, By: by, From: originalKind(source, *f.FileType)},
 	}, nil
+}
+
+// originalKind is the label of what a converted file was: its type, or for
+// a built-in type, which is converted only when its contents aren't what
+// its name says, what they are instead, such as RAR for a .cbz.
+func originalKind(path, fileType string) string {
+	if models.IsBuiltInFileType(fileType) {
+		if mtype, err := mimetype.DetectFile(path); err == nil && mtype.Extension() != "" {
+			return strings.ToUpper(strings.TrimPrefix(mtype.Extension(), "."))
+		}
+	}
+	return strings.ToUpper(fileType)
 }
 
 // reconvert converts again, in the background, each convertible file of the

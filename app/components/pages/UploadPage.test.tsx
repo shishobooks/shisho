@@ -63,6 +63,9 @@ const file = (
   can_be_main: true,
   asking_copy: false,
   copy_of_book_id: null,
+  converted_name: null,
+  converted_from: null,
+  keeps_original: false,
   ...overrides,
 });
 
@@ -90,6 +93,7 @@ const book = (
   left_out: false,
   converting: false,
   blocked: null,
+  target_lost: false,
   ...overrides,
 });
 
@@ -819,7 +823,8 @@ describe("UploadPage questions and corrections", () => {
       screen.getByRole("heading", { name: "1 question answered" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Adding to the book in Annex")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeEnabled();
+    // Its file joins a Book already there, so it's no new Book.
+    expect(screen.getByRole("button", { name: "Add 1 file" })).toBeEnabled();
 
     await user.click(
       screen.getByRole("button", { name: "Change answer for Dune" }),
@@ -974,6 +979,192 @@ describe("UploadPage questions and corrections", () => {
         { upload_id: 3, revision: 5, upload_book_id: 1 },
       ],
     ]);
+  });
+
+  it("names each type a Book in a library has once, with how many", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+            asking: true,
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [{ ...dune, file_types: ["epub", "epub", "pdf"] }],
+      questions_left: 1,
+    };
+    renderPage({ upload });
+    await flush();
+    expect(screen.getByText(/with 2 EPUBs and PDF/)).toBeInTheDocument();
+  });
+
+  it("counts new Books apart from files joining Books already there", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, { title: "Dune" }),
+          book(2, { title: "Saga" }),
+          book(3, { title: "Emma", target_book_id: 41 }),
+        ],
+        [
+          file(1, { upload_book_id: 1 }),
+          file(2, { upload_book_id: 2 }),
+          file(3, { upload_book_id: 3 }),
+        ],
+      ),
+      library_books: [dune],
+    };
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByRole("button", { name: "Add 2 books and 1 file" }),
+    ).toBeEnabled();
+  });
+
+  it("says when nothing was added", async () => {
+    const upload = uploadOf(
+      [],
+      [file(1, { name: "broken.epub", status: "problem", problem: "damaged" })],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(screen.getByText(/Nothing added/)).toBeInTheDocument();
+  });
+
+  it("says a file's chosen Book is out of reach, and where it goes instead", async () => {
+    const upload = uploadOf(
+      [
+        book(1, {
+          title: "Dune",
+          target_book_id: 41,
+          answer: "existing",
+          target_lost: true,
+        }),
+      ],
+      [file(1, { upload_book_id: 1 })],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByText(
+        "You can no longer add to the book you chose, so these files will make a new book.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/To the book in/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Library for Dune" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeEnabled();
+  });
+
+  it("names a converted file as it's added, what it was, and what becomes of the original", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Comic" }), book(2, { title: "Story" })],
+      [
+        file(1, {
+          name: "Comic.cbz",
+          upload_book_id: 1,
+          file_type: "cbz",
+          convertible: true,
+          converted_file_type: "cbz",
+          converted_name: "Comic.cbz",
+          converted_from: "RAR",
+          keeps_original: true,
+        }),
+        file(2, {
+          name: "Story.qaw",
+          upload_book_id: 2,
+          file_type: "qaw",
+          convertible: true,
+          converted_file_type: "epub",
+          converted_name: "Story.epub",
+          converted_from: "QAW",
+        }),
+      ],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Files of Comic" }));
+    await user.click(screen.getByRole("button", { name: "Files of Story" }));
+    expect(
+      screen.getByText(
+        "Converted from Comic.cbz, a RAR file. The original is kept as a supplement.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Story.epub")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Converted from Story.qaw. The original is deleted once it's added.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a Book's main files before its supplements", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Atlas" })],
+      [
+        file(1, { name: "Map.pdf", upload_book_id: 1, supplement: true }),
+        file(2, { name: "Atlas.epub", upload_book_id: 1 }),
+      ],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Files of Atlas" }));
+    const names = screen
+      .getAllByText(/^(Map\.pdf|Atlas\.epub)$/)
+      .map((n) => n.textContent);
+    expect(names).toEqual(["Atlas.epub", "Map.pdf"]);
+  });
+
+  it("shows files added to an already added Book in its row, and where they went", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, { title: "Starling", status: "added", book_id: 41 }),
+          book(2, {
+            title: "Starling",
+            status: "added",
+            book_id: 41,
+            target_book_id: 41,
+          }),
+          book(3, {
+            title: "Dune",
+            status: "added",
+            book_id: 50,
+            target_book_id: 50,
+          }),
+        ],
+        [
+          file(1, { upload_book_id: 1, status: "added" }),
+          file(2, {
+            name: "Old.lit",
+            upload_book_id: 2,
+            status: "added",
+            supplement: true,
+          }),
+          file(3, { upload_book_id: 3, status: "added" }),
+        ],
+      ),
+      library_books: [
+        {
+          ...dune,
+          id: 41,
+          title: "Starling",
+          library_id: 1,
+          library_name: "Books",
+        },
+        { ...dune, id: 50, library_id: 2, library_name: "Annex" },
+      ],
+    };
+    renderPage({ upload });
+    await flush();
+    expect(screen.getAllByRole("link", { name: "Starling" })).toHaveLength(1);
+    expect(screen.getByText("Books and Annex")).toBeInTheDocument();
+    expect(screen.getByText(/1 book and 2 files added/)).toBeInTheDocument();
   });
 
   it("says a Book is converting, or why its library can't add it", async () => {

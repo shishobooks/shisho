@@ -134,6 +134,13 @@ func TestUpload_AsksAboutCopiesOfLibraryFiles(t *testing.T) {
 	assert.Equal(t, 1, resp.QuestionsLeft)
 	// The copy's question comes first: nothing is asked about its Book yet.
 	assert.Nil(t, book(t, resp, "Dune").Question)
+	// Still asked while the file converts again for another Library.
+	_, err := f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusConverting).Where("id = ?", copied.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	assert.True(t, file(t, f.current(), "Dune.epub").AskingCopy)
+	assert.Equal(t, 1, f.current().QuestionsLeft)
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Where("id = ?", copied.ID).Exec(f.ctx)
+	require.NoError(t, err)
 
 	// Add books waits for every answer.
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
@@ -559,6 +566,11 @@ func TestUpload_ConvertsBeforeTheReviewAndKeepsTheOriginal(t *testing.T) {
 	assert.True(t, fr.Convertible)
 	assert.True(t, fr.CanBeMain)
 	assert.Equal(t, models.FileTypeEPUB, *fr.ConvertedFileType)
+	require.NotNil(t, fr.ConvertedName)
+	assert.Equal(t, "Story.epub", *fr.ConvertedName)
+	require.NotNil(t, fr.ConvertedFrom)
+	assert.Equal(t, "QAW", *fr.ConvertedFrom)
+	assert.True(t, fr.KeepsOriginal)
 	b := book(t, resp, "Story")
 	assert.Nil(t, b.Blocked)
 	assert.Equal(t, 1, f.conversions())
@@ -579,8 +591,9 @@ func TestUpload_DeletesTheOriginalWhenItsConverterDoes(t *testing.T) {
 	f := newFixture(t, fixtureOptions{plugins: true})
 	f.installConverter("qa-replace", true, true)
 	path := writeFile(t, t.TempDir(), "Story.qaw", "Once upon a time")
-	f.sendAll(f.create(source{path: path}), source{path: path})
-	resp := f.add()
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	assert.False(t, file(t, resp, "Story.qaw").KeepsOriginal)
+	resp = f.add()
 	added := f.libraryBook(*book(t, resp, "Story").BookID)
 	assert.Equal(t, []string{"Story.epub:main"}, fileNames(added.Files))
 	assert.Empty(t, f.heldFiles())
@@ -783,6 +796,12 @@ func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
 	assert.True(t, comic.Convertible)
 	require.NotNil(t, comic.ConvertedFileType)
 	assert.Equal(t, models.FileTypeCBZ, *comic.ConvertedFileType)
+	// The review names what it really is, and the original it keeps.
+	require.NotNil(t, comic.ConvertedFrom)
+	assert.Equal(t, "RAR", *comic.ConvertedFrom)
+	require.NotNil(t, comic.ConvertedName)
+	assert.Equal(t, "Comic.cbz", *comic.ConvertedName)
+	assert.True(t, comic.KeepsOriginal)
 	resp = f.add()
 	b := book(t, resp, resp.Books[0].Title)
 	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
@@ -796,6 +815,14 @@ func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, mains)
+	// The original is kept as a supplement, a RAR under a .cbz name, which
+	// no Scan converts again or reads as a Book.
+	assert.Len(t, added.Files, 2)
+	conversions := f.conversions()
+	f.scan()
+	assert.Equal(t, conversions, f.conversions())
+	assert.Equal(t, fileNames(added.Files), fileNames(f.libraryBook(added.ID).Files))
+	assert.Len(t, f.libraryBooks(), 1)
 }
 
 func TestUpload_StopsAskingAboutABookInALibraryTheUserLost(t *testing.T) {
@@ -813,22 +840,23 @@ func TestUpload_StopsAskingAboutABookInALibraryTheUserLost(t *testing.T) {
 	f.answer(resp, b.ID, models.UploadBookAnswerExisting)
 
 	// Access to the Annex goes: nothing is asked about its Book, or shown
-	// of it, and the files make a new Book once adding says why.
+	// of it. The page says so before Add, which then makes a new Book.
 	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
 	require.NoError(t, err)
 	resp = f.current()
-	assert.Nil(t, book(t, resp, "Dune").Question)
+	b = book(t, resp, "Dune")
+	assert.Nil(t, b.Question)
+	assert.True(t, b.TargetLost)
+	assert.True(t, b.Addable)
 	assert.Equal(t, 0, resp.QuestionsLeft)
 	for _, lb := range resp.LibraryBooks {
 		assert.NotEqual(t, seeded.ID, lb.ID)
 	}
 	resp = f.add()
 	b = book(t, resp, "Dune")
-	assert.Equal(t, models.UploadBookStatusReview, b.Status)
-	require.NotNil(t, b.Error)
-	assert.Contains(t, *b.Error, "You can no longer add to the book you chose.")
-	resp = f.add()
-	b = book(t, resp, "Dune")
-	assert.Equal(t, models.UploadBookStatusAdded, b.Status)
+	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
+	require.NotNil(t, b.BookID)
 	assert.NotEqual(t, seeded.ID, *b.BookID)
+	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+	assert.False(t, b.TargetLost)
 }

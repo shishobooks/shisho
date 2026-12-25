@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
 
@@ -125,40 +126,66 @@ func booksByIdentifier(ctx context.Context, db bun.IDB, libraryIDs []int, keys [
 
 // booksByTitleAndAuthor returns, for each of keys, the Books in libraryIDs
 // with its title and an author in common: those with exactly its title
-// first, then the rest, each in id order.
+// first, then the rest, each in id order. A Book's titles are its own and
+// its main Files' (File.Name), so a Book whose title was edited by hand
+// still matches by the title its Files' metadata gave.
 func booksByTitleAndAuthor(ctx context.Context, db bun.IDB, libraryIDs []int, keys []Key) ([][]int, error) {
 	var books []struct {
 		ID       int     `bun:"id"`
 		Title    string  `bun:"title"`
 		Subtitle *string `bun:"subtitle"`
 	}
-	q := db.NewSelect().TableExpr("books AS b").Column("b.id", "b.title", "b.subtitle").OrderExpr("b.id")
+	q := db.NewSelect().TableExpr("books AS b").Column("b.id", "b.title", "b.subtitle")
 	if libraryIDs != nil {
 		q = q.Where("b.library_id IN (?)", bun.List(libraryIDs))
 	}
 	if err := q.Scan(ctx, &books); err != nil {
 		return nil, errors.WithStack(err)
 	}
-	titles := make(map[int]title, len(books))
+	var files []struct {
+		BookID int    `bun:"book_id"`
+		Name   string `bun:"name"`
+	}
+	fq := db.NewSelect().TableExpr("files AS f").ColumnExpr("DISTINCT f.book_id, f.name").
+		Where("f.file_role = ?", models.FileRoleMain).
+		Where("TRIM(f.name) != ''")
+	if libraryIDs != nil {
+		fq = fq.Where("f.library_id IN (?)", bun.List(libraryIDs))
+	}
+	if err := fq.Scan(ctx, &files); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	// titles are each Book's distinct titles, and byMain the Books with a
+	// title of each main title, once each.
+	titles := map[int][]title{}
 	byMain := map[string][]int{}
+	add := func(id int, t title) {
+		if t.main == "" || slices.Contains(titles[id], t) {
+			return
+		}
+		if !slices.ContainsFunc(titles[id], func(other title) bool { return other.main == t.main }) {
+			byMain[t.main] = append(byMain[t.main], id)
+		}
+		titles[id] = append(titles[id], t)
+	}
 	for _, b := range books {
 		subtitle := ""
 		if b.Subtitle != nil {
 			subtitle = *b.Subtitle
 		}
-		t := bookTitles.get(b.Title, subtitle)
-		if t.main == "" {
-			continue
-		}
-		titles[b.ID] = t
-		byMain[t.main] = append(byMain[t.main], b.ID)
+		add(b.ID, bookTitles.get(b.Title, subtitle))
+	}
+	for _, f := range files {
+		// A File keeps no subtitle of its own; its Book's is the Book's.
+		add(f.BookID, bookTitles.get(f.Name, ""))
 	}
 
 	candidates := make([][]int, len(keys))
 	wanted := map[int]bool{}
 	for i, key := range keys {
 		for _, id := range byMain[key.title.main] {
-			if key.title.matches(titles[id]) {
+			if slices.ContainsFunc(titles[id], key.title.matches) {
 				candidates[i] = append(candidates[i], id)
 				wanted[id] = true
 			}
@@ -175,12 +202,14 @@ func booksByTitleAndAuthor(ctx context.Context, db bun.IDB, libraryIDs []int, ke
 			if !key.authorsAgree(authors[id]) {
 				continue
 			}
-			if key.title.exactly(titles[id]) {
+			if slices.ContainsFunc(titles[id], key.title.exactly) {
 				exact = append(exact, id)
 			} else {
 				partial = append(partial, id)
 			}
 		}
+		slices.Sort(exact)
+		slices.Sort(partial)
 		found[i] = append(append([]int{}, exact...), partial...)
 	}
 	return found, nil

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -303,6 +304,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			Converting: r.converting(b),
 			Blocked:    r.blocked(b),
 			Addable:    r.addable(b),
+			TargetLost: b.Status == models.UploadBookStatusReview && r.targetLost(b),
 		})
 		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {
@@ -331,8 +333,27 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			ids[row.BookID] = true
 		}
 	}
+	deletes := map[string]bool{}
 	for _, f := range r.files {
 		item := UploadFileResponse{UploadFile: *f, CanBeMain: r.canBeMain(f), AskingCopy: r.askingCopy(f)}
+		if f.ConvertedStorageID != nil {
+			with := withOf(f)
+			name := withExtension(f.Name, *f.ConvertedStorageID)
+			from := with.From
+			if from == "" && f.FileType != nil {
+				from = strings.ToUpper(*f.FileType)
+			}
+			item.ConvertedName, item.ConvertedFrom = &name, &from
+			gone, ok := deletes[with.By]
+			if !ok {
+				gone, err = s.importer.DeletesConvertedOriginals(ctx, with.By)
+				if err != nil {
+					return UploadResponse{}, err
+				}
+				deletes[with.By] = gone
+			}
+			item.KeepsOriginal = !gone
+		}
 		if f.CopyOfFileID != nil {
 			if bookID, ok := copyBooks[*f.CopyOfFileID]; ok {
 				item.CopyOfBookID = &bookID
