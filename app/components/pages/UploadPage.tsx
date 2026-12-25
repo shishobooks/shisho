@@ -59,6 +59,7 @@ import {
 import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import {
+  uploadIsDone,
   useCanUpload,
   useSendChosenFiles,
   type UploadPageState,
@@ -66,6 +67,7 @@ import {
 import { toastRequestError } from "@/libraries/api";
 import {
   arrivedBytes,
+  arrivedWith,
   transferOf,
   transfers,
   uploadProgress,
@@ -82,6 +84,7 @@ import type {
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
 import { fileTypeLabel, formatCount, formatFileSize } from "@/utils/format";
 import { pathTails } from "@/utils/pathTails";
+import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
 const PROBLEMS: Record<string, string> = {
   drm: "It's DRM-protected, so Shisho can't open it.",
@@ -270,7 +273,10 @@ const ChooseAgain = ({
   <div className="rounded-md border border-dashed bg-muted/40 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm">
-        Choose {files.length === 1 ? "this file" : `these ${files.length}`}{" "}
+        Choose{" "}
+        {files.length === 1
+          ? "this file"
+          : `these ${files.length.toLocaleString()}`}{" "}
         again to finish sending {files.length === 1 ? "it" : "them"}.
       </p>
       <ChooseButtons compact onChoose={onChoose} />
@@ -410,7 +416,7 @@ const BookRow = ({
   const setDestination = useSetUploadBookDestination();
   const removeBook = useRemoveUploadBook();
   const removeFile = useRemoveUploadFile();
-  const canReadBooks = useCan("books:read");
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   // Only a Book in the review can change; the rest show how far they've
   // got in the same place.
   const inReview = book.status === "review";
@@ -442,10 +448,10 @@ const BookRow = ({
             />
           </Button>
           <span className="min-w-0">
-            {added && canReadBooks && book.book_id && book.library_id ? (
+            {added && canReadBooks && library && book.book_id ? (
               <Link
                 className="block font-medium wrap-anywhere hover:underline"
-                to={`/libraries/${book.library_id}/books/${book.book_id}`}
+                to={`/libraries/${library.library_id}/books/${book.book_id}`}
               >
                 {book.title}
               </Link>
@@ -665,83 +671,87 @@ const Arriving = ({
 }: {
   files: UploadFileResponse[];
   sending: Transfer[];
-}) => {
+}) => (
+  <div aria-label="Still arriving" className="divide-y" role="list">
+    {files.map((f) => (
+      <ArrivingRow file={f} key={f.id} local={transferOf(f, sending)} />
+    ))}
+  </div>
+);
+
+// Memoized: a transfer's progress changes only its own file's row.
+const ArrivingRow = memo(function ArrivingRow({
+  file: f,
+  local,
+}: {
+  file: UploadFileResponse;
+  local?: Transfer;
+}) {
   const removeFile = useRemoveUploadFile();
+  const arrived = arrivedWith(f, local);
+  const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
   return (
-    <div aria-label="Still arriving" className="divide-y" role="list">
-      {files.map((f) => {
-        const local = transferOf(f, sending);
-        const arrived = arrivedBytes(f, sending);
-        const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
-        return (
-          <div
-            className={cn(grid, "grid-cols-[minmax(0,1fr)_auto] text-sm")}
-            key={f.id}
-            role="listitem"
-          >
-            {/* As tall as a Book's title and authors, so the row keeps its
-                height when it becomes one. */}
-            <div className="flex min-h-9 min-w-0 flex-col justify-center pl-6">
-              <p className="font-medium wrap-anywhere">{f.name}</p>
-              {f.status === "checking" ? null : local?.status === "failed" ? (
-                <p className="text-xs text-destructive" role="alert">
-                  {local.error}
-                </p>
-              ) : !local ? (
-                <p className="text-xs text-muted-foreground">
-                  Choose this file again to continue sending it.
-                </p>
-              ) : null}
-            </div>
-            <div className="col-span-2 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-              <TypeBadge type={f.file_type} />
-            </div>
-            <div className="col-span-2 flex h-8 min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-              {f.status === "checking" ? (
-                <>
-                  <Loader2
-                    aria-hidden="true"
-                    className="size-3.5 animate-spin"
-                  />
-                  Checking…
-                </>
-              ) : (
-                <>
-                  <Progress
-                    aria-label={`Uploading ${f.name}`}
-                    className="h-1 grow"
-                    value={percent}
-                  />
-                  <span className="w-10 shrink-0 text-right whitespace-nowrap tabular-nums">
-                    {percent}%
-                  </span>
-                </>
-              )}
-            </div>
-            <div className="hidden text-right text-xs text-muted-foreground tabular-nums @min-[40rem]:block">
-              {formatFileSize(f.size)}
-            </div>
-            <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
-              <Button
-                aria-label={`Remove ${f.name} from the upload`}
-                onClick={() =>
-                  removeFile.mutate(f.id, {
-                    onError: (err) =>
-                      toastRequestError(err, "Failed to remove the file"),
-                  })
-                }
-                size="icon-sm"
-                variant="ghost"
-              >
-                <X />
-              </Button>
-            </div>
-          </div>
-        );
-      })}
+    <div
+      className={cn(grid, "grid-cols-[minmax(0,1fr)_auto] text-sm")}
+      role="listitem"
+    >
+      {/* As tall as a Book's title and authors, so the row keeps its
+          height when it becomes one. */}
+      <div className="flex min-h-9 min-w-0 flex-col justify-center pl-6">
+        <p className="font-medium wrap-anywhere">{f.name}</p>
+        {f.status === "checking" ? null : local?.status === "failed" ? (
+          <p className="text-xs text-destructive" role="alert">
+            {local.error}
+          </p>
+        ) : !local ? (
+          <p className="text-xs text-muted-foreground">
+            Choose this file again to continue sending it.
+          </p>
+        ) : null}
+      </div>
+      <div className="col-span-2 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
+        <TypeBadge type={f.file_type} />
+      </div>
+      <div className="col-span-2 flex h-8 min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
+        {f.status === "checking" ? (
+          <>
+            <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+            Checking…
+          </>
+        ) : (
+          <>
+            <Progress
+              aria-label={`Uploading ${f.name}`}
+              className="h-1 grow"
+              value={percent}
+            />
+            <span className="w-10 shrink-0 text-right whitespace-nowrap tabular-nums">
+              {percent}%
+            </span>
+          </>
+        )}
+      </div>
+      <div className="hidden text-right text-xs text-muted-foreground tabular-nums @min-[40rem]:block">
+        {formatFileSize(f.size)}
+      </div>
+      <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
+        <Button
+          aria-label={`Remove ${f.name} from the upload`}
+          onClick={() =>
+            removeFile.mutate(f.id, {
+              onError: (err) =>
+                toastRequestError(err, "Failed to remove the file"),
+            })
+          }
+          size="icon-sm"
+          variant="ghost"
+        >
+          <X />
+        </Button>
+      </div>
     </div>
   );
-};
+});
 
 // The library most of the added Books went to, the first to get that
 // many on a tie.
@@ -847,7 +857,7 @@ const Review = ({
   const navigate = useNavigate();
   // A library page needs Books Read; without it, Done leaves the user here
   // to start another Upload.
-  const canReadBooks = useCan("books:read");
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   // The Upload a discard was asked for: the confirmation closes if the
   // page comes to show another.
   const [discarding, setDiscarding] = useState<number | null>(null);
@@ -1029,7 +1039,12 @@ const Review = ({
               // the one most Books went to, else the default.
               const to =
                 destinations.find((d) => d.library_id === libraryId)
-                  ?.library_id ?? mostAddedTo(books);
+                  ?.library_id ??
+                mostAddedTo(
+                  books.filter((b) =>
+                    destinations.some((d) => d.library_id === b.library_id),
+                  ),
+                );
               navigate(to ? `/libraries/${to}` : "/");
             }}
           >
@@ -1137,7 +1152,10 @@ const UploadPage = () => {
     body = <QueryError fallback="Failed to load the upload" query={failed} />;
   } else if (!options.data || current.data === undefined) {
     body = <LoadingSpinner />;
-  } else if (current.data === null || current.data.id === finishing) {
+  } else if (
+    current.data === null ||
+    (current.data.id === finishing && uploadIsDone(current.data))
+  ) {
     body = (
       <>
         <h1 className="mb-6 text-2xl font-semibold">Add books</h1>
@@ -1156,11 +1174,12 @@ const UploadPage = () => {
   }
 
   const from = options.data?.destinations.find((d) => d.library_id === id);
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   return (
     <div>
       <TopNav />
       <div className="mx-auto max-w-5xl px-4 py-4 wrap-anywhere md:px-6 md:py-8">
-        {from && (
+        {from && canReadBooks && (
           <Button asChild className="mb-2 -ml-2" size="sm" variant="ghost">
             <Link to={`/libraries/${from.library_id}`}>
               <ArrowLeft aria-hidden="true" className="h-4 w-4" />

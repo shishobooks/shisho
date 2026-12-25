@@ -77,3 +77,22 @@ func TestResolve_WithoutASessionJustResolves(t *testing.T) {
 	Pin(context.Background(), Person, 5)
 	assert.Empty(t, excluded(t, db, Person))
 }
+
+func TestPinCached_RefusesWhatACleanupMayHaveDeleted(t *testing.T) {
+	t.Parallel()
+	db := &bun.DB{}
+	ctx, end := Begin(context.Background(), db)
+	defer end()
+
+	at := Cleanups(ctx)
+	assert.True(t, PinCached(ctx, Person, 4, at))
+	assert.Contains(t, excluded(t, db, Person), 4)
+
+	// excluded ran a cleanup, which may have deleted what was found before.
+	assert.False(t, PinCached(ctx, Person, 5, at))
+	assert.NotContains(t, excluded(t, db, Person), 5)
+	assert.True(t, PinCached(ctx, Person, 5, Cleanups(ctx)))
+
+	// Outside an import there's nothing to keep it from.
+	assert.True(t, PinCached(context.Background(), Person, 6, 0))
+}

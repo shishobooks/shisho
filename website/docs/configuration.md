@@ -106,7 +106,7 @@ sudo sysctl --system
 | Setting | Env Variable | Default | Description |
 |---------|--------------|---------|-------------|
 | `cache_dir` | `CACHE_DIR` | `/config/cache` | Directory for generated downloads, cover thumbnails, extracted CBZ pages, and rendered PDF pages |
-| `upload_dir` | `UPLOAD_DIR` | `{cache_dir}/uploads` | Directory that holds [uploaded books](./uploading-books.md) until they're added to a library. Clearing caches leaves it alone. It must not overlap a library folder or be anywhere else in `cache_dir`: if it is, uploading stays off and **Add books** says why |
+| `upload_dir` | `UPLOAD_DIR` | `{cache_dir}/uploads` | Directory that holds [uploaded books](./uploading-books.md) until they're added to a library. Clearing caches leaves it alone. It must not overlap a library folder or be anywhere else in `cache_dir`: if it is, uploading stays off, and **Server Settings** shows why beside **Upload Directory** |
 | `pdf_render_dpi` | `PDF_RENDER_DPI` | `200` | PDF viewer render resolution. Range: 72 to 600. Higher values produce sharper and larger images. After a change, pages render again at the new setting |
 | `pdf_render_quality` | `PDF_RENDER_QUALITY` | `85` | JPEG quality for rendered PDF pages. Range: 1 to 100. After a change, pages render again at the new setting |
 

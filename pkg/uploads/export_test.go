@@ -21,3 +21,16 @@ func (s *Service) Stop() { s.cancel() }
 
 // Ctx is the Service's background context.
 func (s *Service) Ctx() context.Context { return s.ctx }
+
+// HoldChecks keeps arrived files from being checked until release is
+// called.
+func (s *Service) HoldChecks() (release func()) {
+	for range cap(s.checking) {
+		s.checking <- struct{}{}
+	}
+	return func() {
+		for range cap(s.checking) {
+			<-s.checking
+		}
+	}
+}

@@ -28,4 +28,14 @@ describe("pathTails", () => {
     expect(tail.length).toBeLessThanOrEqual(40);
     expect(long.endsWith(tail.slice(1))).toBe(true);
   });
+
+  it("keeps long tails apart when they end the same", () => {
+    const name = "x".repeat(60);
+    const tails = pathTails([`/mnt/a/${name}`, `/mnt/b/${name}`]);
+    const a = tails.get(`/mnt/a/${name}`) ?? "";
+    const b = tails.get(`/mnt/b/${name}`) ?? "";
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(40);
+    expect(b.length).toBeLessThanOrEqual(40);
+  });
 });

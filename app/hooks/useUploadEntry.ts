@@ -66,7 +66,13 @@ export const useOffersUploads = () => {
   const canUpload = useCanUpload();
   const options = useUploadOptions();
   const open = useOpenUpload();
-  return canUpload && (open !== null || !options.data?.disabled_reason);
+  // Not before the options say uploading is on, so entry points don't show
+  // and then go.
+  return (
+    canUpload &&
+    (open !== null ||
+      (options.data !== undefined && !options.data.disabled_reason))
+  );
 };
 
 /**
@@ -99,7 +105,7 @@ export const useSendChosenFiles = (libraryId?: number) => {
           toast.error(
             unpaired.length === 1
               ? `${unpaired[0].file.name} isn't a file this upload is waiting for.`
-              : `${unpaired.length} of the files you chose aren't ones this upload is waiting for.`,
+              : `${unpaired.length.toLocaleString()} of the files you chose aren't ones this upload is waiting for.`,
             {
               description: `${
                 wanted.length <= 3

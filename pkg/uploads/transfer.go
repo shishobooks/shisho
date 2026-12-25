@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -129,13 +131,14 @@ func (s *Service) StartTransfer(ctx context.Context, user *models.User, fileID i
 }
 
 // pendingBytes is what transfers already started still have to send, in
-// every user's Uploads.
+// every user's Uploads. A file taken out partway counts too: put back, it
+// carries on without being admitted again.
 func (s *Service) pendingBytes(ctx context.Context) (int64, error) {
 	var files []*models.UploadFile
 	err := s.db.NewSelect().Model(&files).
 		Join("JOIN uploads AS u ON u.id = uf.upload_id").
 		Where("u.status = ?", models.UploadStatusOpen).
-		Where("uf.status = ?", models.UploadFileStatusWaiting).
+		Where("uf.status IN (?)", bun.List([]string{models.UploadFileStatusWaiting, models.UploadFileStatusRemoved})).
 		Scan(ctx)
 	if err != nil {
 		return 0, errors.WithStack(err)

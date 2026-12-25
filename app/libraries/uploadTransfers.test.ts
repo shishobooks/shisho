@@ -390,6 +390,51 @@ describe("Transfers", () => {
     expect(transfers.getSnapshot()[0].status).toBe("sent");
   });
 
+  it("sends a file once when it's taken out and put back while Shisho is still making it ready", async () => {
+    const file = new File([new Uint8Array(5000)], "book1.epub");
+    const server = new FakeServer(16 * MiB, { "s1.epub": 5000 });
+    let release = () => {};
+    server.held.set(
+      "s1.epub",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    // The first start is slow to answer; the next answers at once.
+    let answerFirst = () => {};
+    let starts = 0;
+    const transfers = new Transfers({
+      httpStack: server,
+      fileReader: blobReader,
+      startTransfer: () =>
+        starts++ === 0
+          ? new Promise<void>((resolve) => {
+              answerFirst = resolve;
+            })
+          : Promise.resolve(),
+      storage: memoryStorage(),
+    });
+    const upload = uploadOf([{ id: 1, size: 5000 }]);
+    transfers.send(upload, [{ file, uploadFileId: 1 }]);
+    await vi.advanceTimersByTimeAsync(100);
+
+    transfers.sync({
+      ...upload,
+      files: [{ ...upload.files[0], status: "removed" as const }],
+    });
+    transfers.sync(upload);
+    await vi.advanceTimersByTimeAsync(100);
+    // The first start's answer comes after the file was put back.
+    answerFirst();
+    await vi.advanceTimersByTimeAsync(100);
+
+    server.held.delete("s1.epub");
+    release();
+    await waitUntilSent(transfers);
+    expect(server.pieces).toEqual([5000]);
+    expect(transfers.getSnapshot()[0].status).toBe("sent");
+  });
+
   it("tries the size that works after a late refusal of a larger piece", async () => {
     const first = new File([new Uint8Array(2 * MiB)], "book1.epub");
     const second = new File([new Uint8Array(2 * MiB)], "book2.epub");

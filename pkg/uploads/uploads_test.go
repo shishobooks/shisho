@@ -691,6 +691,10 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 	src := t.TempDir()
 	path := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
 	resp := f.create(source{path: path})
+	// Taken out, so putting it back reaches storage.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", resp.Files[0].ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = f.current()
 	_, err := f.db.ExecContext(f.ctx, "DROP TABLE upload_books")
 	require.NoError(t, err)
 
@@ -701,6 +705,7 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodGet, "/api/uploads/current", nil},
 		{http.MethodPost, "/api/uploads/current/add", at(resp)},
 		{http.MethodPost, "/api/uploads/current/books/1/remove", at(resp)},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", resp.Files[0].ID), at(resp)},
 		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
@@ -866,6 +871,30 @@ func TestUpload_RefusesAFileThatWouldFillTheDisk(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "free space")
 }
 
+// A file taken out partway through arriving keeps what it still has to send
+// counted, since putting it back carries on without asking for room again.
+func TestUpload_KeepsRoomForAFileTakenOutPartway(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	paths := []string{
+		testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune"}),
+		testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer"}),
+	}
+	resp := f.create(source{path: paths[0]}, source{path: paths[1]})
+	dune, neuromancer := file(t, resp, "Dune.epub"), file(t, resp, "Neuromancer.epub")
+	f.service().SetFreeSpace(func(string) (int64, error) {
+		return uploads.FreeSpaceReserve + dune.Size + neuromancer.Size - 1, nil
+	})
+	require.Equal(t, http.StatusNoContent, f.startTransfer(dune.ID).Code)
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", dune.ID), at(f.current()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = f.startTransfer(neuromancer.ID)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), "free space")
+}
+
 func TestUpload_OffWhenTheUploadFolderIsACacheShishoClears(t *testing.T) {
 	t.Parallel()
 	for dir, off := range map[string]bool{"uploads": false, "elsewhere": true, filepath.Join("downloads", "uploads"): true} {
@@ -973,6 +1002,66 @@ func TestUpload_NewFilesJoinTheirBookInTheReview(t *testing.T) {
 	assert.Equal(t, []string{"Dune", "Dune Messiah"}, titles)
 	// The PDF had no author, so the Book takes the EPUB's.
 	assert.Equal(t, []string{"Frank Herbert"}, []string(dune.Authors))
+}
+
+// Putting back a file returns it to where it would be had it never been
+// taken out: a problem stays one, a file whose Book was added since starts
+// a Book of its own, and one taken out before it was checked is checked.
+func TestUpload_PutsBackFilesFromEveryState(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	broken := filepath.Join(src, "Broken.epub")
+	require.NoError(t, os.WriteFile(broken, []byte("not an epub"), 0o600))
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+		{path: broken},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.create(sources...)
+	resp = f.sendAll(resp, sources[0], sources[1], sources[2])
+	change := func(path string) uploads.UploadResponse {
+		t.Helper()
+		rec := f.do(f.user, http.MethodPost, path, at(f.current()))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decode[uploads.UploadResponse](t, rec)
+	}
+	restore := func(name string) uploads.UploadResponse {
+		t.Helper()
+		return change(fmt.Sprintf("/api/uploads/current/files/%d/restore", file(t, f.current(), name).ID))
+	}
+
+	require.Equal(t, models.UploadFileStatusProblem, file(t, resp, "Broken.epub").Status)
+	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Broken.epub").ID))
+	assert.Equal(t, models.UploadFileStatusProblem, file(t, restore("Broken.epub"), "Broken.epub").Status)
+
+	// Dune is added without its PDF, which then comes back.
+	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Dune.pdf").ID))
+	dune := book(t, f.add(), "Dune")
+	require.Equal(t, models.UploadBookStatusAdded, dune.Status)
+	resp = restore("Dune.pdf")
+	pdf := file(t, resp, "Dune.pdf")
+	assert.Equal(t, models.UploadFileStatusReady, pdf.Status)
+	require.NotNil(t, pdf.UploadBookID)
+	assert.NotEqual(t, dune.ID, *pdf.UploadBookID)
+	for _, b := range resp.Books {
+		if b.ID == *pdf.UploadBookID {
+			assert.Equal(t, models.UploadBookStatusReview, b.Status)
+		}
+	}
+
+	// Neuromancer is taken out after it arrived, before it was checked.
+	release := f.service().HoldChecks()
+	neuromancer := file(t, f.current(), "Neuromancer.epub")
+	f.send(neuromancer, sources[3].path, 4096)
+	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", neuromancer.ID))
+	release()
+	f.service().Wait()
+	restore("Neuromancer.epub")
+	f.service().Wait()
+	assert.Equal(t, models.UploadFileStatusReady, file(t, f.current(), "Neuromancer.epub").Status)
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Neuromancer").Status)
 }
 
 func TestUpload_PutsBackWhatWasTakenOut(t *testing.T) {

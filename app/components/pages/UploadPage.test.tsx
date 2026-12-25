@@ -183,6 +183,13 @@ describe("UploadPage", () => {
     );
   });
 
+  it("names the library it was opened from without linking it for a role that can't open it", async () => {
+    setAuth({ permissions: ["uploads:write"] });
+    renderPage({ upload: null });
+    await flush();
+    expect(screen.queryByRole("link", { name: "Books" })).toBeNull();
+  });
+
   it("says why uploading is off before an Upload starts", async () => {
     renderPage({
       upload: null,
@@ -449,12 +456,51 @@ describe("UploadPage", () => {
         file(3, { upload_book_id: 3, status: "added" }),
       ],
     );
-    const { user } = renderPage({ upload, search: "" });
+    const { user } = renderPage({
+      upload,
+      search: "",
+      uploadOptions: {
+        ...options,
+        destinations: [
+          ...options.destinations,
+          {
+            ...options.destinations[0],
+            library_id: 2,
+            library_name: "Comics",
+            library_path_id: 21,
+          },
+        ],
+      },
+    });
     await flush();
 
     await user.click(screen.getByRole("button", { name: "Done" }));
     await flush();
     expect(screen.getByText("Library 2")).toBeInTheDocument();
+  });
+
+  it("doesn't go to or link a library the user can no longer reach", async () => {
+    // Most Books went to library 2, which the user has since lost.
+    const upload = uploadOf(
+      [
+        book(1, { status: "added", book_id: 41 }),
+        book(2, { status: "added", book_id: 42, library_id: 2 }),
+        book(3, { status: "added", book_id: 43, library_id: 2 }),
+      ],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { upload_book_id: 2, status: "added" }),
+        file(3, { upload_book_id: 3, status: "added" }),
+      ],
+    );
+    const { user } = renderPage({ upload, search: "" });
+    await flush();
+    expect(screen.queryByRole("link", { name: "Book 2" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Book 1" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await flush();
+    expect(screen.getByText("Library 1")).toBeInTheDocument();
   });
 
   it("stays on the page when Done if the role can't open a library", async () => {
@@ -525,6 +571,17 @@ describe("UploadPage", () => {
     expect(
       screen.queryByRole("heading", { name: "Upload complete" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the review when the Upload Add books was finishing has more to do", async () => {
+    // Another tab put a file back, so finishing it was refused.
+    const upload = uploadOf([book(1)], [file(1, { upload_book_id: 1 })]);
+    renderPage({ upload, state: { finishing: upload.id } });
+    await flush();
+
+    expect(
+      screen.getByRole("button", { name: "Add 1 book" }),
+    ).toBeInTheDocument();
   });
 
   it("discards the Upload after asking, saying added Books stay", async () => {

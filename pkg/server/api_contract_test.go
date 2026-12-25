@@ -207,6 +207,9 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	var upload struct {
 		ID       int `json:"id"`
 		Revision int `json:"revision"`
+		Files    []struct {
+			ID int `json:"id"`
+		} `json:"files"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10}]}`, http.StatusCreated)), &upload))
 	uploadAt := fmt.Sprintf(`{"upload_id":%d,"revision":%d}`, upload.ID, upload.Revision)
@@ -859,6 +862,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: "/api/uploads/current/files/999999/remove",
 			body:   uploadAt,
 			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "putting back a file that's still in the upload",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/restore", upload.Files[0].ID),
+			body:   uploadAt,
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
 		},
 		{
 			name:   "adding an upload's books before any arrive",

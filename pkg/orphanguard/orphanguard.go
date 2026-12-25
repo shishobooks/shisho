@@ -85,6 +85,37 @@ func Pin(ctx context.Context, kind Kind, id int) {
 	s.reg.mu.Unlock()
 }
 
+// Cleanups counts the cleanups run so far on the database of ctx's session,
+// for a cache to note when it found an entity (PinCached). Outside a
+// session it is 0.
+func Cleanups(ctx context.Context) uint64 {
+	s, ok := ctx.Value(sessionKey{}).(*session)
+	if !ok {
+		return 0
+	}
+	s.reg.mu.Lock()
+	defer s.reg.mu.Unlock()
+	return s.reg.cleanups
+}
+
+// PinCached pins id, which an earlier import found when Cleanups was at,
+// and reports whether it's still safe to use: no cleanup has run since, so
+// none can have deleted it. When one has, the caller resolves it again.
+// Outside a session it pins nothing and reports true.
+func PinCached(ctx context.Context, kind Kind, id int, at uint64) bool {
+	s, ok := ctx.Value(sessionKey{}).(*session)
+	if !ok {
+		return true
+	}
+	s.reg.mu.Lock()
+	defer s.reg.mu.Unlock()
+	if s.reg.cleanups != at {
+		return false
+	}
+	s.pin(kind, id)
+	return true
+}
+
 // pin is Pin with the registry locked.
 func (s *session) pin(kind Kind, id int) {
 	ids := s.pins[kind]
@@ -103,6 +134,8 @@ func Resolve[T any](ctx context.Context, kind Kind, resolve func() (T, error), i
 	if !ok {
 		return resolve()
 	}
+	// Each pass after the first follows a cleanup, and cleanups are few
+	// and short, so this ends.
 	for {
 		s.reg.mu.Lock()
 		seen := s.reg.cleanups

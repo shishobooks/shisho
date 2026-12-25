@@ -1665,6 +1665,14 @@ func buildFTSPrefixQuery(input string) string {
 // FindOrCreateSeries finds an existing series or creates a new one (case-insensitive match).
 // This is duplicated from series service to avoid import cycles.
 func (svc *Service) FindOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Series, func() (*models.Series, error) {
+		return svc.findOrCreateSeries(ctx, name, libraryID, nameSource)
+	}, func(v *models.Series) int { return v.ID })
+}
+
+func (svc *Service) findOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {

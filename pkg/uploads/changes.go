@@ -226,11 +226,17 @@ func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int
 		}
 		return nil
 	})
-	if err != nil || arrived == nil {
+	if arrived == nil {
 		return resp, err
 	}
 	// It had all arrived, but not been checked, when it was taken out.
-	if err := s.markArrived(ctx, arrived); err != nil {
+	// Marked even when the request is canceled or its answer fails once
+	// the file is back: nothing else would, since the browser has nothing
+	// left to send. It's a no-op when the file didn't come back.
+	if markErr := s.markArrived(context.WithoutCancel(ctx), arrived); markErr != nil {
+		return resp, markErr
+	}
+	if err != nil {
 		return resp, err
 	}
 	return s.Current(ctx, user)

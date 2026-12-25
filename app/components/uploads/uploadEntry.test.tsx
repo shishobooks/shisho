@@ -83,6 +83,26 @@ describe("AddBooksButton", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("isn't offered before Shisho says uploading is on", async () => {
+    vi.spyOn(API, "request").mockImplementation((_method, path) =>
+      path === "/uploads/current"
+        ? Promise.resolve(undefined)
+        : new Promise(() => {}),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AddBooksButton libraryId={1} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await flush();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("still leads back to an open Upload while uploading is off", async () => {
     renderButton(openUpload);
     await flush();

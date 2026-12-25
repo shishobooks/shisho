@@ -22,7 +22,7 @@ As files arrive, Shisho groups them into books by title and author, whichever fo
 
 Each book starts in the library you uploaded from, and you can send any book to another library or library folder you can access. Your choices save as you make them, so you can leave and come back.
 
-A file or book you remove is listed under **Removed** until the upload ends, and **Put back** returns it to the review.
+Files you remove, alone or with their book, stay on the server until the upload ends, so you can put them back until then.
 
 Shisho doesn't check whether a book is already in the library: an uploaded copy is added as a new book.
 

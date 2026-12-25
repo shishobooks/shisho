@@ -70,6 +70,9 @@ interface Entry {
   transfer: Transfer;
   upload?: tus.Upload;
   timer?: ReturnType<typeof setTimeout>;
+  // Counts stops, so a start answered after its transfer stopped, as when
+  // the file was taken out meanwhile, goes no further.
+  run: number;
 }
 
 type TusOptions = ConstructorParameters<typeof tus.Upload>[1];
@@ -175,7 +178,10 @@ export class Transfers {
       if (this.entries.get(uploadFileId)?.transfer.status === "sending") {
         continue;
       }
+      const previous = this.entries.get(uploadFileId);
+      if (previous) this.stop(previous);
       this.entries.set(uploadFileId, {
+        run: (previous?.run ?? 0) + 1,
         file,
         storageId: remote.storage_id,
         transfer: {
@@ -221,6 +227,7 @@ export class Transfers {
       }
       if (remote.status === "waiting") {
         if (status === "out") {
+          this.stop(entry);
           entry.transfer = {
             ...entry.transfer,
             status: "queued",
@@ -298,6 +305,7 @@ export class Transfers {
   }
 
   private stop(entry: Entry) {
+    entry.run++;
     clearTimeout(entry.timer);
     void entry.upload?.abort();
     entry.upload = undefined;
@@ -339,13 +347,15 @@ export class Transfers {
 
   private async start(entry: Entry) {
     const uploadId = this.uploadId;
+    const run = entry.run;
+    const current = () => this.uploadId === uploadId && entry.run === run;
     this.update(entry, { status: "sending", error: undefined });
     try {
       await (this.options.startTransfer ?? defaultStartTransfer)(
         entry.transfer.uploadFileId,
       );
     } catch (err) {
-      if (this.uploadId !== uploadId) return;
+      if (!current()) return;
       // Shisho answered and refused it, as for too little free space.
       // Anything else, a proxy's error page or no answer, is tried again.
       if (err instanceof ShishoAPIError && err.code !== undefined) {
@@ -362,7 +372,7 @@ export class Transfers {
       this.pump();
       return;
     }
-    if (this.uploadId !== uploadId) return;
+    if (!current()) return;
     this.sendPieces(entry, 0);
   }
 
@@ -480,11 +490,14 @@ const sendingById = new WeakMap<Transfer[], Map<number, Transfer>>();
  * How much of each Upload file has arrived: this tab's progress where it's
  * sending the file, else what the server holds.
  */
-export const arrivedBytes = (file: UploadFileResponse, sending: Transfer[]) => {
-  if (file.status !== "waiting") return file.size;
-  const local = transferOf(file, sending);
-  return Math.max(local?.sent ?? 0, file.received_bytes ?? 0);
-};
+export const arrivedBytes = (file: UploadFileResponse, sending: Transfer[]) =>
+  arrivedWith(file, transferOf(file, sending));
+
+/** arrivedBytes, given this tab's transfer of the file, if any. */
+export const arrivedWith = (file: UploadFileResponse, local?: Transfer) =>
+  file.status !== "waiting"
+    ? file.size
+    : Math.max(local?.sent ?? 0, file.received_bytes ?? 0);
 
 /** This tab's transfer of an Upload file, if it's sending it. */
 export const transferOf = (file: UploadFileResponse, sending: Transfer[]) => {

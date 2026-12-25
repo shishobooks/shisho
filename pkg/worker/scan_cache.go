@@ -49,18 +49,11 @@ type AliasLister interface {
 // It uses sync.Map for cache storage and per-key mutexes to prevent duplicate concurrent DB calls.
 type ScanCache struct {
 	// Entity caches
-	persons    sync.Map // map[string]*models.Person
-	genres     sync.Map // map[string]*models.Genre
-	tags       sync.Map // map[string]*models.Tag
-	series     sync.Map // map[string]*models.Series
-	publishers sync.Map // map[string]*models.Publisher
-
-	// Per-key mutexes to prevent duplicate concurrent DB calls
-	personMu    sync.Map // map[string]*sync.Mutex
-	genreMu     sync.Map // map[string]*sync.Mutex
-	tagMu       sync.Map // map[string]*sync.Mutex
-	seriesMu    sync.Map // map[string]*sync.Mutex
-	publisherMu sync.Map // map[string]*sync.Mutex
+	persons    *entityCache[*models.Person]
+	genres     *entityCache[*models.Genre]
+	tags       *entityCache[*models.Tag]
+	series     *entityCache[*models.Series]
+	publishers *entityCache[*models.Publisher]
 
 	// Per-path mutexes to prevent concurrent book creation for same path
 	bookPathMu sync.Map // map[string]*sync.Mutex
@@ -100,19 +93,22 @@ type ScanCache struct {
 	// lookup per call. Populated by the scan before reconciliation runs.
 	// Nil means the caller should fall back to RetrieveLibrary.
 	libraryRootPaths []string
-
-	// Counters for cache hits/misses (atomic for thread safety)
-	personCount    atomic.Int64
-	genreCount     atomic.Int64
-	tagCount       atomic.Int64
-	seriesCount    atomic.Int64
-	publisherCount atomic.Int64
 }
 
 // NewScanCache creates a new ScanCache.
 func NewScanCache() *ScanCache {
 	return &ScanCache{
 		knownFiles: make(map[string]*models.File),
+		persons: newEntityCache(orphanguard.Person,
+			func(v *models.Person) int { return v.ID }, func(v *models.Person) string { return v.Name }),
+		genres: newEntityCache(orphanguard.Genre,
+			func(v *models.Genre) int { return v.ID }, func(v *models.Genre) string { return v.Name }),
+		tags: newEntityCache(orphanguard.Tag,
+			func(v *models.Tag) int { return v.ID }, func(v *models.Tag) string { return v.Name }),
+		series: newEntityCache(orphanguard.Series,
+			func(v *models.Series) int { return v.ID }, func(v *models.Series) string { return v.Name }),
+		publishers: newEntityCache(orphanguard.Publisher,
+			func(v *models.Publisher) int { return v.ID }, func(v *models.Publisher) string { return v.Name }),
 	}
 }
 
@@ -176,261 +172,150 @@ func getMutex(mutexMap *sync.Map, key any) *sync.Mutex {
 	return mu.(*sync.Mutex)
 }
 
-// populateAliasEntries stores the resource in the cache under its canonical name
-// and every alias name, so subsequent lookups for any variant are cache hits.
-func populateAliasEntries(cacheMap *sync.Map, canonicalName string, libraryID int, value any, aliasNames []string) {
-	canonKey := cacheKey(canonicalName, libraryID)
-	cacheMap.LoadOrStore(canonKey, value)
-	for _, alias := range aliasNames {
-		aliasKey := cacheKey(alias, libraryID)
-		cacheMap.LoadOrStore(aliasKey, value)
+// cached is an entity a Scan found, with orphanguard.Cleanups when it was
+// found, so a later file can tell whether a cleanup since may have deleted
+// it.
+type cached[T any] struct {
+	value T
+	at    uint64
+}
+
+// entityCache caches one kind of entity a Scan finds or creates by name.
+type entityCache[T any] struct {
+	kind    orphanguard.Kind
+	entries sync.Map // map[string]cached[T]
+	mu      sync.Map // map[string]*sync.Mutex, so one name is resolved once
+	count   atomic.Int64
+	idOf    func(T) int
+	nameOf  func(T) string
+}
+
+func newEntityCache[T any](kind orphanguard.Kind, idOf func(T) int, nameOf func(T) string) *entityCache[T] {
+	return &entityCache[T]{kind: kind, idOf: idOf, nameOf: nameOf}
+}
+
+// load is the cached entity for key, pinned for ctx's import. One a cleanup
+// may have deleted since it was found is dropped instead.
+func (e *entityCache[T]) load(ctx context.Context, key string) (T, bool) {
+	val, ok := e.entries.Load(key)
+	if ok {
+		entry := val.(cached[T])
+		if orphanguard.PinCached(ctx, e.kind, e.idOf(entry.value), entry.at) {
+			return entry.value, true
+		}
+		e.entries.CompareAndDelete(key, val)
 	}
+	var zero T
+	return zero, false
+}
+
+// getOrCreate is the entity named name in the library, from the cache or
+// from resolve, which finds or creates it. When aliases is set, the entity
+// is cached under each of its alias names too.
+func (e *entityCache[T]) getOrCreate(ctx context.Context, name string, libraryID int, resolve func() (T, error), aliases func(id int) ([]string, error)) (T, error) {
+	key := cacheKey(name, libraryID)
+	if v, ok := e.load(ctx, key); ok {
+		return v, nil
+	}
+	mu := getMutex(&e.mu, key)
+	mu.Lock()
+	defer mu.Unlock()
+	if v, ok := e.load(ctx, key); ok {
+		return v, nil
+	}
+	// Read first: a cleanup while resolving then makes the entry stale
+	// rather than going unnoticed.
+	at := orphanguard.Cleanups(ctx)
+	v, err := resolve()
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	entry := cached[T]{value: v, at: at}
+	e.entries.Store(key, entry)
+	e.count.Add(1)
+	if aliases != nil {
+		if names, err := aliases(e.idOf(v)); err == nil {
+			// Under its canonical name and every alias, so later lookups
+			// of any variant are cache hits.
+			e.entries.LoadOrStore(cacheKey(e.nameOf(v), libraryID), entry)
+			for _, alias := range names {
+				e.entries.LoadOrStore(cacheKey(alias, libraryID), entry)
+			}
+		}
+	}
+	return v, nil
 }
 
 // GetOrCreatePerson retrieves a person from the cache or calls the service to find/create one.
-// It uses per-key locking to prevent duplicate concurrent DB calls for the same person.
 func (c *ScanCache) GetOrCreatePerson(ctx context.Context, name string, libraryID int, svc PersonFinder) (*models.Person, error) {
-	key := cacheKey(name, libraryID)
-
-	// Fast path: check cache first
-	if val, ok := c.persons.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Person)
-		orphanguard.Pin(ctx, orphanguard.Person, v.ID)
-		return v, nil
-	}
-
-	// Slow path: acquire per-key mutex
-	mu := getMutex(&c.personMu, key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Double-check after acquiring lock
-	if val, ok := c.persons.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Person)
-		orphanguard.Pin(ctx, orphanguard.Person, v.ID)
-		return v, nil
-	}
-
-	// Call service
-	person, err := svc.FindOrCreatePerson(ctx, name, libraryID)
-	if err != nil {
-		return nil, err
-	}
-
-	c.persons.Store(key, person)
-	c.personCount.Add(1)
-
+	var aliases func(int) ([]string, error)
 	if c.aliasLister != nil {
-		if aliasNames, err := c.aliasLister.ListPersonAliases(ctx, person.ID); err == nil {
-			populateAliasEntries(&c.persons, person.Name, libraryID, person, aliasNames)
-		}
+		aliases = func(id int) ([]string, error) { return c.aliasLister.ListPersonAliases(ctx, id) }
 	}
-
-	return person, nil
+	return c.persons.getOrCreate(ctx, name, libraryID, func() (*models.Person, error) {
+		return svc.FindOrCreatePerson(ctx, name, libraryID)
+	}, aliases)
 }
 
 // GetOrCreateGenre retrieves a genre from the cache or calls the service to find/create one.
-// It uses per-key locking to prevent duplicate concurrent DB calls for the same genre.
 func (c *ScanCache) GetOrCreateGenre(ctx context.Context, name string, libraryID int, svc GenreFinder) (*models.Genre, error) {
-	key := cacheKey(name, libraryID)
-
-	// Fast path: check cache first
-	if val, ok := c.genres.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Genre)
-		orphanguard.Pin(ctx, orphanguard.Genre, v.ID)
-		return v, nil
-	}
-
-	// Slow path: acquire per-key mutex
-	mu := getMutex(&c.genreMu, key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Double-check after acquiring lock
-	if val, ok := c.genres.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Genre)
-		orphanguard.Pin(ctx, orphanguard.Genre, v.ID)
-		return v, nil
-	}
-
-	// Call service
-	genre, err := svc.FindOrCreateGenre(ctx, name, libraryID)
-	if err != nil {
-		return nil, err
-	}
-
-	c.genres.Store(key, genre)
-	c.genreCount.Add(1)
-
+	var aliases func(int) ([]string, error)
 	if c.aliasLister != nil {
-		if aliasNames, err := c.aliasLister.ListGenreAliases(ctx, genre.ID); err == nil {
-			populateAliasEntries(&c.genres, genre.Name, libraryID, genre, aliasNames)
-		}
+		aliases = func(id int) ([]string, error) { return c.aliasLister.ListGenreAliases(ctx, id) }
 	}
-
-	return genre, nil
+	return c.genres.getOrCreate(ctx, name, libraryID, func() (*models.Genre, error) {
+		return svc.FindOrCreateGenre(ctx, name, libraryID)
+	}, aliases)
 }
 
 // GetOrCreateTag retrieves a tag from the cache or calls the service to find/create one.
-// It uses per-key locking to prevent duplicate concurrent DB calls for the same tag.
 func (c *ScanCache) GetOrCreateTag(ctx context.Context, name string, libraryID int, svc TagFinder) (*models.Tag, error) {
-	key := cacheKey(name, libraryID)
-
-	// Fast path: check cache first
-	if val, ok := c.tags.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Tag)
-		orphanguard.Pin(ctx, orphanguard.Tag, v.ID)
-		return v, nil
-	}
-
-	// Slow path: acquire per-key mutex
-	mu := getMutex(&c.tagMu, key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Double-check after acquiring lock
-	if val, ok := c.tags.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Tag)
-		orphanguard.Pin(ctx, orphanguard.Tag, v.ID)
-		return v, nil
-	}
-
-	// Call service
-	tag, err := svc.FindOrCreateTag(ctx, name, libraryID)
-	if err != nil {
-		return nil, err
-	}
-
-	c.tags.Store(key, tag)
-	c.tagCount.Add(1)
-
+	var aliases func(int) ([]string, error)
 	if c.aliasLister != nil {
-		if aliasNames, err := c.aliasLister.ListTagAliases(ctx, tag.ID); err == nil {
-			populateAliasEntries(&c.tags, tag.Name, libraryID, tag, aliasNames)
-		}
+		aliases = func(id int) ([]string, error) { return c.aliasLister.ListTagAliases(ctx, id) }
 	}
-
-	return tag, nil
+	return c.tags.getOrCreate(ctx, name, libraryID, func() (*models.Tag, error) {
+		return svc.FindOrCreateTag(ctx, name, libraryID)
+	}, aliases)
 }
 
 // GetOrCreateSeries retrieves a series from the cache or calls the service to find/create one.
-// It uses per-key locking to prevent duplicate concurrent DB calls for the same series.
 func (c *ScanCache) GetOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string, svc SeriesFinder) (*models.Series, error) {
-	key := cacheKey(name, libraryID)
-
-	// Fast path: check cache first
-	if val, ok := c.series.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Series)
-		orphanguard.Pin(ctx, orphanguard.Series, v.ID)
-		return v, nil
-	}
-
-	// Slow path: acquire per-key mutex
-	mu := getMutex(&c.seriesMu, key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Double-check after acquiring lock
-	if val, ok := c.series.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Series)
-		orphanguard.Pin(ctx, orphanguard.Series, v.ID)
-		return v, nil
-	}
-
-	// Call service
-	series, err := svc.FindOrCreateSeries(ctx, name, libraryID, nameSource)
-	if err != nil {
-		return nil, err
-	}
-
-	c.series.Store(key, series)
-	c.seriesCount.Add(1)
-
+	var aliases func(int) ([]string, error)
 	if c.aliasLister != nil {
-		if aliasNames, err := c.aliasLister.ListSeriesAliases(ctx, series.ID); err == nil {
-			populateAliasEntries(&c.series, series.Name, libraryID, series, aliasNames)
-		}
+		aliases = func(id int) ([]string, error) { return c.aliasLister.ListSeriesAliases(ctx, id) }
 	}
-
-	return series, nil
-}
-
-// PersonCount returns the number of unique persons in the cache.
-func (c *ScanCache) PersonCount() int {
-	return int(c.personCount.Load())
-}
-
-// GenreCount returns the number of unique genres in the cache.
-func (c *ScanCache) GenreCount() int {
-	return int(c.genreCount.Load())
-}
-
-// TagCount returns the number of unique tags in the cache.
-func (c *ScanCache) TagCount() int {
-	return int(c.tagCount.Load())
-}
-
-// SeriesCount returns the number of unique series in the cache.
-func (c *ScanCache) SeriesCount() int {
-	return int(c.seriesCount.Load())
+	return c.series.getOrCreate(ctx, name, libraryID, func() (*models.Series, error) {
+		return svc.FindOrCreateSeries(ctx, name, libraryID, nameSource)
+	}, aliases)
 }
 
 // GetOrCreatePublisher retrieves a publisher from the cache or calls the service to find/create one.
-// It uses per-key locking to prevent duplicate concurrent DB calls for the same publisher.
 func (c *ScanCache) GetOrCreatePublisher(ctx context.Context, name string, libraryID int, svc PublisherFinder) (*models.Publisher, error) {
-	key := cacheKey(name, libraryID)
-
-	// Fast path: check cache first
-	if val, ok := c.publishers.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Publisher)
-		orphanguard.Pin(ctx, orphanguard.Publisher, v.ID)
-		return v, nil
-	}
-
-	// Slow path: acquire per-key mutex
-	mu := getMutex(&c.publisherMu, key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Double-check after acquiring lock
-	if val, ok := c.publishers.Load(key); ok {
-		// Found by an earlier file: pinned for this one's import too.
-		v := val.(*models.Publisher)
-		orphanguard.Pin(ctx, orphanguard.Publisher, v.ID)
-		return v, nil
-	}
-
-	// Call service
-	publisher, err := svc.FindOrCreatePublisher(ctx, name, libraryID)
-	if err != nil {
-		return nil, err
-	}
-
-	c.publishers.Store(key, publisher)
-	c.publisherCount.Add(1)
-
+	var aliases func(int) ([]string, error)
 	if c.aliasLister != nil {
-		if aliasNames, err := c.aliasLister.ListPublisherAliases(ctx, publisher.ID); err == nil {
-			populateAliasEntries(&c.publishers, publisher.Name, libraryID, publisher, aliasNames)
-		}
+		aliases = func(id int) ([]string, error) { return c.aliasLister.ListPublisherAliases(ctx, id) }
 	}
-
-	return publisher, nil
+	return c.publishers.getOrCreate(ctx, name, libraryID, func() (*models.Publisher, error) {
+		return svc.FindOrCreatePublisher(ctx, name, libraryID)
+	}, aliases)
 }
+
+// PersonCount returns the number of unique persons in the cache.
+func (c *ScanCache) PersonCount() int { return int(c.persons.count.Load()) }
+
+// GenreCount returns the number of unique genres in the cache.
+func (c *ScanCache) GenreCount() int { return int(c.genres.count.Load()) }
+
+// TagCount returns the number of unique tags in the cache.
+func (c *ScanCache) TagCount() int { return int(c.tags.count.Load()) }
+
+// SeriesCount returns the number of unique series in the cache.
+func (c *ScanCache) SeriesCount() int { return int(c.series.count.Load()) }
 
 // PublisherCount returns the number of unique publishers in the cache.
-func (c *ScanCache) PublisherCount() int {
-	return int(c.publisherCount.Load())
-}
+func (c *ScanCache) PublisherCount() int { return int(c.publishers.count.Load()) }
 
 // LockBookPath acquires a lock for the given book path to prevent concurrent book creation.
 // Multiple files in the same directory would have the same book path, so we need to serialize
