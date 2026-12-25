@@ -862,16 +862,20 @@ func TestUpload_DestinationsNeedLibraryAccess(t *testing.T) {
 	rec = f.do(limited, http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 
-	// Access lost before adding: the Book stays in the review with why.
+	// Access lost before adding: the Book stays in the review with why,
+	// and Add has nothing to add.
 	_, err := f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", limited.ID).Exec(f.ctx)
 	require.NoError(t, err)
 	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: limited.ID, LibraryID: &other.ID}).Exec(f.ctx)
 	require.NoError(t, err)
-	resp = f.add()
+	resp = f.current()
 	dune := book(t, resp, "Dune")
-	assert.Equal(t, models.UploadBookStatusReview, dune.Status)
-	require.NotNil(t, dune.Error)
-	assert.Equal(t, "You can no longer add books to this library.", *dune.Error)
+	assert.False(t, dune.Addable)
+	require.NotNil(t, dune.Blocked)
+	assert.Equal(t, "You can no longer add books to "+f.lib.Name+". Choose another library.", *dune.Blocked)
+	rec = f.do(limited, http.MethodPost, "/api/uploads/current/add", at(resp))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Dune").Status)
 	assert.Empty(t, f.libraryBooks())
 }
 

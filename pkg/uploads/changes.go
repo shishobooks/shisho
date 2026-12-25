@@ -66,8 +66,9 @@ func (s *Service) SetBookDestination(ctx context.Context, user *models.User, boo
 		if err != nil {
 			return err
 		}
-		book.LibraryID, book.LibraryPathID, book.UpdatedAt = &payload.LibraryID, &payload.LibraryPathID, s.now()
-		if _, err = tx.NewUpdate().Model(book).Column("library_id", "library_path_id", "updated_at").WherePK().Exec(ctx); err != nil {
+		// What stopped the last Add is shown again only if it still does.
+		book.LibraryID, book.LibraryPathID, book.Error, book.UpdatedAt = &payload.LibraryID, &payload.LibraryPathID, nil, s.now()
+		if _, err = tx.NewUpdate().Model(book).Column("library_id", "library_path_id", "error", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
@@ -109,6 +110,7 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 		_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
 			Set("library_id = ?", payload.LibraryID).
 			Set("library_path_id = ?", payload.LibraryPathID).
+			Set("error = NULL").
 			Set("updated_at = ?", s.now()).
 			Where("upload_id = ?", upload.ID).
 			Where("status = ?", models.UploadBookStatusReview).

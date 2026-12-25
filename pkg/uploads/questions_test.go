@@ -860,3 +860,43 @@ func TestUpload_StopsAskingAboutABookInALibraryTheUserLost(t *testing.T) {
 	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
 	assert.False(t, b.TargetLost)
 }
+
+func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	seeded := f.seed(filepath.Join(annex.LibraryPaths[0].Filepath, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	path := testgen.GenerateEPUB(t, t.TempDir(), "Atlas.epub", testgen.EPUBOptions{Title: "Atlas", Authors: []string{"Ann Author"}})
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	resp = f.move(resp, file(t, resp, "Atlas.epub").ID, uploads.MovePayload{BookID: &seeded.ID})
+	// It joins Dune, in the Annex.
+	b := book(t, resp, "Dune")
+	require.NotNil(t, b.LibraryID)
+	assert.Equal(t, annex.ID, *b.LibraryID)
+
+	// Its Book and its Library both go: it's asked where it goes instead.
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model((*models.UploadBook)(nil)).Set("error = ?", "You can no longer add books to this library.").Where("id = ?", b.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.current()
+	b = book(t, resp, "Dune")
+	assert.True(t, b.TargetLost)
+	assert.False(t, b.Addable)
+	require.NotNil(t, b.Blocked)
+	assert.Equal(t, "You can no longer add books to Annex. Choose another library.", *b.Blocked)
+
+	// Choosing one it can reach is all it takes, and the old error goes.
+	resp = f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID})
+	b = book(t, resp, "Dune")
+	assert.Nil(t, b.Blocked)
+	assert.Nil(t, b.Error)
+	assert.True(t, b.Addable)
+	resp = f.add()
+	b = book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
+	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+}

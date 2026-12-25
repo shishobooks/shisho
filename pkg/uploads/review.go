@@ -23,7 +23,9 @@ type review struct {
 	matchLibrary map[int]int
 	// unreachable holds those Books in libraries the Upload's user can no
 	// longer access, which Shisho doesn't ask about.
-	unreachable  map[int]bool
+	unreachable map[int]bool
+	// user is the Upload's, nil when it's gone.
+	user         *models.User
 	libraryNames map[int]string
 	supported    func(fileType string) bool
 }
@@ -60,6 +62,12 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 			}
 		}
 	}
+	// Through db, which may be the transaction holding the one connection.
+	user, err := auth.LoadUser(ctx, db, auth.LoadUserOptions{ID: &upload.UserID})
+	if err != nil && !isNoRows(err) {
+		return nil, err
+	}
+	r.user = user
 	if len(matches) > 0 {
 		var rows []struct {
 			ID        int `bun:"id"`
@@ -68,12 +76,6 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		if err := db.NewSelect().Model((*models.Book)(nil)).Column("id", "library_id").
 			Where("id IN (?)", bun.List(matches)).Scan(ctx, &rows); err != nil {
 			return nil, errors.WithStack(err)
-		}
-		// Through db, which may be the transaction holding the one
-		// connection.
-		user, err := auth.LoadUser(ctx, db, auth.LoadUserOptions{ID: &upload.UserID})
-		if err != nil && !isNoRows(err) {
-			return nil, err
 		}
 		for _, row := range rows {
 			r.matchLibrary[row.ID] = row.LibraryID
@@ -234,11 +236,20 @@ func (r *review) converting(b *models.UploadBook) bool {
 }
 
 // blocked says why a Book in the review can't be added as it is, nil when
-// it can: a file its Library can't convert, or a new Book with only
-// supplements.
+// it can: a new Book going to a Library the user can't access, a file its
+// Library can't convert, or a new Book with only supplements.
 func (r *review) blocked(b *models.UploadBook) *string {
 	if b.Status != models.UploadBookStatusReview {
 		return nil
+	}
+	if r.target(b) == nil && b.LibraryID != nil && (r.user == nil || !r.user.HasLibraryAccess(*b.LibraryID)) {
+		// As when it was to join a Book there the user then lost.
+		name := "this library"
+		if n := r.libraryNames[*b.LibraryID]; n != "" {
+			name = n
+		}
+		reason := fmt.Sprintf("You can no longer add books to %s. Choose another library.", name)
+		return &reason
 	}
 	files := r.included(b.ID)
 	main := false
