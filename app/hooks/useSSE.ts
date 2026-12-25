@@ -18,6 +18,10 @@ import {
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { invalidateSkippedFiles } from "@/hooks/queries/skippedFiles";
 import { invalidateUnopenedFiles } from "@/hooks/queries/unopenedFiles";
+import {
+  invalidateCurrentUpload,
+  refreshCurrentUpload,
+} from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
@@ -57,10 +61,14 @@ export function useSSE() {
 
     const es = new EventSource("/api/events");
 
-    // The stream drops when the server restarts, as it does for an upgrade,
-    // and the browser reopens it once the server is back.
+    // What changed before the stream opened was never sent: the Upload may
+    // have been fetched before it first opened, and the stream drops when
+    // the server restarts, as it does for an upgrade, until the browser
+    // reopens it. The Upload, whose Books are added and checked in the
+    // background, is asked for again each time it opens.
     es.onopen = () => {
       void checkServerBuild();
+      void invalidateCurrentUpload(queryClient);
     };
 
     es.onerror = () => {
@@ -234,6 +242,12 @@ export function useSSE() {
       invalidateConnectedDevice(queryClient, data.device_id);
     };
 
+    // The user's Upload changed on the server: a file was checked, a Book
+    // added, or another tab changed it.
+    const handleUploadChanged = () => {
+      refreshCurrentUpload(queryClient);
+    };
+
     let logInvalidateTimeout: ReturnType<typeof setTimeout> | undefined;
     const handleLogEntry = () => {
       clearTimeout(logInvalidateTimeout);
@@ -248,6 +262,7 @@ export function useSSE() {
     es.addEventListener("log.entry", handleLogEntry);
     es.addEventListener("scan.progress", handleScanProgress);
     es.addEventListener("device.connected", handleDeviceConnected);
+    es.addEventListener("upload.changed", handleUploadChanged);
 
     return () => {
       clearTimeout(logInvalidateTimeout);
@@ -261,6 +276,7 @@ export function useSSE() {
       es.removeEventListener("log.entry", handleLogEntry);
       es.removeEventListener("scan.progress", handleScanProgress);
       es.removeEventListener("device.connected", handleDeviceConnected);
+      es.removeEventListener("upload.changed", handleUploadChanged);
       es.close();
     };
   }, [demoMode, isAuthenticated, passwordResetPending, queryClient]);

@@ -4,8 +4,9 @@ import { ALL_PERMISSIONS, authValue, setAuth } from "./auth";
 
 describe("the useAuth test mock", () => {
   it("grants every generated resource's read and write in ALL_PERMISSIONS", () => {
-    expect(ALL_PERMISSIONS).toHaveLength(16);
+    expect(ALL_PERMISSIONS).toHaveLength(18);
     expect(ALL_PERMISSIONS).toContain("books:write");
+    expect(ALL_PERMISSIONS).toContain("uploads:write");
     expect(ALL_PERMISSIONS).toContain("shares:read");
   });
 

@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         "reading-tracking",
         "importing-reading-history",
         "reading-stats",
+        "uploading-books",
         "managing-books-and-files",
         "metadata",
         "lists",

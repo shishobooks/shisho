@@ -13,6 +13,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/sortname"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
@@ -118,6 +119,14 @@ func (svc *Service) RetrievePerson(ctx context.Context, opts RetrievePersonOptio
 
 // FindOrCreatePerson finds an existing person or creates a new one (case-insensitive match).
 func (svc *Service) FindOrCreatePerson(ctx context.Context, name string, libraryID int) (*models.Person, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Person, func() (*models.Person, error) {
+		return svc.findOrCreatePerson(ctx, name, libraryID)
+	}, func(v *models.Person) int { return v.ID })
+}
+
+func (svc *Service) findOrCreatePerson(ctx context.Context, name string, libraryID int) (*models.Person, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -504,12 +513,18 @@ func (svc *Service) MergePeople(ctx context.Context, targetID, sourceID int) err
 // so it is not cleaned up automatically.
 func (svc *Service) CleanupOrphanedPeople(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Person)(nil)).
-		Where("id NOT IN (SELECT DISTINCT person_id FROM authors)").
-		Where("id NOT IN (SELECT DISTINCT person_id FROM narrators)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Person, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Person)(nil)).
+			Where("id NOT IN (SELECT DISTINCT person_id FROM authors)").
+			Where("id NOT IN (SELECT DISTINCT person_id FROM narrators)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

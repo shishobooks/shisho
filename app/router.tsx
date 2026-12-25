@@ -56,6 +56,7 @@ import { shareRoutes } from "@/components/pages/shareRoutes";
 import TagDetail from "@/components/pages/TagDetail";
 import TagsList from "@/components/pages/TagsList";
 import ToRead from "@/components/pages/ToRead";
+import UploadPage from "@/components/pages/UploadPage";
 import UserDetail from "@/components/pages/UserDetail";
 import { PASSWORD_SECTION_ID } from "@/components/preferences/PasswordSection";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
@@ -333,6 +334,14 @@ export const routes: RouteObject[] = [
         element: (
           <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.readingHistory}>
             <ReadingHistoryPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "upload",
+        element: (
+          <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.upload}>
+            <UploadPage />
           </ProtectedRoute>
         ),
       },

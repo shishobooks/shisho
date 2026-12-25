@@ -92,7 +92,7 @@ export const toastRequestError = (
 // Reads the { error: { code, message } } body the Go API sends on failure.
 // Fields are undefined for any other shape so the caller can fall back to a
 // status-based message.
-const shishoErrorBody = (
+export const shishoErrorBody = (
   body: unknown,
 ): { code?: string; message?: string } => {
   if (typeof body !== "object" || body === null || !("error" in body)) {

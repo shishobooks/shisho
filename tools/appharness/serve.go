@@ -38,11 +38,17 @@ const qaPort = 3789
 // results for the seeded Books (qaplugins.go).
 // With -version, the server reports that version, as a release would, so QA
 // can see what an older Shisho is offered.
+//
+// It also writes a folder of files to try uploading (uploadsamples.go), and
+// with -body-limit, a second address refuses request bodies over that many
+// MB, as a proxy in front of Shisho does, so uploads have to send smaller
+// pieces through it.
 func runServe(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
 	empty := flags.Bool("empty", false, "start before Setup, on this machine only: no account, Library, or books, and the Library watcher on")
 	pluginIndex := flags.String("plugin-index", "", "an https:// URL to read the official plugin index from")
 	reportedVersion := flags.String("version", "", "the version the server reports, such as 0.14.0, to see what an older Shisho is offered (plugins needing a newer one aren't)")
+	bodyLimit := flags.Int("body-limit", 0, "also serve on an address that refuses request bodies over this many MB, as a proxy does (nginx's default is 1)")
 	_ = flags.Parse(args)
 	if *reportedVersion != "" && !releaseVersionPattern.MatchString(*reportedVersion) {
 		return errors.Errorf("-version %q: give a release version such as 0.14.0", *reportedVersion)
@@ -111,6 +117,24 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	defer srv.Stop()
+	samples := filepath.Join(dir, "upload-samples")
+	if err := writeUploadSamples(ctx, samples, bigUploadSampleSize); err != nil {
+		return errors.Wrap(err, "write the upload samples")
+	}
+	printUploads := func() {
+		fmt.Printf("Uploads:  %s (files to drop on Add books)\n", samples)
+	}
+	if *bodyLimit > 0 {
+		limited, err := startBodyLimitProxy(ctx, host, srv.URL, int64(*bodyLimit)<<20)
+		if err != nil {
+			return err
+		}
+		defer limited.Close()
+		printUploads = func() {
+			fmt.Printf("Uploads:  %s (files to drop on Add books)\n"+
+				"Limited:  %s refuses request bodies over %d MB, as a proxy does\n", samples, limited.URL, *bodyLimit)
+		}
+	}
 	if *pluginIndex != "" {
 		if err := useOfficialPluginIndex(ctx, filepath.Join(dir, "data.sqlite"), *pluginIndex); err != nil {
 			return err
@@ -121,6 +145,7 @@ func runServe(ctx context.Context, args []string) error {
 		printPluginIndex(*pluginIndex)
 		printVersion(*reportedVersion)
 		printQAPlugins()
+		printUploads()
 		fmt.Printf("Log:      %s\nCtrl-C stops it and deletes its data, but not the folders you add as Libraries.\n",
 			filepath.Join(dir, "server.log"))
 		<-ctx.Done()
@@ -156,6 +181,7 @@ func runServe(ctx context.Context, args []string) error {
 	printPluginIndex(*pluginIndex)
 	printVersion(*reportedVersion)
 	printQAPlugins()
+	printUploads()
 	fmt.Printf("Username: %s\nPassword: %s\nReader:   %s / %s (a second account, a viewer)\nLog:      %s\n",
 		harnessUsername, password, readerUsername, readerPassword, filepath.Join(dir, "server.log"))
 	fmt.Printf("Audible:  %s (a made-up export for History Import)\n          %s (the same, with later listening)\n"+

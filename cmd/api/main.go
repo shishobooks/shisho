@@ -190,7 +190,13 @@ func main() {
 	defer cancel()
 	err = srv.Shutdown(srvCtx)
 	if err != nil {
-		log.Err(err).Error("server shutdown error")
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Requests still running, such as a file being uploaded, are
+			// cut off. Clients resume them, so this isn't an error.
+			log.Warn("closing requests still open at shutdown", logger.Data{"timeout": serverShutdownTimeout.String()})
+		} else {
+			log.Err(err).Error("server shutdown error")
+		}
 		// Force-close any lingering connections (e.g. SSE streams that
 		// didn't observe their request context cancellation in time).
 		if closeErr := srv.Close(); closeErr != nil {

@@ -9,12 +9,26 @@ import {
   ResourcePeople,
   ResourceSeries,
   ResourceShares,
+  ResourceUploads,
   ResourceUsers,
   type PermissionInput,
 } from "@/types";
 
-// Define available resources with display names
-const RESOURCES = [
+// Define available operations with display names
+const OPERATIONS = [
+  { key: OperationRead, label: "Read" },
+  { key: OperationWrite, label: "Write" },
+] as const;
+
+type Operation = (typeof OPERATIONS)[number]["key"];
+
+// Define available resources with display names. A resource with
+// `operations` takes only those: uploading has nothing to read.
+const RESOURCES: readonly {
+  key: string;
+  label: string;
+  operations?: readonly Operation[];
+}[] = [
   { key: ResourceLibraries, label: "Libraries" },
   { key: ResourceBooks, label: "Books" },
   { key: ResourcePeople, label: "People" },
@@ -23,13 +37,19 @@ const RESOURCES = [
   { key: ResourceJobs, label: "Jobs" },
   { key: ResourceConfig, label: "Config" },
   { key: ResourceShares, label: "Shares" },
-] as const;
+  { key: ResourceUploads, label: "Uploads", operations: [OperationWrite] },
+];
 
-// Define available operations with display names
-const OPERATIONS = [
-  { key: OperationRead, label: "Read" },
-  { key: OperationWrite, label: "Write" },
-] as const;
+const takes = (resource: string, operation: string) => {
+  const ops = RESOURCES.find((r) => r.key === resource)?.operations;
+  return !ops || ops.some((op) => op === operation);
+};
+
+const operationsOf = (resource: string) =>
+  OPERATIONS.filter((op) => takes(resource, op.key));
+
+const resourcesTaking = (operation: string) =>
+  RESOURCES.filter((res) => takes(res.key, operation));
 
 interface PermissionMatrixProps {
   permissions: PermissionInput[];
@@ -71,7 +91,7 @@ const PermissionMatrix = ({
   const toggleResource = (resource: string) => {
     if (disabled) return;
 
-    const allChecked = OPERATIONS.every((op) =>
+    const allChecked = operationsOf(resource).every((op) =>
       hasPermission(resource, op.key),
     );
     if (allChecked) {
@@ -80,7 +100,7 @@ const PermissionMatrix = ({
     } else {
       // Add all permissions for this resource
       const newPermissions = permissions.filter((p) => p.resource !== resource);
-      OPERATIONS.forEach((op) => {
+      operationsOf(resource).forEach((op) => {
         newPermissions.push({ resource, operation: op.key });
       });
       onChange(newPermissions);
@@ -91,7 +111,7 @@ const PermissionMatrix = ({
   const toggleOperation = (operation: string) => {
     if (disabled) return;
 
-    const allChecked = RESOURCES.every((res) =>
+    const allChecked = resourcesTaking(operation).every((res) =>
       hasPermission(res.key, operation),
     );
     if (allChecked) {
@@ -102,7 +122,7 @@ const PermissionMatrix = ({
       const newPermissions = permissions.filter(
         (p) => p.operation !== operation,
       );
-      RESOURCES.forEach((res) => {
+      resourcesTaking(operation).forEach((res) => {
         newPermissions.push({ resource: res.key, operation });
       });
       onChange(newPermissions);
@@ -111,28 +131,32 @@ const PermissionMatrix = ({
 
   // Check if all permissions for a resource are checked
   const isResourceFullyChecked = (resource: string): boolean => {
-    return OPERATIONS.every((op) => hasPermission(resource, op.key));
+    return operationsOf(resource).every((op) =>
+      hasPermission(resource, op.key),
+    );
   };
 
   // Check if some (but not all) permissions for a resource are checked
   const isResourcePartiallyChecked = (resource: string): boolean => {
-    const count = OPERATIONS.filter((op) =>
-      hasPermission(resource, op.key),
-    ).length;
-    return count > 0 && count < OPERATIONS.length;
+    const ops = operationsOf(resource);
+    const count = ops.filter((op) => hasPermission(resource, op.key)).length;
+    return count > 0 && count < ops.length;
   };
 
   // Check if all permissions for an operation are checked
   const isOperationFullyChecked = (operation: string): boolean => {
-    return RESOURCES.every((res) => hasPermission(res.key, operation));
+    return resourcesTaking(operation).every((res) =>
+      hasPermission(res.key, operation),
+    );
   };
 
   // Check if some (but not all) permissions for an operation are checked
   const isOperationPartiallyChecked = (operation: string): boolean => {
-    const count = RESOURCES.filter((res) =>
+    const resources = resourcesTaking(operation);
+    const count = resources.filter((res) =>
       hasPermission(res.key, operation),
     ).length;
-    return count > 0 && count < RESOURCES.length;
+    return count > 0 && count < resources.length;
   };
 
   return (
@@ -191,14 +215,16 @@ const PermissionMatrix = ({
                   className="text-center py-3 px-4 border-b border-border"
                   key={op.key}
                 >
-                  <Checkbox
-                    aria-label={`${op.label} ${resource.label}`}
-                    checked={hasPermission(resource.key, op.key)}
-                    disabled={disabled}
-                    onCheckedChange={() =>
-                      togglePermission(resource.key, op.key)
-                    }
-                  />
+                  {takes(resource.key, op.key) && (
+                    <Checkbox
+                      aria-label={`${op.label} ${resource.label}`}
+                      checked={hasPermission(resource.key, op.key)}
+                      disabled={disabled}
+                      onCheckedChange={() =>
+                        togglePermission(resource.key, op.key)
+                      }
+                    />
+                  )}
                 </td>
               ))}
             </tr>

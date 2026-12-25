@@ -1,0 +1,213 @@
+import {
+  QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+
+import { useAuth } from "@/hooks/useAuth";
+import { API, ShishoAPIError } from "@/libraries/api";
+import type {
+  ChangePayload,
+  CreateUploadPayload,
+  SetDestinationPayload,
+  UploadOptionsResponse,
+  UploadResponse,
+} from "@/types";
+
+import { QueryKey as BooksQueryKey } from "./books";
+import { invalidateGettingStarted } from "./gettingStarted";
+import { QueryKey as LibrariesQueryKey } from "./libraries";
+import { useRequires } from "./permissions";
+
+export enum QueryKey {
+  CurrentUpload = "CurrentUpload",
+  UploadOptions = "UploadOptions",
+}
+
+// Uploading doesn't exist in Demo Mode, so nothing about it is asked for.
+const useUploadsOn = () => {
+  const { demoMode } = useAuth();
+  return useRequires("uploads:write", !demoMode);
+};
+
+// Whether uploading is on, and the Library paths the user can send Books
+// to.
+export const useUploadOptions = () =>
+  useQuery<UploadOptionsResponse, ShishoAPIError>({
+    enabled: useUploadsOn(),
+    queryKey: [QueryKey.UploadOptions],
+    queryFn: ({ signal }) =>
+      API.request("GET", "/uploads/options", null, null, signal),
+  });
+
+// The user's open Upload, or null when there is none. The server answers no
+// content when there's none, so a 404 is a failure to load.
+export const useCurrentUpload = () =>
+  useQuery<UploadResponse | null, ShishoAPIError>({
+    enabled: useUploadsOn(),
+    queryKey: [QueryKey.CurrentUpload],
+    queryFn: async ({ signal }) =>
+      (await API.request<UploadResponse | undefined>(
+        "GET",
+        "/uploads/current",
+        null,
+        null,
+        signal,
+      )) ?? null,
+  });
+
+// How many times the page has heard the Upload changed. Books are added in
+// the background, so the server can say one was added before the answer to
+// the Add that queued it arrives.
+let changesHeard = 0;
+
+/** Refetches the Upload, as when the server says it changed. */
+export const invalidateCurrentUpload = (queryClient: QueryClient) => {
+  changesHeard++;
+  return queryClient.invalidateQueries({ queryKey: [QueryKey.CurrentUpload] });
+};
+
+// The server says the Upload changed as each file arrives and is checked,
+// and an Upload can hold thousands, so it's asked for again at most once a
+// second.
+const REFRESH_MS = 1000;
+let lastRefresh = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Refetches the Upload soon, as when the server says it changed. */
+export const refreshCurrentUpload = (queryClient: QueryClient) => {
+  changesHeard++;
+  if (refreshTimer) return;
+  const wait = Math.max(0, lastRefresh + REFRESH_MS - Date.now());
+  refreshTimer = setTimeout(() => {
+    refreshTimer = undefined;
+    lastRefresh = Date.now();
+    void invalidateCurrentUpload(queryClient);
+  }, wait);
+};
+
+/**
+ * Refetches what adding Books changes: the Books of every library, the
+ * libraries' summaries, and Getting Started, whose first step is having a
+ * Book.
+ */
+export const invalidateAddedBooks = (queryClient: QueryClient) => {
+  void queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });
+  void queryClient.invalidateQueries({
+    queryKey: [LibrariesQueryKey.UserLibraries],
+  });
+  void invalidateGettingStarted(queryClient);
+};
+
+// Changes to the Upload run one at a time, in the order made, each against
+// the revision the last one answered with, so a slower answer can't undo a
+// later change.
+const UPLOAD_SCOPE = { id: "upload" };
+
+// Shows a change's answer. Settling it cancels a refetch the change made
+// outdated, so when the server said the Upload changed while the change was
+// on its way (`heard` is the count when it was sent), the answer may be
+// older than the Upload is now: it's refetched after.
+const setUpload = async (
+  queryClient: QueryClient,
+  upload: UploadResponse | null,
+  heard: number,
+) => {
+  await queryClient.cancelQueries({ queryKey: [QueryKey.CurrentUpload] });
+  queryClient.setQueryData([QueryKey.CurrentUpload], upload);
+  if (changesHeard !== heard) await invalidateCurrentUpload(queryClient);
+};
+
+// The Upload a change is made against, as this page last had it.
+const changeOf = (queryClient: QueryClient): ChangePayload => {
+  const upload = queryClient.getQueryData<UploadResponse | null>([
+    QueryKey.CurrentUpload,
+  ]);
+  return { upload_id: upload?.id ?? 0, revision: upload?.revision ?? 0 };
+};
+
+// A change answers with the Upload as it now is. One refused, as against an
+// outdated copy, has the page show the Upload as the server has it.
+const useUploadChange = <TVariables, TData = UploadResponse>(
+  request: (variables: TVariables, at: ChangePayload) => Promise<TData>,
+  answer: (data: TData) => UploadResponse | null = (data) =>
+    data as UploadResponse,
+) => {
+  const queryClient = useQueryClient();
+  return useMutation<TData, ShishoAPIError, TVariables, number>({
+    scope: UPLOAD_SCOPE,
+    onMutate: () => changesHeard,
+    mutationFn: (variables) => request(variables, changeOf(queryClient)),
+    onSuccess: (data, _variables, heard) =>
+      setUpload(queryClient, answer(data), heard),
+    onError: () => invalidateCurrentUpload(queryClient),
+  });
+};
+
+export const useCreateUpload = () => {
+  const queryClient = useQueryClient();
+  return useMutation<
+    UploadResponse,
+    ShishoAPIError,
+    CreateUploadPayload,
+    number
+  >({
+    scope: UPLOAD_SCOPE,
+    onMutate: () => changesHeard,
+    mutationFn: (payload) => API.request("POST", "/uploads", payload),
+    onSuccess: (data, _payload, heard) => setUpload(queryClient, data, heard),
+    onError: () => invalidateCurrentUpload(queryClient),
+  });
+};
+
+type Destination = Omit<SetDestinationPayload, keyof ChangePayload>;
+
+export const useSetUploadDestination = () =>
+  useUploadChange<Destination>((payload, at) =>
+    API.request("POST", "/uploads/current/destination", { ...payload, ...at }),
+  );
+
+export const useSetUploadBookDestination = () =>
+  useUploadChange<{ bookId: number; payload: Destination }>(
+    ({ bookId, payload }, at) =>
+      API.request("PATCH", `/uploads/current/books/${bookId}`, {
+        ...payload,
+        ...at,
+      }),
+  );
+
+export const useRemoveUploadBook = () =>
+  useUploadChange<number>((bookId, at) =>
+    API.request("POST", `/uploads/current/books/${bookId}/remove`, at),
+  );
+
+export const useRemoveUploadFile = () =>
+  useUploadChange<number>((fileId, at) =>
+    API.request("POST", `/uploads/current/files/${fileId}/remove`, at),
+  );
+
+export const useRestoreUploadFile = () =>
+  useUploadChange<number>((fileId, at) =>
+    API.request("POST", `/uploads/current/files/${fileId}/restore`, at),
+  );
+
+export const useAddUploadBooks = () =>
+  useUploadChange<void>((_, at) =>
+    API.request("POST", "/uploads/current/add", at),
+  );
+
+// Finishing ends an Upload with nothing left to add; discarding drops what's
+// still in the review. Both keep the Books added. Each is sent for the
+// Upload the user saw when they asked, so a newer one is never ended.
+const useEndUpload = (method: "POST" | "DELETE", path: string) =>
+  useUploadChange<number, void>(
+    (uploadId, at) => API.request(method, path, { ...at, upload_id: uploadId }),
+    () => null,
+  );
+
+export const useFinishUpload = () =>
+  useEndUpload("POST", "/uploads/current/finish");
+
+export const useDiscardUpload = () =>
+  useEndUpload("DELETE", "/uploads/current");

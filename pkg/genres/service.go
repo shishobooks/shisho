@@ -12,6 +12,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/sortspec"
 	"github.com/uptrace/bun"
 )
@@ -97,6 +98,14 @@ func (svc *Service) RetrieveGenre(ctx context.Context, opts RetrieveGenreOptions
 
 // FindOrCreateGenre finds an existing genre or creates a new one (case-insensitive match).
 func (svc *Service) FindOrCreateGenre(ctx context.Context, name string, libraryID int) (*models.Genre, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Genre, func() (*models.Genre, error) {
+		return svc.findOrCreateGenre(ctx, name, libraryID)
+	}, func(v *models.Genre) int { return v.ID })
+}
+
+func (svc *Service) findOrCreateGenre(ctx context.Context, name string, libraryID int) (*models.Genre, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -331,11 +340,17 @@ func (svc *Service) MergeGenres(ctx context.Context, targetID, sourceID int) err
 // cleaned up automatically.
 func (svc *Service) CleanupOrphanedGenres(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Genre)(nil)).
-		Where("id NOT IN (SELECT DISTINCT genre_id FROM book_genres)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Genre, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Genre)(nil)).
+			Where("id NOT IN (SELECT DISTINCT genre_id FROM book_genres)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

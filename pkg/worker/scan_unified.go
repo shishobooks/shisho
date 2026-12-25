@@ -32,6 +32,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/mobi"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/pdf"
 	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/search"
@@ -196,6 +197,10 @@ type ScanResult struct {
 //
 //nolint:unparam // cache will be used in parallel scan mode (Task 2)
 func (w *Worker) scanInternal(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
+	// What the import finds or creates is kept from orphan cleanup until
+	// it's linked.
+	ctx, endImport := orphanguard.Begin(ctx, w.db)
+	defer endImport()
 	// Count how many entry points are set
 	entryPoints := 0
 	if opts.FilePath != "" {
@@ -426,6 +431,22 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 				SkipPlugins:  opts.SkipPlugins,
 				JobLog:       opts.JobLog,
 			}, cache)
+		}
+	}
+
+	// A file the cache doesn't know may have been imported since the cache
+	// was loaded, as an Upload adds Books while a Scan runs. It's known now,
+	// so it isn't imported again.
+	if cache != nil {
+		known, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{
+			Filepath:  &opts.FilePath,
+			LibraryID: &opts.LibraryID,
+		})
+		if err != nil && !errors.Is(err, errcodes.NotFound("File")) {
+			return nil, errors.Wrap(err, "failed to check if file exists")
+		}
+		if known != nil {
+			return &ScanResult{File: known, Book: known.Book}, nil
 		}
 	}
 

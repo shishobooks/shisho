@@ -21,6 +21,21 @@ type handler struct {
 	jobService       *jobs.Service
 	onLibraryChanged func()       // optional callback when libraries are created/updated
 	onLibraryDeleted func(id int) // optional callback after a library is deleted
+	uploadDir        string
+}
+
+// checkUploadDir refuses a library path that overlaps the folder Uploads
+// hold files in.
+func (h *handler) checkUploadDir(paths []string) error {
+	if h.uploadDir == "" {
+		return nil
+	}
+	for _, path := range paths {
+		if fileutils.PathsOverlap(path, h.uploadDir) {
+			return errcodes.ValidationError(fmt.Sprintf("%s overlaps the upload folder (%s). Choose a folder outside it, or set upload_dir to a folder outside every library.", path, h.uploadDir))
+		}
+	}
+	return nil
 }
 
 func (h *handler) create(c echo.Context) error {
@@ -38,6 +53,9 @@ func (h *handler) create(c echo.Context) error {
 	}
 	tagNamespaces, err := tagNamespacesFromPayload(params.TagNamespaces)
 	if err != nil {
+		return err
+	}
+	if err := h.checkUploadDir(params.LibraryPaths); err != nil {
 		return err
 	}
 
@@ -219,6 +237,9 @@ func (h *handler) update(c echo.Context) error {
 		}
 	}
 	if params.LibraryPaths != nil {
+		if err := h.checkUploadDir(params.LibraryPaths); err != nil {
+			return err
+		}
 		library.LibraryPaths = make([]*models.LibraryPath, 0, len(params.LibraryPaths))
 		for _, path := range params.LibraryPaths {
 			library.LibraryPaths = append(library.LibraryPaths, &models.LibraryPath{

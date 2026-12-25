@@ -6,11 +6,12 @@ Open **Administration > Users** to manage accounts on its **Users** tab and role
 
 ## Built-In Roles
 
-Shisho creates three system roles with these default permissions:
+Shisho creates four system roles with these default permissions:
 
 | Role | Default Permissions |
 |------|---------------------|
-| **admin** | Read and Write for Libraries, Books, Series, People, Users, Jobs, Config, and Shares |
+| **admin** | Read and Write for Libraries, Books, Series, People, Users, Jobs, Config, and Shares, and Write for Uploads |
+| **librarian** | Everything an editor can do, plus Write for Uploads |
 | **editor** | Read and Write for Libraries, Books, Series, and People |
 | **viewer** | Read for Books, Series, and People |
 
@@ -30,6 +31,7 @@ Permissions are available as Read and Write operations for these resources:
 - Jobs
 - Config
 - Shares
+- Uploads, which has only Write
 
 Write permissions permit the create, edit, or delete operations associated with that resource. Read access does not imply Write access.
 
@@ -49,6 +51,8 @@ Some reads follow the data they return rather than the page that shows it:
 - The plugin order can be read with Books Read, for manual identification, or with Config Read, for **Administration > Plugins**. Changing it requires Config Write. See [Plugins](./plugins/overview.md#open-the-plugin-manager) for the plugin manager's other permissions.
 
 Share Links are managed with Shares permissions. Granting Shares Write lets a user expose books to people outside your server, so review [Sharing](./sharing.md) before adding it to a role. The server checks only Shares permissions and library access, not Books Read, so removing Books Read from a role does not stop it from creating links. The **Share** button itself is on the book page, which needs Books Read.
+
+Uploads Write lets a user [upload books](./uploading-books.md) from the browser into the libraries they can access. It doesn't let them see anyone else's uploads.
 
 The server log under **Administration > Logs** requires Config Read.
 

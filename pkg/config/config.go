@@ -57,6 +57,13 @@ type Config struct {
 	// Administration > Cache, not config.
 	CacheDir string `koanf:"cache_dir" json:"cache_dir"`
 
+	// UploadDir holds files uploaded from the web app until they're added
+	// to a Library (ADR 0040). It must be outside every Library path, and
+	// none may be inside it, and it can't be elsewhere in CacheDir, whose
+	// folders are cleared; otherwise uploading is off. Unset, it is an
+	// "uploads" folder in CacheDir (UploadDirectory).
+	UploadDir string `koanf:"upload_dir" json:"upload_dir"`
+
 	// PDF viewer rendering settings
 	PDFRenderDPI     int `koanf:"pdf_render_dpi" json:"pdf_render_dpi" validate:"min=72,max=600"`
 	PDFRenderQuality int `koanf:"pdf_render_quality" json:"pdf_render_quality" validate:"min=1,max=100"`
@@ -271,6 +278,8 @@ func New() (*Config, error) {
 	}
 	sort.Strings(cfg.removedSet)
 
+	cfg.UploadDir = cfg.UploadDirectory()
+
 	// Compute dev library path only in development (when using shisho.dev.yaml)
 	if filepath.Base(configPath) == devConfigFilename {
 		cfg.DevLibraryPath = computeDevLibraryPath()
@@ -305,6 +314,15 @@ func NewForTest() *Config {
 	}
 	cfg.JWTSecret = "test-secret-key-for-testing-only"
 	return cfg
+}
+
+// UploadDirectory is where uploads are held: UploadDir, or an "uploads"
+// folder in CacheDir when it's unset.
+func (c *Config) UploadDirectory() string {
+	if c.UploadDir != "" {
+		return c.UploadDir
+	}
+	return filepath.Join(c.CacheDir, "uploads")
 }
 
 // SessionDuration returns the session duration as a time.Duration.

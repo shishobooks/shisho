@@ -438,7 +438,7 @@ func (m *Monitor) enqueueExistingFiles(root string) {
 		if isShishoSpecialFile(filepath.Base(path)) {
 			return nil
 		}
-		if m.isIgnored(path) {
+		if m.isIgnored(path) || m.worker.claimedByUpload(path) {
 			return nil
 		}
 		libID := m.findLibraryID(path)
@@ -509,6 +509,12 @@ func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 			m.enqueueExistingFiles(path)
 			return // directories themselves are not scannable files
 		}
+	}
+
+	// An Upload adding a Book there imports its files itself. A folder it
+	// creates is still watched above, for what arrives once it's done.
+	if m.worker.claimedByUpload(path) {
+		return
 	}
 
 	// Directory-level Remove/Rename: fsnotify emits the event against the
@@ -1165,6 +1171,12 @@ func (m *Monitor) processDirectoryEvent(ctx context.Context, path string, event 
 // processEvent handles a single accumulated event for a file path.
 func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEvent) *ScanResult {
 	log := m.log.Root(logger.Data{"path": path, "op": event.Op.String()})
+
+	// The event came before an Upload claimed the folder. The Upload
+	// imports what it places there.
+	if m.worker.claimedByUpload(path) {
+		return nil
+	}
 
 	// Remove/Rename without a subsequent Create means the file was deleted.
 	isDelete := (event.Op.Has(fsnotify.Remove) || event.Op.Has(fsnotify.Rename)) && !event.Op.Has(fsnotify.Create)

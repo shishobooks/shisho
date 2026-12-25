@@ -22,6 +22,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/sidecar"
@@ -1664,6 +1665,14 @@ func buildFTSPrefixQuery(input string) string {
 // FindOrCreateSeries finds an existing series or creates a new one (case-insensitive match).
 // This is duplicated from series service to avoid import cycles.
 func (svc *Service) FindOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
+	// Pinned inside an import, so orphan cleanup doesn't delete it before
+	// the import links it.
+	return orphanguard.Resolve(ctx, orphanguard.Series, func() (*models.Series, error) {
+		return svc.findOrCreateSeries(ctx, name, libraryID, nameSource)
+	}, func(v *models.Series) int { return v.ID })
+}
+
+func (svc *Service) findOrCreateSeries(ctx context.Context, name string, libraryID int, nameSource string) (*models.Series, error) {
 	// Normalize the name by trimming whitespace
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -1742,11 +1751,17 @@ func (svc *Service) raiseSeriesNameSource(ctx context.Context, series *models.Se
 // because pkg/series imports pkg/books.
 func (svc *Service) CleanupOrphanedSeries(ctx context.Context) ([]int, error) {
 	deletedIDs := []int{}
-	err := svc.db.NewDelete().
-		Model((*models.Series)(nil)).
-		Where("id NOT IN (SELECT DISTINCT series_id FROM book_series)").
-		Returning("id").
-		Scan(ctx, &deletedIDs)
+	// What an import has found or created and not linked yet is left
+	// alone (orphanguard).
+	err := orphanguard.Exclude(svc.db, orphanguard.Series, func(pinned []int) error {
+		q := svc.db.NewDelete().
+			Model((*models.Series)(nil)).
+			Where("id NOT IN (SELECT DISTINCT series_id FROM book_series)")
+		if len(pinned) > 0 {
+			q = q.Where("id NOT IN (?)", bun.List(pinned))
+		}
+		return q.Returning("id").Scan(ctx, &deletedIDs)
+	})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

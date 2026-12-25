@@ -120,6 +120,13 @@ func formatSeriesNumber(number float64, numberEnd *float64, unit string, fileTyp
 	return "#" + seriesnum.FormatRange(number, numberEnd)
 }
 
+// SanitizeFilename makes name safe as a file or folder name, as organized
+// names are made: unsafe characters removed, spaces collapsed, and the
+// length capped.
+func SanitizeFilename(name string) string {
+	return sanitizeForFilename(name)
+}
+
 // sanitizeForFilename removes or replaces characters that are not safe for filenames.
 func sanitizeForFilename(name string) string {
 	// Remove/replace problematic characters

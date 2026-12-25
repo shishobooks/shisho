@@ -179,7 +179,7 @@ func TestUserLibraries_ListsAccessibleLibrariesWithoutLibrariesRead(t *testing.T
 func TestListLibraries_NoLibraryAccessListsNothing(t *testing.T) {
 	t.Parallel()
 	f := newRoutePermissionsFixture(t)
-	librarian := f.role("librarian", "libraries:read")
+	librarian := f.role("library-reader", "libraries:read")
 	var roleID int
 	require.NoError(t, f.db.NewRaw("SELECT id FROM roles WHERE name = ?", librarian).Scan(f.ctx, &roleID))
 	nowhere := &models.User{Username: "nowhere", PasswordHash: "unused", RoleID: roleID, IsActive: true}
@@ -211,7 +211,7 @@ func TestLibraryLanguages_RequireBooksReadNotLibrariesRead(t *testing.T) {
 	t.Parallel()
 	f := newRoutePermissionsFixture(t)
 	reader := f.user("reader", f.role("reader", "books:read"), f.libA.ID)
-	librarian := f.user("librarian", f.role("librarian", "libraries:read"), f.libA.ID)
+	librarian := f.user("librarian", f.role("library-reader", "libraries:read"), f.libA.ID)
 
 	f.expect(reader, http.MethodGet, fmt.Sprintf("/api/libraries/%d/languages", f.libA.ID), "", http.StatusOK)
 	f.expect(reader, http.MethodGet, fmt.Sprintf("/api/libraries/%d/languages", f.libB.ID), "", http.StatusForbidden)
@@ -228,7 +228,7 @@ func TestLibrarySkippedFiles_BooksReadListsLibrariesWriteRetries(t *testing.T) {
 	t.Parallel()
 	f := newRoutePermissionsFixture(t)
 	reader := f.user("reader", f.role("reader", "books:read"), f.libA.ID)
-	librarian := f.user("librarian", f.role("librarian", "libraries:write"), f.libA.ID)
+	librarian := f.user("librarian", f.role("library-reader", "libraries:write"), f.libA.ID)
 	f.insert(&models.Plugin{Scope: "local", ID: "picky", Name: "Picky", Version: "1.0.0", InstalledAt: time.Now()})
 	record := &models.PluginConversion{
 		Scope: "local", PluginID: "picky", SourcePath: "/secret/alpha/skip.qaw", SourceModifiedAt: time.Now(),
@@ -583,7 +583,7 @@ func TestFilesystemDetect_LibrariesWrite(t *testing.T) {
 	f.expect(nil, http.MethodPost, "/api/filesystem/detect", body, http.StatusUnauthorized)
 	viewer := f.user("viewer", models.RoleViewer)
 	f.expect(viewer, http.MethodPost, "/api/filesystem/detect", body, http.StatusForbidden)
-	reader := f.user("librarian", f.role("librarian", "libraries:read"))
+	reader := f.user("librarian", f.role("library-reader", "libraries:read"))
 	f.expect(reader, http.MethodPost, "/api/filesystem/detect", body, http.StatusForbidden)
 
 	writer := f.user("writer", f.role("writer", "libraries:write"))

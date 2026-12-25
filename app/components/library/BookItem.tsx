@@ -175,6 +175,10 @@ const BookItem = ({
       )}
       key={book.id}
       onClick={handleClick}
+      onMouseDown={(e) => {
+        // A shift-click selects a range of books, not the text between them.
+        if (isSelectionMode && e.shiftKey) e.preventDefault();
+      }}
     >
       {/* Selection checkbox overlay. It has no handler of its own: its
           click, from a pointer or the keyboard, bubbles to the card's. */}

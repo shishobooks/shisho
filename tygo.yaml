@@ -13,6 +13,8 @@ type_mappings:
   models.List: "List"
   models.ShareLink: "ShareLink"
   models.InviteLink: "InviteLink"
+  models.Upload: "Upload"
+  models.UploadFile: "UploadFile"
   # A model returned by name (not embedded, not field-level `tstype`-overridden)
   # also needs a mapping so tygo emits the bare interface name instead of `any`.
   # books.ts's MoveFilesResponse / MergeBooksResponse return a *models.Book.
@@ -205,6 +207,12 @@ packages:
     output_path: "app/types/generated/historyimport.ts"
     frontmatter: |
       import { HistoryImport, HistoryImportCombineKind, HistoryImportDuplicate, HistoryImportFinish, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportRowPassChoice, HistoryImportTarget, HistoryImportToRead, KeepDays, PassDays, ReadThroughOutcome, ReadThroughSuggestion, ReadingStatus, ReferenceChoice } from "@/types";
+    include_files:
+      - types.go
+  - path: "github.com/shishobooks/shisho/pkg/uploads"
+    output_path: "app/types/generated/uploads.ts"
+    frontmatter: |
+      import { Upload, UploadBook, UploadFile } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

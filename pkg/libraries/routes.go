@@ -16,6 +16,9 @@ type RegisterRoutesOptions struct {
 	// OnLibraryDeleted is called with a library's id after it is deleted, so
 	// the worker stops the jobs working through it (Worker.StopLibraryJobs).
 	OnLibraryDeleted func(id int)
+	// UploadDir is where Uploads hold files, which a library path can't
+	// overlap, or a Scan would import files still being reviewed.
+	UploadDir string
 }
 
 // RegisterListRoutes registers GET /libraries on a group the server has
@@ -48,6 +51,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, authMiddleware *auth.Middleware, 
 	if len(opts) > 0 {
 		h.onLibraryChanged = opts[0].OnLibraryChanged
 		h.onLibraryDeleted = opts[0].OnLibraryDeleted
+		h.uploadDir = opts[0].UploadDir
 	}
 
 	g.GET("/:id", h.retrieve, authMiddleware.RequireLibraryAccess("id"))

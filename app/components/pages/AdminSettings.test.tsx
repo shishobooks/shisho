@@ -25,6 +25,7 @@ const baseConfig: ConfigResponse = {
   job_retention_days: 30,
   update_check_enabled: true,
   cache_dir: "/config/cache",
+  upload_dir: "/config/cache/uploads",
   pdf_render_dpi: 200,
   pdf_render_quality: 85,
   plugin_dir: "/config/plugins/installed",
@@ -121,5 +122,32 @@ describe("AdminSettings", () => {
     expect(
       screen.queryByRole("group", { name: "JWT Secret" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says why uploading is off beside the Upload Directory", async () => {
+    setAuth({ permissions: ["config:read", "uploads:write"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/uploads/options"
+        ? {
+            disabled_reason:
+              "Uploading is off because the upload folder (/books/in) overlaps the library folder /books.",
+            destinations: [],
+          }
+        : { ...baseConfig, upload_dir: "/books/in" },
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <AdminSettings />
+      </QueryClientProvider>,
+    );
+
+    const row = await rowValue("Upload Directory");
+    expect(
+      await row.findByText(/overlaps the library folder \/books/),
+    ).toBeVisible();
   });
 });
