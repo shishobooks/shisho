@@ -1015,18 +1015,18 @@ const Review = ({
           <Button
             className="shrink-0"
             disabled={finish.isPending}
-            onClick={async () => {
-              // Awaited, not mutate's callbacks: finishing ends the Upload,
-              // and this unmounts before those would run.
-              try {
-                await finish.mutateAsync(upload.id);
-              } catch (err) {
-                toastRequestError(err, "Failed to finish the upload");
-                return;
-              }
+            onClick={() => {
+              // Caught here, not in mutate's callbacks, which don't run
+              // once the page has left.
+              finish
+                .mutateAsync(upload.id)
+                .catch((err) =>
+                  toastRequestError(err, "Failed to finish the upload"),
+                );
               if (!canReadBooks) return;
-              // Back to the library the page was opened from, else the one
-              // most Books went to, else the default.
+              // Left before the answer, or the page shows the start of a new
+              // Upload first. Back to the library it was opened from, else
+              // the one most Books went to, else the default.
               const to =
                 destinations.find((d) => d.library_id === libraryId)
                   ?.library_id ?? mostAddedTo(books);

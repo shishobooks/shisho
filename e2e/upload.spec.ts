@@ -141,7 +141,23 @@ test.describe("Uploading books", () => {
 
     // Done ends the Upload and goes back to the library it started from.
     await page.goBack();
+    await page.getByRole("button", { name: "Done", exact: true }).waitFor();
+    // Notes whether the start of a new Upload shows on the way out.
+    await page.evaluate(() => {
+      const w = window as Window & { sawStart?: boolean };
+      w.sawStart = false;
+      new MutationObserver(() => {
+        if (document.body.textContent?.includes("Drop books or folders here")) {
+          w.sawStart = true;
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    });
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(page).toHaveURL(`/libraries/${libraryId}`);
+    expect(
+      await page.evaluate(
+        () => (window as Window & { sawStart?: boolean }).sawStart,
+      ),
+    ).toBe(false);
   });
 });

@@ -411,6 +411,31 @@ describe("UploadPage", () => {
     expect(screen.getByText("Library 1")).toBeInTheDocument();
   });
 
+  it("goes to the library at once when Done, saying so if the Upload couldn't finish", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 })],
+      [file(1, { upload_book_id: 1, status: "added" })],
+    );
+    const { user } = renderPage({
+      upload,
+      answer: (path) => {
+        if (path !== "/uploads/current/finish") return;
+        throw new ShishoAPIError(
+          "Shisho is shutting down.",
+          "unavailable",
+          503,
+        );
+      },
+    });
+    await flush();
+
+    // Gone before the answer, so the start of a new Upload never shows.
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await flush();
+    expect(screen.getByText("Library 1")).toBeInTheDocument();
+    expect(screen.getByText("Shisho is shutting down.")).toBeInTheDocument();
+  });
+
   it("goes to the library most Books went to when Done, if opened from none", async () => {
     const upload = uploadOf(
       [
