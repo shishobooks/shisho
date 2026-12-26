@@ -30,7 +30,7 @@ If Shisho grouped a file wrongly, open the file's menu to move it to another boo
 
 Audio files are grouped into audiobooks the way a scan groups them (see [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files)), and an audiobook and an ebook of the same title and author become one book.
 
-An audiobook's menu can reorder its tracks, split it into one file per track, or combine it with another audiobook of the same format in the book. Later scans keep the audiobooks as you left them. Until every file of the audiobook's folder has arrived, it can't be reordered, split, or combined.
+An audiobook's menu can reorder its tracks, split it into one file per track, or combine it with another audiobook of the same format in the book. Later scans keep the audiobooks as you left them. Until every file in the folder you chose it from has arrived, including files in its other subfolders, it can't be reordered, split, or combined, and Shisho asks nothing about it yet.
 
 ### Answer Questions
 
@@ -39,7 +39,7 @@ Shisho asks about:
 - **A book you already have.** When a book looks like one in the library you chose, or in another library you can access, choose whether to add its files to that book, to another book you pick, or to a new book.
 - **An exact copy of a file in a library.** Choose whether to leave it out or add another copy. A file chosen twice in one upload is added once. An audiobook is a copy only when every one of its tracks is.
 - **The order of an audiobook's tracks.** When neither the tags nor the file names number every track, put them in order and confirm it.
-- **An audiobook the book already has.** When the book has an audiobook of the same format and narrators, such as one missing a disc you're uploading, choose whether to add the files to it as tracks, placed wherever you put them among its tracks, to add them as another recording of the book, or to make a new book. Listening history stays with the audio it belongs to, and scans keep another recording apart.
+- **An audiobook the book already has.** When the book has an audiobook of the same format and narrators, such as one missing a disc you're uploading, choose whether to add the files to it as tracks, placed wherever you put them among its tracks (only the new tracks move), to add them as another recording of the book, or to make a new book. An audiobook that's an exact copy isn't offered as tracks; added anyway, it's another recording. Listening history stays with the audio it belongs to, and scans keep another recording apart.
 
 Books can be added once every question is answered.
 

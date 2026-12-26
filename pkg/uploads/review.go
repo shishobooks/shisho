@@ -214,6 +214,23 @@ func (r *review) askingCopy(f *models.UploadFile) bool {
 	return b != nil && b.Status == models.UploadBookStatusReview
 }
 
+// waitingOnCopy reports whether f waits on a question about a copy: its
+// own, or its audiobook's, which is asked of one Track for all of them.
+func (r *review) waitingOnCopy(f *models.UploadFile) bool {
+	if r.askingCopy(f) {
+		return true
+	}
+	if f.UploadAudiobookID == nil || !isAudio(f) {
+		return false
+	}
+	for _, t := range r.audiobookFiles(*f.UploadAudiobookID) {
+		if r.askingCopy(t) {
+			return true
+		}
+	}
+	return false
+}
+
 // answered reports whether the user has said where a Book's files go: to
 // the Book in a library they chose, which still exists, or a new one.
 func answered(b *models.UploadBook) bool {
@@ -233,10 +250,17 @@ func (r *review) question(b *models.UploadBook) (*string, bool) {
 	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) || r.joinsAudio(b) {
 		return nil, false
 	}
+	// Nothing is asked about a Book while files of its audiobook arrive,
+	// since one could make it a copy, or one to join the library's.
+	for _, a := range r.audiobooksOf(b.ID) {
+		if r.audiobookArriving(a) {
+			return nil, false
+		}
+	}
 	if b.Answer == nil {
 		ready := false
 		for _, f := range r.included(b.ID) {
-			if !r.askingCopy(f) {
+			if !r.waitingOnCopy(f) {
 				ready = true
 			}
 		}

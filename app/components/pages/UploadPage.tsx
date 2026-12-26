@@ -393,7 +393,7 @@ const Start = ({
       </h2>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">
         {bookId === undefined
-          ? "Upload ebooks and comics. You can review them before they're added to a library."
+          ? "Upload ebooks, comics, and audiobooks. You can review them before they're added to a library."
           : "Every file you choose is added to this book. Files Shisho can't open are kept as supplements."}
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -874,10 +874,10 @@ const BookRowsBody = ({
   const common =
     books.length === 0 ? upload : keys.size === 1 ? shown[0] : undefined;
   const allAdded = books.every((b) => b.status === "added");
-  // Once none can change, where they went, when some joined a library's
-  // Book rather than starting in the Library set for them.
+  // Once none can change, where they went, as text: a Library some
+  // joined a library's Book in, or the one set for them.
   const went =
-    review.length === 0 && books.some(joinsLibraryBook)
+    review.length === 0 && books.length > 0
       ? formatList([
           ...new Set(
             books.flatMap((b) => {
@@ -1421,7 +1421,8 @@ const Review = ({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold">
-            {done
+            {/* Not complete while a copy left out can still be added. */}
+            {done && leftOut.length === 0
               ? "Upload complete"
               : into
                 ? `Add files to ${into.title}`
@@ -1505,6 +1506,16 @@ const Review = ({
                     className="size-4 text-green-700 dark:text-green-400"
                   />
                   {describeAdding(upload, added) || "Nothing"} added
+                  {leftOut.length > 0 && (
+                    <Button
+                      className="font-normal"
+                      onClick={() => scrollToSection("upload-left-out")}
+                      variant="link"
+                    >
+                      {formatCount(leftOut.length, "copy", "copies")} left out,
+                      which you can still add
+                    </Button>
+                  )}
                   {problems.length > 0 && (
                     <Button
                       className="font-normal"

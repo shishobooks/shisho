@@ -345,6 +345,13 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 	if err != nil {
 		return err
 	}
+	// An audiobook that's a copy as a whole names the File it copies once
+	// its last Track is in, which can make its Book another library Book.
+	for _, a := range r.audiobooks {
+		if b := r.audiobookBook(a); b != nil && r.audiobookCopyOf(r.audiobookFiles(a.ID)) != 0 {
+			touched[b.ID] = true
+		}
+	}
 	asBooks := map[int]bool{}
 	for _, f := range r.files {
 		if f.Status != models.UploadFileStatusReady || f.UploadBookID != nil || !candidate(f) {

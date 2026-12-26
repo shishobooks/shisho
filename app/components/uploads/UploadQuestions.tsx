@@ -204,7 +204,9 @@ const CopyQuestion = ({
               : `${file.name}, which it was converted from, is`
             : wholeAudiobook
               ? "Every Track of this audiobook is"
-              : "This exact file is"}{" "}
+              : audiobook
+                ? "This Track is"
+                : "This exact file is"}{" "}
           {copyOf ? (
             <>
               already in {copyOf.library_name}, in <BookLink book={copyOf} />.
@@ -491,12 +493,12 @@ const JoinQuestion = ({
           )}{" "}
           with its {type} audiobook of{" "}
           {formatCount(join.tracks.length, "Track")}
-          {narrated}. Add{" "}
+          {narrated}.{" "}
           {files.length === 1
-            ? "this file"
-            : `these ${formatCount(files.length, "file")}`}{" "}
-          to it as Tracks, where you put them below, or as another recording of
-          the book?
+            ? "Add this file to it as a Track, where you put it below,"
+            : `Add these ${formatCount(files.length, "file")} to it as Tracks, where you put them below,`}{" "}
+          or as another recording of the book? The audiobook's own Tracks keep
+          their order.
         </>
       }
       title={book.title}
@@ -504,6 +506,7 @@ const JoinQuestion = ({
     >
       <TrackOrderList
         disabled={answer.isPending}
+        isLocked={(row) => row.key.startsWith("track:")}
         onReorder={(next) => setRows(keepOwnOrder(next, own))}
         rows={rows}
       />

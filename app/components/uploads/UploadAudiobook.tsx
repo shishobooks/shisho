@@ -46,6 +46,7 @@ import {
   includedFiles,
   moveTo,
   otherBooks,
+  trackPaths,
 } from "@/components/uploads/uploadReview";
 import {
   useCombineUploadAudiobooks,
@@ -245,7 +246,8 @@ const AudiobookMenu = ({
   const first = files[0];
   const failed = (action: string) => (err: unknown) =>
     toastRequestError(err, `Failed to ${action}`);
-  const name = `the audiobook of ${formatCount(files.length, "Track")}`;
+  // Named by its Tracks, to tell it from the Book's other audiobooks.
+  const name = `the audiobook of ${audiobookName(upload, audiobook)}`;
   return (
     <>
       <DropdownMenu>
@@ -454,6 +456,11 @@ export const AudiobookRows = ({
     audiobook.join !== null &&
     audiobook.answer === "tracks" &&
     !audiobook.asking_join;
+  const { joined } = audiobook;
+  const paths = trackPaths(files);
+  // Numbered by their places in the library's File, once they joined it.
+  const place = (f: UploadFileResponse, i: number) =>
+    joined?.places[audiobook.file_ids.indexOf(f.id)] ?? i + 1;
   return (
     <div className="border-t bg-background/60 text-xs">
       <div className="flex items-center gap-2 px-3 py-2 md:px-4 md:pl-14">
@@ -464,9 +471,11 @@ export const AudiobookRows = ({
             className="size-3.5 shrink-0 text-muted-foreground"
           />
           <span className="wrap-anywhere">
-            {joining
-              ? `${formatCount(files.length, "Track")} for the audiobook in the library`
-              : `Audiobook, ${formatCount(files.length, "Track")}`}
+            {joined
+              ? `${formatCount(files.length, "Track")} added to the audiobook in the library, of ${formatCount(joined.of, "Track")}`
+              : joining
+                ? `${formatCount(files.length, "Track")} for the audiobook in the library`
+                : `Audiobook, ${formatCount(files.length, "Track")}`}
           </span>
         </span>
         {added && (
@@ -502,10 +511,10 @@ export const AudiobookRows = ({
             key={f.id}
           >
             <span className="w-12 shrink-0 text-right text-muted-foreground tabular-nums">
-              {(i + 1).toLocaleString()}
+              {place(f, i).toLocaleString()}
             </span>
             <span className="min-w-0 flex-1 wrap-anywhere">
-              {f.name}
+              {paths[i]}
               {f.track_title && (
                 <span className="block text-muted-foreground">
                   {f.track_title}

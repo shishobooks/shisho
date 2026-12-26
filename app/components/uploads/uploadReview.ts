@@ -129,6 +129,24 @@ export const audiobookOf = (upload: UploadResponse, fileId: number) =>
   upload.audiobooks.find((a) => a.file_ids.includes(fileId));
 
 /** An Upload's file as a row of a Track order list. */
+/**
+ * Each file's name with the folders the others don't share, as "Disc 1/01
+ * Dune.mp3", so Tracks of one name in two discs can be told apart.
+ */
+export const trackPaths = (files: UploadFileResponse[]): string[] => {
+  const parts = files.map((f) => (f.folder ? f.folder.split("/") : []));
+  let shared = 0;
+  while (
+    parts.length > 1 &&
+    parts.every((p) => p.length > shared && p[shared] === parts[0][shared])
+  ) {
+    shared++;
+  }
+  // One file alone keeps no folder.
+  if (parts.length === 1) return [files[0].name];
+  return files.map((f, i) => [...parts[i].slice(shared), f.name].join("/"));
+};
+
 export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => ({
   key: `file:${f.id}`,
   path: f.folder ? `${f.folder}/${f.name}` : f.name,

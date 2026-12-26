@@ -220,6 +220,18 @@ type UploadAudiobookResponse struct {
 	// JoinOrder is where its Tracks go among Join's: the user's order, or
 	// the one Shisho suggests.
 	JoinOrder []UploadTrackSlot `json:"join_order"`
+	// Joined is where its Tracks went once its Book was added and they
+	// joined a library's audiobook File. Null when they didn't join one.
+	Joined *UploadJoined `json:"joined" tstype:"UploadJoined | null,required"`
+}
+
+// UploadJoined is where an added audiobook's Tracks are in the library's
+// audiobook File they joined.
+type UploadJoined struct {
+	// Places are each Track's place in the File, counting from 1, as
+	// FileIDs lists them, and Of how many Tracks the File has.
+	Places []int `json:"places"`
+	Of     int   `json:"of"`
 }
 
 // UploadJoinFile is an audiobook File in a library an Upload's audiobook

@@ -185,10 +185,19 @@ func libraryNarrators(f *models.File) []string {
 
 // joinFile is the audiobook File of the same File Type and narrators, in
 // the library Book an audiobook's Book is or goes to, that its Tracks could
-// join, nil when there's none. A Book being added still has one.
+// join, nil when there's none. A Book being added still has one. None is
+// asked about until every file that could join the audiobook is in, and an
+// audiobook that's a copy as a whole never joins one: added anyway, it's
+// another recording.
 func (r *review) joinFile(a *models.UploadAudiobook) *models.File {
 	b := r.audiobookBook(a)
 	if b == nil || b.Status == models.UploadBookStatusAdded || b.Status == models.UploadBookStatusRemoved {
+		return nil
+	}
+	if b.Status == models.UploadBookStatusReview && r.audiobookArriving(a) {
+		return nil
+	}
+	if r.audiobookCopyOf(r.audiobookFiles(a.ID)) != 0 {
 		return nil
 	}
 	tracks := r.tracks(a)
@@ -463,9 +472,13 @@ func (r *review) copyAsker(f *models.UploadFile) *models.UploadFile {
 	if f.UploadAudiobookID == nil || !isAudio(f) {
 		return f
 	}
-	// Asked of its first file that isn't chosen twice in the Upload, which
-	// is left out without asking.
-	files := slices.DeleteFunc(r.audiobookFiles(*f.UploadAudiobookID), func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil })
+	// Asked of its first Track that isn't chosen twice in the Upload, which
+	// is left out without asking, once every file that could join it is in.
+	a := r.audiobook(*f.UploadAudiobookID)
+	if a == nil || r.audiobookArriving(a) {
+		return nil
+	}
+	files := orderedTracks(a, slices.DeleteFunc(r.audiobookFiles(a.ID), func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil }))
 	if len(files) == 0 || files[0].ID != f.ID || r.audiobookCopyOf(files) == 0 {
 		return nil
 	}
@@ -781,7 +794,33 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 			}
 		}
 	}
+	item.Joined = r.joined(a, tracks)
 	return item, true
+}
+
+// joined is where an added audiobook's tracks are in the library's File
+// they joined, nil when they didn't join one or it no longer has them all.
+func (r *review) joined(a *models.UploadAudiobook, tracks []*models.UploadFile) *UploadJoined {
+	b := r.audiobookBook(a)
+	if b == nil || b.Status != models.UploadBookStatusAdded || b.TargetBookID == nil ||
+		a.Answer == nil || *a.Answer != models.UploadAudiobookAnswerTracks || a.JoinFileID == nil {
+		return nil
+	}
+	for _, lf := range r.libraryAudio[*b.TargetBookID] {
+		if lf.ID != *a.JoinFileID {
+			continue
+		}
+		out := &UploadJoined{Places: []int{}, Of: len(lf.Tracks)}
+		for _, f := range tracks {
+			place := slices.IndexFunc(lf.Tracks, func(t *models.FileTrack) bool { return f.TrackID != nil && t.ID == *f.TrackID })
+			if place < 0 {
+				return nil
+			}
+			out.Places = append(out.Places, place+1)
+		}
+		return out
+	}
+	return nil
 }
 
 // joiningTracks reports whether an audiobook other than except is answered

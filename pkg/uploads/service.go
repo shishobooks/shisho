@@ -154,6 +154,10 @@ type ImportOptions struct {
 	// KeepFileIDs are audiobook Files an audio file never joins as a
 	// Track, as the other recordings of its Book.
 	KeepFileIDs []int
+	// OneOfTracks marks an audio file that's one of several Tracks of its
+	// audiobook, so the Book it makes isn't titled by its own title tag, as
+	// a File of one Track is, but as a Scan titles the whole.
+	OneOfTracks bool
 }
 
 // TrackSlot is one Track of an audiobook File an Upload adds Tracks to:

@@ -87,6 +87,7 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
 	}
 	ctx = withUploadImport(ctx, opts.KeepFileIDs)
+	uploadImportFrom(ctx).oneOfTracks = opts.OneOfTracks
 	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
@@ -110,6 +111,9 @@ type uploadImportKey struct{}
 
 type uploadImport struct {
 	keep map[int]bool
+	// oneOfTracks marks a file imported as one of several Tracks of its
+	// audiobook, which isn't titled as a File of one Track.
+	oneOfTracks bool
 }
 
 func withUploadImport(ctx context.Context, keep []int) context.Context {

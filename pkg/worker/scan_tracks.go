@@ -1207,7 +1207,13 @@ func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*
 		parsed[i] = md
 		applyTrackMetadata(t, md, false)
 	}
-	return combineAudioMetadata(fileType, tracks, parsed), nil
+	md := combineAudioMetadata(fileType, tracks, parsed)
+	// An Upload imports an audiobook's Tracks one by one, and the first
+	// alone isn't titled by its title tag, as the whole isn't.
+	if ui := uploadImportFrom(ctx); ui != nil && ui.oneOfTracks && len(tracks) == 1 && fileType == models.FileTypeMP3 && strings.TrimSpace(md.Album) == "" {
+		md.Title = ""
+	}
+	return md, nil
 }
 
 // combineAudioMetadata makes one File's metadata from its Tracks' (ADR

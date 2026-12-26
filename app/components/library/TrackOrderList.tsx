@@ -20,6 +20,8 @@ interface TrackOrderListProps<T extends TrackOrderRow> {
   rows: T[];
   onReorder: (rows: T[]) => void;
   disabled?: boolean;
+  /** Marks a row that stays where it is while the others move. */
+  isLocked?: (row: T) => boolean;
 }
 
 /**
@@ -30,12 +32,14 @@ export function TrackOrderList<T extends TrackOrderRow>({
   rows,
   onReorder,
   disabled,
+  isLocked,
 }: TrackOrderListProps<T>) {
   return (
     <ReorderableList<T>
       disabled={disabled}
       getItemId={(row) => row.key}
       getLabel={(row) => row.path}
+      isLocked={isLocked}
       items={rows}
       onReorder={onReorder}
       renderContent={(row, index) => (

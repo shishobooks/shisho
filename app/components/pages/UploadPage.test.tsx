@@ -1484,6 +1484,7 @@ describe("UploadPage questions and corrections", () => {
       join: null,
       asking_join: false,
       join_order: [],
+      joined: null,
       ...overrides,
     });
 
@@ -1513,7 +1514,7 @@ describe("UploadPage questions and corrections", () => {
 
       await user.click(
         screen.getByRole("button", {
-          name: "More for the audiobook of 2 Tracks",
+          name: "More for the audiobook of 01 Dune.mp3 and 1 more Track",
         }),
       );
       await user.click(
@@ -1588,9 +1589,9 @@ describe("UploadPage questions and corrections", () => {
 
       await user.click(screen.getByRole("button", { name: "Files of Dune" }));
       await user.click(
-        screen.getAllByRole("button", {
-          name: "More for the audiobook of 1 Track",
-        })[0],
+        screen.getByRole("button", {
+          name: "More for the audiobook of 01 Dune.mp3",
+        }),
       );
       await user.click(
         screen.getByRole("menuitem", { name: "Combine with 03 Dune.mp3" }),
@@ -1718,6 +1719,27 @@ describe("UploadPage questions and corrections", () => {
         .map((el) => el.textContent);
       expect(rows).toEqual(["Disc 1/01.mp3", "Disc 2.mp3", "Disc 3/01.mp3"]);
       expect(screen.getByText("New")).toBeInTheDocument();
+      // Only the new Track moves.
+      for (const name of ["Disc 1/01.mp3", "Disc 3/01.mp3"]) {
+        for (const control of [
+          `Drag ${name}`,
+          `Move ${name} up`,
+          `Move ${name} down`,
+        ]) {
+          expect(screen.getByRole("button", { name: control })).toBeDisabled();
+        }
+      }
+      expect(
+        screen.getByRole("button", { name: "Drag Disc 2.mp3" }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Move Disc 2.mp3 up" }),
+      ).toBeEnabled();
+      expect(
+        screen.getByText(
+          /Add this file to it as a Track, where you put it below/,
+        ),
+      ).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Add as Tracks" }));
       await flush();
@@ -1738,6 +1760,96 @@ describe("UploadPage questions and corrections", () => {
           },
         ],
       ]);
+    });
+    it("tells Tracks of one name apart by their disc folders", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            { ...track(1, "Track 01.mp3", "One"), folder: "Dune/Disc 1" },
+            { ...track(2, "Track 01.mp3", "Two"), folder: "Dune/Disc 2" },
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1, 2] })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      const names = within(tracks)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(names[0]).toContain("Disc 1/Track 01.mp3");
+      expect(names[1]).toContain("Disc 2/Track 01.mp3");
+    });
+
+    it("numbers Tracks that joined a library's audiobook by their places there", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              status: "added",
+              book_id: 41,
+              asking: false,
+            }),
+          ],
+          [{ ...track(1, "Disc 2.mp3", "Disc 2"), status: "added" as const }],
+        ),
+        audiobooks: [
+          audiobook({
+            file_ids: [1],
+            answer: "tracks",
+            join_file_id: 90,
+            joined: { places: [2], of: 3 },
+          }),
+        ],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(
+        screen.getByText(
+          "1 Track added to the audiobook in the library, of 3 Tracks",
+        ),
+      ).toBeInTheDocument();
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      expect(within(tracks).getByRole("listitem").textContent).toMatch(/^2/);
+    });
+
+    it("isn't complete while a copy left out can still be added", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false, left_out: true })],
+          [
+            file(1, {
+              name: "Dune.epub",
+              upload_book_id: 1,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              copy_answer: "leave_out",
+            }),
+          ],
+        ),
+        pending: false,
+        library_books: [dune],
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.queryByRole("heading", { name: "Upload complete" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: "1 copy left out, which you can still add",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Add Dune.epub anyway" }),
+      ).toBeInTheDocument();
     });
   });
 });

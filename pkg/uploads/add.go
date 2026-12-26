@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -355,12 +356,12 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			claims = append(claims, s.importer.ClaimUploadFolder(path))
 		}
 	}
-	addOne := func(f *models.UploadFile, keepFiles []int) error {
+	addOne := func(f *models.UploadFile, opts ImportOptions) error {
 		if target != nil {
 			s.placing.Lock()
 			defer s.placing.Unlock()
 		}
-		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, keepFiles)
+		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
 	inAudio := map[int]bool{}
 	for _, p := range plans {
@@ -372,7 +373,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	// audiobook's Tracks in the order they play, then supplements.
 	for _, f := range files {
 		if !f.Supplement && !inAudio[f.ID] {
-			if err := addOne(f, nil); err != nil {
+			if err := addOne(f, ImportOptions{}); err != nil {
 				return err
 			}
 		}
@@ -395,7 +396,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		var own, trackIDs []int
 		for _, f := range p.tracks {
 			keepFiles := slices.DeleteFunc(slices.Clone(recordings), func(id int) bool { return slices.Contains(own, id) })
-			if err := addOne(f, keepFiles); err != nil {
+			if err := addOne(f, ImportOptions{KeepFileIDs: keepFiles, OneOfTracks: len(p.tracks) > 1}); err != nil {
 				return err
 			}
 			if f.FileID != nil && !slices.Contains(own, *f.FileID) {
@@ -418,7 +419,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	}
 	for _, f := range files {
 		if f.Supplement {
-			if err := addOne(f, nil); err != nil {
+			if err := addOne(f, ImportOptions{}); err != nil {
 				return err
 			}
 		}
@@ -469,7 +470,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 // converted file whose original is kept, and imports them into the Book
 // bookID points at, which the first file makes when it's 0. claim protects
 // each path from Scans until the Book is added.
-func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string), keepFiles []int) error {
+func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string), opts ImportOptions) error {
 	existing := target != nil
 	name := placedName(f)
 	if f.ConvertedStorageID != nil {
@@ -523,7 +524,7 @@ func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder stri
 	if s.beforeImport != nil {
 		s.beforeImport(final)
 	}
-	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, ImportOptions{IntoBookID: *bookID, Supplement: f.Supplement, KeepFileIDs: keepFiles})
+	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, ImportOptions{IntoBookID: *bookID, Supplement: f.Supplement, KeepFileIDs: opts.KeepFileIDs, OneOfTracks: opts.OneOfTracks})
 	if err != nil {
 		return err
 	}
@@ -925,13 +926,17 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 			takeBack(f, p)
 		}
 	}
-	// Disc folders, read before the placed paths are cleared.
+	// Disc folders, read before the placed paths are cleared: a new Book's,
+	// and one a disc that joined a library's File was put in.
 	var discDirs []string
 	for _, f := range files {
-		if book.Folder == nil || f.PlacedPath == nil || discFolder(f) == "" {
+		if f.PlacedPath == nil || !isAudio(f) {
 			continue
 		}
-		if dir := filepath.Dir(*f.PlacedPath); fileutils.PathInside(dir, *book.Folder) && dir != *book.Folder && !slices.Contains(discDirs, dir) {
+		dir := filepath.Dir(*f.PlacedPath)
+		ours := book.Folder != nil && discFolder(f) != "" && fileutils.PathInside(dir, *book.Folder) && dir != *book.Folder
+		joined := book.Folder == nil && models.IsDiscFolder(filepath.Base(dir), filepath.Base(filepath.Dir(dir)))
+		if (ours || joined) && !slices.Contains(discDirs, dir) {
 			discDirs = append(discDirs, dir)
 		}
 	}
@@ -944,14 +949,14 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 			return errors.WithStack(err)
 		}
 	}
-	if book.Folder != nil {
-		// Disc folders first, which keep the Book's folder from looking
-		// empty.
-		for _, dir := range discDirs {
-			if _, err := fileutils.CleanupEmptyDirectory(dir, fileutils.DirectoryCleanupPatterns()...); err != nil {
-				logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
-			}
+	// Disc folders first, which keep the Book's folder from looking empty.
+	// Only empty ones go, so a library's own disc folder stays.
+	for _, dir := range discDirs {
+		if _, err := fileutils.CleanupEmptyDirectory(dir, fileutils.DirectoryCleanupPatterns()...); err != nil {
+			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
 		}
+	}
+	if book.Folder != nil {
 		if _, err := fileutils.CleanupEmptyDirectory(*book.Folder, fileutils.DirectoryCleanupPatterns()...); err != nil {
 			logger.FromContext(ctx).Warn("failed to remove an uploaded book's folder", logger.Data{"folder": *book.Folder, "error": err.Error()})
 		}
@@ -1202,6 +1207,12 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		roots = append(roots, lp.Filepath)
 	}
 	dir := fileutils.AudioBookDir(first, roots)
+	// Beside a File whose Tracks are in disc folders, a disc goes in one of
+	// its own.
+	inDiscs := false
+	for _, t := range p.join.Tracks {
+		inDiscs = inDiscs || filepath.Dir(t.Filepath) != dir
+	}
 	byID := map[int]*models.UploadFile{}
 	for _, f := range p.tracks {
 		byID[f.ID] = f
@@ -1229,7 +1240,13 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		}
 		// Never a converted file, which joinFile leaves out.
 		held := s.heldPath(f)
-		final, err := s.freePath(ctx, dir, placedName(f), taken, true)
+		into := dir
+		// Its folder is a disc folder of the library Book's, as "CD2"
+		// chosen alone.
+		if base := path.Base(f.Folder); inDiscs && f.Folder != "" && models.IsDiscFolder(base, filepath.Base(dir)) {
+			into = filepath.Join(dir, fileutils.SanitizeFilename(base))
+		}
+		final, err := s.freePath(ctx, into, placedName(f), taken, true)
 		if err != nil {
 			return err
 		}
