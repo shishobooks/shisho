@@ -134,8 +134,8 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 	return s.afterChange(ctx, user, resp, err, changed)
 }
 
-// forgetLostTargets clears where each of bookIDs was to go when that's a
-// Book the user can no longer access: once the user chooses a Library for
+// forgetLostTargets makes each of bookIDs a new Book when it was to join
+// one the user can no longer access: once the user chooses a Library for
 // it instead, the choice holds even if the access comes back.
 func (s *Service) forgetLostTargets(ctx context.Context, tx bun.Tx, upload *models.Upload, bookIDs map[int]bool) error {
 	r, err := s.loadReview(ctx, tx, upload)
@@ -146,9 +146,8 @@ func (s *Service) forgetLostTargets(ctx context.Context, tx bun.Tx, upload *mode
 		if !bookIDs[b.ID] || !r.targetLost(b) {
 			continue
 		}
-		b.TargetBookID, b.MatchBookID, b.Answer, b.UpdatedAt = nil, nil, nil, s.now()
-		if _, err := tx.NewUpdate().Model(b).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx); err != nil {
-			return errors.WithStack(err)
+		if err := s.clearTarget(ctx, tx, b, r.included(b.ID)); err != nil {
+			return err
 		}
 	}
 	return nil

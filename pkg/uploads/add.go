@@ -197,7 +197,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 
 	if book.TargetBookID == nil && book.Answer != nil && *book.Answer == models.UploadBookAnswerExisting {
 		// Deleted since it was chosen, which clears the choice.
-		return s.targetGone(ctx, book)
+		return s.targetGone(ctx, book, files)
 	}
 	var (
 		lib    *models.Library
@@ -211,12 +211,12 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 		target = found[*book.TargetBookID]
 		if target == nil || target.Library == nil {
-			return s.targetGone(ctx, book)
+			return s.targetGone(ctx, book, files)
 		}
 		if !user.HasLibraryAccess(target.LibraryID) {
 			// In a library the user lost, which the page says makes a new
 			// Book of it.
-			if err := s.clearTarget(ctx, book); err != nil {
+			if err := s.clearTarget(ctx, s.db, book, files); err != nil {
 				return err
 			}
 			target = nil
@@ -603,19 +603,35 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 
 // targetGone returns a Book whose library Book was deleted to the review,
 // asking again where its files go.
-func (s *Service) targetGone(ctx context.Context, book *models.UploadBook) error {
-	if err := s.clearTarget(ctx, book); err != nil {
+func (s *Service) targetGone(ctx context.Context, book *models.UploadBook, files []*models.UploadFile) error {
+	if err := s.clearTarget(ctx, s.db, book, files); err != nil {
 		return err
 	}
 	return &addError{reason: "The book you chose to add these files to is gone. They'll make a new book unless you choose another."}
 }
 
-// clearTarget makes a Book a new one, no longer asked about or joining a
-// library's Book.
-func (s *Service) clearTarget(ctx context.Context, book *models.UploadBook) error {
+// clearTarget makes a Book a new one of files, no longer asked about or
+// joining a library's Book.
+func (s *Service) clearTarget(ctx context.Context, db bun.IDB, book *models.UploadBook, files []*models.UploadFile) error {
 	book.TargetBookID, book.MatchBookID, book.Answer, book.UpdatedAt = nil, nil, nil, s.now()
-	_, err := s.db.NewUpdate().Model(book).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx)
+	nameAfterFiles(book, files)
+	_, err := db.NewUpdate().Model(book).Column("target_book_id", "match_book_id", "answer", "title", "authors", "updated_at").WherePK().Exec(ctx)
 	return errors.WithStack(err)
+}
+
+// nameAfterFiles names a Book as a new Book of files is: after its first
+// main file. One that was to join a library's Book had that Book's name.
+func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
+	for _, f := range files {
+		if f.Supplement {
+			continue
+		}
+		book.Title, book.Authors = fileTitle(f), f.Authors
+		if book.Authors == nil {
+			book.Authors = models.StringList{}
+		}
+		return
+	}
 }
 
 // makeFolder makes the Book's own folder in the Library path, named as an

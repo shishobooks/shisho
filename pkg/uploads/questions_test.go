@@ -940,28 +940,27 @@ func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
 	assert.Equal(t, "You can no longer add books to Annex. Choose another library.", *b.Blocked)
 
 	// Choosing one it can reach is all it takes, and the old error goes.
+	// It's a new Book of its own file now, named for it.
 	resp = f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID})
-	b = book(t, resp, "Dune")
+	b = bookByID(t, resp, b.ID)
+	assert.Equal(t, "Atlas", b.Title)
+	assert.Equal(t, models.StringList{"Ann Author"}, b.Authors)
 	assert.Nil(t, b.Blocked)
 	assert.Nil(t, b.Error)
 	assert.True(t, b.Addable)
-	// If the Annex comes back before Add, its Dune is asked about, not
-	// joined.
+	// The choice holds if the Annex comes back before Add.
 	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
 	require.NoError(t, err)
 	resp = f.add()
-	b = book(t, resp, "Dune")
-	assert.Equal(t, models.UploadBookStatusReview, b.Status)
-	assert.True(t, b.Asking)
-	assert.Nil(t, b.TargetBookID)
-	assert.Len(t, f.libraryBook(seeded.ID).Files, 1)
-	f.answer(resp, b.ID, models.UploadBookAnswerNew)
-	resp = f.add()
-	b = book(t, resp, "Dune")
+	b = bookByID(t, resp, b.ID)
 	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
 	require.NotNil(t, b.BookID)
 	assert.NotEqual(t, seeded.ID, *b.BookID)
-	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+	assert.Len(t, f.libraryBook(seeded.ID).Files, 1)
+	added := f.libraryBook(*b.BookID)
+	assert.Equal(t, f.lib.ID, added.LibraryID)
+	assert.Equal(t, "Atlas", added.Title)
+	assert.Contains(t, added.Filepath, "Atlas")
 }
 
 func TestUpload_AsksAgainWhenTheChosenBookIsLost(t *testing.T) {
@@ -1055,4 +1054,15 @@ func TestUpload_AddsToAnotherBookThanTheOneAskedAbout(t *testing.T) {
 	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
 	assert.Len(t, f.libraryBook(other.ID).Files, 2)
 	assert.Len(t, f.libraryBook(seeded.ID).Files, 1)
+}
+
+func bookByID(t *testing.T, resp uploads.UploadResponse, id int) uploads.UploadBookResponse {
+	t.Helper()
+	for _, b := range resp.Books {
+		if b.ID == id {
+			return b
+		}
+	}
+	t.Fatalf("no book %d in the upload", id)
+	return uploads.UploadBookResponse{}
 }
