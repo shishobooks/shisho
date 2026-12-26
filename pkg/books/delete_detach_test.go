@@ -116,7 +116,7 @@ func TestDeleteBooksByIDs_KeepsReadThroughs(t *testing.T) {
 func TestDeleteFileAndCleanup_LastFileKeepsReadThroughs(t *testing.T) {
 	t.Parallel()
 	f := newReadThroughFixture(t)
-	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 	assert.True(t, result.BookDeleted)
 	f.assertUnlinked(t)
@@ -130,7 +130,7 @@ func TestDeleteFileAndCleanup_OnlyFileAsSupplementDeletesTheBook(t *testing.T) {
 	_, err := f.db.NewUpdate().Model(f.file).Set("file_role = ?", models.FileRoleSupplement).WherePK().Exec(context.Background())
 	require.NoError(t, err)
 
-	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 
 	assert.True(t, result.BookDeleted)

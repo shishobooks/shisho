@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gabriel-vasile/mimetype"
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/books"
@@ -15,7 +16,9 @@ import (
 	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/search"
+	"github.com/shishobooks/shisho/pkg/uploads"
 )
 
 // The worker is how an Upload reads its files and adds them (ADR 0040): it
@@ -24,20 +27,18 @@ import (
 // added its folder is claimed, so neither a Scan nor the folder monitor
 // imports a file there first, groups it by folder, or enriches it.
 
-// ErrUploadMislabeled is a file whose contents aren't the type its name
-// says, which the parser would refuse or misread.
-var ErrUploadMislabeled = errors.New("the file's contents aren't the type its name says")
-
 // ParseUpload reads the metadata of a file held for an Upload, as a Scan
 // would read it in a Library. A DRM-protected file returns
-// mediafile.ErrDRMProtected.
+// mediafile.ErrDRMProtected, and one whose contents aren't the type its
+// name says returns uploads.ErrMislabeled, as a Scan checks before
+// converting it.
 // Its Title is the one a Scan would give a Book of it on its own: the
 // metadata's, else one from name, the file's name as chosen.
 func (w *Worker) ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error) {
 	if _, expected, err := checkExpectedMimeType(path); err != nil {
 		return nil, err
 	} else if !expected {
-		return nil, ErrUploadMislabeled
+		return nil, uploads.ErrMislabeled
 	}
 	metadata, err := w.parseFileMetadata(ctx, path, fileType)
 	if err != nil {
@@ -66,16 +67,234 @@ func (w *Worker) UploadFileTypeSupported(fileType string) bool {
 
 // ImportUpload imports a file an Upload placed in a Library, through the
 // Scan's import path with enrichers off, and returns the File and Book it
-// made. Files placed in one folder join one Book.
-func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string) (fileID, bookID int, err error) {
-	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, SkipPlugins: true}, nil)
+// made. Files placed in one folder join one Book, or the Book opts names. A
+// supplement is recorded as one of that Book's, as a Scan records the
+// supplements in a Book's folder, and a main file the Scan's rules would
+// make a supplement, as a PDF named like a map, stays a main file.
+func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, opts uploads.ImportOptions) (fileID, bookID int, err error) {
+	if opts.Supplement {
+		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
+	}
+	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	if result == nil || result.File == nil || result.Book == nil {
 		return 0, 0, errors.Errorf("%s wasn't imported", path)
 	}
+	if result.File.FileRole == models.FileRoleSupplement {
+		if err := w.bookService.PromoteSupplementToMain(ctx, result.File.ID); err != nil {
+			return 0, 0, err
+		}
+	}
 	return result.File.ID, result.Book.ID, nil
+}
+
+// importUploadedSupplement records the file at path as a supplement of
+// bookID, or finds the one importing a main file beside it recorded.
+func (w *Worker) importUploadedSupplement(ctx context.Context, libraryID int, path string, bookID int) (int, int, error) {
+	if bookID == 0 {
+		return 0, 0, errors.Errorf("%s is a supplement of no book", path)
+	}
+	existing, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{Filepath: &path, LibraryID: &libraryID})
+	if err == nil {
+		if existing.BookID != bookID {
+			return 0, 0, errors.Errorf("%s was imported into book %d, not %d", path, existing.BookID, bookID)
+		}
+		return existing.ID, existing.BookID, nil
+	}
+	if !errors.Is(err, errcodes.NotFound("File")) {
+		return 0, 0, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, errors.WithStack(err)
+	}
+	modTime := info.ModTime()
+	file := &models.File{
+		LibraryID:      libraryID,
+		BookID:         bookID,
+		Filepath:       path,
+		FileType:       models.FileTypeForPath(path),
+		FileRole:       models.FileRoleSupplement,
+		FilesizeBytes:  info.Size(),
+		FileModifiedAt: &modTime,
+	}
+	if err := w.bookService.CreateFile(ctx, file); err != nil {
+		return 0, 0, err
+	}
+	return file.ID, bookID, nil
+}
+
+// UploadConverters names the input converters of a Library that a held
+// file named name, at path, is offered to, in the Library's order, as
+// scope/id.
+func (w *Worker) UploadConverters(ctx context.Context, libraryID int, name, path string) ([]string, error) {
+	if w.pluginManager == nil {
+		return []string{}, nil
+	}
+	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	converters, err := uploadConverters(runtimes, name, path)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, c := range converters {
+		names = append(names, c.key)
+	}
+	return names, nil
+}
+
+// uploadConverters are the converters among runtimes, in order, that an
+// uploaded file named name, at path, is offered to: those that read its
+// extension, as in a Scan. One with a built-in extension is converted only
+// when its contents aren't of that type, such as a .cbz that is really a
+// RAR, so it goes only to converters that read what it really is.
+// It fails when the file can't be read to tell what it is.
+func uploadConverters(runtimes []*plugins.Runtime, name, path string) ([]*inputConverter, error) {
+	ext := fileExtension(name)
+	expected, builtIn := extensionsToScan["."+ext]
+	mislabeled := ""
+	if builtIn {
+		mtype, err := mimetype.DetectFile(path)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if _, ok := expected[mtype.String()]; !ok {
+			mislabeled = mtype.String()
+		}
+	}
+	var out []*inputConverter
+	for _, c := range newInputConverters(runtimes) {
+		if c.handles(ext) && (!builtIn || (mislabeled != "" && c.readsMIME(mislabeled))) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// ConvertUpload offers the file at source to a Library's input converters
+// that read its type, in order, and moves the first file one makes, of a
+// type Shisho opens, into a folder in dir. It returns that file and the
+// converter, or "" for both when none made one. Nothing is recorded: the
+// file is held for an Upload, and RecordUploadConversion records it once
+// it's added.
+func (w *Worker) ConvertUpload(ctx context.Context, libraryID int, source, dir string) (string, string, error) {
+	if w.pluginManager == nil {
+		return "", "", nil
+	}
+	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, libraryID)
+	if err != nil {
+		return "", "", err
+	}
+	log := logger.FromContext(ctx)
+	converters, err := uploadConverters(runtimes, source, source)
+	if err != nil {
+		return "", "", err
+	}
+	for _, c := range converters {
+		output, err := w.convertUploadWith(ctx, c, source, dir)
+		if err != nil {
+			log.Warn("converter failed on an uploaded file", plugins.LogData(c.rt.Scope(), c.rt.PluginID(), logger.Data{"path": source, "error": err.Error()}))
+			continue
+		}
+		if output != "" {
+			return output, c.key, nil
+		}
+	}
+	return "", "", nil
+}
+
+// convertUploadWith runs one converter on source, as a Scan does, and moves
+// what it made into dir when Shisho opens it. Nothing is recorded, a time
+// out included: a converter is offered an uploaded file only when it's
+// checked and when its Book goes to a Library with other converters.
+func (w *Worker) convertUploadWith(ctx context.Context, c *inputConverter, source, dir string) (string, error) {
+	targetDir, err := fileutils.MkdirTemp(dir, ".convert-*", 0o700)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(targetDir)
+	run := w.runConverter(ctx, c, source, targetDir)
+	switch run.outcome {
+	case runMade:
+	case runNoMIME, runFailed:
+		return "", run.err
+	case runStrayOutput:
+		return "", errors.Errorf("the converter's output %s isn't a file it made", run.output)
+	case runUndeclaredType:
+		return "", errors.Errorf("the converter made %s, which isn't a type it declares", filepath.Base(run.output))
+	case runWrongMIME, runNothingToDo, runDeclined:
+		return "", nil
+	}
+	if !w.UploadFileTypeSupported(models.FileTypeForPath(run.output)) {
+		return "", errors.Errorf("the converter made %s, which Shisho doesn't open", filepath.Base(run.output))
+	}
+	// A folder of its own, since what it made may have the source's name,
+	// as when a RAR named .cbz is repacked as a .cbz.
+	outDir, err := fileutils.MkdirTemp(dir, ".converted-*", 0o700)
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(outDir, filepath.Base(run.output))
+	if err := fileutils.MoveNoReplace(run.output, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+// RecordUploadConversion records that converter (scope/id) made output
+// from source, both placed in a Library by an Upload, as a Scan records a
+// conversion it made: no later Scan converts source again.
+func (w *Worker) RecordUploadConversion(ctx context.Context, converter, source, output string) error {
+	if w.pluginManager == nil || w.pluginService == nil {
+		return nil
+	}
+	scope, id, _ := strings.Cut(converter, "/")
+	rt := w.pluginManager.GetRuntime(scope, id)
+	if rt == nil {
+		return errors.Errorf("converter %s isn't loaded", converter)
+	}
+	attempt, err := w.pluginService.CurrentConversionAttempt(ctx, rt)
+	if err != nil {
+		return err
+	}
+	stat, err := os.Stat(source)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	record := &models.PluginConversion{
+		Scope:            scope,
+		PluginID:         id,
+		SourcePath:       source,
+		SourceSize:       stat.Size(),
+		SourceModifiedAt: stat.ModTime(),
+		PluginVersion:    attempt.Version,
+		CodeHash:         attempt.CodeHash,
+		SettingsHash:     attempt.SettingsHash,
+		Outcome:          models.PluginConversionConverted,
+		OutputPath:       &output,
+		OutputPlaced:     new(true),
+	}
+	if placed, err := os.Stat(output); err == nil {
+		record.SetOutput(placed)
+	}
+	w.conversionMu.Lock()
+	defer w.conversionMu.Unlock()
+	return w.pluginService.SaveConversion(ctx, record)
+}
+
+// DeletesConvertedOriginals reports whether converter's originals are
+// deleted once converted, by its setting.
+func (w *Worker) DeletesConvertedOriginals(ctx context.Context, converter string) (bool, error) {
+	if w.pluginManager == nil {
+		return false, nil
+	}
+	scope, id, _ := strings.Cut(converter, "/")
+	return w.pluginManager.DeletesOriginals(ctx, scope, id)
 }
 
 // OrganizeUploadedBook names and places a Book an Upload added the way a

@@ -211,8 +211,19 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			ID int `json:"id"`
 		} `json:"files"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10}]}`, http.StatusCreated)), &upload))
+	require.NoError(t, json.Unmarshal([]byte(f.request(http.MethodPost, "/api/uploads", `{"files":[{"name":"Dune.epub","size":10},{"name":"Old.lit","size":10}]}`, http.StatusCreated)), &upload))
 	uploadAt := fmt.Sprintf(`{"upload_id":%d,"revision":%d}`, upload.ID, upload.Revision)
+	// The LIT file as it is once it has arrived: one Shisho can't open.
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).
+		Set("status = ?", models.UploadFileStatusProblem).
+		Set("problem = ?", models.UploadFileProblemUnsupported).
+		Where("id = ?", upload.Files[1].ID).
+		Exec(f.ctx)
+	require.NoError(t, err)
+	// A Book of the Upload that Shisho asks about.
+	asked := &models.UploadBook{UploadID: upload.ID, Title: "Dune", Authors: models.StringList{}, Status: models.UploadBookStatusReview, MatchBookID: &seeded.bookID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	_, err = f.db.NewInsert().Model(asked).Exec(f.ctx)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
@@ -868,6 +879,36 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/restore", upload.Files[0].ID),
 			body:   uploadAt,
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "adding an upload's book to a book that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/books/%d/answer", asked.ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"answer":"existing","match_book_id":%d,"book_id":999999}`, upload.ID, upload.Revision, seeded.bookID),
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "answering about a copy that isn't one",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/copy", upload.Files[0].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"answer":"add"}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Shisho isn't asking about this.",
+		},
+		{
+			name:   "moving an upload's file nowhere",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[0].ID),
+			body:   uploadAt,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "This file can't be moved there.",
+		},
+		{
+			name:   "making a file Shisho can't open a book of its own",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[1].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"separate":true}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Shisho can't open this file, so it can only be a supplement.",
+		},
+		{
+			name:   "moving an upload's file to a book that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/move", upload.Files[0].ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"book_id":999999}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
 		},
 		{
 			name:   "adding an upload's books before any arrive",

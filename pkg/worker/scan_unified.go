@@ -128,6 +128,10 @@ type ScanOptions struct {
 
 	// Context (required for FilePath mode)
 	LibraryID int
+	// IntoBookID is the Book a new file joins (FilePath mode), as an Upload
+	// adding a file to a Book chosen for it. Without it, the file's folder
+	// and name decide.
+	IntoBookID int
 
 	// Behavior
 	ForceRefresh  bool // Bypass priority checks, overwrite all metadata
@@ -2868,7 +2872,18 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 
 	// Determine book path
 	bookPath := tempBookPath
-	if isRootLevelFile {
+	var into *models.Book
+	if opts.IntoBookID != 0 {
+		into, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.IntoBookID})
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to retrieve the book to add the file to")
+		}
+		if into.LibraryID != opts.LibraryID {
+			return nil, errors.Errorf("book %d isn't in library %d", into.ID, opts.LibraryID)
+		}
+		bookPath = into.Filepath
+	}
+	if isRootLevelFile && into == nil {
 		// A file that shares its name without the extension with a main file
 		// beside it joins that file's Book, as the files of a Book folder
 		// share one: "Story.epub" and "Story.pdf" are one Book in two formats,
@@ -2884,7 +2899,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 			return nil, err
 		}
 	}
-	if isRootLevelFile && bookPath == "" {
+	if isRootLevelFile && into == nil && bookPath == "" {
 		// For root-level files, compute the expected organized folder path so that
 		// multiple root-level files with the same title/author will share a book.
 		// This ensures "Wind and Truth.epub" and "Wind and Truth.m4b" become one book.
@@ -2909,12 +2924,15 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	}
 
 	// Check if a book already exists for this path
-	existingBook, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{
-		Filepath:  &bookPath,
-		LibraryID: &opts.LibraryID,
-	})
-	if err != nil && !errors.Is(err, errcodes.NotFound("Book")) {
-		return nil, errors.Wrap(err, "failed to check for existing book")
+	existingBook := into
+	if existingBook == nil {
+		existingBook, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{
+			Filepath:  &bookPath,
+			LibraryID: &opts.LibraryID,
+		})
+		if err != nil && !errors.Is(err, errcodes.NotFound("Book")) {
+			return nil, errors.Wrap(err, "failed to check for existing book")
+		}
 	}
 
 	// Create or reuse book

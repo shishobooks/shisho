@@ -4,7 +4,7 @@ You can add ebooks and comics to a library from your browser, without copying th
 
 ## Upload Files
 
-Open a library and select **Add books**, or drop files or folders anywhere on the library page.
+Open a library and select **Add books**, or drop files or folders anywhere on the library page. To add files to a book you already have, such as another format, choose **Add files** from the book page's menu. Every file in that upload goes to that book.
 
 Shisho skips hidden files, [sidecar files](./sidecar-files.md), and files matching the `supplement_exclude_patterns` setting. Audiobooks can't be uploaded yet.
 
@@ -24,11 +24,30 @@ Each book starts in the library you uploaded from, and you can send any book to 
 
 Files you remove, alone or with their book, stay on the server until the upload ends, so you can put them back until then.
 
-Shisho doesn't check whether a book is already in the library: an uploaded copy is added as a new book.
+If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
+
+### Answer Questions
+
+Shisho asks about:
+
+- **A book you already have.** When a book looks like one in the library you chose, or in another library you can access, choose whether to add its files to that book, to another book you pick, or to a new book.
+- **An exact copy of a file in a library.** Choose whether to leave it out or add another copy. A file chosen twice in one upload is added once.
+
+Books can be added once every question is answered.
+
+### Supplements
+
+Other files in a book's folder go with it as [supplements](./supplement-files.md), and a PDF follows the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, as in a scan. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
+
+### Conversions
+
+A file that an [input converter plugin](./plugins/overview.md) handles, such as a CBR with the CBR Converter, is converted before you review it, by the converters of the library its book goes to. If the chosen library has no converter for a file, choose a library that has one.
+
+The original is kept as a supplement of the book unless the plugin has [Delete originals after converting](./plugins/overview.md#delete-originals-after-converting) on, and no later scan converts it again.
 
 ## Add the Books
 
-You can add books as soon as their files arrive, while others are still sending. Each book gets a new folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. In a library with **Organize file structure during scans** on, the book's files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
+You can add books as soon as their files arrive, while others are still sending. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
 
 ### Discard an Upload
 

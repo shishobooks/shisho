@@ -50,6 +50,16 @@ func refused(err error) error {
 		return errcodes.InvalidState("This file isn't waiting to be sent.")
 	case errors.Is(err, ErrNotRemoved):
 		return errcodes.InvalidState("This file is already in the upload.")
+	case errors.Is(err, ErrQuestionsOpen):
+		return errcodes.InvalidState("Answer every question first.")
+	case errors.Is(err, ErrNoQuestion):
+		return errcodes.InvalidState("Shisho isn't asking about this.")
+	case errors.Is(err, ErrLibraryBookNotFound):
+		return errcodes.NotFound("Book")
+	case errors.Is(err, ErrCantBeMain):
+		return errcodes.InvalidState("Shisho can't open this file, so it can only be a supplement.")
+	case errors.Is(err, ErrCantMove):
+		return errcodes.ValidationError("This file can't be moved there.")
 	}
 	return err
 }
@@ -262,4 +272,76 @@ func (h *handler) respond(c echo.Context, fn func() (UploadResponse, error)) err
 		return refused(err)
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+func (h *handler) answer(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := AnswerPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.Answer(c.Request().Context(), user, bookID, params)
+	})
+}
+
+func (h *handler) answerCopy(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := CopyAnswerPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.AnswerCopy(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) moveFile(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := MovePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.Move(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) setRole(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := RolePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetRole(c.Request().Context(), user, fileID, params)
+	})
 }

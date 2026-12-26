@@ -182,14 +182,57 @@ func writeQAPlugins(pluginDir string) error {
 	return nil
 }
 
-// printQAPlugins says where the QA metadata plugins are and how to turn
-// them on.
+// qaConverterID is the input converter the QA server puts in its local
+// plugins folder: the qa-wrap test converter, which wraps a .qaw text file
+// into an EPUB named after it. Its output replaces its source, so its
+// Delete originals setting can be turned on and off by hand.
+const qaConverterID = "qa-wrap"
+
+// writeQAConverter writes the QA converter into pluginDir's local scope,
+// from the worker's test plugin in the repository at root.
+func writeQAConverter(root, pluginDir string) error {
+	mainJS, err := os.ReadFile(filepath.Join(root, "pkg", "worker", "testdata", "plugins", qaConverterID, "main.js"))
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	manifest, err := json.MarshalIndent(map[string]any{
+		"manifestVersion": 1,
+		"id":              qaConverterID,
+		"name":            "QA Wrap",
+		"version":         "1.0.0",
+		"description":     "A test converter for QA: it wraps a .qaw text file into an EPUB named after it.",
+		"capabilities": map[string]any{
+			"inputConverter": map[string]any{
+				"description":    "Wraps .qaw text files into EPUBs",
+				"sourceTypes":    []string{"qaw"},
+				"targetTypes":    []string{"epub"},
+				"replacesSource": true,
+			},
+		},
+	}, "", "  ")
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	dir := filepath.Join(pluginDir, "local", qaConverterID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o600); err != nil {
+		return errors.WithStack(err)
+	}
+	return errors.WithStack(os.WriteFile(filepath.Join(dir, "main.js"), mainJS, 0o600))
+}
+
+// printQAPlugins says where the QA metadata plugins and the QA converter
+// are and how to turn them on.
 func printQAPlugins() {
 	var names []string
 	for _, p := range qaPlugins() {
 		names = append(names, p.name)
 	}
 	fmt.Printf("Metadata: %s, local metadata plugins with fixed results that log each search.\n"+
-		"          Turn them on in Administration > Plugins: Scan for Local Plugins, then open each and turn on Enabled.\n",
+		"          Turn them on in Administration > Plugins: Scan for Local Plugins, then open each and turn on Enabled.\n"+
+		"Convert:  QA Wrap, a local converter that wraps .qaw files into EPUBs, turned on the same way.\n"+
+		"          Its \"Delete originals after converting\" setting decides whether the .qaw is kept as a supplement.\n",
 		strings.Join(names, " and "))
 }

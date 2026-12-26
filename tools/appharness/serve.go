@@ -83,7 +83,9 @@ func runServe(ctx context.Context, args []string) error {
 	dir := run.Path
 
 	library := filepath.Join(dir, "library")
+	seededLibrary := ""
 	if !*empty {
+		seededLibrary = library
 		if err := writeFixtures(ctx, env.CurrentRoot, library, true); err != nil {
 			return errors.Wrap(err, "make fixtures")
 		}
@@ -112,13 +114,16 @@ func runServe(ctx context.Context, args []string) error {
 	if err := writeQAPlugins(filepath.Join(dir, "plugins")); err != nil {
 		return errors.Wrap(err, "write the QA metadata plugins")
 	}
+	if err := writeQAConverter(env.CurrentRoot, filepath.Join(dir, "plugins")); err != nil {
+		return errors.Wrap(err, "write the QA converter")
+	}
 	srv, err := startServer(ctx, env.CurrentRoot, dir, binary, host, lease.Port(), serverEnv...)
 	if err != nil {
 		return err
 	}
 	defer srv.Stop()
 	samples := filepath.Join(dir, "upload-samples")
-	if err := writeUploadSamples(ctx, samples, bigUploadSampleSize); err != nil {
+	if err := writeUploadSamples(ctx, samples, seededLibrary, bigUploadSampleSize); err != nil {
 		return errors.Wrap(err, "write the upload samples")
 	}
 	printUploads := func() {

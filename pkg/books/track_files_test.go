@@ -40,7 +40,7 @@ func assertGone(t *testing.T, path string) {
 func TestDeleteFileAndCleanup_DeletesEveryTrack(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
-	library, book := setupTestLibraryAndBook(t, db)
+	_, book := setupTestLibraryAndBook(t, db)
 	epub := testgen.WriteFile(t, book.Filepath, "book.epub", []byte("epub"))
 	setupTestFile(t, db, book, models.FileTypeEPUB, epub)
 	file := setupTrackFile(t, db, book, models.FileTypeMP3,
@@ -50,7 +50,7 @@ func TestDeleteFileAndCleanup_DeletesEveryTrack(t *testing.T) {
 	// Shisho's own files in a disc folder don't keep it.
 	require.NoError(t, os.WriteFile(filepath.Join(book.Filepath, "CD 2", ".DS_Store"), nil, 0o644))
 
-	result, err := NewService(db, appsettings.NewService(db)).DeleteFileAndCleanup(context.Background(), file.ID, library, map[string]struct{}{models.FileTypeEPUB: {}})
+	result, err := NewService(db, appsettings.NewService(db)).DeleteFileAndCleanup(context.Background(), file.ID, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 	assert.False(t, result.BookDeleted)
 

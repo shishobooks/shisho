@@ -780,7 +780,7 @@ func TestDeleteFileAndCleanup_DeletesFileAndKeepsBook(t *testing.T) {
 
 	// Delete first file (pass nil for supportedTypes since another main file exists)
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, file1.ID, library, nil)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, file1.ID, nil)
 	require.NoError(t, err)
 
 	assert.False(t, result.BookDeleted, "book should not be deleted")
@@ -852,7 +852,7 @@ func TestDeleteFileAndCleanup_DeletesBookWhenLastFile(t *testing.T) {
 
 	// Delete the only file (pass nil for supportedTypes since there are no supplements)
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, library, nil)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, nil)
 	require.NoError(t, err)
 
 	assert.True(t, result.BookDeleted, "book should be deleted when last file removed")
@@ -873,8 +873,10 @@ func TestDeleteFileAndCleanup_CleansUpDirectoryWithIgnoredFiles(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 
-	// Create temp directory for the book
-	bookDir := t.TempDir()
+	// Create the book's folder in the library's
+	libDir := t.TempDir()
+	bookDir := filepath.Join(libDir, "Test Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
 
 	// Create library with OrganizeFileStructure enabled
 	library := &models.Library{
@@ -883,6 +885,8 @@ func TestDeleteFileAndCleanup_CleansUpDirectoryWithIgnoredFiles(t *testing.T) {
 		OrganizeFileStructure: true,
 	}
 	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libDir}).Exec(ctx)
 	require.NoError(t, err)
 
 	// Create book
@@ -925,7 +929,7 @@ func TestDeleteFileAndCleanup_CleansUpDirectoryWithIgnoredFiles(t *testing.T) {
 
 	// Delete the only file; .DS_Store is on the fixed junk list
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, library, nil)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, nil)
 	require.NoError(t, err)
 
 	assert.True(t, result.BookDeleted, "book should be deleted when last file removed")
@@ -940,8 +944,10 @@ func TestDeleteFileAndCleanup_CleansUpCoverAndSidecarFiles(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 
-	// Create temp directory for the book
-	bookDir := t.TempDir()
+	// Create the book's folder in the library's
+	libDir := t.TempDir()
+	bookDir := filepath.Join(libDir, "Test Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
 
 	// Create library with OrganizeFileStructure enabled
 	library := &models.Library{
@@ -950,6 +956,8 @@ func TestDeleteFileAndCleanup_CleansUpCoverAndSidecarFiles(t *testing.T) {
 		OrganizeFileStructure: true,
 	}
 	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libDir}).Exec(ctx)
 	require.NoError(t, err)
 
 	// Create book
@@ -1004,7 +1012,7 @@ func TestDeleteFileAndCleanup_CleansUpCoverAndSidecarFiles(t *testing.T) {
 
 	// Delete the only file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, library, nil)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, file.ID, nil)
 	require.NoError(t, err)
 
 	assert.True(t, result.BookDeleted, "book should be deleted when last file removed")
@@ -1029,7 +1037,7 @@ func TestDeleteFileAndCleanup_FileNotFound(t *testing.T) {
 
 	// Try to delete a non-existent file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	_, err = bookSvc.DeleteFileAndCleanup(ctx, 99999, library, nil)
+	_, err = bookSvc.DeleteFileAndCleanup(ctx, 99999, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
@@ -1198,7 +1206,7 @@ func TestDeleteFileAndCleanup_PromotesSupplementWhenLastMainDeleted(t *testing.T
 
 	// Delete the main file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, library, supportedTypes)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, supportedTypes)
 	require.NoError(t, err)
 
 	// Book should NOT be deleted (supplement was promoted)
@@ -1292,7 +1300,7 @@ func TestDeleteFileAndCleanup_DeletesBookWhenOnlyUnsupportedSupplementsRemain(t 
 
 	// Delete the main file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, library, supportedTypes)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, supportedTypes)
 	require.NoError(t, err)
 
 	// Book SHOULD be deleted (no promotable supplements)
@@ -1383,7 +1391,7 @@ func TestDeleteFileAndCleanup_PromotesPDFSupplementWhenLastMainFileDeleted(t *te
 
 	// Delete the main file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, library, supportedTypes)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, supportedTypes)
 	require.NoError(t, err)
 
 	// Book should NOT be deleted (PDF supplement was promoted)
@@ -1494,7 +1502,7 @@ func TestDeleteFileAndCleanup_PromotesOldestSupplementFirst(t *testing.T) {
 
 	// Delete the main file
 	bookSvc := NewService(db, appsettings.NewService(db))
-	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, library, supportedTypes)
+	result, err := bookSvc.DeleteFileAndCleanup(ctx, mainFile.ID, supportedTypes)
 	require.NoError(t, err)
 
 	// Book should NOT be deleted

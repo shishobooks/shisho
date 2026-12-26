@@ -31,9 +31,12 @@ const uploadSampleDRM = `<?xml version="1.0"?>
 
 // writeUploadSamples writes files to drop on the upload page into dir: a
 // folder of unrelated ebooks, one title as an EPUB and a PDF in different
-// folders, comics, a file of bigSize bytes or so, and files Shisho skips or
-// can't add (DRM-protected, damaged, LIT, audio, hidden).
-func writeUploadSamples(ctx context.Context, dir string, bigSize int) (err error) {
+// folders, comics, a file of bigSize bytes or so, files Shisho skips or
+// can't add (DRM-protected, damaged, LIT, audio, hidden), a Book with a map
+// and notes beside it, a file the QA converter converts, and another
+// edition of a seeded Book. With the seeded library's folder, it also
+// copies one of its files, so the upload asks about the copy.
+func writeUploadSamples(ctx context.Context, dir, library string, bigSize int) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			failure, ok := r.(fixtureFailure)
@@ -108,6 +111,33 @@ func writeUploadSamples(ctx context.Context, dir string, bigSize int) (err error
 	// Refused by its name before it's sent, so any bytes do.
 	write(cant, "Chapter 1.mp3", []byte("an audiobook track"))
 	write(cant, ".hidden.epub", []byte("skipped before it's sent"))
+
+	// The map follows Scan's rule for PDFs named like a supplement, and the
+	// LIT, which Shisho can't open, goes with the Book as one too.
+	extras := folder("With a map and notes")
+	testgen.GenerateEPUB(t, extras, "The Tide Atlas.epub", testgen.EPUBOptions{
+		Title: "The Tide Atlas", Authors: []string{"Rhea Calder"}, HasCover: true,
+	})
+	testgen.GeneratePDF(t, extras, "Map.pdf", testgen.PDFOptions{PageCount: 1})
+	write(extras, "Notes.lit", []byte("the author's notes, as a LIT file"))
+
+	// The QA Wrap converter (qaplugins.go) wraps this into an EPUB.
+	write(folder("To convert"), "Harbor Lights.qaw", []byte("A short story about a harbor at night.\n"))
+
+	// Seeded Books: Orchard Ledger by the same author with another
+	// description is another edition, and the copy is the seeded file itself.
+	seeded := folder("Already in a library")
+	testgen.GenerateEPUB(t, seeded, "Orchard Ledger.epub", testgen.EPUBOptions{
+		Title: "Orchard Ledger", Authors: []string{"Ola Orchardist"}, HasCover: true,
+		Description: "Another edition's description.",
+	})
+	if library != "" {
+		original, err := os.ReadFile(filepath.Join(library, "Paper Compass", "novel.epub"))
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		write(seeded, "Paper Compass.epub", original)
+	}
 	return nil
 }
 

@@ -14,8 +14,10 @@ package uploads
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -54,6 +56,16 @@ var (
 	ErrNoneUploadable  = errors.New("none of the files can be uploaded")
 	ErrTransferDone    = errors.New("the file isn't waiting to arrive")
 	ErrNotRemoved      = errors.New("the file isn't out of the upload")
+
+	ErrQuestionsOpen       = errors.New("questions are still unanswered")
+	ErrNoQuestion          = errors.New("nothing is asked about this")
+	ErrLibraryBookNotFound = errors.New("no such book in the user's libraries")
+	ErrCantBeMain          = errors.New("the file can only be a supplement")
+	ErrCantMove            = errors.New("the file can't be moved there")
+	// ErrMislabeled is a file whose contents aren't the type its name
+	// says, such as a .cbz that is really a RAR, which only an input
+	// converter makes a Book's file of.
+	ErrMislabeled = errors.New("the file's contents aren't the type its name says")
 )
 
 // DisabledError is uploading turned off, with why.
@@ -66,14 +78,33 @@ func (e *DisabledError) Error() string { return e.Reason }
 type Importer interface {
 	// ParseUpload reads a held file's metadata, with the title a Book of it
 	// would get, from name when the metadata has none. A DRM-protected file
-	// returns mediafile.ErrDRMProtected, and any other error means Shisho
-	// can't read it.
+	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
+	// and any other error means Shisho can't read it.
 	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
 	// UploadFileTypeSupported reports whether Shisho can open a file of
 	// fileType as a Book's file.
 	UploadFileTypeSupported(fileType string) bool
-	// ImportUpload imports a file placed in a Library, without enrichers.
-	ImportUpload(ctx context.Context, libraryID int, path string) (fileID, bookID int, err error)
+	// ImportUpload imports a file placed in a Library, without enrichers,
+	// into the Book opts names or else the one a Scan would put it in.
+	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
+	// UploadConverters names the input converters of a Library that a held
+	// file named name, at path, is offered to, in their order there, empty
+	// when there are none. A file of a built-in type is offered only to
+	// those that read what its contents really are, since it's converted
+	// only when they aren't what its name says.
+	UploadConverters(ctx context.Context, libraryID int, name, path string) ([]string, error)
+	// ConvertUpload offers the file at source to a Library's input
+	// converters in order, as a Scan does, and moves what the first to
+	// convert it made into a folder in dir. It returns that file's path and the
+	// converter, or "" for both when none converted it.
+	ConvertUpload(ctx context.Context, libraryID int, source, dir string) (output, converter string, err error)
+	// RecordUploadConversion records that converter made output from
+	// source, both placed in a Library, as a Scan records a conversion it
+	// made, so no later Scan converts source again.
+	RecordUploadConversion(ctx context.Context, converter, source, output string) error
+	// DeletesConvertedOriginals reports whether converter's originals are
+	// deleted once converted.
+	DeletesConvertedOriginals(ctx context.Context, converter string) (bool, error)
 	// OrganizeUploadedBook finishes a Book once its files are imported,
 	// organizing it when organize is set.
 	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
@@ -83,6 +114,15 @@ type Importer interface {
 	// ClaimUploadFolder keeps Scans and the monitor out of dir until
 	// release is called.
 	ClaimUploadFolder(dir string) (release func())
+}
+
+// ImportOptions say which Book an imported file joins and as what.
+type ImportOptions struct {
+	// IntoBookID is the Book the file joins, 0 for the one a Scan would
+	// put it in.
+	IntoBookID int
+	// Supplement imports the file as a supplement of IntoBookID.
+	Supplement bool
 }
 
 // Service runs Uploads. One is shared by the routes and the worker, since
@@ -105,6 +145,9 @@ type Service struct {
 
 	locksMu sync.Mutex
 	locks   map[int]*sync.Mutex
+	// placing is held while a file is placed beside an existing Book's
+	// files and imported, so two Uploads never take the same free name.
+	placing sync.Mutex
 	// admitting is held while a transfer's space is checked and reserved.
 	admitting sync.Mutex
 	// adding holds the Uploads whose Books are being added.
@@ -231,23 +274,87 @@ func (s *Service) Current(ctx context.Context, user *models.User) (UploadRespons
 	return s.buildUploadResponse(ctx, upload)
 }
 
-// buildUploadResponse is an Upload with its Books and files, and how much
-// of each file still arriving is held.
+// buildUploadResponse is an Upload with its Books and files, how much of
+// each file still arriving is held, what Shisho asks, and the Books in
+// libraries those are about.
 func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload) (UploadResponse, error) {
-	books, err := s.uploadBooks(ctx, s.db, upload.ID)
+	r, err := s.loadReview(ctx, s.db, upload)
 	if err != nil {
 		return UploadResponse{}, err
 	}
-	files, err := s.uploadFiles(ctx, s.db, upload.ID)
-	if err != nil {
-		return UploadResponse{}, err
+	resp := UploadResponse{
+		Upload:        *upload,
+		Books:         make([]UploadBookResponse, 0, len(r.books)),
+		Files:         make([]UploadFileResponse, 0, len(r.files)),
+		LibraryBooks:  []UploadLibraryBook{},
+		QuestionsLeft: r.questionsLeft(),
+		Pending:       r.pending(),
 	}
-	resp := UploadResponse{Upload: *upload, Books: books, Files: make([]UploadFileResponse, 0, len(files))}
-	if resp.Books == nil {
-		resp.Books = []*models.UploadBook{}
+	ids := map[int]bool{}
+	if upload.BookID != nil {
+		ids[*upload.BookID] = true
 	}
-	for _, f := range files {
-		item := UploadFileResponse{UploadFile: *f}
+	for _, b := range r.books {
+		question, asking := r.question(b)
+		resp.Books = append(resp.Books, UploadBookResponse{
+			UploadBook: *b,
+			Question:   question,
+			Asking:     asking,
+			LeftOut:    r.bookLeftOut(b),
+			Converting: r.converting(b),
+			Blocked:    r.blocked(b),
+			Addable:    r.addable(b),
+			TargetLost: b.Status == models.UploadBookStatusReview && r.targetLost(b),
+		})
+		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
+			if id != nil {
+				ids[*id] = true
+			}
+		}
+	}
+	var copied []int
+	for _, f := range r.files {
+		if f.CopyOfFileID != nil && !r.lostCopies[*f.CopyOfFileID] {
+			copied = append(copied, *f.CopyOfFileID)
+		}
+	}
+	copyBooks := map[int]int{}
+	if len(copied) > 0 {
+		var rows []struct {
+			ID     int `bun:"id"`
+			BookID int `bun:"book_id"`
+		}
+		if err := s.db.NewSelect().Model((*models.File)(nil)).Column("id", "book_id").
+			Where("id IN (?)", bun.List(copied)).Scan(ctx, &rows); err != nil {
+			return UploadResponse{}, errors.WithStack(err)
+		}
+		for _, row := range rows {
+			copyBooks[row.ID] = row.BookID
+			ids[row.BookID] = true
+		}
+	}
+	deletes := map[string]bool{}
+	for _, f := range r.files {
+		item := UploadFileResponse{UploadFile: *f, CanBeMain: r.canBeMain(f), AskingCopy: r.askingCopy(f)}
+		if f.ConvertedStorageID != nil {
+			with := withOf(f)
+			name := withExtension(f.Name, *f.ConvertedStorageID)
+			item.ConvertedName, item.ConvertedFrom = &name, &with.From
+			gone, ok := deletes[with.By]
+			if !ok {
+				gone, err = s.importer.DeletesConvertedOriginals(ctx, with.By)
+				if err != nil {
+					return UploadResponse{}, err
+				}
+				deletes[with.By] = gone
+			}
+			item.KeepsOriginal = !gone
+		}
+		if f.CopyOfFileID != nil {
+			if bookID, ok := copyBooks[*f.CopyOfFileID]; ok {
+				item.CopyOfBookID = &bookID
+			}
+		}
 		if f.Status == models.UploadFileStatusWaiting {
 			received, started, err := s.received(f)
 			if err != nil {
@@ -258,6 +365,30 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			}
 		}
 		resp.Files = append(resp.Files, item)
+	}
+	list := make([]int, 0, len(ids))
+	for id := range ids {
+		list = append(list, id)
+	}
+	books, err := libraryBooks(ctx, s.db, list)
+	if err != nil {
+		return UploadResponse{}, err
+	}
+	// Only Books in libraries the user can still access are shown.
+	user, err := s.uploadUser(ctx, upload)
+	if err != nil {
+		return UploadResponse{}, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(books)) {
+		b := books[id]
+		if user == nil || !user.HasLibraryAccess(b.LibraryID) {
+			continue
+		}
+		item := UploadLibraryBook{ID: b.ID, Title: b.Title, Authors: authorNames(b), LibraryID: b.LibraryID, FileTypes: mainFileTypes(b)}
+		if b.Library != nil {
+			item.LibraryName = b.Library.Name
+		}
+		resp.LibraryBooks = append(resp.LibraryBooks, item)
 	}
 	return resp, nil
 }
@@ -275,9 +406,13 @@ func (s *Service) received(f *models.UploadFile) (int64, bool, error) {
 	return info.Size(), true, nil
 }
 
-// removeHeld deletes the files Shisho holds for f: its bytes and the
-// transfer's record. Nothing else in upload_dir is ever deleted.
+// removeHeld deletes the files Shisho holds for f: its bytes, the
+// transfer's record, and what it was converted to. Nothing else in
+// upload_dir is ever deleted.
 func (s *Service) removeHeld(f *models.UploadFile) {
+	if f.ConvertedStorageID != nil {
+		s.removeConverted(*f.ConvertedStorageID)
+	}
 	for _, path := range []string{s.heldPath(f), s.heldPath(f) + ".info"} {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			logger.New().Warn("failed to delete an uploaded file", logger.Data{"path": path, "error": err.Error()})

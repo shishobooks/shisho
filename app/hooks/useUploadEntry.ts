@@ -1,10 +1,12 @@
 // Hooks for starting and continuing an Upload from anywhere in Shisho
 // (ADR 0040).
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
   useCreateUpload,
   useCurrentUpload,
+  useFinishUpload,
   useUploadOptions,
 } from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
@@ -21,10 +23,16 @@ import { formatCount, formatList } from "@/utils/format";
 
 /**
  * The upload page. An Upload isn't any one library's, so the page is
- * outside them; the library it's opened from is where new Books start.
+ * outside them; the library it's opened from is where new Books start. From
+ * a Book's page ("Add files"), every file goes to that Book.
  */
-export const uploadPath = (libraryId?: number) =>
-  libraryId === undefined ? "/upload" : `/upload?library=${libraryId}`;
+export const uploadPath = (libraryId?: number, bookId?: number) => {
+  const params = new URLSearchParams();
+  if (libraryId !== undefined) params.set("library", String(libraryId));
+  if (bookId !== undefined) params.set("book", String(bookId));
+  const query = params.toString();
+  return query ? `/upload?${query}` : "/upload";
+};
 
 /**
  * What a link to the upload page can say: the done Upload it's finishing,
@@ -42,18 +50,11 @@ export const useCanUpload = () => {
  * Whether an Upload has nothing left to arrive or to add, so starting
  * another finishes it.
  */
-export const uploadIsDone = (upload: UploadResponse) =>
-  !upload.files.some(
-    (f) => f.status === "waiting" || f.status === "checking",
-  ) &&
-  !upload.books.some(
-    (b) =>
-      b.status === "review" || b.status === "queued" || b.status === "adding",
-  );
+export const uploadIsDone = (upload: UploadResponse) => !upload.pending;
 
 /** The user's Upload still going, if any: one that's done doesn't count. */
-export const useOpenUpload = () => {
-  const current = useCurrentUpload();
+export const useOpenUpload = (enabled = true) => {
+  const current = useCurrentUpload({ enabled });
   return current.data && !uploadIsDone(current.data) ? current.data : null;
 };
 
@@ -62,10 +63,10 @@ export const useOpenUpload = () => {
  * library page. While uploading is off on the server only an open Upload
  * is offered, which can still be finished or discarded.
  */
-export const useOffersUploads = () => {
+export const useOffersUploads = (enabled = true) => {
   const canUpload = useCanUpload();
-  const options = useUploadOptions();
-  const open = useOpenUpload();
+  const options = useUploadOptions({ enabled });
+  const open = useOpenUpload(enabled);
   // Not before the options say uploading is on, so entry points don't show
   // and then go.
   return (
@@ -78,9 +79,10 @@ export const useOffersUploads = () => {
 /**
  * Sends files the user chose: a new Upload of them, or, while one is open,
  * the files of it the user chose again to continue them. Anything else
- * chosen while one is open is refused.
+ * chosen while one is open is refused. A new Upload's Books start in
+ * libraryId, or every file goes to the library's Book bookId.
  */
-export const useSendChosenFiles = (libraryId?: number) => {
+export const useSendChosenFiles = (libraryId?: number, bookId?: number) => {
   const open = useOpenUpload();
   const create = useCreateUpload();
   return async (chosen: ChosenFile[]) => {
@@ -123,6 +125,7 @@ export const useSendChosenFiles = (libraryId?: number) => {
     try {
       const created = await create.mutateAsync({
         library_id: libraryId,
+        book_id: bookId,
         files: describeFiles(chosen),
       });
       transfers.send(
@@ -134,5 +137,32 @@ export const useSendChosenFiles = (libraryId?: number) => {
       toastRequestError(err, "Failed to start the upload");
       return false;
     }
+  };
+};
+
+/**
+ * Opens the upload page to start an Upload, finishing the last one first
+ * when it has nothing left to do, as Add books does.
+ */
+export const useStartUpload = (enabled = true) => {
+  const open = useOpenUpload(enabled);
+  const current = useCurrentUpload({ enabled });
+  const finish = useFinishUpload();
+  const navigate = useNavigate();
+  return (libraryId?: number, bookId?: number) => {
+    const done = !open && current.data ? current.data.id : undefined;
+    if (done !== undefined) {
+      finish
+        .mutateAsync(done)
+        .catch((err) =>
+          toastRequestError(err, "Failed to finish the last upload"),
+        );
+    }
+    navigate(uploadPath(libraryId, bookId), {
+      state:
+        done !== undefined
+          ? ({ finishing: done } satisfies UploadPageState)
+          : undefined,
+    });
   };
 };

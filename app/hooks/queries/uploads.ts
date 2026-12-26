@@ -10,7 +10,10 @@ import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   ChangePayload,
   CreateUploadPayload,
+  MovePayload,
   SetDestinationPayload,
+  UploadBookAnswer,
+  UploadCopyAnswer,
   UploadOptionsResponse,
   UploadResponse,
 } from "@/types";
@@ -26,16 +29,19 @@ export enum QueryKey {
 }
 
 // Uploading doesn't exist in Demo Mode, so nothing about it is asked for.
-const useUploadsOn = () => {
+const useUploadsOn = (enabled = true) => {
   const { demoMode } = useAuth();
-  return useRequires("uploads:write", !demoMode);
+  return useRequires("uploads:write", enabled && !demoMode);
 };
+
+/** For a caller that needs uploading only sometimes, as on a Share Link. */
+type UploadQueryOptions = { enabled?: boolean };
 
 // Whether uploading is on, and the Library paths the user can send Books
 // to.
-export const useUploadOptions = () =>
+export const useUploadOptions = ({ enabled }: UploadQueryOptions = {}) =>
   useQuery<UploadOptionsResponse, ShishoAPIError>({
-    enabled: useUploadsOn(),
+    enabled: useUploadsOn(enabled),
     queryKey: [QueryKey.UploadOptions],
     queryFn: ({ signal }) =>
       API.request("GET", "/uploads/options", null, null, signal),
@@ -43,9 +49,9 @@ export const useUploadOptions = () =>
 
 // The user's open Upload, or null when there is none. The server answers no
 // content when there's none, so a 404 is a failure to load.
-export const useCurrentUpload = () =>
+export const useCurrentUpload = ({ enabled }: UploadQueryOptions = {}) =>
   useQuery<UploadResponse | null, ShishoAPIError>({
-    enabled: useUploadsOn(),
+    enabled: useUploadsOn(enabled),
     queryKey: [QueryKey.CurrentUpload],
     queryFn: async ({ signal }) =>
       (await API.request<UploadResponse | undefined>(
@@ -88,12 +94,15 @@ export const refreshCurrentUpload = (queryClient: QueryClient) => {
 };
 
 /**
- * Refetches what adding Books changes: the Books of every library, the
- * libraries' summaries, and Getting Started, whose first step is having a
- * Book.
+ * Refetches what adding Books changes: the Books of every library, each
+ * Book's page, since files can join a Book there already, the libraries'
+ * summaries, and Getting Started, whose first step is having a Book.
  */
 export const invalidateAddedBooks = (queryClient: QueryClient) => {
   void queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });
+  void queryClient.invalidateQueries({
+    queryKey: [BooksQueryKey.RetrieveBook],
+  });
   void queryClient.invalidateQueries({
     queryKey: [LibrariesQueryKey.UserLibraries],
   });
@@ -190,6 +199,58 @@ export const useRemoveUploadFile = () =>
 export const useRestoreUploadFile = () =>
   useUploadChange<number>((fileId, at) =>
     API.request("POST", `/uploads/current/files/${fileId}/restore`, at),
+  );
+
+/** Answers whether a Book is the one Shisho found in a library. */
+export const useAnswerUploadBook = () =>
+  useUploadChange<{
+    bookId: number;
+    answer: UploadBookAnswer;
+    matchBookId: number;
+    /** Another library Book to add the files to than the one asked about. */
+    otherBookId?: number;
+  }>(({ bookId, answer, matchBookId, otherBookId }, at) =>
+    API.request("POST", `/uploads/current/books/${bookId}/answer`, {
+      ...at,
+      answer,
+      match_book_id: matchBookId,
+      ...(otherBookId === undefined ? {} : { book_id: otherBookId }),
+    }),
+  );
+
+/** Answers whether an exact copy of a library's file is added. */
+export const useAnswerUploadCopy = () =>
+  useUploadChange<{ fileId: number; answer: UploadCopyAnswer }>(
+    ({ fileId, answer }, at) =>
+      API.request("POST", `/uploads/current/files/${fileId}/copy`, {
+        ...at,
+        answer,
+      }),
+  );
+
+/**
+ * Moves a file to another of the Upload's Books, a Book in a library, or a
+ * Book of its own.
+ */
+export const useMoveUploadFile = () =>
+  useUploadChange<{
+    fileId: number;
+    to: Omit<MovePayload, keyof ChangePayload>;
+  }>(({ fileId, to }, at) =>
+    API.request("POST", `/uploads/current/files/${fileId}/move`, {
+      ...to,
+      ...at,
+    }),
+  );
+
+/** Makes a file a supplement of its Book, or a main file. */
+export const useSetUploadFileRole = () =>
+  useUploadChange<{ fileId: number; supplement: boolean }>(
+    ({ fileId, supplement }, at) =>
+      API.request("POST", `/uploads/current/files/${fileId}/role`, {
+        ...at,
+        supplement,
+      }),
   );
 
 export const useAddUploadBooks = () =>

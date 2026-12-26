@@ -32,9 +32,23 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
       library_path_id: 1,
       error: null,
       book_id: status === "added" ? 9 : null,
+      target_book_id: null,
+      match_book_id: null,
+      answer: null,
+      question: null,
+      asking: false,
+      left_out: false,
+      converting: false,
+      blocked: null,
+      addable: status === "review",
+      target_lost: false,
     },
   ],
   files: [],
+  book_id: null,
+  library_books: [],
+  questions_left: 0,
+  pending: status !== "added",
 });
 
 describe("Upload changes", () => {

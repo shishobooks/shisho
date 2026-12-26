@@ -25,6 +25,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/jobs"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/server"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/shishobooks/shisho/pkg/uploads"
@@ -46,9 +47,14 @@ type fixture struct {
 	w       *worker.Worker
 	handler http.Handler
 	authSvc *auth.Service
-	lib     *models.Library
-	libDir  string
-	user    *models.User
+	plugins *plugins.Service
+	pm      *plugins.Manager
+	// pluginDir and dataDir are the plugin manager's, when it has one.
+	pluginDir string
+	dataDir   string
+	lib       *models.Library
+	libDir    string
+	user      *models.User
 }
 
 type fixtureOptions struct {
@@ -56,6 +62,8 @@ type fixtureOptions struct {
 	uploadDir    string
 	// uploadDirInCache, when set, puts upload_dir at this path in cache_dir.
 	uploadDirInCache string
+	// plugins gives the worker a plugin manager, for input converters.
+	plugins bool
 }
 
 func newFixture(t *testing.T, opts fixtureOptions) *fixture {
@@ -70,6 +78,11 @@ func newFixture(t *testing.T, opts fixtureOptions) *fixture {
 		cfg.UploadDir = filepath.Join(cfg.CacheDir, opts.uploadDirInCache)
 	}
 	f := &fixture{t: t, ctx: ctx, db: db, cfg: cfg, libDir: t.TempDir()}
+	if opts.plugins {
+		f.pluginDir, f.dataDir = t.TempDir(), t.TempDir()
+		f.plugins = plugins.NewService(db)
+		f.pm = plugins.NewManager(f.plugins, f.pluginDir, f.dataDir)
+	}
 	f.lib = &models.Library{
 		Name:                  "Books",
 		CoverAspectRatio:      "book",
@@ -86,8 +99,8 @@ func newFixture(t *testing.T, opts fixtureOptions) *fixture {
 // starting does.
 func (f *fixture) start() {
 	f.t.Helper()
-	f.w = worker.New(f.cfg, f.db, nil, nil, nil, nil, nil, nil)
-	srv, err := server.New(f.cfg, f.db, f.w, nil, nil, nil, nil, nil, nil, nil)
+	f.w = worker.New(f.cfg, f.db, f.plugins, f.pm, nil, nil, nil, nil)
+	srv, err := server.New(f.cfg, f.db, f.w, f.plugins, f.pm, nil, nil, nil, nil, nil)
 	require.NoError(f.t, err)
 	f.handler = srv.Handler
 	f.authSvc = auth.NewService(f.db, f.cfg.JWTSecret, f.cfg.SessionDuration())
@@ -184,7 +197,7 @@ func file(t *testing.T, resp uploads.UploadResponse, name string) uploads.Upload
 }
 
 // book is the Upload's Book titled title.
-func book(t *testing.T, resp uploads.UploadResponse, title string) *models.UploadBook {
+func book(t *testing.T, resp uploads.UploadResponse, title string) uploads.UploadBookResponse {
 	t.Helper()
 	for _, b := range resp.Books {
 		if b.Title == title {
@@ -192,7 +205,7 @@ func book(t *testing.T, resp uploads.UploadResponse, title string) *models.Uploa
 		}
 	}
 	t.Fatalf("no book %q in the upload", title)
-	return nil
+	return uploads.UploadBookResponse{}
 }
 
 func (f *fixture) startTransfer(fileID int) *httptest.ResponseRecorder {
@@ -347,10 +360,13 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 	}
 	assert.NotContains(t, names, ".DS_Store")
 	assert.NotContains(t, names, "Dune.epub.metadata.json")
-	assert.Equal(t, models.UploadFileProblemUnsupported, *file(t, resp, "Old.lit").Problem)
+	// Sent, since it could be a supplement or a converter's.
+	assert.Equal(t, models.UploadFileStatusWaiting, file(t, resp, "Old.lit").Status)
 	assert.Equal(t, models.UploadFileProblemAudio, *file(t, resp, "Chapter 1.mp3").Problem)
 
-	resp = f.sendAll(resp, sources[:6]...)
+	resp = f.sendAll(resp, sources[:7]...)
+	// Alone, with no Book's folder to join and no converter.
+	assert.Equal(t, models.UploadFileProblemUnsupported, *file(t, resp, "Old.lit").Problem)
 	assert.Equal(t, models.UploadFileProblemDRM, *file(t, resp, "Locked.epub").Problem)
 	assert.Equal(t, models.UploadFileProblemDamaged, *file(t, resp, "Broken.epub").Problem)
 	require.Len(t, resp.Books, 3)
@@ -698,6 +714,9 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 	resp = f.current()
 	_, err := f.db.ExecContext(f.ctx, "DROP TABLE upload_books")
 	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_files")
+	require.NoError(t, err)
+	fileID := resp.Files[0].ID
 
 	for _, req := range []struct {
 		method, path string
@@ -706,7 +725,11 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodGet, "/api/uploads/current", nil},
 		{http.MethodPost, "/api/uploads/current/add", at(resp)},
 		{http.MethodPost, "/api/uploads/current/books/1/remove", at(resp)},
-		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", resp.Files[0].ID), at(resp)},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", fileID), at(resp)},
+		{http.MethodPost, "/api/uploads/current/books/1/answer", uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerNew, MatchBookID: 1}},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/copy", fileID), uploads.CopyAnswerPayload{ChangePayload: at(resp), Answer: models.UploadCopyAnswerAdd}},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", fileID), uploads.MovePayload{ChangePayload: at(resp), Separate: true}},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/role", fileID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true}},
 		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
@@ -805,7 +828,7 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 14)
+	require.Len(t, routes, 18)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
@@ -839,16 +862,20 @@ func TestUpload_DestinationsNeedLibraryAccess(t *testing.T) {
 	rec = f.do(limited, http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 
-	// Access lost before adding: the Book stays in the review with why.
+	// Access lost before adding: the Book stays in the review with why,
+	// and Add has nothing to add.
 	_, err := f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", limited.ID).Exec(f.ctx)
 	require.NoError(t, err)
 	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: limited.ID, LibraryID: &other.ID}).Exec(f.ctx)
 	require.NoError(t, err)
-	resp = f.add()
+	resp = f.current()
 	dune := book(t, resp, "Dune")
-	assert.Equal(t, models.UploadBookStatusReview, dune.Status)
-	require.NotNil(t, dune.Error)
-	assert.Equal(t, "You can no longer add books to this library.", *dune.Error)
+	assert.False(t, dune.Addable)
+	require.NotNil(t, dune.Blocked)
+	assert.Equal(t, "You can no longer add books to "+f.lib.Name+". Choose another library.", *dune.Blocked)
+	rec = f.do(limited, http.MethodPost, "/api/uploads/current/add", at(resp))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Dune").Status)
 	assert.Empty(t, f.libraryBooks())
 }
 

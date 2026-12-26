@@ -15,6 +15,7 @@ type_mappings:
   models.InviteLink: "InviteLink"
   models.Upload: "Upload"
   models.UploadFile: "UploadFile"
+  models.UploadBook: "UploadBook"
   # A model returned by name (not embedded, not field-level `tstype`-overridden)
   # also needs a mapping so tygo emits the bare interface name instead of `any`.
   # books.ts's MoveFilesResponse / MergeBooksResponse return a *models.Book.
@@ -212,7 +213,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/uploads"
     output_path: "app/types/generated/uploads.ts"
     frontmatter: |
-      import { Upload, UploadBook, UploadFile } from "@/types";
+      import { Upload, UploadBook, UploadBookAnswer, UploadCopyAnswer, UploadFile } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

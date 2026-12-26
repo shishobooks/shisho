@@ -24,8 +24,12 @@ var otherAudioExtensions = []string{"aac", "flac", "ogg", "opus", "wav"}
 // has one Upload open at a time: one with nothing left to add is finished
 // first, and otherwise ErrUploadOpen is returned. Hidden files, Shisho's
 // own sidecars and covers, and files the supplement exclusion patterns
-// match are left out. Files Shisho can't add are listed with why and never
-// sent.
+// match are left out. Audiobooks and empty files are listed with why and
+// never sent. A file of a type Shisho can't open is sent, since a converter
+// may make a Book's file of it, or it may be a supplement.
+//
+// From "Add files", payload.BookID names the library's Book every file
+// goes to.
 func (s *Service) Create(ctx context.Context, user *models.User, payload CreateUploadPayload) (UploadResponse, error) {
 	s.ensureRecovered(ctx)
 	if err := s.disabledFor(ctx, user); err != nil {
@@ -66,8 +70,6 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 		switch {
 		case models.IsAudiobookFileType(fileType) || slices.Contains(otherAudioExtensions, fileType):
 			file.Status, file.Problem = models.UploadFileStatusProblem, ptr(models.UploadFileProblemAudio)
-		case !s.importer.UploadFileTypeSupported(fileType):
-			file.Status, file.Problem = models.UploadFileStatusProblem, ptr(models.UploadFileProblemUnsupported)
 		case in.Size == 0:
 			file.Status, file.Problem = models.UploadFileStatusProblem, ptr(models.UploadFileProblemDamaged)
 		}
@@ -77,7 +79,19 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 		return UploadResponse{}, ErrNoneUploadable
 	}
 
-	libraryID, libraryPathID, err := s.startingDestination(ctx, user, payload.LibraryID)
+	startLibrary := payload.LibraryID
+	if payload.BookID != nil {
+		found, err := libraryBooks(ctx, s.db, []int{*payload.BookID})
+		if err != nil {
+			return UploadResponse{}, err
+		}
+		book, ok := found[*payload.BookID]
+		if !ok || !user.HasLibraryAccess(book.LibraryID) {
+			return UploadResponse{}, ErrLibraryBookNotFound
+		}
+		startLibrary = &book.LibraryID
+	}
+	libraryID, libraryPathID, err := s.startingDestination(ctx, user, startLibrary)
 	if err != nil {
 		return UploadResponse{}, err
 	}
@@ -89,6 +103,7 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 		ActiveAt:      now,
 		LibraryID:     libraryID,
 		LibraryPathID: libraryPathID,
+		BookID:        payload.BookID,
 	}
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewInsert().Model(upload).Exec(ctx); err != nil {
@@ -208,7 +223,7 @@ func (s *Service) endLockedIfDone(ctx context.Context, user *models.User, upload
 	if _, adding := s.adding.Load(existing.ID); adding {
 		return false, ErrUploadOpen
 	}
-	pending, err := s.hasPending(ctx, existing.ID)
+	pending, err := s.hasPending(ctx, existing)
 	if err != nil {
 		return false, err
 	}
@@ -218,27 +233,14 @@ func (s *Service) endLockedIfDone(ctx context.Context, user *models.User, upload
 	return true, s.end(ctx, existing)
 }
 
-// hasPending reports whether an Upload still has a file to arrive or be
-// checked, or a Book to add.
-func (s *Service) hasPending(ctx context.Context, uploadID int) (bool, error) {
-	files, err := s.db.NewSelect().Model((*models.UploadFile)(nil)).
-		Where("upload_id = ?", uploadID).
-		Where("status IN (?)", bun.List([]string{models.UploadFileStatusWaiting, models.UploadFileStatusChecking})).
-		Count(ctx)
+// hasPending reports whether an Upload still has a file to arrive, be
+// checked, or be sorted into a Book, or a Book to add.
+func (s *Service) hasPending(ctx context.Context, upload *models.Upload) (bool, error) {
+	r, err := s.loadReview(ctx, s.db, upload)
 	if err != nil {
-		return false, errors.WithStack(err)
+		return false, err
 	}
-	if files > 0 {
-		return true, nil
-	}
-	books, err := s.db.NewSelect().Model((*models.UploadBook)(nil)).
-		Where("upload_id = ?", uploadID).
-		Where("status IN (?)", bun.List([]string{models.UploadBookStatusReview, models.UploadBookStatusQueued, models.UploadBookStatusAdding})).
-		Count(ctx)
-	if err != nil {
-		return false, errors.WithStack(err)
-	}
-	return books > 0, nil
+	return r.pending(), nil
 }
 
 func ptr[T any](v T) *T { return &v }

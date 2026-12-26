@@ -2569,12 +2569,6 @@ func (h *handler) deleteFile(c echo.Context) error {
 		return err
 	}
 
-	// Load library
-	library, err := h.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &file.LibraryID})
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
 	// Build supported types map (native + plugin-registered)
 	supportedTypes := make(map[string]struct{})
 	for _, fileType := range models.BuiltInFileTypes {
@@ -2599,7 +2593,7 @@ func (h *handler) deleteFile(c echo.Context) error {
 	defer h.searchService.ReindexAffected(ctx, affected)
 
 	// Delete file
-	result, err := h.bookService.DeleteFileAndCleanup(ctx, id, library, supportedTypes)
+	result, err := h.bookService.DeleteFileAndCleanup(ctx, id, supportedTypes)
 	if err != nil {
 		return errors.WithStack(err)
 	}

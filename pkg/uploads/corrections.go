@@ -1,0 +1,275 @@
+package uploads
+
+import (
+	"context"
+
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/uptrace/bun"
+)
+
+// The user's answers to what Shisho asks, and their corrections to what it
+// proposes. Each is saved as a change to the Upload (see change), and never
+// undone by what Shisho works out as more files arrive.
+
+// uploadFile is a file of upload.
+func uploadFile(ctx context.Context, db bun.IDB, upload *models.Upload, fileID int) (*models.UploadFile, error) {
+	file := &models.UploadFile{}
+	err := db.NewSelect().Model(file).Where("uf.id = ?", fileID).Where("uf.upload_id = ?", upload.ID).Scan(ctx)
+	if isNoRows(err) {
+		return nil, ErrFileNotFound
+	}
+	return file, errors.WithStack(err)
+}
+
+// Answer says whether a Book is the Book in a library Shisho found it to
+// be: "existing" adds its files to that Book, or to another the user
+// chose, and "new" makes a new Book.
+func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, payload AnswerPayload) (UploadResponse, error) {
+	resp, err := s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		book, err := reviewBook(ctx, tx, upload, bookID)
+		if err != nil {
+			return err
+		}
+		if book.MatchBookID == nil {
+			// Asked about a Book deleted since, which cleared the question.
+			// Its files go to a new Book, which an answer to add them to
+			// it says when the Book is added.
+			stillThere, err := tx.NewSelect().Model((*models.Book)(nil)).Where("id = ?", payload.MatchBookID).Exists(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if stillThere {
+				return ErrNoQuestion
+			}
+			book.Answer, book.TargetBookID, book.UpdatedAt = &payload.Answer, nil, s.now()
+			_, err = tx.NewUpdate().Model(book).Column("answer", "target_book_id", "updated_at").WherePK().Exec(ctx)
+			return errors.WithStack(err)
+		}
+		if *book.MatchBookID != payload.MatchBookID {
+			return ErrStale
+		}
+		book.Answer, book.UpdatedAt = &payload.Answer, s.now()
+		book.TargetBookID = nil
+		if payload.Answer == models.UploadBookAnswerExisting {
+			// The Book asked about, or another the user chose instead.
+			chosen := *book.MatchBookID
+			if payload.BookID != nil {
+				chosen = *payload.BookID
+			}
+			found, err := libraryBooks(ctx, tx, []int{chosen})
+			if err != nil {
+				return err
+			}
+			match, ok := found[chosen]
+			if !ok || !user.HasLibraryAccess(match.LibraryID) {
+				return ErrLibraryBookNotFound
+			}
+			book.TargetBookID = &match.ID
+		}
+		// An answer is the user's own: a Book that couldn't be added for
+		// a question that's now answered says nothing more.
+		book.Error = nil
+		_, err = tx.NewUpdate().Model(book).Column("answer", "target_book_id", "error", "updated_at").WherePK().Exec(ctx)
+		return errors.WithStack(err)
+	})
+	return s.afterChange(ctx, user, resp, err, []int{bookID})
+}
+
+// AnswerCopy says whether an exact copy is added: "leave_out" or "add".
+// Adding one that was left out brings its Book back to the review.
+func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int, payload CopyAnswerPayload) (UploadResponse, error) {
+	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		file, err := uploadFile(ctx, tx, upload, fileID)
+		if err != nil {
+			return err
+		}
+		if file.CopyOfFileID == nil && file.CopyOfUploadFileID == nil {
+			return ErrNoQuestion
+		}
+		// The question stays while the file converts again, so it can be
+		// answered then too.
+		if (file.Status != models.UploadFileStatusReady && file.Status != models.UploadFileStatusConverting) || file.UploadBookID == nil {
+			return ErrNotInReview
+		}
+		book, err := reviewBook(ctx, tx, upload, *file.UploadBookID)
+		if err != nil {
+			return err
+		}
+		file.CopyAnswer, file.UpdatedAt = &payload.Answer, s.now()
+		if _, err := tx.NewUpdate().Model(file).Column("copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if book.Error != nil {
+			book.Error = nil
+			if _, err := tx.NewUpdate().Model(book).Column("error").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
+	})
+}
+
+// Move moves a file to another Book: one of the Upload's, including one
+// already added, one in a library the user can access, or a new Book of
+// its own. A file Shisho can't open, listed as one that can't be added,
+// goes as a supplement. A Book left with no files is taken out.
+func (s *Service) Move(ctx context.Context, user *models.User, fileID int, payload MovePayload) (UploadResponse, error) {
+	targets := 0
+	for _, set := range []bool{payload.UploadBookID != nil, payload.BookID != nil, payload.Separate} {
+		if set {
+			targets++
+		}
+	}
+	if targets != 1 {
+		return UploadResponse{}, ErrCantMove
+	}
+	if payload.BookID != nil {
+		found, err := libraryBooks(ctx, s.db, []int{*payload.BookID})
+		if err != nil {
+			return UploadResponse{}, err
+		}
+		if b, ok := found[*payload.BookID]; !ok || !user.HasLibraryAccess(b.LibraryID) {
+			return UploadResponse{}, ErrLibraryBookNotFound
+		}
+	}
+	var changed []int
+	resp, err := s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		file, err := uploadFile(ctx, tx, upload, fileID)
+		if err != nil {
+			return err
+		}
+		r, err := s.loadReview(ctx, tx, upload)
+		if err != nil {
+			return err
+		}
+		attaching := file.Status == models.UploadFileStatusProblem && file.Problem != nil && *file.Problem == models.UploadFileProblemUnsupported
+		var from *models.UploadBook
+		switch {
+		case attaching:
+			if payload.Separate {
+				return ErrCantBeMain
+			}
+		case file.Status == models.UploadFileStatusReady && file.UploadBookID != nil:
+			from, err = reviewBook(ctx, tx, upload, *file.UploadBookID)
+			if err != nil {
+				return err
+			}
+		default:
+			return ErrNotInReview
+		}
+
+		var to *models.UploadBook
+		switch {
+		case payload.UploadBookID != nil:
+			to = r.book(*payload.UploadBookID)
+			if to == nil {
+				return ErrBookNotFound
+			}
+			switch to.Status {
+			case models.UploadBookStatusReview:
+			case models.UploadBookStatusAdded:
+				if to.BookID == nil {
+					// The Book it became was deleted since.
+					return ErrLibraryBookNotFound
+				}
+				// Added already: the file goes to the Book it became.
+				if to, err = s.bookGoingTo(ctx, tx, upload, r, *to.BookID); err != nil {
+					return err
+				}
+			default:
+				return ErrNotInReview
+			}
+		case payload.BookID != nil:
+			if to, err = s.bookGoingTo(ctx, tx, upload, r, *payload.BookID); err != nil {
+				return err
+			}
+		default:
+			if !r.canBeMain(file) {
+				return ErrCantBeMain
+			}
+			now := s.now()
+			to = &models.UploadBook{
+				CreatedAt:     now,
+				UpdatedAt:     now,
+				UploadID:      upload.ID,
+				Title:         fileTitle(file),
+				Authors:       file.Authors,
+				Status:        models.UploadBookStatusReview,
+				LibraryID:     from.LibraryID,
+				LibraryPathID: from.LibraryPathID,
+			}
+			if to.Authors == nil {
+				to.Authors = models.StringList{}
+			}
+			if from.TargetBookID != nil {
+				to.LibraryID, to.LibraryPathID = upload.LibraryID, upload.LibraryPathID
+			}
+			if _, err := tx.NewInsert().Model(to).Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		if from != nil && from.ID == to.ID {
+			return nil
+		}
+
+		file.UploadBookID, file.UpdatedAt = &to.ID, s.now()
+		file.Status, file.Problem = models.UploadFileStatusReady, nil
+		switch {
+		case !r.canBeMain(file):
+			file.Supplement = true
+		case payload.Separate:
+			file.Supplement = false
+		}
+		if _, err := tx.NewUpdate().Model(file).Column("upload_book_id", "status", "problem", "supplement", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		changed = append(changed, to.ID)
+		touched := map[int]bool{to.ID: true}
+		if from != nil {
+			touched[from.ID] = true
+			left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
+				Where("upload_book_id = ?", from.ID).
+				Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
+				Count(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if left == 0 {
+				from.Status, from.UpdatedAt = models.UploadBookStatusRemoved, s.now()
+				if _, err := tx.NewUpdate().Model(from).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+			}
+		}
+		return s.rematch(ctx, tx, upload, user, touched)
+	})
+	return s.afterChange(ctx, user, resp, err, changed)
+}
+
+// SetRole makes a file of a Book in the review a supplement, or a main
+// file, when Shisho can open it.
+func (s *Service) SetRole(ctx context.Context, user *models.User, fileID int, payload RolePayload) (UploadResponse, error) {
+	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		file, err := uploadFile(ctx, tx, upload, fileID)
+		if err != nil {
+			return err
+		}
+		if file.Status != models.UploadFileStatusReady || file.UploadBookID == nil {
+			return ErrNotInReview
+		}
+		if _, err := reviewBook(ctx, tx, upload, *file.UploadBookID); err != nil {
+			return err
+		}
+		r, err := s.loadReview(ctx, tx, upload)
+		if err != nil {
+			return err
+		}
+		if !payload.Supplement && !r.canBeMain(file) {
+			return ErrCantBeMain
+		}
+		file.Supplement, file.UpdatedAt = payload.Supplement, s.now()
+		_, err = tx.NewUpdate().Model(file).Column("supplement", "updated_at").WherePK().Exec(ctx)
+		return errors.WithStack(err)
+	})
+}

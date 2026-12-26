@@ -28,12 +28,14 @@ const openUpload = {
   library_path_id: 11,
   books: [],
   files: [{ id: 1, status: "waiting" }],
+  pending: true,
 } as unknown as UploadResponse;
 
 const doneUpload = {
   ...openUpload,
   books: [{ id: 5, status: "added" }],
   files: [{ id: 1, status: "added", upload_book_id: 5 }],
+  pending: false,
 } as unknown as UploadResponse;
 
 const renderButton = (

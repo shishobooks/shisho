@@ -5,7 +5,9 @@
 //
 // Two records are the same book when they share an identifier (a Goodreads
 // ID, an ISBN in either its ISBN-10 or ISBN-13 form, or an ASIN), or failing
-// that, when their titles match and they have an author in common.
+// that, when their titles match and they have an author in common. Find
+// takes a Book's title to be its own or any of its main Files', so a Book
+// whose title was edited by hand still matches by its Files' titles.
 //
 // Titles are compared after normalizing: invisible characters, accents on
 // Latin letters, case, punctuation, edition tags in brackets, and leading
