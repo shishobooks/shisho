@@ -162,6 +162,9 @@ type UploadFile struct {
 	CopyOfFileID       *int    `json:"copy_of_file_id" tstype:"number | null,required"`
 	CopyOfUploadFileID *int    `json:"copy_of_upload_file_id" tstype:"number | null,required"`
 	CopyAnswer         *string `json:"copy_answer" tstype:"UploadCopyAnswer | null,required"`
+	// CopyOfFileIDs are all the library Files it's an exact copy of, or of
+	// one of whose Tracks, CopyOfFileID first.
+	CopyOfFileIDs []int `bun:"copy_of_file_ids,type:json,notnull" json:"-"`
 	// Convertible marks a file only an input converter makes a Book's
 	// file of. What its Book's Library's converters made is held under
 	// ConvertedStorageID; ConvertedWith names those converters in order, so
@@ -216,4 +219,7 @@ type UploadAudiobook struct {
 	Answer     *string    `json:"answer" tstype:"UploadAudiobookAnswer | null,required"`
 	JoinFileID *int       `json:"join_file_id" tstype:"number | null,required"`
 	TrackOrder StringList `bun:",notnull" json:"-"`
+	// JoinGrouping is the Grouping of the File its Tracks joined, as the
+	// join found it, which taking them back restores.
+	JoinGrouping *string `json:"-"`
 }

@@ -113,7 +113,9 @@ type Importer interface {
 	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
 	// RemoveUploadedTracks moves Tracks of a File, by id, to their held
 	// paths and drops them from it, removing the File when none is left.
-	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string) error
+	// A File that keeps Tracks gets grouping, when it's set, in the same
+	// change.
+	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error
 	// ClaimUploadFolder keeps Scans and the monitor out of dir until
 	// release is called.
 	ClaimUploadFolder(dir string) (release func())

@@ -400,6 +400,62 @@ func copyOfAll(files []*models.UploadFile, lost map[int]bool) int {
 	return of
 }
 
+// settleCopy points every file of an audiobook at one library File the user
+// can reach that holds a copy of each of them, when they name different
+// ones: a Track can be a copy of Tracks of several Files, and was found to
+// copy the first of them.
+func (s *Service) settleCopy(ctx context.Context, db bun.IDB, user *models.User, files []*models.UploadFile, lost map[int]bool) error {
+	if user == nil || len(files) == 0 || copyOfAll(files, lost) != 0 {
+		return nil
+	}
+	var common []int
+	started := false
+	for _, f := range files {
+		if f.CopyOfUploadFileID != nil {
+			continue
+		}
+		if f.CopyOfFileID == nil {
+			return nil
+		}
+		if !started {
+			common, started = slices.Clone(f.CopyOfFileIDs), true
+			continue
+		}
+		common = slices.DeleteFunc(common, func(id int) bool { return !slices.Contains(f.CopyOfFileIDs, id) })
+	}
+	if len(common) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ID        int `bun:"id"`
+		LibraryID int `bun:"library_id"`
+	}
+	if err := db.NewSelect().Model((*models.File)(nil)).Column("id", "library_id").
+		Where("id IN (?)", bun.List(common)).Order("id").Scan(ctx, &rows); err != nil {
+		return errors.WithStack(err)
+	}
+	of := 0
+	for _, row := range rows {
+		if user.HasLibraryAccess(row.LibraryID) {
+			of = row.ID
+			break
+		}
+	}
+	if of == 0 {
+		return nil
+	}
+	for _, f := range files {
+		if f.CopyOfUploadFileID != nil || *f.CopyOfFileID == of {
+			continue
+		}
+		f.CopyOfFileID, f.UpdatedAt = &of, s.now()
+		if _, err := db.NewUpdate().Model(f).Column("copy_of_file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
+}
+
 // copyAsker is the file that asks whether an exact copy is added: the file
 // itself, or for an audiobook's Track, the audiobook's first file when the
 // whole audiobook is a copy. Nil when nothing asks.
@@ -446,20 +502,24 @@ func (s *Service) assignAudiobooks(ctx context.Context, db bun.IDB, upload *mode
 	if err := s.proposeAudiobooks(ctx, db, upload); err != nil {
 		return err
 	}
-	return s.clearPartialCopyAnswers(ctx, db, upload)
+	return s.settleCopies(ctx, db, upload)
 }
 
-// clearPartialCopyAnswers forgets what the user answered about an
-// audiobook's copies once it's no longer a copy as a whole, as when a file
-// that isn't one arrived and joined it: a partial copy's Tracks are added,
-// and nothing asks about them.
-func (s *Service) clearPartialCopyAnswers(ctx context.Context, db bun.IDB, upload *models.Upload) error {
+// settleCopies points the Tracks of each audiobook that's a copy as a whole
+// at the File it's a copy of (settleCopy), and forgets what the user
+// answered about an audiobook's copies once it's no longer a copy as a
+// whole, as when a file that isn't one arrived and joined it: a partial
+// copy's Tracks are added, and nothing asks about them.
+func (s *Service) settleCopies(ctx context.Context, db bun.IDB, upload *models.Upload) error {
 	r, err := s.loadReview(ctx, db, upload)
 	if err != nil {
 		return err
 	}
 	for _, a := range r.audiobooks {
 		files := r.audiobookFiles(a.ID)
+		if err := s.settleCopy(ctx, db, r.user, files, r.lostCopies); err != nil {
+			return err
+		}
 		if len(files) == 0 || r.audiobookCopyOf(files) != 0 {
 			continue
 		}

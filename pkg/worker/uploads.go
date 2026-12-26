@@ -369,7 +369,7 @@ func (w *Worker) JoinUploadedTracks(ctx context.Context, fileID int, listed []in
 
 // unpinIfScanAgrees makes a combined File automatic again when a Scan would
 // give it the same Tracks in the same order anyway, as after an Upload's
-// Tracks join it or are taken back from it.
+// Tracks join it.
 func (w *Worker) unpinIfScanAgrees(ctx context.Context, fileID int) error {
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if err != nil {
@@ -404,9 +404,10 @@ func (w *Worker) unpinIfScanAgrees(ctx context.Context, fileID int) error {
 // can't be finished: it moves each to its held path (trackID to path).
 // Taken from a File that keeps other Tracks, as ones that joined a library's
 // File, everything the File stores as a time moves back with the Tracks it
-// falls in, undoing the join. A File left with none is scanned, which
-// removes it and, with its last File, the Book.
-func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string) error {
+// falls in, undoing the join, and the File gets grouping, as the join found
+// it, when grouping is set. A File left with none is scanned, which removes
+// it and, with its last File, the Book.
+func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error {
 	ctx = withUploadImport(ctx, nil)
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if errors.Is(err, errcodes.NotFound("File")) {
@@ -448,12 +449,10 @@ func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[
 		_, err = w.scanInternal(ctx, ScanOptions{FileID: fileID}, nil)
 		return err
 	}
-	if err := w.applyTrackList(ctx, file, before, after, removalMoves(before, held), file.Grouping, removed, nil); err != nil {
-		return err
+	if grouping == "" {
+		grouping = file.Grouping
 	}
-	// Pinned by the join, it needn't be once its Tracks are what a Scan
-	// makes again.
-	return w.unpinIfScanAgrees(ctx, fileID)
+	return w.applyTrackList(ctx, file, before, after, removalMoves(before, held), grouping, removed, nil)
 }
 
 // removalMoves are where each of before's Tracks plays once the Tracks in

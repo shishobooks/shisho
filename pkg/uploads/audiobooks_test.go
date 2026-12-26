@@ -532,7 +532,7 @@ func TestUpload_AddsAMissingDiscAsTracksAndMovesBookmarks(t *testing.T) {
 	// Taken back, as when adding fails after the join, the Track goes and
 	// the Bookmark returns to where it was.
 	held := filepath.Join(t.TempDir(), "held.mp3")
-	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}))
+	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}, ""))
 	assert.FileExists(t, held)
 	assert.Len(t, f.fileTracks(audio[0].ID), 2)
 	require.NoError(t, f.db.NewSelect().Model(mark).WherePK().Scan(f.ctx))
@@ -567,7 +567,7 @@ func TestUpload_TakingBackAJoinAgainKeepsTheLibrarysFile(t *testing.T) {
 	require.NoError(t, f.db.NewSelect().Model(&row).Where("name = ?", "01 Dune.mp3").Scan(f.ctx))
 	require.NotNil(t, row.TrackID)
 	held := f.service().HeldPath(&row)
-	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}))
+	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}, ""))
 	_, err = f.db.NewUpdate().Model((*models.UploadBook)(nil)).Set("status = ?", models.UploadBookStatusAdding).Where("id = ?", resp.Books[0].ID).Exec(f.ctx)
 	require.NoError(t, err)
 	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Where("id = ?", row.ID).Exec(f.ctx)
@@ -587,6 +587,40 @@ func TestUpload_TakingBackAJoinAgainKeepsTheLibrarysFile(t *testing.T) {
 	assert.InDelta(t, before[0].DurationSeconds+0.5, mark.Seconds, 0.01)
 	// What a Scan makes again, so it's no longer pinned.
 	assert.Equal(t, models.FileGroupingAutomatic, f.audioFiles(seeded.ID)[0].Grouping)
+}
+
+// A library File the user pinned stays pinned when Tracks that joined it
+// are taken back, even though a Scan would make the Tracks it's left with.
+func TestUpload_TakingBackAJoinKeepsTheFilesPin(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1, 3)
+	audio := f.audioFiles(seeded.ID)
+	require.Len(t, audio, 1)
+	_, err := f.db.NewUpdate().Model((*models.File)(nil)).Set("grouping = ?", models.FileGroupingCombined).Where("id = ?", audio[0].ID).Exec(f.ctx)
+	require.NoError(t, err)
+
+	src := t.TempDir()
+	disc := []source{mp3(t, src, "Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Disc 2", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "2", Duration: 2})}
+	resp := f.sendAll(f.create(disc...), disc...)
+	ab := resp.Audiobooks[0]
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: ab.Join.ID})
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	require.Len(t, f.fileTracks(audio[0].ID), 3)
+
+	// Shisho stopped before the Book was recorded as added, so the next
+	// start takes the Tracks back.
+	_, err = f.db.NewUpdate().Model((*models.UploadBook)(nil)).Set("status = ?", models.UploadBookStatusAdding).Where("id = ?", resp.Books[0].ID).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Where("upload_id = ?", resp.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	f.service().Stop()
+
+	f.start()
+	assert.Equal(t, models.UploadBookStatusReview, f.current().Books[0].Status)
+	require.Len(t, f.fileTracks(audio[0].ID), 2)
+	assert.Equal(t, models.FileGroupingCombined, f.audioFiles(seeded.ID)[0].Grouping)
 }
 
 func TestUpload_ACopyLeftOutIsAddedOnceItsAudiobookIsntACopy(t *testing.T) {
@@ -622,6 +656,57 @@ func TestUpload_ACopyLeftOutIsAddedOnceItsAudiobookIsntACopy(t *testing.T) {
 			assert.False(t, fr.AskingCopy)
 		}
 	}
+}
+
+// A Track can be a copy of Tracks of two library Files. An audiobook every
+// Track of which one of them holds is still a copy of that one.
+func TestUpload_AnAudiobookIsACopyOfTheFileWithEveryTrack(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	// An earlier File has Disc 1 too, so it's found first.
+	f.seed(filepath.Join(f.libDir, "[Frank Herbert] Dune Sampler"), "Dune", func(dir string) {
+		mp3(t, dir, "Disc 1", "01 Dune.mp3", testgen.MP3Options{Title: "Disc 1", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "1", Duration: 2})
+		mp3(t, dir, "Disc 1", "02 Extra.mp3", testgen.MP3Options{Title: "Extra", Album: "Dune", Composer: "Scott Brick", Track: "2", Disc: "1", Duration: 3})
+	})
+	f.seedDiscs(1, 2)
+	var whole, sampler *models.File
+	for _, b := range f.libraryBooks() {
+		for _, file := range f.audioFiles(b.ID) {
+			if strings.Contains(file.Filepath, "Dune Sampler") {
+				sampler = file
+			} else {
+				whole = file
+			}
+		}
+	}
+	require.NotNil(t, whole)
+	require.NotNil(t, sampler)
+	require.Less(t, sampler.ID, whole.ID)
+	require.Len(t, f.fileTracks(sampler.ID), 2)
+	tracks := f.fileTracks(whole.ID)
+	require.Len(t, tracks, 2)
+
+	src := t.TempDir()
+	var sources []source
+	for i, track := range tracks {
+		data, err := os.ReadFile(track.Filepath)
+		require.NoError(t, err)
+		folder := fmt.Sprintf("Disc %d", i+1)
+		require.NoError(t, os.MkdirAll(filepath.Join(src, folder), 0o755))
+		sources = append(sources, source{path: filepath.Join(src, folder, "01 Dune.mp3"), folder: folder})
+		require.NoError(t, os.WriteFile(sources[i].path, data, 0o600))
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+	asking := 0
+	for _, fr := range resp.Files {
+		require.NotNil(t, fr.CopyOfFileID, fr.Folder)
+		assert.Equal(t, whole.ID, *fr.CopyOfFileID, fr.Folder)
+		if fr.AskingCopy {
+			asking++
+		}
+	}
+	assert.Equal(t, 1, asking)
 }
 
 func TestUpload_AddsAnotherRecordingBesideTheBooksAudiobook(t *testing.T) {

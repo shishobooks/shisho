@@ -144,9 +144,10 @@ type placement struct {
 // audioPlan is one audiobook of a Book being added: its Tracks in play
 // order, and the library File they join, when they join one.
 type audioPlan struct {
-	tracks []*models.UploadFile
-	join   *models.File
-	order  []string
+	audiobook *models.UploadAudiobook
+	tracks    []*models.UploadFile
+	join      *models.File
+	order     []string
 }
 
 // placements are the files f put, or puts, in a Library, the file a
@@ -677,15 +678,15 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 		if (f.CopyOfFileID != nil && !lost[*f.CopyOfFileID]) || f.Sha256 == nil {
 			continue
 		}
-		copyOf, err := findCopy(ctx, s.db, user, f.Size, *f.Sha256, ownFiles)
+		found, err := findCopy(ctx, s.db, user, f.Size, *f.Sha256, ownFiles)
 		if err != nil {
 			return err
 		}
-		if copyOf == 0 {
+		if len(found) == 0 {
 			continue
 		}
-		f.CopyOfFileID, f.CopyAnswer, f.UpdatedAt = &copyOf, nil, s.now()
-		if _, err := s.db.NewUpdate().Model(f).Column("copy_of_file_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+		f.CopyOfFileID, f.CopyOfFileIDs, f.CopyAnswer, f.UpdatedAt = &found[0], found, nil, s.now()
+		if _, err := s.db.NewUpdate().Model(f).Column("copy_of_file_id", "copy_of_file_ids", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		if isAudio(f) && f.UploadAudiobookID != nil {
@@ -695,7 +696,16 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 		copies++
 	}
 	for id := range newAudio {
-		if wholeCopy(files, id, lost) {
+		var tracks []*models.UploadFile
+		for _, f := range files {
+			if isAudio(f) && f.UploadAudiobookID != nil && *f.UploadAudiobookID == id {
+				tracks = append(tracks, f)
+			}
+		}
+		if err := s.settleCopy(ctx, s.db, user, tracks, lost); err != nil {
+			return err
+		}
+		if copyOfAll(tracks, lost) != 0 {
 			copies++
 		}
 	}
@@ -717,18 +727,6 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 		return errors.WithStack(err)
 	}
 	return &addError{reason: "A library has this book now. Choose whether to add these files to it."}
-}
-
-// wholeCopy reports whether every Track of an audiobook among files is an
-// exact copy of a Track of one File.
-func wholeCopy(files []*models.UploadFile, audiobookID int, lost map[int]bool) bool {
-	var tracks []*models.UploadFile
-	for _, f := range files {
-		if isAudio(f) && f.UploadAudiobookID != nil && *f.UploadAudiobookID == audiobookID {
-			tracks = append(tracks, f)
-		}
-	}
-	return copyOfAll(tracks, lost) != 0
 }
 
 // targetGone returns a Book whose library Book was deleted to the review,
@@ -1164,7 +1162,7 @@ func (s *Service) audioPlans(ctx context.Context, upload *models.Upload, book *m
 		if a.Answer == nil && r.joinFile(a) != nil && (book.Answer == nil || *book.Answer != models.UploadBookAnswerNew) {
 			return nil, &addError{reason: "The book in the library has an audiobook these Tracks could join now. Choose what to do with them."}
 		}
-		var p audioPlan
+		p := audioPlan{audiobook: a}
 		for _, t := range r.tracks(a) {
 			if f := adding[t.ID]; f != nil {
 				p.tracks = append(p.tracks, f)
@@ -1248,6 +1246,12 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		slots = append(slots, TrackSlot{Path: final})
 		added = append(added, f)
 	}
+	// How the File was grouped, for taking the Tracks back to restore.
+	grouping := p.join.Grouping
+	p.audiobook.JoinGrouping, p.audiobook.UpdatedAt = &grouping, s.now()
+	if _, err := s.db.NewUpdate().Model(p.audiobook).Column("join_grouping", "updated_at").WherePK().Exec(ctx); err != nil {
+		return errors.WithStack(err)
+	}
 	// Each file names its Track once it's stored, before it's renamed.
 	record := func(ids []int) error {
 		for i, f := range added {
@@ -1271,8 +1275,8 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 // takeBackTracks returns the audio files of a Book that couldn't be
 // finished that became Tracks to upload_dir, File by File, wherever
 // combining or organizing moved them, and drops them from their Files. A
-// File left with no Track is removed, and one they joined keeps the rest.
-// It returns the files it took back.
+// File left with no Track is removed, and one they joined keeps the rest,
+// grouped as the join found it. It returns the files it took back.
 func (s *Service) takeBackTracks(ctx context.Context, files []*models.UploadFile) (map[int]bool, error) {
 	byFile := map[int]map[int]string{}
 	var order []int
@@ -1309,9 +1313,40 @@ func (s *Service) takeBackTracks(ctx context.Context, files []*models.UploadFile
 	}
 	var failed error
 	for _, fileID := range order {
-		if err := s.importer.RemoveUploadedTracks(ctx, fileID, byFile[fileID]); err != nil {
+		grouping, err := s.joinGrouping(ctx, files, fileID)
+		if err != nil {
+			failed = err
+			continue
+		}
+		if err := s.importer.RemoveUploadedTracks(ctx, fileID, byFile[fileID], grouping); err != nil {
 			failed = err
 		}
 	}
 	return done, failed
+}
+
+// joinGrouping is the grouping the library File fileID had when an
+// audiobook of files joined it as Tracks, or "" when none joined it.
+func (s *Service) joinGrouping(ctx context.Context, files []*models.UploadFile, fileID int) (string, error) {
+	var ids []int
+	for _, f := range files {
+		if f.UploadAudiobookID != nil && !slices.Contains(ids, *f.UploadAudiobookID) {
+			ids = append(ids, *f.UploadAudiobookID)
+		}
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	var grouping string
+	err := s.db.NewSelect().Model((*models.UploadAudiobook)(nil)).Column("join_grouping").
+		Where("id IN (?)", bun.List(ids)).
+		Where("join_file_id = ?", fileID).
+		Where("answer = ?", models.UploadAudiobookAnswerTracks).
+		Where("join_grouping IS NOT NULL").
+		Limit(1).
+		Scan(ctx, &grouping)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return grouping, errors.WithStack(err)
 }

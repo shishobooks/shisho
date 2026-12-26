@@ -20,6 +20,8 @@ func init() {
 		// says what its Tracks do when its Book has an audiobook File of the
 		// same File Type and narrators, join_file_id: "tracks" joins that
 		// File, in track_order, and "separate" makes another File beside it.
+		// join_grouping is that File's grouping as the join found it, which
+		// taking the Tracks back restores.
 		`CREATE TABLE upload_audiobooks (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -29,7 +31,8 @@ func init() {
 			order_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
 			answer TEXT,
 			join_file_id INTEGER REFERENCES files (id) ON DELETE SET NULL,
-			track_order TEXT NOT NULL DEFAULT '[]'
+			track_order TEXT NOT NULL DEFAULT '[]',
+			join_grouping TEXT
 		)`,
 		`CREATE INDEX ix_upload_audiobooks_upload_id ON upload_audiobooks (upload_id)`,
 		`CREATE INDEX ix_upload_audiobooks_join_file_id ON upload_audiobooks (join_file_id)`,
@@ -46,6 +49,10 @@ func init() {
 		`ALTER TABLE upload_files ADD COLUMN track_title TEXT`,
 		// The Track an added audio file became, for the record.
 		`ALTER TABLE upload_files ADD COLUMN track_id INTEGER REFERENCES file_tracks (id) ON DELETE SET NULL`,
+		// Every library File a file is an exact copy of, or of one of whose
+		// Tracks, copy_of_file_id first, so an audiobook whose Tracks are
+		// also in other Files can find the one File holding all of them.
+		`ALTER TABLE upload_files ADD COLUMN copy_of_file_ids TEXT NOT NULL DEFAULT '[]'`,
 		`CREATE INDEX ix_upload_files_upload_audiobook_id ON upload_files (upload_audiobook_id)`,
 		`CREATE INDEX ix_upload_files_track_id ON upload_files (track_id)`,
 	}
@@ -66,6 +73,7 @@ func init() {
 			for _, statement := range []string{
 				`DROP INDEX IF EXISTS ix_upload_files_track_id`,
 				`DROP INDEX IF EXISTS ix_upload_files_upload_audiobook_id`,
+				`ALTER TABLE upload_files DROP COLUMN copy_of_file_ids`,
 				`ALTER TABLE upload_files DROP COLUMN track_id`,
 				`ALTER TABLE upload_files DROP COLUMN track_title`,
 				`ALTER TABLE upload_files DROP COLUMN duration_seconds`,

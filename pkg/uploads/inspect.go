@@ -98,9 +98,9 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 			}
 		}
 	}
-	copyOf := 0
+	var copies []int
 	if parseErr == nil && user != nil {
-		copyOf, err = findCopy(ctx, s.db, user, file.Size, sum, nil)
+		copies, err = findCopy(ctx, s.db, user, file.Size, sum, nil)
 		if err != nil && ctx.Err() == nil {
 			return err
 		}
@@ -175,8 +175,8 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 		if conv != nil {
 			conv.apply(file)
 		}
-		if copyOf != 0 {
-			file.CopyOfFileID = &copyOf
+		if len(copies) > 0 {
+			file.CopyOfFileID, file.CopyOfFileIDs = &copies[0], copies
 		}
 		err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 			// The same file chosen twice is left out once.
@@ -200,7 +200,7 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 				"status", "sha256", "title", "authors", "identifiers", "convertible",
 				"album", "narrators", "disc_number", "track_number", "duration_seconds", "track_title",
 				"converted_storage_id", "converted_file_type", "converted_size", "converted_with",
-				"copy_of_file_id", "copy_of_upload_file_id", "copy_answer", "updated_at",
+				"copy_of_file_id", "copy_of_file_ids", "copy_of_upload_file_id", "copy_answer", "updated_at",
 			).WherePK().Exec(ctx); err != nil {
 				return errors.WithStack(err)
 			}

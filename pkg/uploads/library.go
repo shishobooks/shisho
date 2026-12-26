@@ -177,12 +177,12 @@ func unreachableCopies(ctx context.Context, db bun.IDB, user *models.User, files
 	return lost, nil
 }
 
-// findCopy is the File in the libraries the user can access, other than
+// findCopy is every File in the libraries the user can access, other than
 // those in exclude, that the held file at path is an exact copy of, or of
-// one of whose Tracks, or 0.
+// one of whose Tracks, in id order.
 // Files of the same size are hashed then, since stored hashes cover only
 // part of some files.
-func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, sum string, exclude []int) (int, error) {
+func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, sum string, exclude []int) ([]int, error) {
 	q := db.NewSelect().Model((*models.File)(nil)).Column("id", "filepath").
 		Where("filesize_bytes = ?", size).
 		Where("NOT EXISTS (SELECT 1 FROM file_tracks WHERE file_tracks.file_id = f.id)").
@@ -192,7 +192,7 @@ func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, su
 	}
 	if ids := user.GetAccessibleLibraryIDs(); ids != nil {
 		if len(ids) == 0 {
-			return 0, nil
+			return nil, nil
 		}
 		q = q.Where("library_id IN (?)", bun.List(ids))
 	}
@@ -201,7 +201,7 @@ func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, su
 		Filepath string `bun:"filepath"`
 	}
 	if err := q.Scan(ctx, &candidates); err != nil {
-		return 0, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 	// An audiobook File's Tracks are compared one by one, each naming its
 	// File.
@@ -219,12 +219,16 @@ func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, su
 		Filepath string `bun:"filepath"`
 	}
 	if err := tq.Scan(ctx, &tracks); err != nil {
-		return 0, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 	candidates = append(candidates, tracks...)
+	var found []int
 	for _, c := range candidates {
 		if ctx.Err() != nil {
-			return 0, errors.WithStack(ctx.Err())
+			return nil, errors.WithStack(ctx.Err())
+		}
+		if slices.Contains(found, c.ID) {
+			continue
 		}
 		got, err := hashFile(c.Filepath)
 		if err != nil {
@@ -233,10 +237,11 @@ func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, su
 			continue
 		}
 		if got == sum {
-			return c.ID, nil
+			found = append(found, c.ID)
 		}
 	}
-	return 0, nil
+	slices.Sort(found)
+	return found, nil
 }
 
 // bookPlace is where files added to an existing Book go: its own folder,
