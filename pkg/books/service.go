@@ -2162,7 +2162,7 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 		return nil, err
 	}
 
-	libraryPaths, err := svc.listLibraryPaths(ctx, book.LibraryID)
+	libraryPaths, err := svc.listAllLibraryPaths(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -2179,7 +2179,8 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 // Book's files left empty: each of dirs, then each parent up to the library
 // path it is under, as a scan does once a Book's files are gone from disk. A
 // folder holding only fileutils.DirectoryCleanupPatterns files counts as
-// empty, and a library root is never removed. A dir already gone, like a Book
+// empty, no library's root is ever removed, and nothing outside every
+// library path is. A dir already gone, like a Book
 // folder removed whole or a deleted file a Book was keyed by, starts the
 // climb at its nearest folder still on disk.
 func removeEmptiedFolders(dirs []string, libraryPaths []*models.LibraryPath) {
@@ -2200,8 +2201,8 @@ func removeEmptiedFolders(dirs []string, libraryPaths []*models.LibraryPath) {
 
 	patterns := fileutils.DirectoryCleanupPatterns()
 	for _, dir := range starts {
-		// The innermost library path containing dir, so a climb never
-		// removes a library path nested in another.
+		// The innermost library path containing dir, of any library, so a
+		// climb never removes a library path nested in another.
 		root := ""
 		for _, lp := range libraryPaths {
 			lpPath := filepath.Clean(lp.Filepath)
@@ -2210,7 +2211,7 @@ func removeEmptiedFolders(dirs []string, libraryPaths []*models.LibraryPath) {
 			}
 		}
 		if root == "" {
-			_, _ = fileutils.CleanupEmptyDirectory(dir, patterns...)
+			// Not in a library: none of Shisho's to clean up.
 			continue
 		}
 		for dir != root {
@@ -2456,7 +2457,7 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, suppor
 	result.BookDeleted = true
 
 	// Remove the folders the Book leaves empty, never a library root.
-	libraryPaths, err := svc.listLibraryPaths(ctx, file.LibraryID)
+	libraryPaths, err := svc.listAllLibraryPaths(ctx)
 	if err != nil {
 		return nil, err
 	}

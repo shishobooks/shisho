@@ -145,3 +145,38 @@ func TestDeleteFileAndCleanup_Unorganized_KeepsFolderWhileBookStays(t *testing.T
 	require.False(t, result.BookDeleted)
 	assert.FileExists(t, other.Filepath)
 }
+
+func TestDeleteBookAndFiles_Unorganized_KeepsAnotherLibrarysRoot(t *testing.T) {
+	t.Parallel()
+	f := newUnorganizedFixture(t)
+	comics := filepath.Join(f.libDir, "Comics")
+	other := &models.Library{Name: "Comics", CoverAspectRatio: "book"}
+	_, err := f.db.NewInsert().Model(other).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&models.LibraryPath{LibraryID: other.ID, Filepath: comics}).Exec(f.ctx)
+	require.NoError(t, err)
+
+	folder := filepath.Join(comics, "A")
+	book := f.addBook("A", folder)
+	f.addFile(book, filepath.Join(folder, "a.epub"), true)
+
+	_, err = f.svc.DeleteBookAndFiles(f.ctx, book.ID, f.library)
+	require.NoError(t, err)
+	assert.NoDirExists(t, folder)
+	assert.DirExists(t, comics, "another library's root survives")
+}
+
+func TestDeleteBookAndFiles_Unorganized_KeepsFoldersOutsideTheLibrary(t *testing.T) {
+	t.Parallel()
+	f := newUnorganizedFixture(t)
+
+	// A Book whose files are under no library path, as when its path was
+	// taken off the library.
+	folder := filepath.Join(t.TempDir(), "Elsewhere")
+	book := f.addBook("A", filepath.Join(folder, "a.epub"))
+	f.addFile(book, filepath.Join(folder, "a.epub"), true)
+
+	_, err := f.svc.DeleteBookAndFiles(f.ctx, book.ID, f.library)
+	require.NoError(t, err)
+	assert.DirExists(t, folder, "only folders in a library are cleaned up")
+}

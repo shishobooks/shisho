@@ -250,7 +250,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		if !f.Convertible || (f.Supplement && f.ConvertedStorageID == nil) {
 			continue
 		}
-		order, err := s.importer.UploadConverters(ctx, lib.ID, *f.FileType)
+		order, err := s.importer.UploadConverters(ctx, lib.ID, f.Name, s.heldPath(f))
 		if err != nil {
 			return err
 		}

@@ -87,7 +87,9 @@ func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int,
 		if file.CopyOfFileID == nil && file.CopyOfUploadFileID == nil {
 			return ErrNoQuestion
 		}
-		if file.Status != models.UploadFileStatusReady || file.UploadBookID == nil {
+		// The question stays while the file converts again, so it can be
+		// answered then too.
+		if (file.Status != models.UploadFileStatusReady && file.Status != models.UploadFileStatusConverting) || file.UploadBookID == nil {
 			return ErrNotInReview
 		}
 		book, err := reviewBook(ctx, tx, upload, *file.UploadBookID)

@@ -22,11 +22,13 @@ Deleting a book is destructive. When **Organize file structure during scans** is
 
 Otherwise, including whenever organization is disabled, Shisho deletes each tracked file separately, along with its associated cover and file sidecar, and then the book's sidecar. Do not use book deletion as a way to remove only Shisho's record.
 
+Either way, folders the deletion leaves empty are removed too, up to the library path. A folder holding only operating system files such as `.DS_Store` counts as empty. A library path is never removed.
+
 ### Deleting a File
 
 Deleting a file removes the media file, its generated cover, and its file sidecar from disk. If other main files remain, the book remains.
 
-If you delete the last main file, Shisho promotes the oldest supplement in a supported format to become the new main file when possible. If no supplement can be promoted, Shisho deletes the remaining supplement files and the book record. Review the whole book before confirming deletion of its last main file.
+If you delete the last main file, Shisho promotes the oldest supplement in a supported format to become the new main file when possible. If no supplement can be promoted, Shisho deletes the remaining supplement files and the book record, and removes the folders left empty as when deleting a book. Review the whole book before confirming deletion of its last main file.
 
 ## Main Files and Supplements
 

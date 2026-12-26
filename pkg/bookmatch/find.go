@@ -142,13 +142,17 @@ func booksByTitleAndAuthor(ctx context.Context, db bun.IDB, libraryIDs []int, ke
 	if err := q.Scan(ctx, &books); err != nil {
 		return nil, errors.WithStack(err)
 	}
+	// Only the names that differ from their Book's title say anything more.
 	var files []struct {
-		BookID int    `bun:"book_id"`
-		Name   string `bun:"name"`
+		BookID   int     `bun:"book_id"`
+		Name     string  `bun:"name"`
+		Subtitle *string `bun:"subtitle"`
 	}
-	fq := db.NewSelect().TableExpr("files AS f").ColumnExpr("DISTINCT f.book_id, f.name").
+	fq := db.NewSelect().TableExpr("files AS f").ColumnExpr("DISTINCT f.book_id, f.name, b.subtitle").
+		Join("JOIN books AS b ON b.id = f.book_id").
 		Where("f.file_role = ?", models.FileRoleMain).
-		Where("TRIM(f.name) != ''")
+		Where("TRIM(f.name) != ''").
+		Where("f.name != b.title")
 	if libraryIDs != nil {
 		fq = fq.Where("f.library_id IN (?)", bun.List(libraryIDs))
 	}
@@ -177,8 +181,14 @@ func booksByTitleAndAuthor(ctx context.Context, db bun.IDB, libraryIDs []int, ke
 		add(b.ID, bookTitles.get(b.Title, subtitle))
 	}
 	for _, f := range files {
-		// A File keeps no subtitle of its own; its Book's is the Book's.
-		add(f.BookID, bookTitles.get(f.Name, ""))
+		// A File keeps no subtitle of its own, so a name without one has
+		// its Book's: "One Piece" of a Book with the subtitle "Vol. 2"
+		// isn't volume 3.
+		t := bookTitles.get(f.Name, "")
+		if t.subtitle == "" && f.Subtitle != nil && *f.Subtitle != "" {
+			t = bookTitles.get(f.Name, *f.Subtitle)
+		}
+		add(f.BookID, t)
 	}
 
 	candidates := make([][]int, len(keys))

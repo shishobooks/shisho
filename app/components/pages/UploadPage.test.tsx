@@ -1055,6 +1055,63 @@ describe("UploadPage questions and corrections", () => {
     ]);
   });
 
+  it("offers no other book to a role that can't see the library's books", async () => {
+    setAuth({ permissions: ["uploads:write"] });
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+            asking: true,
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByRole("button", { name: "Add to that book" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Another book…" })).toBeNull();
+  });
+
+  it("names the type of a converted copy's original when it keeps its name", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { title: "Comic" })],
+        [
+          file(1, {
+            name: "Comic.cbz",
+            upload_book_id: 1,
+            file_type: "cbz",
+            convertible: true,
+            converted_file_type: "cbz",
+            converted_name: "Comic.cbz",
+            converted_from: "rar",
+            copy_of_file_id: 9,
+            copy_of_book_id: 41,
+            asking_copy: true,
+          }),
+        ],
+      ),
+      library_books: [dune],
+      questions_left: 1,
+    };
+    renderPage({ upload });
+    await flush();
+    const question = screen
+      .getByText(/it was converted from/)
+      .closest("li") as HTMLElement;
+    expect(question).toHaveTextContent(
+      "The RAR file it was converted from is already in Books, in Dune. Add another copy?",
+    );
+  });
+
   it("says which other book an answer chose", async () => {
     const upload = {
       ...uploadOf(
@@ -1088,7 +1145,7 @@ describe("UploadPage questions and corrections", () => {
             convertible: true,
             converted_file_type: "epub",
             converted_name: "Harbor Lights.epub",
-            converted_from: "QAW",
+            converted_from: "qaw",
             copy_of_file_id: 9,
             copy_of_book_id: 41,
             asking_copy: true,
@@ -1184,7 +1241,7 @@ describe("UploadPage questions and corrections", () => {
           convertible: true,
           converted_file_type: "cbz",
           converted_name: "Comic.cbz",
-          converted_from: "RAR",
+          converted_from: "rar",
           keeps_original: true,
         }),
         file(2, {
@@ -1194,7 +1251,7 @@ describe("UploadPage questions and corrections", () => {
           convertible: true,
           converted_file_type: "epub",
           converted_name: "Story.epub",
-          converted_from: "QAW",
+          converted_from: "qaw",
         }),
       ],
     );
@@ -1244,7 +1301,7 @@ describe("UploadPage questions and corrections", () => {
             target_book_id: 41,
           }),
           book(3, {
-            title: "Dune",
+            title: "Dune (Ace)",
             status: "added",
             book_id: 50,
             target_book_id: 50,
@@ -1275,6 +1332,9 @@ describe("UploadPage questions and corrections", () => {
     renderPage({ upload });
     await flush();
     expect(screen.getAllByRole("link", { name: "Starling" })).toHaveLength(1);
+    // Named as the library's Book its files joined.
+    expect(screen.getByText("Dune")).toBeInTheDocument();
+    expect(screen.queryByText("Dune (Ace)")).toBeNull();
     expect(screen.getByText("Books and Annex")).toBeInTheDocument();
     expect(screen.getByText(/1 book and 2 files added/)).toBeInTheDocument();
   });

@@ -24,6 +24,10 @@ type review struct {
 	// unreachable holds those Books in libraries the Upload's user can no
 	// longer access, which Shisho doesn't ask about.
 	unreachable map[int]bool
+	// lostCopies holds the library Files that files are copies of in
+	// libraries the user can no longer access, which Shisho doesn't ask
+	// about either.
+	lostCopies map[int]bool
 	// user is the Upload's, nil when it's gone.
 	user         *models.User
 	libraryNames map[int]string
@@ -46,6 +50,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		byBook:       map[int][]*models.UploadFile{},
 		matchLibrary: map[int]int{},
 		unreachable:  map[int]bool{},
+		lostCopies:   map[int]bool{},
 		libraryNames: map[int]string{},
 		supported:    s.importer.UploadFileTypeSupported,
 	}
@@ -81,6 +86,27 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 			r.matchLibrary[row.ID] = row.LibraryID
 			if user == nil || !user.HasLibraryAccess(row.LibraryID) {
 				r.unreachable[row.ID] = true
+			}
+		}
+	}
+	var copied []int
+	for _, f := range files {
+		if f.CopyOfFileID != nil {
+			copied = append(copied, *f.CopyOfFileID)
+		}
+	}
+	if len(copied) > 0 {
+		var rows []struct {
+			ID        int `bun:"id"`
+			LibraryID int `bun:"library_id"`
+		}
+		if err := db.NewSelect().Model((*models.File)(nil)).Column("id", "library_id").
+			Where("id IN (?)", bun.List(copied)).Scan(ctx, &rows); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, row := range rows {
+			if user == nil || !user.HasLibraryAccess(row.LibraryID) {
+				r.lostCopies[row.ID] = true
 			}
 		}
 	}
@@ -184,7 +210,7 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 // user hasn't said whether to add.
 func (r *review) askingCopy(f *models.UploadFile) bool {
 	// Still asked while it converts again for another Library.
-	if f.CopyOfFileID == nil || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
+	if f.CopyOfFileID == nil || r.lostCopies[*f.CopyOfFileID] || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
 		return false
 	}
 	b := r.book(*f.UploadBookID)
@@ -222,7 +248,8 @@ func (r *review) question(b *models.UploadBook) (*string, bool) {
 	if lib, ok := r.matchLibrary[*b.MatchBookID]; ok && b.LibraryID != nil && lib == *b.LibraryID {
 		kind = QuestionInLibrary
 	}
-	return &kind, !answered(b)
+	// An answer of a Book the user then lost access to is asked again.
+	return &kind, !answered(b) || r.targetLost(b)
 }
 
 // converting reports whether a file of a Book is being converted.
@@ -261,6 +288,11 @@ func (r *review) blocked(b *models.UploadBook) *string {
 				name = n
 			}
 			reason := fmt.Sprintf("%s can't convert .%s files. Choose a library that can.", name, *f.FileType)
+			if models.IsBuiltInFileType(*f.FileType) {
+				// Shisho opens the type, so it's convertible only for not
+				// being what its name says.
+				reason = fmt.Sprintf("%s can't convert %s, which isn't really a .%s file. Choose a library that can.", name, f.Name, *f.FileType)
+			}
 			return &reason
 		}
 		if !f.Supplement {

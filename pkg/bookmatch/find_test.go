@@ -103,3 +103,16 @@ func TestFind_IgnoresSupplementTitle(t *testing.T) {
 
 	assert.Empty(t, f.find("Ember Lane"))
 }
+
+// A main File's title without a subtitle has its Book's, so it doesn't
+// match a record of another volume.
+func TestFind_MainFileTitleKeepsBookSubtitle(t *testing.T) {
+	t.Parallel()
+	f := newFindFixture(t)
+
+	two := f.addBook("One Piece, Hand Edited", "Vol. 2", "One Piece")
+
+	assert.Empty(t, f.find("One Piece (Vol. 3)"))
+	assert.Equal(t, []int{two}, f.find("One Piece (Vol. 2)"))
+	assert.Equal(t, []int{two}, f.find("One Piece"))
+}

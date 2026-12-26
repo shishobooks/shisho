@@ -220,6 +220,10 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 		Where("id = ?", upload.Files[1].ID).
 		Exec(f.ctx)
 	require.NoError(t, err)
+	// A Book of the Upload that Shisho asks about.
+	asked := &models.UploadBook{UploadID: upload.ID, Title: "Dune", Authors: models.StringList{}, Status: models.UploadBookStatusReview, MatchBookID: &seeded.bookID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	_, err = f.db.NewInsert().Model(asked).Exec(f.ctx)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
@@ -875,6 +879,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/files/%d/restore", upload.Files[0].ID),
 			body:   uploadAt,
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "adding an upload's book to a book that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/books/%d/answer", asked.ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"answer":"existing","match_book_id":%d,"book_id":999999}`, upload.ID, upload.Revision, seeded.bookID),
+			status: http.StatusNotFound, code: "not_found",
 		},
 		{
 			name:   "answering about a copy that isn't one",

@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -88,14 +87,15 @@ type Importer interface {
 	// ImportUpload imports a file placed in a Library, without enrichers,
 	// into the Book opts names or else the one a Scan would put it in.
 	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
-	// UploadConverters names the input converters of a Library that read
-	// files of fileType, in their order there, empty when none does. For a
-	// built-in type, only those that declare MIME types count, since such
-	// a file is converted only when it's mislabeled.
-	UploadConverters(ctx context.Context, libraryID int, fileType string) ([]string, error)
+	// UploadConverters names the input converters of a Library that a held
+	// file named name, at path, is offered to, in their order there, empty
+	// when there are none. A file of a built-in type is offered only to
+	// those that read what its contents really are, since it's converted
+	// only when they aren't what its name says.
+	UploadConverters(ctx context.Context, libraryID int, name, path string) ([]string, error)
 	// ConvertUpload offers the file at source to a Library's input
 	// converters in order, as a Scan does, and moves what the first to
-	// convert it made into dir. It returns that file's path and the
+	// convert it made into a folder in dir. It returns that file's path and the
 	// converter, or "" for both when none converted it.
 	ConvertUpload(ctx context.Context, libraryID int, source, dir string) (output, converter string, err error)
 	// RecordUploadConversion records that converter made output from
@@ -314,7 +314,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	}
 	var copied []int
 	for _, f := range r.files {
-		if f.CopyOfFileID != nil {
+		if f.CopyOfFileID != nil && !r.lostCopies[*f.CopyOfFileID] {
 			copied = append(copied, *f.CopyOfFileID)
 		}
 	}
@@ -339,11 +339,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		if f.ConvertedStorageID != nil {
 			with := withOf(f)
 			name := withExtension(f.Name, *f.ConvertedStorageID)
-			from := with.From
-			if from == "" && f.FileType != nil {
-				from = strings.ToUpper(*f.FileType)
-			}
-			item.ConvertedName, item.ConvertedFrom = &name, &from
+			item.ConvertedName, item.ConvertedFrom = &name, &with.From
 			gone, ok := deletes[with.By]
 			if !ok {
 				gone, err = s.importer.DeletesConvertedOriginals(ctx, with.By)

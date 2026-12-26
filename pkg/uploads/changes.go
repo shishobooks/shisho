@@ -71,7 +71,11 @@ func (s *Service) SetBookDestination(ctx context.Context, user *models.User, boo
 		if _, err = tx.NewUpdate().Model(book).Column("library_id", "library_path_id", "error", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
-		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
+		touched := map[int]bool{book.ID: true}
+		if err := s.forgetLostTargets(ctx, tx, upload, touched); err != nil {
+			return err
+		}
+		return s.rematch(ctx, tx, upload, user, touched)
 	})
 	return s.afterChange(ctx, user, resp, err, []int{bookID})
 }
@@ -122,9 +126,32 @@ func (s *Service) SetDestination(ctx context.Context, user *models.User, payload
 		for _, id := range changed {
 			touched[id] = true
 		}
+		if err := s.forgetLostTargets(ctx, tx, upload, touched); err != nil {
+			return err
+		}
 		return s.rematch(ctx, tx, upload, user, touched)
 	})
 	return s.afterChange(ctx, user, resp, err, changed)
+}
+
+// forgetLostTargets clears where each of bookIDs was to go when that's a
+// Book the user can no longer access: once the user chooses a Library for
+// it instead, the choice holds even if the access comes back.
+func (s *Service) forgetLostTargets(ctx context.Context, tx bun.Tx, upload *models.Upload, bookIDs map[int]bool) error {
+	r, err := s.loadReview(ctx, tx, upload)
+	if err != nil {
+		return err
+	}
+	for _, b := range r.books {
+		if !bookIDs[b.ID] || !r.targetLost(b) {
+			continue
+		}
+		b.TargetBookID, b.MatchBookID, b.Answer, b.UpdatedAt = nil, nil, nil, s.now()
+		if _, err := tx.NewUpdate().Model(b).Column("target_book_id", "match_book_id", "answer", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
 }
 
 // RemoveBook takes a Book in the review out of the Upload, with its files.

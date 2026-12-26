@@ -139,8 +139,11 @@ func TestUpload_AsksAboutCopiesOfLibraryFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, file(t, f.current(), "Dune.epub").AskingCopy)
 	assert.Equal(t, 1, f.current().QuestionsLeft)
-	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Where("id = ?", copied.ID).Exec(f.ctx)
+	// And it can be answered then.
+	assert.Equal(t, 0, f.answerCopy(f.current(), copied.ID, models.UploadCopyAnswerLeaveOut).QuestionsLeft)
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Set("copy_answer = NULL").Where("id = ?", copied.ID).Exec(f.ctx)
 	require.NoError(t, err)
+	resp = f.current()
 
 	// Add books waits for every answer.
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
@@ -540,10 +543,10 @@ func (f *fixture) installTestPlugin(name string) {
 	require.NoError(f.t, f.pm.LoadPlugin(f.ctx, "local", name))
 }
 
-// conversions counts the calls the qa-wrap converter had.
-func (f *fixture) conversions() int {
+// conversions counts the calls the test converter id had.
+func (f *fixture) conversions(id string) int {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.dataDir, "local", "qa-wrap", "calls.log"))
+	data, err := os.ReadFile(filepath.Join(f.dataDir, "local", id, "calls.log"))
 	if os.IsNotExist(err) {
 		return 0
 	}
@@ -571,11 +574,11 @@ func TestUpload_ConvertsBeforeTheReviewAndKeepsTheOriginal(t *testing.T) {
 	require.NotNil(t, fr.ConvertedName)
 	assert.Equal(t, "Story.epub", *fr.ConvertedName)
 	require.NotNil(t, fr.ConvertedFrom)
-	assert.Equal(t, "QAW", *fr.ConvertedFrom)
+	assert.Equal(t, "qaw", *fr.ConvertedFrom)
 	assert.True(t, fr.KeepsOriginal)
 	b := book(t, resp, "Story")
 	assert.Nil(t, b.Blocked)
-	assert.Equal(t, 1, f.conversions())
+	assert.Equal(t, 1, f.conversions("qa-wrap"))
 
 	resp = f.add()
 	added := f.libraryBook(*book(t, resp, "Story").BookID)
@@ -583,7 +586,7 @@ func TestUpload_ConvertsBeforeTheReviewAndKeepsTheOriginal(t *testing.T) {
 	assert.Empty(t, f.heldFiles())
 	// No Scan converts the original again.
 	f.scan()
-	assert.Equal(t, 1, f.conversions())
+	assert.Equal(t, 1, f.conversions("qa-wrap"))
 	assert.Len(t, f.libraryBook(added.ID).Files, 2)
 	assert.Len(t, f.libraryBooks(), 1)
 }
@@ -612,11 +615,11 @@ func TestUpload_ConvertsAgainOnlyForOtherConverters(t *testing.T) {
 	sources := []source{{path: writeFile(t, src, "Story.qaw", "Once upon a time")}, {path: dune(t, src)}}
 	resp := f.sendAll(f.create(sources...), sources...)
 	story := book(t, resp, "Story")
-	assert.Equal(t, 1, f.conversions())
+	assert.Equal(t, 1, f.conversions("qa-wrap"))
 
 	// The same converters in the same order: nothing to convert again.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: same.ID, LibraryPathID: same.LibraryPaths[0].ID})
-	assert.Equal(t, 1, f.conversions())
+	assert.Equal(t, 1, f.conversions("qa-wrap"))
 	assert.Nil(t, book(t, resp, "Story").Blocked)
 
 	// None there: it can't be added there, and Dune doesn't wait for it.
@@ -631,7 +634,7 @@ func TestUpload_ConvertsAgainOnlyForOtherConverters(t *testing.T) {
 
 	// Back to a Library that converts it.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID})
-	assert.Equal(t, 2, f.conversions())
+	assert.Equal(t, 2, f.conversions("qa-wrap"))
 	assert.Nil(t, book(t, resp, "Story").Blocked)
 	resp = f.add()
 	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Story").Status)
@@ -779,6 +782,21 @@ func TestUpload_NeverAddsToABookInALibraryTheUserCantAccess(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
 
+func TestUpload_SaysWhenALibraryCantConvertAMisnamedFile(t *testing.T) {
+	t.Parallel()
+	misnamed := testgen.WriteRARFixture(t, testgen.RAR5Comic, t.TempDir(), "Comic.cbz")
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installTestPlugin("qa-comic")
+	none := f.addLibrary("No converters", false)
+	f.noConverters(none)
+	resp := f.sendAll(f.create(source{path: misnamed}), source{path: misnamed})
+	b := resp.Books[0]
+	resp = f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: none.ID, LibraryPathID: none.LibraryPaths[0].ID})
+	blocked := book(t, resp, b.Title).Blocked
+	require.NotNil(t, blocked)
+	assert.Equal(t, "No converters can't convert Comic.cbz, which isn't really a .cbz file. Choose a library that can.", *blocked)
+}
+
 func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
@@ -800,7 +818,7 @@ func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
 	assert.Equal(t, models.FileTypeCBZ, *comic.ConvertedFileType)
 	// The review names what it really is, and the original it keeps.
 	require.NotNil(t, comic.ConvertedFrom)
-	assert.Equal(t, "RAR", *comic.ConvertedFrom)
+	assert.Equal(t, "rar", *comic.ConvertedFrom)
 	require.NotNil(t, comic.ConvertedName)
 	assert.Equal(t, "Comic.cbz", *comic.ConvertedName)
 	assert.True(t, comic.KeepsOriginal)
@@ -820,9 +838,10 @@ func TestUpload_ConvertsAComicThatIsReallyARAR(t *testing.T) {
 	// The original is kept as a supplement, a RAR under a .cbz name, which
 	// no Scan converts again or reads as a Book.
 	assert.Len(t, added.Files, 2)
-	conversions := f.conversions()
+	conversions := f.conversions("qa-comic")
+	require.Positive(t, conversions)
 	f.scan()
-	assert.Equal(t, conversions, f.conversions())
+	assert.Equal(t, conversions, f.conversions("qa-comic"))
 	assert.Equal(t, fileNames(added.Files), fileNames(f.libraryBook(added.ID).Files))
 	assert.Len(t, f.libraryBooks(), 1)
 }
@@ -863,6 +882,35 @@ func TestUpload_StopsAskingAboutABookInALibraryTheUserLost(t *testing.T) {
 	assert.False(t, b.TargetLost)
 }
 
+func TestUpload_StopsAskingAboutACopyInALibraryTheUserLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	path := dune(t, t.TempDir())
+	f.seed(filepath.Join(annex.LibraryPaths[0].Filepath, "Dune"), "Dune", func(dir string) {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Dune.epub"), data, 0o644))
+	})
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	require.True(t, file(t, resp, "Dune.epub").AskingCopy)
+
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.current()
+	copied := file(t, resp, "Dune.epub")
+	assert.False(t, copied.AskingCopy)
+	assert.Nil(t, copied.CopyOfBookID)
+	assert.Equal(t, 0, resp.QuestionsLeft)
+	resp = f.add()
+	b := book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
+	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+}
+
 func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -897,10 +945,57 @@ func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
 	assert.Nil(t, b.Blocked)
 	assert.Nil(t, b.Error)
 	assert.True(t, b.Addable)
+	// If the Annex comes back before Add, its Dune is asked about, not
+	// joined.
+	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.add()
+	b = book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, b.Status)
+	assert.True(t, b.Asking)
+	assert.Nil(t, b.TargetBookID)
+	assert.Len(t, f.libraryBook(seeded.ID).Files, 1)
+	f.answer(resp, b.ID, models.UploadBookAnswerNew)
 	resp = f.add()
 	b = book(t, resp, "Dune")
 	assert.Equal(t, models.UploadBookStatusAdded, b.Status, "%+v", b.Error)
+	require.NotNil(t, b.BookID)
+	assert.NotEqual(t, seeded.ID, *b.BookID)
 	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
+}
+
+func TestUpload_AsksAgainWhenTheChosenBookIsLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	seeded := f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	other := f.seed(filepath.Join(annex.LibraryPaths[0].Filepath, "Neuromancer"), "Neuromancer", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})
+	})
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	path := testgen.GenerateEPUB(t, t.TempDir(), "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	b := book(t, resp, "Dune")
+	require.True(t, b.Asking)
+
+	// A Book in a library the user can't access isn't one to choose.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/answer", b.ID), uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerExisting, MatchBookID: seeded.ID, BookID: &other.ID})
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.change(fmt.Sprintf("/books/%d/answer", b.ID), uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerExisting, MatchBookID: seeded.ID, BookID: &other.ID})
+	require.False(t, book(t, resp, "Dune").Asking)
+
+	// The chosen Book goes out of reach: the question is asked again.
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.current()
+	b = book(t, resp, "Dune")
+	assert.True(t, b.Asking)
+	assert.True(t, b.TargetLost)
+	assert.False(t, b.Addable)
+	assert.Equal(t, 1, resp.QuestionsLeft)
 }
 
 func TestUpload_AsksAboutTheBookItsCopyIsIn(t *testing.T) {

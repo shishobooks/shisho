@@ -38,6 +38,13 @@ func (svc *Service) listLibraryPaths(ctx context.Context, libraryID int) ([]*mod
 	return paths, errors.WithStack(err)
 }
 
+// listAllLibraryPaths returns the paths of every library.
+func (svc *Service) listAllLibraryPaths(ctx context.Context) ([]*models.LibraryPath, error) {
+	var paths []*models.LibraryPath
+	err := svc.db.NewSelect().Model(&paths).Scan(ctx)
+	return paths, errors.WithStack(err)
+}
+
 // bookOwnsDirectory reports whether book.Filepath is a folder on disk that
 // can be removed with the book: a real directory that is not a library root
 // and holds no other Book's files.

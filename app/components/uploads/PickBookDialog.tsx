@@ -18,8 +18,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useCan } from "@/hooks/useCan";
 import { cn } from "@/libraries/utils";
 import type { UploadBookResponse } from "@/types";
+import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
 /** The Book picked: one of the Upload's, or one in a library. */
 export type PickedBook = { uploadBookId: number } | { bookId: number };
@@ -125,8 +127,10 @@ export const PickBookDialog = ({
   /** The library's Book the file goes to already, which isn't offered. */
   excludeBookId?: number;
 }) => {
+  // The library's Books are listed only to a user who can see them.
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   const [mode, setMode] = useState<"upload" | "library">(
-    books.length > 0 ? "upload" : "library",
+    books.length > 0 || !canReadBooks ? "upload" : "library",
   );
   const [uploadBookId, setUploadBookId] = useState("");
   const [bookId, setBookId] = useState("");
@@ -151,7 +155,7 @@ export const PickBookDialog = ({
           <span className="sr-only" id="pick-book-label">
             Book
           </span>
-          {books.length > 0 && (
+          {books.length > 0 && canReadBooks && (
             <div
               aria-label="Where the book is"
               className="flex gap-1"

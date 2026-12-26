@@ -65,6 +65,7 @@ import {
   describeAdding,
   includedFiles,
   isLeftOut,
+  joinsLibraryBook,
   libraryBook,
   libraryBookId,
   questionsOf,
@@ -549,8 +550,8 @@ const FileMenu = ({
 // What a converted file was made from, and what becomes of the original.
 const convertedText = (file: UploadFileResponse) => {
   const from =
-    file.file_type && file.converted_from !== fileTypeLabel(file.file_type)
-      ? `${file.name}, a ${file.converted_from} file`
+    file.converted_from && file.converted_from !== file.file_type
+      ? `${file.name}, a ${fileTypeLabel(file.converted_from)} file`
       : file.name;
   return `Converted from ${from}. ${
     file.keeps_original
@@ -644,6 +645,9 @@ const BookRow = ({
   const target = libraryBook(upload, libraryBookId(book));
   const library = destinations.find((d) => d.library_id === book.library_id);
   const libraryName = target?.library_name ?? library?.library_name;
+  // Named as the library's Book its files joined or join.
+  const title = target?.title ?? book.title;
+  const authors = target?.authors ?? book.authors;
   // Linked only while the user can still reach its library.
   const addedTo = target?.library_id ?? book.library_id;
   const reachable = destinations.some((d) => d.library_id === addedTo);
@@ -683,19 +687,17 @@ const BookRow = ({
                 className="block font-medium wrap-anywhere hover:underline"
                 to={`/libraries/${addedTo}/books/${book.book_id}`}
               >
-                {book.title}
+                {title}
               </Link>
             ) : (
-              <span className="block font-medium wrap-anywhere">
-                {book.title}
-              </span>
+              <span className="block font-medium wrap-anywhere">{title}</span>
             )}
-            {book.authors.length > 0 && (
+            {authors.length > 0 && (
               <span
                 className="block truncate text-xs text-muted-foreground"
-                title={book.authors.join(", ")}
+                title={authors.join(", ")}
               >
-                {book.authors.join(", ")}
+                {authors.join(", ")}
               </span>
             )}
           </span>
@@ -733,7 +735,7 @@ const BookRow = ({
               <Clock aria-hidden="true" className="size-3.5" />
               Waiting to be added
             </span>
-          ) : book.target_book_id !== null && !book.target_lost ? (
+          ) : joinsLibraryBook(book) ? (
             <span className="flex h-8 min-w-0 items-center">
               <span className="truncate" title={libraryName}>
                 To the book in {libraryName ?? "a library"}
@@ -802,7 +804,8 @@ const BookRow = ({
             that's done.
           </p>
         )}
-        {inReview && book.target_lost && (
+        {/* Asked again instead, when the Book it was asked about remains. */}
+        {inReview && book.target_lost && !book.asking && (
           <p className="col-span-full pl-6 text-xs text-amber-700 dark:text-amber-400">
             You can no longer add to the book you chose, so these files will
             make a new book.
@@ -858,8 +861,7 @@ const BookRowsBody = ({
   // Once none can change, where they went, when some joined a library's
   // Book rather than starting in the Library set for them.
   const went =
-    review.length === 0 &&
-    books.some((b) => !b.target_lost && b.target_book_id !== null)
+    review.length === 0 && books.some(joinsLibraryBook)
       ? formatList([
           ...new Set(
             books.flatMap((b) => {

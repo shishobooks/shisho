@@ -62,6 +62,13 @@ export const libraryBookId = (book: UploadBookResponse): number | null =>
   book.target_lost ? null : (book.book_id ?? book.target_book_id);
 
 /**
+ * Whether a Book's files join a Book already in a library, rather than
+ * making a new one.
+ */
+export const joinsLibraryBook = (book: UploadBookResponse) =>
+  !book.target_lost && book.target_book_id !== null;
+
+/**
  * What adding Books makes, as "2 books and 1 file": the new Books, and the
  * files that join Books already in a library. Empty when it's nothing.
  */
@@ -69,9 +76,7 @@ export const describeAdding = (
   upload: UploadResponse,
   books: UploadBookResponse[],
 ): string => {
-  const joining = books.filter(
-    (b) => !b.target_lost && b.target_book_id !== null,
-  );
+  const joining = books.filter(joinsLibraryBook);
   const files = joining.reduce(
     (n, b) => n + includedFiles(upload, b.id).length,
     0,

@@ -873,8 +873,10 @@ func TestDeleteFileAndCleanup_CleansUpDirectoryWithIgnoredFiles(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 
-	// Create temp directory for the book
-	bookDir := t.TempDir()
+	// Create the book's folder in the library's
+	libDir := t.TempDir()
+	bookDir := filepath.Join(libDir, "Test Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
 
 	// Create library with OrganizeFileStructure enabled
 	library := &models.Library{
@@ -883,6 +885,8 @@ func TestDeleteFileAndCleanup_CleansUpDirectoryWithIgnoredFiles(t *testing.T) {
 		OrganizeFileStructure: true,
 	}
 	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libDir}).Exec(ctx)
 	require.NoError(t, err)
 
 	// Create book
@@ -940,8 +944,10 @@ func TestDeleteFileAndCleanup_CleansUpCoverAndSidecarFiles(t *testing.T) {
 	db := testdb.New(t)
 	ctx := context.Background()
 
-	// Create temp directory for the book
-	bookDir := t.TempDir()
+	// Create the book's folder in the library's
+	libDir := t.TempDir()
+	bookDir := filepath.Join(libDir, "Test Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
 
 	// Create library with OrganizeFileStructure enabled
 	library := &models.Library{
@@ -950,6 +956,8 @@ func TestDeleteFileAndCleanup_CleansUpCoverAndSidecarFiles(t *testing.T) {
 		OrganizeFileStructure: true,
 	}
 	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libDir}).Exec(ctx)
 	require.NoError(t, err)
 
 	// Create book

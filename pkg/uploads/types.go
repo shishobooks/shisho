@@ -144,8 +144,8 @@ type UploadFileResponse struct {
 	// ConvertedName is the name a converted file is added under, null when
 	// it isn't converted.
 	ConvertedName *string `json:"converted_name" tstype:"string | null,required"`
-	// ConvertedFrom is what a converted file was, as a type's label, such
-	// as RAR for a .cbz that's really a RAR. Null when it isn't converted.
+	// ConvertedFrom is what a converted file was, as a type such as rar for
+	// a .cbz that's really a RAR. Null when it isn't converted.
 	ConvertedFrom *string `json:"converted_from" tstype:"string | null,required"`
 	// KeepsOriginal is true when a converted file's original is added
 	// beside it as a supplement.

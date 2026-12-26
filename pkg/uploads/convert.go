@@ -33,7 +33,7 @@ type conversion struct {
 
 // convertedWith names the converters that made a file: the Library's that
 // read its type, in order, and the one whose output it is. From is what
-// the original was, as a type's label.
+// the original was, as a type such as rar.
 type convertedWith struct {
 	Order []string `json:"order"`
 	By    string   `json:"by"`
@@ -62,6 +62,9 @@ func withOf(f *models.UploadFile) convertedWith {
 			logger.New().Warn("an uploaded file's converters can't be read", logger.Data{"upload_file_id": f.ID, "error": err.Error()})
 			return convertedWith{}
 		}
+	}
+	if with.From == "" && f.FileType != nil {
+		with.From = *f.FileType
 	}
 	return with
 }
@@ -112,7 +115,6 @@ func (s *Service) startingLibrary(ctx context.Context, upload *models.Upload) (i
 // converters for it that made nothing of it, which says the file is what
 // can't be converted.
 func (s *Service) convertFor(ctx context.Context, user *models.User, f *models.UploadFile, libraryID int) (*conversion, bool, error) {
-	fileType := *f.FileType
 	if libraryID != 0 {
 		conv, err := s.convert(ctx, f, libraryID)
 		if err != nil {
@@ -121,7 +123,7 @@ func (s *Service) convertFor(ctx context.Context, user *models.User, f *models.U
 		if conv != nil {
 			return conv, true, nil
 		}
-		order, err := s.importer.UploadConverters(ctx, libraryID, fileType)
+		order, err := s.importer.UploadConverters(ctx, libraryID, f.Name, s.heldPath(f))
 		if err != nil {
 			return nil, false, err
 		}
@@ -137,7 +139,7 @@ func (s *Service) convertFor(ctx context.Context, user *models.User, f *models.U
 		return nil, false, err
 	}
 	for _, id := range libs {
-		names, err := s.importer.UploadConverters(ctx, id, fileType)
+		names, err := s.importer.UploadConverters(ctx, id, f.Name, s.heldPath(f))
 		if err != nil {
 			return nil, false, err
 		}
@@ -161,7 +163,7 @@ func (s *Service) accessibleLibraries(ctx context.Context, user *models.User) ([
 // name, since a converter may name what it makes after it, and holds what
 // the first to convert it made. It's nil when none did.
 func (s *Service) convert(ctx context.Context, f *models.UploadFile, libraryID int) (*conversion, error) {
-	order, err := s.importer.UploadConverters(ctx, libraryID, *f.FileType)
+	order, err := s.importer.UploadConverters(ctx, libraryID, f.Name, s.heldPath(f))
 	if err != nil || len(order) == 0 {
 		return nil, err
 	}
@@ -206,16 +208,16 @@ func (s *Service) convert(ctx context.Context, f *models.UploadFile, libraryID i
 	}, nil
 }
 
-// originalKind is the label of what a converted file was: its type, or for
-// a built-in type, which is converted only when its contents aren't what
-// its name says, what they are instead, such as RAR for a .cbz.
+// originalKind is what a converted file was: its type, or for a type
+// Shisho opens, since only a file that isn't what its name says is
+// converted, what it is instead, such as rar for a .cbz.
 func originalKind(path, fileType string) string {
 	if models.IsBuiltInFileType(fileType) {
 		if mtype, err := mimetype.DetectFile(path); err == nil && mtype.Extension() != "" {
-			return strings.ToUpper(strings.TrimPrefix(mtype.Extension(), "."))
+			return strings.TrimPrefix(mtype.Extension(), ".")
 		}
 	}
-	return strings.ToUpper(fileType)
+	return fileType
 }
 
 // reconvert converts again, in the background, each convertible file of the
@@ -252,7 +254,7 @@ func (s *Service) reconvert(ctx context.Context, upload *models.Upload, bookIDs 
 		libraryID := libraryOf[*f.UploadBookID]
 		order := []string{}
 		if libraryID != 0 {
-			order, err = s.importer.UploadConverters(ctx, libraryID, *f.FileType)
+			order, err = s.importer.UploadConverters(ctx, libraryID, f.Name, s.heldPath(f))
 			if err != nil {
 				return err
 			}
@@ -296,7 +298,7 @@ func (s *Service) startConverting(ctx context.Context, upload *models.Upload, fi
 	libraryID := r.libraryOf(book)
 	order := []string{}
 	if libraryID != 0 {
-		if order, err = s.importer.UploadConverters(ctx, libraryID, *current.FileType); err != nil {
+		if order, err = s.importer.UploadConverters(ctx, libraryID, current.Name, s.heldPath(current)); err != nil {
 			return err
 		}
 	}

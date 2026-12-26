@@ -172,7 +172,10 @@ const CopyQuestion = ({
       prompt={
         <>
           {file.converted_name
-            ? `${file.name}, which it was converted from, is`
+            ? // A name it keeps says nothing, as a .cbz that was a RAR.
+              file.converted_name === file.name
+              ? `The ${fileTypeLabel(file.converted_from ?? file.file_type ?? "")} file it was converted from is`
+              : `${file.name}, which it was converted from, is`
             : "This exact file is"}{" "}
           {copyOf ? (
             <>
@@ -197,7 +200,7 @@ const typesText = (book: UploadLibraryBook) => {
     counts.set(type, (counts.get(type) ?? 0) + 1);
   }
   const parts = [...counts].map(([type, n]) =>
-    n > 1 ? `${n} ${fileTypeLabel(type)}s` : fileTypeLabel(type),
+    n > 1 ? formatCount(n, fileTypeLabel(type)) : fileTypeLabel(type),
   );
   return parts.length > 0 ? ` with ${formatList(parts)}` : "";
 };
@@ -212,6 +215,7 @@ const BookQuestion = ({
   libraryName: (id: number | null) => string | undefined;
 }) => {
   const answer = useAnswerUploadBook();
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   const [picking, setPicking] = useState(false);
   const { book } = question;
   const match = libraryBook(upload, book.match_book_id);
@@ -267,11 +271,16 @@ const BookQuestion = ({
             chosen: book.answer === "new",
             run: run("new"),
           },
-          {
-            label: "Another book…",
-            chosen: !!other,
-            run: () => setPicking(true),
-          },
+          // Only a user who can see the library's Books can pick one.
+          ...(canReadBooks
+            ? [
+                {
+                  label: "Another book…",
+                  chosen: !!other,
+                  run: () => setPicking(true),
+                },
+              ]
+            : []),
         ]}
         id={question.id}
         pending={answer.isPending}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gabriel-vasile/mimetype"
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/books"
@@ -125,9 +126,10 @@ func (w *Worker) importUploadedSupplement(ctx context.Context, libraryID int, pa
 	return file.ID, bookID, nil
 }
 
-// UploadConverters names the input converters of a Library that read files
-// of fileType, in the Library's order, as scope/id.
-func (w *Worker) UploadConverters(ctx context.Context, libraryID int, fileType string) ([]string, error) {
+// UploadConverters names the input converters of a Library that a held
+// file named name, at path, is offered to, in the Library's order, as
+// scope/id.
+func (w *Worker) UploadConverters(ctx context.Context, libraryID int, name, path string) ([]string, error) {
 	if w.pluginManager == nil {
 		return []string{}, nil
 	}
@@ -136,21 +138,33 @@ func (w *Worker) UploadConverters(ctx context.Context, libraryID int, fileType s
 		return nil, err
 	}
 	names := []string{}
-	for _, c := range uploadConverters(runtimes, fileType) {
+	for _, c := range uploadConverters(runtimes, name, path) {
 		names = append(names, c.key)
 	}
 	return names, nil
 }
 
 // uploadConverters are the converters among runtimes, in order, that an
-// uploaded file of fileType is offered to. One with a built-in extension is
-// converted only when its contents aren't of that type, such as a .cbz that
-// is really a RAR, so it goes only to converters that declare what it
-// really is, as in a Scan.
-func uploadConverters(runtimes []*plugins.Runtime, fileType string) []*inputConverter {
+// uploaded file named name, at path, is offered to: those that read its
+// extension, as in a Scan. One with a built-in extension is converted only
+// when its contents aren't of that type, such as a .cbz that is really a
+// RAR, so it goes only to converters that read what it really is.
+func uploadConverters(runtimes []*plugins.Runtime, name, path string) []*inputConverter {
+	ext := fileExtension(name)
+	expected, builtIn := extensionsToScan["."+ext]
+	mislabeled := ""
+	if builtIn {
+		mtype, err := mimetype.DetectFile(path)
+		if err != nil {
+			return nil
+		}
+		if _, ok := expected[mtype.String()]; !ok {
+			mislabeled = mtype.String()
+		}
+	}
 	var out []*inputConverter
 	for _, c := range newInputConverters(runtimes) {
-		if c.handles(fileType) && (len(c.cap.MIMETypes) > 0 || !models.IsBuiltInFileType(fileType)) {
+		if c.handles(ext) && (!builtIn || (mislabeled != "" && c.readsMIME(mislabeled))) {
 			out = append(out, c)
 		}
 	}
@@ -159,8 +173,8 @@ func uploadConverters(runtimes []*plugins.Runtime, fileType string) []*inputConv
 
 // ConvertUpload offers the file at source to a Library's input converters
 // that read its type, in order, and moves the first file one makes, of a
-// type Shisho opens, into dir. It returns that file and the converter, or
-// "" for both when none made one. Nothing is recorded: the file is held
+// type Shisho opens, into a folder in dir. It returns that file and the
+// converter, or "" for both when none made one. Nothing is recorded: the file is held
 // for an Upload, and RecordUploadConversion records it once it's added.
 func (w *Worker) ConvertUpload(ctx context.Context, libraryID int, source, dir string) (string, string, error) {
 	if w.pluginManager == nil {
@@ -171,7 +185,7 @@ func (w *Worker) ConvertUpload(ctx context.Context, libraryID int, source, dir s
 		return "", "", err
 	}
 	log := logger.FromContext(ctx)
-	for _, c := range uploadConverters(runtimes, fileExtension(source)) {
+	for _, c := range uploadConverters(runtimes, source, source) {
 		output, err := w.convertUploadWith(ctx, c, source, dir)
 		if err != nil {
 			log.Warn("converter failed on an uploaded file", plugins.LogData(c.rt.Scope(), c.rt.PluginID(), logger.Data{"path": source, "error": err.Error()}))
@@ -209,7 +223,13 @@ func (w *Worker) convertUploadWith(ctx context.Context, c *inputConverter, sourc
 	if !w.UploadFileTypeSupported(models.FileTypeForPath(run.output)) {
 		return "", errors.Errorf("the converter made %s, which Shisho doesn't open", filepath.Base(run.output))
 	}
-	dest := filepath.Join(dir, filepath.Base(run.output))
+	// A folder of its own, since what it made may have the source's name,
+	// as when a RAR named .cbz is repacked as a .cbz.
+	outDir, err := fileutils.MkdirTemp(dir, ".converted-*", 0o700)
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(outDir, filepath.Base(run.output))
 	if err := fileutils.MoveNoReplace(run.output, dest); err != nil {
 		return "", err
 	}
