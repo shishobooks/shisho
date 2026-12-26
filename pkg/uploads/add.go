@@ -563,9 +563,15 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	// A copy of a File the user lost access to may have another copy they
+	// can still reach.
+	lost, err := unreachableCopies(ctx, s.db, user, files)
+	if err != nil {
+		return err
+	}
 	copies := 0
 	for _, f := range files {
-		if f.CopyOfFileID != nil || f.Sha256 == nil {
+		if (f.CopyOfFileID != nil && !lost[*f.CopyOfFileID]) || f.Sha256 == nil {
 			continue
 		}
 		copyOf, err := findCopy(ctx, s.db, user, f.Size, *f.Sha256, ownFiles)

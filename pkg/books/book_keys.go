@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
@@ -28,16 +29,6 @@ func isLibraryRoot(path string, libraryPaths []*models.LibraryPath) bool {
 	return false
 }
 
-// listLibraryPaths returns the paths of the library.
-func (svc *Service) listLibraryPaths(ctx context.Context, libraryID int) ([]*models.LibraryPath, error) {
-	var paths []*models.LibraryPath
-	err := svc.db.NewSelect().
-		Model(&paths).
-		Where("library_id = ?", libraryID).
-		Scan(ctx)
-	return paths, errors.WithStack(err)
-}
-
 // listAllLibraryPaths returns the paths of every library.
 func (svc *Service) listAllLibraryPaths(ctx context.Context) ([]*models.LibraryPath, error) {
 	var paths []*models.LibraryPath
@@ -46,8 +37,8 @@ func (svc *Service) listAllLibraryPaths(ctx context.Context) ([]*models.LibraryP
 }
 
 // bookOwnsDirectory reports whether book.Filepath is a folder on disk that
-// can be removed with the book: a real directory that is not a library root
-// and holds no other Book's files.
+// can be removed with the book: a real directory that is no library's root,
+// holds none, and holds no other Book's files.
 func (svc *Service) bookOwnsDirectory(ctx context.Context, book *models.Book) (bool, error) {
 	if book.Filepath == "" {
 		return false, nil
@@ -55,12 +46,14 @@ func (svc *Service) bookOwnsDirectory(ctx context.Context, book *models.Book) (b
 	if info, err := os.Stat(book.Filepath); err != nil || !info.IsDir() {
 		return false, nil
 	}
-	libraryPaths, err := svc.listLibraryPaths(ctx, book.LibraryID)
+	libraryPaths, err := svc.listAllLibraryPaths(ctx)
 	if err != nil {
 		return false, err
 	}
-	if isLibraryRoot(book.Filepath, libraryPaths) {
-		return false, nil
+	for _, lp := range libraryPaths {
+		if fileutils.IsWithin(lp.Filepath, book.Filepath) {
+			return false, nil
+		}
 	}
 	// Unlike folderClaimedByOtherBook, an error must not read as "unclaimed":
 	// that would remove another book's files.

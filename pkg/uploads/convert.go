@@ -409,13 +409,16 @@ func (s *Service) finishConverting(ctx context.Context, uploadID, fileID, librar
 			return
 		}
 		if book != nil && !current.Supplement {
-			mains := 0
+			// Named for it only when it's the Book's one main file, not
+			// one left out as a copy.
+			mains, itself := 0, false
 			for _, g := range r.included(book.ID) {
 				if !g.Supplement {
 					mains++
+					itself = itself || g.ID == current.ID
 				}
 			}
-			retitle = mains == 1
+			retitle = mains == 1 && itself
 		}
 	}
 	columns := []string{"status", "converted_storage_id", "converted_file_type", "converted_size", "converted_with", "updated_at"}

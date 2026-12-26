@@ -137,8 +137,12 @@ func (w *Worker) UploadConverters(ctx context.Context, libraryID int, name, path
 	if err != nil {
 		return nil, err
 	}
+	converters, err := uploadConverters(runtimes, name, path)
+	if err != nil {
+		return nil, err
+	}
 	names := []string{}
-	for _, c := range uploadConverters(runtimes, name, path) {
+	for _, c := range converters {
 		names = append(names, c.key)
 	}
 	return names, nil
@@ -149,14 +153,15 @@ func (w *Worker) UploadConverters(ctx context.Context, libraryID int, name, path
 // extension, as in a Scan. One with a built-in extension is converted only
 // when its contents aren't of that type, such as a .cbz that is really a
 // RAR, so it goes only to converters that read what it really is.
-func uploadConverters(runtimes []*plugins.Runtime, name, path string) []*inputConverter {
+// It fails when the file can't be read to tell what it is.
+func uploadConverters(runtimes []*plugins.Runtime, name, path string) ([]*inputConverter, error) {
 	ext := fileExtension(name)
 	expected, builtIn := extensionsToScan["."+ext]
 	mislabeled := ""
 	if builtIn {
 		mtype, err := mimetype.DetectFile(path)
 		if err != nil {
-			return nil
+			return nil, errors.WithStack(err)
 		}
 		if _, ok := expected[mtype.String()]; !ok {
 			mislabeled = mtype.String()
@@ -168,14 +173,15 @@ func uploadConverters(runtimes []*plugins.Runtime, name, path string) []*inputCo
 			out = append(out, c)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // ConvertUpload offers the file at source to a Library's input converters
 // that read its type, in order, and moves the first file one makes, of a
 // type Shisho opens, into a folder in dir. It returns that file and the
-// converter, or "" for both when none made one. Nothing is recorded: the file is held
-// for an Upload, and RecordUploadConversion records it once it's added.
+// converter, or "" for both when none made one. Nothing is recorded: the
+// file is held for an Upload, and RecordUploadConversion records it once
+// it's added.
 func (w *Worker) ConvertUpload(ctx context.Context, libraryID int, source, dir string) (string, string, error) {
 	if w.pluginManager == nil {
 		return "", "", nil
@@ -185,7 +191,11 @@ func (w *Worker) ConvertUpload(ctx context.Context, libraryID int, source, dir s
 		return "", "", err
 	}
 	log := logger.FromContext(ctx)
-	for _, c := range uploadConverters(runtimes, source, source) {
+	converters, err := uploadConverters(runtimes, source, source)
+	if err != nil {
+		return "", "", err
+	}
+	for _, c := range converters {
 		output, err := w.convertUploadWith(ctx, c, source, dir)
 		if err != nil {
 			log.Warn("converter failed on an uploaded file", plugins.LogData(c.rt.Scope(), c.rt.PluginID(), logger.Data{"path": source, "error": err.Error()}))

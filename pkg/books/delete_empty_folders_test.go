@@ -180,3 +180,25 @@ func TestDeleteBookAndFiles_Unorganized_KeepsFoldersOutsideTheLibrary(t *testing
 	require.NoError(t, err)
 	assert.DirExists(t, folder, "only folders in a library are cleaned up")
 }
+
+func TestDeleteBookAndFiles_Organized_KeepsAnotherLibraryInsideTheBookFolder(t *testing.T) {
+	t.Parallel()
+	f := newOrganizeFixture(t)
+	folder := filepath.Join(f.libDir, "A")
+	nested := filepath.Join(folder, "Comics")
+	other := &models.Library{Name: "Comics", CoverAspectRatio: "book"}
+	_, err := f.db.NewInsert().Model(other).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewInsert().Model(&models.LibraryPath{LibraryID: other.ID, Filepath: nested}).Exec(f.ctx)
+	require.NoError(t, err)
+	theirs := filepath.Join(nested, "B", "b.epub")
+	writeTestFile(t, theirs)
+
+	book := f.addBook("A", folder)
+	f.addFile(book, filepath.Join(folder, "a.epub"), true)
+
+	_, err = f.svc.DeleteBookAndFiles(f.ctx, book.ID, f.library)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(folder, "a.epub"))
+	assert.FileExists(t, theirs, "another library's files survive")
+}

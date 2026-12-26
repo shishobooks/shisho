@@ -911,6 +911,41 @@ func TestUpload_StopsAskingAboutACopyInALibraryTheUserLost(t *testing.T) {
 	assert.Equal(t, f.lib.ID, f.libraryBook(*b.BookID).LibraryID)
 }
 
+func TestUpload_AsksAboutAnotherCopyWhenTheOneAskedAboutIsLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	annex := f.addLibrary("Annex", false)
+	path := dune(t, t.TempDir())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	place := func(dir string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Dune.epub"), data, 0o644))
+	}
+	inAnnex := f.seed(filepath.Join(annex.LibraryPaths[0].Filepath, "Dune"), "Dune", place)
+	require.NoError(t, os.MkdirAll(filepath.Join(f.libDir, "Dune"), 0o755))
+	place(filepath.Join(f.libDir, "Dune"))
+	f.scan()
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err = f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	resp := f.sendAll(f.create(source{path: path}), source{path: path})
+	copied := file(t, resp, "Dune.epub")
+	require.True(t, copied.AskingCopy)
+	require.NotNil(t, copied.CopyOfBookID)
+	require.Equal(t, inAnnex.ID, *copied.CopyOfBookID)
+
+	// The Annex goes; adding finds the copy in the library still reached.
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.add()
+	b := book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, b.Status)
+	copied = file(t, resp, "Dune.epub")
+	assert.True(t, copied.AskingCopy)
+	require.NotNil(t, copied.CopyOfBookID)
+	assert.NotEqual(t, inAnnex.ID, *copied.CopyOfBookID)
+}
+
 func TestUpload_AsksWhereABookGoesWhenItsLibraryIsLost(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -1065,4 +1100,36 @@ func bookByID(t *testing.T, resp uploads.UploadResponse, id int) uploads.UploadB
 	}
 	t.Fatalf("no book %d in the upload", id)
 	return uploads.UploadBookResponse{}
+}
+
+func TestUpload_KeepsTheBooksNameWhenAFileLeftOutIsConverted(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installConverter("qa-wrap", false, false)
+	f.installConverter("qa-wrap-2", false, false)
+	other := f.addLibrary("Other", true)
+	require.NoError(t, f.plugins.SetLibraryOrder(f.ctx, other.ID, models.PluginHookInputConverter, []models.LibraryPluginHookConfig{
+		{Scope: "local", PluginID: "qa-wrap-2", Mode: models.PluginModeEnabled},
+	}))
+	seeded := f.seed(filepath.Join(f.libDir, "Neuromancer"), "Neuromancer", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})
+	})
+	src := t.TempDir()
+	story := writeFile(t, src, "Story.qaw", "Once upon a time")
+	dunePath := dune(t, src)
+	sources := []source{{path: story}, {path: dunePath}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	b := book(t, resp, "Dune")
+	resp = f.move(resp, file(t, resp, "Story.qaw").ID, uploads.MovePayload{UploadBookID: &b.ID})
+
+	// Story.qaw is left out as a copy, and converted again for another
+	// Library: Dune keeps its name, its one main file's.
+	_, err := f.db.NewUpdate().Model((*models.UploadFile)(nil)).
+		Set("copy_of_file_id = ?", seeded.Files[0].ID).
+		Set("copy_answer = ?", models.UploadCopyAnswerLeaveOut).
+		Where("id = ?", file(t, resp, "Story.qaw").ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(f.current()), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	assert.Equal(t, 1, f.conversions("qa-wrap-2"))
+	assert.Equal(t, "Dune", bookByID(t, resp, b.ID).Title)
 }

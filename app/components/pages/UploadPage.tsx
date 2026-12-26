@@ -438,6 +438,11 @@ const FileMenu = ({
   const [moving, setMoving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const move = useMoveUploadFile();
+  // Somewhere to move it: another of the Upload's Books, or the library's
+  // for a user who can see them.
+  const canMove =
+    useCan(ROUTE_PERMISSIONS.libraryBooks) ||
+    otherBooks(upload, book.id).length > 0;
   const setRole = useSetUploadFileRole();
   const removeFile = useRemoveUploadFile();
   const anotherMain = includedFiles(upload, book.id).some(
@@ -502,13 +507,15 @@ const FileMenu = ({
                 Make a separate book
               </DropdownMenuItem>
             )}
-          <DropdownMenuItem
-            // Opens after the menu closes, so the dialog keeps focus.
-            onSelect={() => setTimeout(() => setMoving(true), 0)}
-          >
-            <FolderInput />
-            Move to another book
-          </DropdownMenuItem>
+          {canMove && (
+            <DropdownMenuItem
+              // Opens after the menu closes, so the dialog keeps focus.
+              onSelect={() => setTimeout(() => setMoving(true), 0)}
+            >
+              <FolderInput />
+              Move to another book
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onSelect={() =>
               removeFile.mutate(file.id, {
@@ -671,7 +678,7 @@ const BookRow = ({
           {/* Negative margin widens the target without moving the title. */}
           <Button
             aria-expanded={open}
-            aria-label={`Files of ${book.title}`}
+            aria-label={`Files of ${title}`}
             className="-m-1.5 shrink-0 rounded p-1.5 text-muted-foreground hover:text-primary"
             onClick={() => setOpen(!open)}
             variant="unstyled"
@@ -775,7 +782,7 @@ const BookRow = ({
         <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
           {inReview && (
             <Button
-              aria-label={`Remove ${book.title} from the upload`}
+              aria-label={`Remove ${title} from the upload`}
               onClick={() =>
                 removeBook.mutate(book.id, {
                   onError: (err) =>
@@ -1158,6 +1165,9 @@ const AttachButton = ({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const move = useMoveUploadFile();
+  const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
+  // Nowhere to keep it for a user who can't see the library's Books.
+  if (!canReadBooks && otherBooks(upload).length === 0) return null;
   return (
     <>
       <Button

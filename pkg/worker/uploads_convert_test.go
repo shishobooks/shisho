@@ -84,6 +84,10 @@ func TestUploadConverters_OffersAMisnamedFileOnlyToConvertersThatReadIt(t *testi
 	require.NoError(t, err)
 	assert.Empty(t, names)
 
+	// A file that can't be read isn't one no converter reads.
+	_, err = e.worker.UploadConverters(context.Background(), libraryID, "Comic.cbz", filepath.Join(dir, "gone"))
+	require.Error(t, err)
+
 	// A CBR goes to both, as in a Scan.
 	names, err = e.worker.UploadConverters(context.Background(), libraryID, "Comic.cbr", rar)
 	require.NoError(t, err)

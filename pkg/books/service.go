@@ -2260,12 +2260,12 @@ func (svc *Service) deleteFileFromDisk(ctx context.Context, file *models.File) e
 	sidecarPath := file.Filepath + ".metadata.json"
 	_ = os.Remove(sidecarPath)
 
-	// Disc folders the Tracks leave empty go too (best effort), never a
-	// library root that happens to be named like one.
+	// Disc folders the Tracks leave empty go too (best effort), never any
+	// library's root that happens to be named like one.
 	if models.IsAudiobookFileType(file.FileType) {
 		var roots []string
 		if err := svc.db.NewSelect().Model((*models.LibraryPath)(nil)).Column("lp.filepath").
-			Where("lp.library_id = ?", file.LibraryID).Scan(ctx, &roots); err != nil {
+			Scan(ctx, &roots); err != nil {
 			return errors.WithStack(err)
 		}
 		for _, path := range paths {

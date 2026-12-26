@@ -148,6 +148,35 @@ func findMatch(ctx context.Context, db bun.IDB, user *models.User, book *models.
 	return ids[0], nil
 }
 
+// unreachableCopies returns the library Files that files are exact copies
+// of in libraries user can no longer access, all of them when user is nil.
+func unreachableCopies(ctx context.Context, db bun.IDB, user *models.User, files []*models.UploadFile) (map[int]bool, error) {
+	lost := map[int]bool{}
+	var copied []int
+	for _, f := range files {
+		if f.CopyOfFileID != nil {
+			copied = append(copied, *f.CopyOfFileID)
+		}
+	}
+	if len(copied) == 0 {
+		return lost, nil
+	}
+	var rows []struct {
+		ID        int `bun:"id"`
+		LibraryID int `bun:"library_id"`
+	}
+	if err := db.NewSelect().Model((*models.File)(nil)).Column("id", "library_id").
+		Where("id IN (?)", bun.List(copied)).Scan(ctx, &rows); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	for _, row := range rows {
+		if user == nil || !user.HasLibraryAccess(row.LibraryID) {
+			lost[row.ID] = true
+		}
+	}
+	return lost, nil
+}
+
 // findCopy is the File in the libraries the user can access, other than
 // those in exclude, that the held file at path is an exact copy of, or 0.
 // Files of the same size are hashed then, since stored hashes cover only

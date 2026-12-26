@@ -50,7 +50,6 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		byBook:       map[int][]*models.UploadFile{},
 		matchLibrary: map[int]int{},
 		unreachable:  map[int]bool{},
-		lostCopies:   map[int]bool{},
 		libraryNames: map[int]string{},
 		supported:    s.importer.UploadFileTypeSupported,
 	}
@@ -89,26 +88,8 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 			}
 		}
 	}
-	var copied []int
-	for _, f := range files {
-		if f.CopyOfFileID != nil {
-			copied = append(copied, *f.CopyOfFileID)
-		}
-	}
-	if len(copied) > 0 {
-		var rows []struct {
-			ID        int `bun:"id"`
-			LibraryID int `bun:"library_id"`
-		}
-		if err := db.NewSelect().Model((*models.File)(nil)).Column("id", "library_id").
-			Where("id IN (?)", bun.List(copied)).Scan(ctx, &rows); err != nil {
-			return nil, errors.WithStack(err)
-		}
-		for _, row := range rows {
-			if user == nil || !user.HasLibraryAccess(row.LibraryID) {
-				r.lostCopies[row.ID] = true
-			}
-		}
+	if r.lostCopies, err = unreachableCopies(ctx, db, user, files); err != nil {
+		return nil, err
 	}
 	var libs []*models.Library
 	if err := db.NewSelect().Model(&libs).Column("id", "name").Scan(ctx); err != nil {

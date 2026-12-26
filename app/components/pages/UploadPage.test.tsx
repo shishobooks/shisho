@@ -897,6 +897,67 @@ describe("UploadPage questions and corrections", () => {
     ]);
   });
 
+  it("asks nothing about a copy in a library the user lost", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [
+        file(1, {
+          name: "Dune.epub",
+          upload_book_id: 1,
+          copy_of_file_id: 9,
+          copy_of_book_id: null,
+          asking_copy: false,
+        }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(screen.queryByText(/This exact file is/)).toBeNull();
+    expect(screen.queryByText(/question/)).toBeNull();
+  });
+
+  it("offers nowhere to move a file to a role that can't see the library's books, when the upload has no other", async () => {
+    setAuth({ permissions: ["uploads:write"] });
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [file(1, { name: "Dune.epub", upload_book_id: 1 })],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+    await user.click(
+      screen.getByRole("button", { name: "More for Dune.epub" }),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to another book" }),
+    ).toBeNull();
+  });
+
+  it("names a row after the library's book it joins, for screen readers too", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune (Ace)",
+            target_book_id: 41,
+            match_book_id: 41,
+            answer: "existing",
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [dune],
+    };
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByRole("button", { name: "Files of Dune" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove Dune from the upload" }),
+    ).toBeInTheDocument();
+  });
+
   it("corrects a file's Book and role from its menu", async () => {
     const upload = uploadOf(
       [book(1, { title: "Dune" }), book(2, { title: "Saga" })],

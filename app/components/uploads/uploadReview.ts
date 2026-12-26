@@ -49,7 +49,8 @@ export const hasCopyQuestion = (
   upload: UploadResponse,
   f: UploadFileResponse,
 ) =>
-  f.copy_of_file_id !== null &&
+  // Not a copy in a library the user lost, which the server doesn't name.
+  f.copy_of_book_id !== null &&
   // Still asked while it converts again for another library.
   (f.status === "ready" || f.status === "converting") &&
   upload.books.some((b) => b.id === f.upload_book_id && b.status === "review");

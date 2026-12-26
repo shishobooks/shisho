@@ -18,11 +18,11 @@ These actions have different consequences:
 
 ### Deleting a Book
 
-Deleting a book is destructive. When **Organize file structure during scans** is enabled and the book has an organized directory of its own, Shisho removes the entire directory. This can delete untracked files that happen to be inside it, not only content visible in Shisho. A library path, or a directory that also holds another book's files, is never removed this way.
+Deleting a book is destructive. When **Organize file structure during scans** is enabled and the book has an organized directory of its own, Shisho removes the entire directory. This can delete untracked files that happen to be inside it, not only content visible in Shisho. A library path of any library, a directory holding one, or a directory that also holds another book's files is never removed this way.
 
 Otherwise, including whenever organization is disabled, Shisho deletes each tracked file separately, along with its associated cover and file sidecar, and then the book's sidecar. Do not use book deletion as a way to remove only Shisho's record.
 
-Either way, folders the deletion leaves empty are removed too, up to the library path. A folder holding only operating system files such as `.DS_Store` counts as empty. A library path is never removed.
+Either way, folders the deletion leaves empty are removed too, up to the library path. A folder holding only operating system files such as `.DS_Store` counts as empty. No library's path is ever removed.
 
 ### Deleting a File
 
