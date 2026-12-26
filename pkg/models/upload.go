@@ -42,12 +42,10 @@ const (
 
 // Why an uploaded file can't be added.
 const (
-	//tygo:emit export type UploadFileProblem = typeof UploadFileProblemDRM | typeof UploadFileProblemDamaged | typeof UploadFileProblemUnsupported | typeof UploadFileProblemAudio;
+	//tygo:emit export type UploadFileProblem = typeof UploadFileProblemDRM | typeof UploadFileProblemDamaged | typeof UploadFileProblemUnsupported;
 	UploadFileProblemDRM         = "drm"
 	UploadFileProblemDamaged     = "damaged"
 	UploadFileProblemUnsupported = "unsupported"
-	// UploadFileProblemAudio is an audio file, which can't be uploaded yet.
-	UploadFileProblemAudio = "audio"
 )
 
 // Answers to whether an Upload's Book is one already in a library: add its
@@ -64,6 +62,16 @@ const (
 	//tygo:emit export type UploadCopyAnswer = typeof UploadCopyAnswerLeaveOut | typeof UploadCopyAnswerAdd;
 	UploadCopyAnswerLeaveOut = "leave_out"
 	UploadCopyAnswerAdd      = "add"
+)
+
+// Answers to whether an Upload's audiobook joins an audiobook File of the
+// same File Type and narrators in its Book: as Tracks of that File, or as a
+// separate recording beside it. Making a new Book instead is the Book's
+// answer, UploadBookAnswerNew.
+const (
+	//tygo:emit export type UploadAudiobookAnswer = typeof UploadAudiobookAnswerTracks | typeof UploadAudiobookAnswerSeparate;
+	UploadAudiobookAnswerTracks   = "tracks"
+	UploadAudiobookAnswerSeparate = "separate"
 )
 
 // Upload is one user's batch of files sent from their browser (ADR 0040).
@@ -168,4 +176,44 @@ type UploadFile struct {
 	// File it became.
 	OriginalPlacedPath *string `json:"-"`
 	OriginalFileID     *int    `json:"-"`
+
+	// UploadAudiobookID is the audiobook an audio file is a Track of, and
+	// TrackPosition its place there once the user set the order.
+	UploadAudiobookID *int `json:"upload_audiobook_id" tstype:"number | null,required"`
+	TrackPosition     *int `json:"-"`
+	// What an audio file's tags say: its album, its narrators (else those
+	// its name gives in braces), its disc and track numbers, its length,
+	// and its own title.
+	Album           *string    `json:"-"`
+	Narrators       StringList `bun:",notnull" json:"-"`
+	DiscNumber      *int       `json:"disc_number" tstype:"number | null,required"`
+	TrackNumber     *int       `json:"track_number" tstype:"number | null,required"`
+	DurationSeconds *float64   `json:"duration_seconds" tstype:"number | null,required"`
+	TrackTitle      *string    `json:"track_title" tstype:"string | null,required"`
+	// TrackID is the Track an added audio file became.
+	TrackID *int `json:"track_id" tstype:"number | null,required"`
+}
+
+// UploadAudiobook is an audiobook File an Upload proposes, made of the
+// files whose UploadAudiobookID it is, as its Tracks.
+type UploadAudiobook struct {
+	bun.BaseModel `bun:"table:upload_audiobooks,alias:ua" tstype:"-"`
+
+	ID        int       `bun:",pk,nullzero" json:"id"`
+	CreatedAt time.Time `json:"-"`
+	UpdatedAt time.Time `json:"-"`
+	UploadID  int       `bun:",nullzero" json:"-"`
+	// Pinned marks one the user split, combined, or reordered: Shisho never
+	// regroups it, and its Tracks play in their TrackPosition order.
+	Pinned bool `bun:",notnull" json:"pinned"`
+	// OrderConfirmed is the user's answer when Shisho asked them to check
+	// the order of its Tracks.
+	OrderConfirmed bool `bun:",notnull" json:"order_confirmed"`
+	// Answer says what it does when its Book has an audiobook File of the
+	// same File Type and narrators, JoinFileID. TrackOrder is where its
+	// Tracks go among that File's, as "track:<id>" for the File's own and
+	// "file:<id>" for an upload file.
+	Answer     *string    `json:"answer" tstype:"UploadAudiobookAnswer | null,required"`
+	JoinFileID *int       `json:"join_file_id" tstype:"number | null,required"`
+	TrackOrder StringList `bun:",notnull" json:"-"`
 }

@@ -911,6 +911,18 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
 		},
 		{
+			name:   "splitting an audiobook the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/audiobooks/999999/split",
+			body:   uploadAt,
+			status: http.StatusNotFound, code: "not_found", message: "Upload audiobook not found.",
+		},
+		{
+			name:   "answering about an audiobook with an answer it doesn't offer",
+			method: http.MethodPost, path: "/api/uploads/current/audiobooks/999999/answer",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"answer":"maybe","join_file_id":1}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
 			name:   "adding an upload's books before any arrive",
 			method: http.MethodPost, path: "/api/uploads/current/add",
 			body:   uploadAt,

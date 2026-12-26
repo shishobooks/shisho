@@ -205,22 +205,8 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 			return errors.WithStack(err)
 		}
 		if file.UploadBookID != nil {
-			left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
-				Where("upload_book_id = ?", *file.UploadBookID).
-				Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
-				Count(ctx)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			if left == 0 {
-				_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
-					Set("status = ?", models.UploadBookStatusRemoved).
-					Set("updated_at = ?", s.now()).
-					Where("id = ?", *file.UploadBookID).
-					Exec(ctx)
-				if err != nil {
-					return errors.WithStack(err)
-				}
+			if err := s.removeIfEmpty(ctx, tx, *file.UploadBookID); err != nil {
+				return err
 			}
 		}
 		// Files waiting for the rest of their folder may not be anymore.
@@ -275,12 +261,13 @@ func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int
 				}
 			case models.UploadBookStatusReview:
 			default:
-				// Added, or being added, since: the file is grouped again.
-				file.UploadBookID = nil
+				// Added, or being added, since: the file is grouped again,
+				// and joins an audiobook still in the review.
+				file.UploadBookID, file.UploadAudiobookID = nil, nil
 			}
 		}
 		file.UpdatedAt = s.now()
-		if _, err := tx.NewUpdate().Model(file).Column("status", "upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(file).Column("status", "upload_book_id", "upload_audiobook_id", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		if file.Status == models.UploadFileStatusReady {

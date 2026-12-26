@@ -3,6 +3,8 @@ package uploads
 import (
 	"context"
 	"time"
+
+	"github.com/shishobooks/shisho/pkg/models"
 )
 
 // SetBeforeImport sets the hook called before each file of a Book is
@@ -34,3 +36,6 @@ func (s *Service) HoldChecks() (release func()) {
 		}
 	}
 }
+
+// HeldPath is where f is kept while the Upload is open.
+func (s *Service) HeldPath(f *models.UploadFile) string { return s.heldPath(f) }

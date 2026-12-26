@@ -66,6 +66,12 @@ const file = (
   converted_name: null,
   converted_from: null,
   keeps_original: false,
+  upload_audiobook_id: null,
+  disc_number: null,
+  track_number: null,
+  duration_seconds: null,
+  track_title: null,
+  track_id: null,
   ...overrides,
 });
 
@@ -135,6 +141,7 @@ const uploadOf = (
         included(b, files, ["ready"])),
   })),
   files,
+  audiobooks: [],
   library_books: [],
   questions_left: 0,
   pending:
@@ -293,7 +300,6 @@ describe("UploadPage", () => {
         file(2, { upload_book_id: 2 }),
         file(3, { name: "big.cbz", status: "waiting", file_type: "cbz" }),
         file(4, { name: "locked.epub", status: "problem", problem: "drm" }),
-        file(5, { name: "talk.m4b", status: "problem", problem: "audio" }),
         file(6, {
           name: "old.lit",
           status: "problem",
@@ -322,9 +328,6 @@ describe("UploadPage", () => {
       within(problems).getByText(
         "It's DRM-protected, so Shisho can't open it.",
       ),
-    ).toBeInTheDocument();
-    expect(
-      within(problems).getByText("Audiobooks can't be uploaded yet."),
     ).toBeInTheDocument();
     expect(
       within(problems).getByText("Shisho can't open .lit files."),
@@ -1453,5 +1456,288 @@ describe("UploadPage questions and corrections", () => {
     expect(
       screen.getByText(/Every file you choose is added to this book/),
     ).toBeInTheDocument();
+  });
+  describe("audiobooks", () => {
+    const track = (id: number, name: string, title: string) =>
+      file(id, {
+        upload_book_id: 1,
+        name,
+        file_type: "mp3",
+        upload_audiobook_id: 7,
+        track_title: title,
+        duration_seconds: 65,
+      });
+    const audiobook = (
+      overrides: Partial<UploadResponse["audiobooks"][number]> = {},
+    ): UploadResponse["audiobooks"][number] => ({
+      id: 7,
+      pinned: false,
+      order_confirmed: false,
+      answer: null,
+      join_file_id: null,
+      upload_book_id: 1,
+      file_ids: [2, 1],
+      file_type: "mp3",
+      asks_order: false,
+      asking_order: false,
+      arriving: false,
+      join: null,
+      asking_join: false,
+      join_order: [],
+      ...overrides,
+    });
+
+    it("lists an audiobook's Tracks in the order they play, and splits it", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune" })],
+          [
+            track(1, "02 Dune.mp3", "Chapter 2"),
+            track(2, "01 Dune.mp3", "Chapter 1"),
+          ],
+        ),
+        audiobooks: [audiobook()],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Audiobook, 2 Tracks")).toBeInTheDocument();
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      const names = within(tracks)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(names[0]).toContain("01 Dune.mp3");
+      expect(names[0]).toContain("Chapter 1");
+      expect(names[1]).toContain("02 Dune.mp3");
+
+      await user.click(
+        screen.getByRole("button", {
+          name: "More for the audiobook of 2 Tracks",
+        }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Split into separate Files" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/split",
+          { upload_id: 3, revision: 5 },
+        ],
+      ]);
+    });
+
+    it("lists an audiobook left out as a copy once, and adds every Track", async () => {
+      const copy = { copy_of_file_id: 9, copy_answer: "leave_out" as const };
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            { ...track(1, "02 Dune.mp3", "Chapter 2"), ...copy },
+            {
+              ...track(2, "01 Dune.mp3", "Chapter 1"),
+              ...copy,
+              copy_of_book_id: 41,
+            },
+          ],
+        ),
+        audiobooks: [audiobook()],
+        library_books: [dune],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      const leftOut = screen
+        .getByRole("heading", { name: "Left out" })
+        .closest("section")!;
+      const add = within(leftOut).getAllByRole("button", { name: /anyway/ });
+      expect(add.map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Add 01 Dune.mp3 and 1 more Track anyway",
+      ]);
+      await user.click(add[0]);
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/files/2/copy",
+          { upload_id: 3, revision: 5, answer: "add" },
+        ],
+      ]);
+    });
+
+    it("combines an audiobook with the one the user picks", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "01 Dune.mp3", "Chapter 1"),
+            track(2, "02 Dune.mp3", "Chapter 2"),
+            track(3, "03 Dune.mp3", "Chapter 3"),
+          ],
+        ),
+        audiobooks: [
+          audiobook({ id: 7, pinned: true, file_ids: [1] }),
+          audiobook({ id: 8, pinned: true, file_ids: [2] }),
+          audiobook({ id: 9, pinned: true, file_ids: [3] }),
+        ],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      await user.click(
+        screen.getAllByRole("button", {
+          name: "More for the audiobook of 1 Track",
+        })[0],
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Combine with 03 Dune.mp3" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/combine",
+          { upload_id: 3, revision: 5, audiobook_ids: [9] },
+        ],
+      ]);
+    });
+
+    it("asks nothing about the order while Tracks are still arriving", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "Prologue.mp3", "Prologue"),
+            track(2, "Arrakis.mp3", "Arrakis"),
+          ],
+        ),
+        audiobooks: [audiobook({ asks_order: true, arriving: true })],
+      };
+      renderPage({ upload });
+      await flush();
+      expect(screen.queryByText("Order checked")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "This order is right" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("asks to check the order of Tracks nothing numbers", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "Prologue.mp3", "Prologue"),
+            track(2, "Arrakis.mp3", "Arrakis"),
+          ],
+        ),
+        audiobooks: [audiobook({ asks_order: true, asking_order: true })],
+        questions_left: 1,
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByRole("heading", { name: "1 question for you" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Neither the tags nor the names of these 2 files/),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "This order is right" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/order",
+          { upload_id: 3, revision: 5, file_ids: [2, 1] },
+        ],
+      ]);
+    });
+
+    it("asks whether Tracks join the library Book's audiobook, showing where they go", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", match_book_id: 41 })],
+          [track(1, "Disc 2.mp3", "Disc 2")],
+        ),
+        audiobooks: [
+          audiobook({
+            file_ids: [1],
+            asking_join: true,
+            join: {
+              id: 90,
+              book_id: 41,
+              file_type: "mp3",
+              narrators: ["Scott Brick"],
+              tracks: [
+                {
+                  id: 501,
+                  relative_path: "Disc 1/01.mp3",
+                  title: "Disc 1",
+                  duration_seconds: 60,
+                },
+                {
+                  id: 503,
+                  relative_path: "Disc 3/01.mp3",
+                  title: "Disc 3",
+                  duration_seconds: 60,
+                },
+              ],
+            },
+            join_order: [
+              { track_id: 501, file_id: null },
+              { track_id: null, file_id: 1 },
+              { track_id: 503, file_id: null },
+            ],
+          }),
+        ],
+        library_books: [
+          {
+            id: 41,
+            title: "Dune",
+            authors: ["Frank Herbert"],
+            library_id: 1,
+            library_name: "Books",
+            file_types: ["mp3"],
+          },
+        ],
+        questions_left: 1,
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByText(/audiobook of 2 Tracks, narrated by Scott Brick/),
+      ).toBeInTheDocument();
+      const rows = screen
+        .getAllByText(/^Disc \d\/01\.mp3$|^Disc 2\.mp3$/)
+        .map((el) => el.textContent);
+      expect(rows).toEqual(["Disc 1/01.mp3", "Disc 2.mp3", "Disc 3/01.mp3"]);
+      expect(screen.getByText("New")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Add as Tracks" }));
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/answer",
+          {
+            upload_id: 3,
+            revision: 5,
+            answer: "tracks",
+            join_file_id: 90,
+            order: [
+              { track_id: 501, file_id: null },
+              { track_id: null, file_id: 1 },
+              { track_id: 503, file_id: null },
+            ],
+          },
+        ],
+      ]);
+    });
   });
 });

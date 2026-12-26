@@ -254,6 +254,12 @@ func (f *fixture) sendAll(resp uploads.UploadResponse, sources ...source) upload
 	f.t.Helper()
 	for _, s := range sources {
 		fr := file(f.t, resp, filepath.Base(s.path))
+		// Files of one name are told apart by their folders.
+		for _, other := range resp.Files {
+			if other.Name == fr.Name && other.Folder == s.folder {
+				fr = other
+			}
+		}
 		if fr.Status == models.UploadFileStatusWaiting {
 			f.send(fr, s.path, 4096)
 		}
@@ -349,7 +355,6 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 		{path: testgen.GenerateEPUB(t, src, "Locked.epub", testgen.EPUBOptions{Title: "Locked", ExtraEntries: map[string]string{"META-INF/encryption.xml": drmEncryption}})},
 		{path: writeFile(t, src, "Broken.epub", "this is not a zip")},
 		{path: writeFile(t, src, "Old.lit", "a LIT file")},
-		{path: writeFile(t, src, "Chapter 1.mp3", "audio")},
 		{path: writeFile(t, src, ".DS_Store", "hidden")},
 		{path: writeFile(t, src, "Dune.epub.metadata.json", "{}")},
 	}
@@ -362,7 +367,6 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 	assert.NotContains(t, names, "Dune.epub.metadata.json")
 	// Sent, since it could be a supplement or a converter's.
 	assert.Equal(t, models.UploadFileStatusWaiting, file(t, resp, "Old.lit").Status)
-	assert.Equal(t, models.UploadFileProblemAudio, *file(t, resp, "Chapter 1.mp3").Problem)
 
 	resp = f.sendAll(resp, sources[:7]...)
 	// Alone, with no Book's folder to join and no converter.
@@ -731,6 +735,11 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", fileID), uploads.MovePayload{ChangePayload: at(resp), Separate: true}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/role", fileID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true}},
 		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/split", at(resp)},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/combine", uploads.CombineAudiobooksPayload{ChangePayload: at(resp), AudiobookIDs: []int{2}}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{fileID}}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerSeparate, JoinFileID: 1}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/remove", at(resp)},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)
@@ -828,11 +837,11 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 18)
+	require.Len(t, routes, 23)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
-			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":storageId", fr.StorageID).Replace(route.Path)
+			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID).Replace(route.Path)
 			assert.Equal(t, http.StatusForbidden, f.do(user, route.Method, path, nil).Code, "%s %s %s", role, route.Method, route.Path)
 		}
 	}

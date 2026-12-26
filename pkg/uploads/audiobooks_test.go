@@ -1,0 +1,669 @@
+package uploads_test
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/uploads"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
+)
+
+// audiobook makes the Tracks of an MP3 audiobook of Dune narrated by Scott
+// Brick in dir, numbered 1 to n in their names and tags, chosen in folder.
+func audiobook(t *testing.T, dir, folder string, n int) []source {
+	t.Helper()
+	var out []source
+	for i := 1; i <= n; i++ {
+		o := testgen.MP3Options{
+			Title:    fmt.Sprintf("Chapter %d", i),
+			Album:    "Dune",
+			Artist:   "Frank Herbert",
+			Composer: "Scott Brick",
+			Track:    strconv.Itoa(i),
+		}
+		name := fmt.Sprintf("%02d Dune.mp3", i)
+		sub := filepath.Join(dir, folder)
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		out = append(out, source{path: testgen.GenerateMP3(t, sub, name, o), folder: folder})
+	}
+	return out
+}
+
+// audiobookOf is the Upload's audiobook with a Track named name.
+func audiobookOf(t *testing.T, resp uploads.UploadResponse, name string) uploads.UploadAudiobookResponse {
+	t.Helper()
+	id := file(t, resp, name).ID
+	for _, a := range resp.Audiobooks {
+		for _, fid := range a.FileIDs {
+			if fid == id {
+				return a
+			}
+		}
+	}
+	t.Fatalf("no audiobook has %q", name)
+	return uploads.UploadAudiobookResponse{}
+}
+
+// trackNames are the names of an audiobook's files, in play order.
+func trackNames(resp uploads.UploadResponse, a uploads.UploadAudiobookResponse) []string {
+	names := []string{}
+	for _, id := range a.FileIDs {
+		for _, f := range resp.Files {
+			if f.ID == id {
+				names = append(names, f.Name)
+			}
+		}
+	}
+	return names
+}
+
+// fileTracks are a library File's Tracks in play order.
+func (f *fixture) fileTracks(fileID int) []*models.FileTrack {
+	f.t.Helper()
+	var tracks []*models.FileTrack
+	require.NoError(f.t, f.db.NewSelect().Model(&tracks).Where("file_id = ?", fileID).Order("sort_order").Scan(f.ctx))
+	return tracks
+}
+
+// audioFiles are a library Book's main audiobook Files.
+func (f *fixture) audioFiles(bookID int) []*models.File {
+	f.t.Helper()
+	var files []*models.File
+	require.NoError(f.t, f.db.NewSelect().Model(&files).
+		Where("book_id = ?", bookID).
+		Where("file_role = ?", models.FileRoleMain).
+		Where("file_type IN (?)", bun.List([]string{models.FileTypeMP3, models.FileTypeM4B})).
+		Order("id").Scan(f.ctx))
+	return files
+}
+
+func TestUpload_AudiobookAndEbookMakeOneBook(t *testing.T) {
+	t.Parallel()
+	for _, folder := range []string{"Dune", ""} {
+		t.Run("folder "+strconv.Quote(folder), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureOptions{})
+			src := t.TempDir()
+			tracks := audiobook(t, src, folder, 3)
+			// Listed out of order.
+			sources := []source{tracks[2], tracks[0], tracks[1]}
+			sources = append(sources, source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}}), folder: folder})
+
+			resp := f.sendAll(f.create(sources...), sources...)
+			require.Len(t, resp.Books, 1)
+			dune := book(t, resp, "Dune")
+			require.Len(t, resp.Audiobooks, 1)
+			ab := resp.Audiobooks[0]
+			assert.Equal(t, dune.ID, ab.UploadBookID)
+			assert.Equal(t, []string{"01 Dune.mp3", "02 Dune.mp3", "03 Dune.mp3"}, trackNames(resp, ab))
+			assert.False(t, ab.AsksOrder)
+			assert.Zero(t, resp.QuestionsLeft)
+
+			resp = f.add()
+			assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status, book(t, resp, "Dune").Error)
+			books := f.libraryBooks()
+			require.Len(t, books, 1)
+			assert.Len(t, books[0].Files, 2)
+			audio := f.audioFiles(books[0].ID)
+			require.Len(t, audio, 1)
+			// Ordered as a Scan orders them, so nothing is pinned.
+			assert.Equal(t, models.FileGroupingAutomatic, audio[0].Grouping)
+			got := f.fileTracks(audio[0].ID)
+			require.Len(t, got, 3)
+			for i, track := range got {
+				require.NotNil(t, track.Title)
+				assert.Equal(t, fmt.Sprintf("Chapter %d", i+1), *track.Title)
+			}
+			// The record names the Track each file became.
+			for _, s := range tracks {
+				var row models.UploadFile
+				require.NoError(t, f.db.NewSelect().Model(&row).Where("name = ?", filepath.Base(s.path)).Scan(f.ctx))
+				require.NotNil(t, row.TrackID, row.Name)
+				require.NotNil(t, row.FileID)
+				assert.Equal(t, audio[0].ID, *row.FileID)
+			}
+			rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+// mp3 makes one MP3 named name in dir/folder, chosen in folder.
+func mp3(t *testing.T, dir, folder, name string, o testgen.MP3Options) source {
+	t.Helper()
+	sub := filepath.Join(dir, folder)
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	if o.Artist == "" {
+		o.Artist = "Frank Herbert"
+	}
+	return source{path: testgen.GenerateMP3(t, sub, name, o), folder: folder}
+}
+
+func (f *fixture) audiobookChange(id int, action string, payload any) uploads.UploadResponse {
+	f.t.Helper()
+	return f.change(fmt.Sprintf("/audiobooks/%d/%s", id, action), payload)
+}
+
+func TestUpload_UntaggedTracksJoinTheirEbooksBookOnceNamed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	// No album: the first alone names its Book after itself, and only the
+	// folder the rest share names it Dune.
+	sources := []source{
+		mp3(t, src, "Dune", "Prologue.mp3", testgen.MP3Options{Title: "Prologue", Composer: "Scott Brick"}),
+		{path: testgen.GenerateEPUB(t, filepath.Join(src, "Dune"), "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}}), folder: "Dune"},
+		mp3(t, src, "Dune", "Epilogue.mp3", testgen.MP3Options{Title: "Epilogue", Composer: "Scott Brick"}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1, "%+v", resp.Books)
+	assert.Equal(t, "Dune", resp.Books[0].Title)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.Len(t, resp.Audiobooks[0].FileIDs, 2)
+}
+
+func TestUpload_AnAudiobookMadeASeparateBookStaysOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := audiobook(t, src, "", 2)
+	sources = append(sources,
+		source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	)
+	resp := f.sendAll(f.create(sources...), sources[:3]...)
+	require.Len(t, resp.Books, 1)
+	resp = f.change(fmt.Sprintf("/files/%d/move", file(t, resp, "01 Dune.mp3").ID), uploads.MovePayload{ChangePayload: at(resp), Separate: true})
+	require.Len(t, resp.Books, 2)
+
+	// Another file arriving regroups the Upload, which keeps the user's.
+	resp = f.sendAll(resp, sources[3])
+	require.Len(t, resp.Books, 3)
+	ab := audiobookOf(t, resp, "01 Dune.mp3")
+	assert.Len(t, ab.FileIDs, 2)
+	assert.NotEqual(t, *file(t, resp, "Dune.epub").UploadBookID, ab.UploadBookID)
+}
+
+func TestUpload_AFileThatBridgesTwoAudiobooksJoinsThem(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	tagged := mp3(t, src, "Other", "01 Dune.mp3", testgen.MP3Options{Title: "One", Album: "Dune", Composer: "Scott Brick", Track: "1"})
+	untagged := []source{
+		mp3(t, src, "Recorded", "02 Dune.mp3", testgen.MP3Options{Title: "Two", Composer: "Scott Brick", Track: "2"}),
+		mp3(t, src, "Recorded", "03 Dune.mp3", testgen.MP3Options{Title: "Three", Composer: "Scott Brick", Track: "3"}),
+	}
+	// Tagged as the first, in the folder of the others.
+	bridge := mp3(t, src, "Recorded", "04 Dune.mp3", testgen.MP3Options{Title: "Four", Album: "Dune", Composer: "Scott Brick", Track: "4"})
+	created := f.create(tagged, untagged[0], untagged[1], bridge)
+	resp := f.sendAll(created, tagged, untagged[0], untagged[1])
+	require.Len(t, resp.Audiobooks, 2)
+
+	require.Len(t, resp.Books, 2, "the untagged ones are named after their folder")
+
+	resp = f.sendAll(resp, bridge)
+	require.Len(t, resp.Books, 1)
+	assert.Equal(t, "Dune", resp.Books[0].Title)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.Len(t, resp.Audiobooks[0].FileIDs, 4)
+	var left int
+	require.NoError(t, f.db.NewSelect().Model((*models.UploadAudiobook)(nil)).ColumnExpr("count(*)").Scan(f.ctx, &left))
+	assert.Equal(t, 1, left)
+}
+
+func TestUpload_DiscFoldersMakeOneAudiobook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Dune/Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Three", Album: "Dune", Composer: "Scott Brick"}),
+		mp3(t, src, "Dune/Disc 1", "02 Dune.mp3", testgen.MP3Options{Title: "Two", Album: "Dune", Composer: "Scott Brick"}),
+		mp3(t, src, "Dune/Disc 1", "01 Dune.mp3", testgen.MP3Options{Title: "One", Album: "Dune", Composer: "Scott Brick"}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.False(t, resp.Audiobooks[0].AsksOrder)
+	assert.Zero(t, resp.QuestionsLeft)
+
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	audio := f.audioFiles(books[0].ID)
+	require.Len(t, audio, 1)
+	var titles []string
+	for _, track := range f.fileTracks(audio[0].ID) {
+		titles = append(titles, *track.Title)
+	}
+	assert.Equal(t, []string{"One", "Two", "Three"}, titles)
+	f.scan()
+	assert.Len(t, f.audioFiles(books[0].ID), 1)
+}
+
+func TestUpload_StoppingWhileAddingDiscsTakesBackTheirFolders(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Dune/Disc 1", "01 Dune.mp3", testgen.MP3Options{Title: "One", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "1"}),
+		mp3(t, src, "Dune/Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Two", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "2"}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+	held := slices.DeleteFunc(f.heldFiles(), func(name string) bool { return strings.HasSuffix(name, ".info") })
+	imports := 0
+	service := f.service()
+	var placed []string
+	service.SetBeforeImport(func(path string) {
+		placed = append(placed, path)
+		// Shisho stops once the first disc is imported.
+		if imports++; imports == 2 {
+			service.Stop()
+		}
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	service.Wait()
+
+	f.start()
+	resp = f.current()
+	dune := book(t, resp, "Dune")
+	assert.Equal(t, models.UploadBookStatusReview, dune.Status)
+	require.NotNil(t, dune.Error)
+	assert.Contains(t, *dune.Error, "Shisho stopped")
+	assert.Empty(t, f.libraryBooks())
+	assert.Empty(t, treeOf(t, f.libDir), "placed at %v", placed)
+	assert.ElementsMatch(t, held, f.heldFiles())
+}
+
+func TestUpload_TwoAudiobooksByOneNarratorInOneFolderMakeTwoBooks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	var sources []source
+	for i := 1; i <= 2; i++ {
+		sources = append(sources,
+			mp3(t, src, "Audio", fmt.Sprintf("Dune %d.mp3", i), testgen.MP3Options{Album: "Dune", Composer: "Scott Brick", Track: strconv.Itoa(i)}),
+			mp3(t, src, "Audio", fmt.Sprintf("Messiah %d.mp3", i), testgen.MP3Options{Album: "Dune Messiah", Composer: "Scott Brick", Track: strconv.Itoa(i)}))
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 2)
+	require.Len(t, resp.Audiobooks, 2)
+	assert.Equal(t, []string{"Dune 1.mp3", "Dune 2.mp3"}, trackNames(resp, audiobookOf(t, resp, "Dune 1.mp3")))
+	assert.Equal(t, []string{"Messiah 1.mp3", "Messiah 2.mp3"}, trackNames(resp, audiobookOf(t, resp, "Messiah 1.mp3")))
+	assert.Equal(t, book(t, resp, "Dune").ID, audiobookOf(t, resp, "Dune 1.mp3").UploadBookID)
+	assert.Equal(t, book(t, resp, "Dune Messiah").ID, audiobookOf(t, resp, "Messiah 2.mp3").UploadBookID)
+
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 2)
+	for _, b := range books {
+		audio := f.audioFiles(b.ID)
+		require.Len(t, audio, 1, b.Title)
+		assert.Len(t, f.fileTracks(audio[0].ID), 2, b.Title)
+	}
+}
+
+func TestUpload_AsksToCheckTheOrderOfUnnumberedTracks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Dune", "Prologue.mp3", testgen.MP3Options{Title: "Prologue", Composer: "Scott Brick"}),
+		mp3(t, src, "Dune", "Arrakis.mp3", testgen.MP3Options{Title: "Arrakis", Composer: "Scott Brick"}),
+		mp3(t, src, "Dune", "Epilogue.mp3", testgen.MP3Options{Title: "Epilogue", Composer: "Scott Brick"}),
+	}
+	// Asked once the last can take its place among them, and not ordered
+	// before, since an ordered audiobook takes no more files.
+	resp := f.sendAll(f.create(sources...), sources[:2]...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	assert.True(t, ab.Arriving)
+	assert.False(t, ab.AskingOrder)
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/audiobooks/%d/order", ab.ID),
+		uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: ab.FileIDs})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "invalid_state")
+	assert.False(t, book(t, resp, "Dune").Addable, "the third would be left out")
+
+	resp = f.sendAll(resp, sources[2])
+	require.Len(t, resp.Audiobooks, 1)
+	ab = resp.Audiobooks[0]
+	assert.False(t, ab.Arriving)
+	assert.True(t, ab.AsksOrder)
+	assert.True(t, ab.AskingOrder)
+	assert.Equal(t, 1, resp.QuestionsLeft)
+	assert.False(t, book(t, resp, "Dune").Addable)
+	// Proposed by name, as a Scan orders them.
+	assert.Equal(t, []string{"Arrakis.mp3", "Epilogue.mp3", "Prologue.mp3"}, trackNames(resp, ab))
+
+	order := []int{file(t, resp, "Prologue.mp3").ID, file(t, resp, "Arrakis.mp3").ID, file(t, resp, "Epilogue.mp3").ID}
+	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: order})
+	ab = resp.Audiobooks[0]
+	assert.True(t, ab.AsksOrder)
+	assert.False(t, ab.AskingOrder)
+	assert.Zero(t, resp.QuestionsLeft)
+	assert.Equal(t, []string{"Prologue.mp3", "Arrakis.mp3", "Epilogue.mp3"}, trackNames(resp, ab))
+
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status, book(t, resp, "Dune").Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	audio := f.audioFiles(books[0].ID)
+	require.Len(t, audio, 1)
+	titles := func() []string {
+		var out []string
+		for _, track := range f.fileTracks(audio[0].ID) {
+			out = append(out, *track.Title)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"Prologue", "Arrakis", "Epilogue"}, titles())
+	f.scan()
+	assert.Equal(t, []string{"Prologue", "Arrakis", "Epilogue"}, titles())
+}
+
+func TestUpload_SplitAndCombinedAudiobooksStayAfterAScan(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := audiobook(t, src, "Dune", 3)
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+
+	resp = f.audiobookChange(resp.Audiobooks[0].ID, "split", at(resp))
+	require.Len(t, resp.Audiobooks, 3)
+	first, third := audiobookOf(t, resp, "01 Dune.mp3"), audiobookOf(t, resp, "03 Dune.mp3")
+	resp = f.audiobookChange(first.ID, "combine", uploads.CombineAudiobooksPayload{ChangePayload: at(resp), AudiobookIDs: []int{third.ID}})
+	require.Len(t, resp.Audiobooks, 2)
+	assert.Equal(t, []string{"01 Dune.mp3", "03 Dune.mp3"}, trackNames(resp, audiobookOf(t, resp, "01 Dune.mp3")))
+	assert.Equal(t, []string{"02 Dune.mp3"}, trackNames(resp, audiobookOf(t, resp, "02 Dune.mp3")))
+
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	shape := func() [][]string {
+		var out [][]string
+		for _, file := range f.audioFiles(books[0].ID) {
+			var titles []string
+			for _, track := range f.fileTracks(file.ID) {
+				titles = append(titles, *track.Title)
+			}
+			out = append(out, titles)
+		}
+		return out
+	}
+	want := [][]string{{"Chapter 1", "Chapter 3"}, {"Chapter 2"}}
+	assert.ElementsMatch(t, want, shape())
+	f.scan()
+	assert.ElementsMatch(t, want, shape())
+}
+
+func TestUpload_OnlyAudiobooksOfOneFileTypeCombine(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := audiobook(t, src, "", 2)
+	sources = append(sources, source{path: testgen.GenerateM4B(t, src, "Dune.m4b", testgen.M4BOptions{Title: "Dune", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1})})
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	require.Len(t, resp.Audiobooks, 2)
+	mp3s, m4b := audiobookOf(t, resp, "01 Dune.mp3"), audiobookOf(t, resp, "Dune.m4b")
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/audiobooks/%d/combine", mp3s.ID),
+		uploads.CombineAudiobooksPayload{ChangePayload: at(resp), AudiobookIDs: []int{m4b.ID}})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "Only audiobooks of one book and file type can be combined.")
+}
+
+func TestUpload_SingleM4BAsksNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	s := source{path: testgen.GenerateM4B(t, src, "Dune.m4b", testgen.M4BOptions{Title: "Dune", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1})}
+	resp := f.sendAll(f.create(s), s)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.False(t, resp.Audiobooks[0].AsksOrder)
+	assert.Zero(t, resp.QuestionsLeft)
+	assert.True(t, book(t, resp, "Dune").Addable)
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status, book(t, resp, "Dune").Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	require.Len(t, f.audioFiles(books[0].ID), 1)
+}
+
+// seedDiscs puts an audiobook of the discs given, one 2 second Track each,
+// in a library Book's folder and scans it in.
+func (f *fixture) seedDiscs(discs ...int) *models.Book {
+	f.t.Helper()
+	dir := filepath.Join(f.libDir, "[Frank Herbert] Dune")
+	return f.seed(dir, "Dune", func(dir string) {
+		for _, d := range discs {
+			mp3(f.t, dir, fmt.Sprintf("Disc %d", d), "01 Dune.mp3", testgen.MP3Options{
+				Title: fmt.Sprintf("Disc %d", d), Album: "Dune", Composer: "Scott Brick",
+				Track: "1", Disc: strconv.Itoa(d), Duration: 2,
+			})
+		}
+	})
+}
+
+func TestUpload_AddsAMissingDiscAsTracksAndMovesBookmarks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1, 3)
+	audio := f.audioFiles(seeded.ID)
+	require.Len(t, audio, 1)
+	before := f.fileTracks(audio[0].ID)
+	require.Len(t, before, 2)
+	// Half a second into Disc 3.
+	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Seconds: before[0].DurationSeconds + 0.5}
+	_, err := f.db.NewInsert().Model(mark).Exec(f.ctx)
+	require.NoError(t, err)
+
+	src := t.TempDir()
+	disc := []source{mp3(t, src, "Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Disc 2", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "2", Duration: 2})}
+	resp := f.sendAll(f.create(disc...), disc...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	assert.True(t, ab.AskingJoin)
+	require.NotNil(t, ab.Join)
+	assert.Equal(t, audio[0].ID, ab.Join.ID)
+	assert.Len(t, ab.Join.Tracks, 2)
+	// Placed by disc number between the File's Tracks.
+	upFile := file(t, resp, "01 Dune.mp3").ID
+	trackSlot := func(id int) uploads.UploadTrackSlot { return uploads.UploadTrackSlot{TrackID: &id} }
+	fileSlot := func(id int) uploads.UploadTrackSlot { return uploads.UploadTrackSlot{FileID: &id} }
+	want := []uploads.UploadTrackSlot{trackSlot(before[0].ID), fileSlot(upFile), trackSlot(before[1].ID)}
+	assert.Equal(t, want, ab.JoinOrder)
+	// The question about the Book is this one.
+	assert.Nil(t, book(t, resp, "Dune").Question)
+	assert.Equal(t, 1, resp.QuestionsLeft)
+
+	// Reordering the File's own Tracks needs Books Write, so an order that
+	// does isn't saved.
+	path := fmt.Sprintf("/api/uploads/current/audiobooks/%d/answer", ab.ID)
+	swapped := []uploads.UploadTrackSlot{trackSlot(before[1].ID), fileSlot(upFile), trackSlot(before[0].ID)}
+	rec := f.do(f.user, http.MethodPost, path, uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: ab.Join.ID, Order: swapped})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(f.current()), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: ab.Join.ID})
+	assert.Zero(t, resp.QuestionsLeft)
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+
+	require.Len(t, f.libraryBooks(), 1)
+	require.Len(t, f.audioFiles(seeded.ID), 1)
+	after := f.fileTracks(audio[0].ID)
+	var titles []string
+	for _, track := range after {
+		titles = append(titles, *track.Title)
+	}
+	assert.Equal(t, []string{"Disc 1", "Disc 2", "Disc 3"}, titles)
+	require.NoError(t, f.db.NewSelect().Model(mark).WherePK().Scan(f.ctx))
+	assert.InDelta(t, after[0].DurationSeconds+after[1].DurationSeconds+0.5, mark.Seconds, 0.01)
+	var row models.UploadFile
+	require.NoError(t, f.db.NewSelect().Model(&row).Where("id = ?", upFile).Scan(f.ctx))
+	require.NotNil(t, row.TrackID)
+	assert.Equal(t, after[1].ID, *row.TrackID)
+	f.scan()
+	assert.Len(t, f.fileTracks(audio[0].ID), 3)
+
+	// Uploaded again, it's a copy of what the File has.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	resp = f.sendAll(f.create(disc...), disc...)
+	again := file(t, resp, "01 Dune.mp3")
+	assert.True(t, again.AskingCopy)
+	require.NotNil(t, again.CopyOfFileID)
+	assert.Equal(t, audio[0].ID, *again.CopyOfFileID)
+
+	// Taken back, as when adding fails after the join, the Track goes and
+	// the Bookmark returns to where it was.
+	held := filepath.Join(t.TempDir(), "held.mp3")
+	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}))
+	assert.FileExists(t, held)
+	assert.Len(t, f.fileTracks(audio[0].ID), 2)
+	require.NoError(t, f.db.NewSelect().Model(mark).WherePK().Scan(f.ctx))
+	assert.InDelta(t, before[0].DurationSeconds+0.5, mark.Seconds, 0.01)
+}
+
+// Shisho can stop while taking back a join, after the Track left the File
+// and before the record says so: taking it back again on the next start
+// must leave the library's File alone.
+func TestUpload_TakingBackAJoinAgainKeepsTheLibrarysFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1, 3)
+	audio := f.audioFiles(seeded.ID)
+	require.Len(t, audio, 1)
+	before := f.fileTracks(audio[0].ID)
+	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Seconds: before[0].DurationSeconds + 0.5}
+	_, err := f.db.NewInsert().Model(mark).Exec(f.ctx)
+	require.NoError(t, err)
+
+	src := t.TempDir()
+	disc := []source{mp3(t, src, "Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Disc 2", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "2", Duration: 2})}
+	resp := f.sendAll(f.create(disc...), disc...)
+	ab := resp.Audiobooks[0]
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: ab.Join.ID})
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	require.Len(t, f.fileTracks(audio[0].ID), 3)
+
+	// Taking it back got as far as the Track leaving the File.
+	var row models.UploadFile
+	require.NoError(t, f.db.NewSelect().Model(&row).Where("name = ?", "01 Dune.mp3").Scan(f.ctx))
+	require.NotNil(t, row.TrackID)
+	held := f.service().HeldPath(&row)
+	require.NoError(t, f.w.RemoveUploadedTracks(f.ctx, audio[0].ID, map[int]string{*row.TrackID: held}))
+	_, err = f.db.NewUpdate().Model((*models.UploadBook)(nil)).Set("status = ?", models.UploadBookStatusAdding).Where("id = ?", resp.Books[0].ID).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model((*models.UploadFile)(nil)).Set("status = ?", models.UploadFileStatusReady).Where("id = ?", row.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	f.service().Stop()
+
+	f.start()
+	resp = f.current()
+	assert.Equal(t, models.UploadBookStatusReview, resp.Books[0].Status)
+	assert.FileExists(t, held)
+	after := f.fileTracks(audio[0].ID)
+	require.Len(t, after, 2)
+	for _, track := range after {
+		assert.FileExists(t, track.Filepath)
+	}
+	require.NoError(t, f.db.NewSelect().Model(mark).WherePK().Scan(f.ctx))
+	assert.InDelta(t, before[0].DurationSeconds+0.5, mark.Seconds, 0.01)
+	// What a Scan makes again, so it's no longer pinned.
+	assert.Equal(t, models.FileGroupingAutomatic, f.audioFiles(seeded.ID)[0].Grouping)
+}
+
+func TestUpload_ACopyLeftOutIsAddedOnceItsAudiobookIsntACopy(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1, 3)
+	tracks := f.fileTracks(f.audioFiles(seeded.ID)[0].ID)
+	data, err := os.ReadFile(tracks[0].Filepath)
+	require.NoError(t, err)
+	src := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "Disc 1"), 0o755))
+	copied := source{path: filepath.Join(src, "Disc 1", "01 Dune.mp3"), folder: "Disc 1"}
+	require.NoError(t, os.WriteFile(copied.path, data, 0o600))
+	missing := mp3(t, src, "Disc 2", "01 Dune.mp3", testgen.MP3Options{Title: "Disc 2", Album: "Dune", Composer: "Scott Brick", Track: "1", Disc: "2", Duration: 2})
+
+	resp := f.sendAll(f.create(copied, missing), copied)
+	var copyFile uploads.UploadFileResponse
+	for _, fr := range resp.Files {
+		if fr.Folder == "Disc 1" {
+			copyFile = fr
+		}
+	}
+	require.True(t, copyFile.AskingCopy)
+	resp = f.change(fmt.Sprintf("/files/%d/copy", copyFile.ID), uploads.CopyAnswerPayload{ChangePayload: at(resp), Answer: models.UploadCopyAnswerLeaveOut})
+
+	// The missing disc joins it, so the audiobook isn't a copy anymore.
+	resp = f.sendAll(resp, missing)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.Len(t, resp.Audiobooks[0].FileIDs, 2)
+	for _, fr := range resp.Files {
+		if fr.ID == copyFile.ID {
+			assert.Nil(t, fr.CopyAnswer)
+			assert.False(t, fr.AskingCopy)
+		}
+	}
+}
+
+func TestUpload_AddsAnotherRecordingBesideTheBooksAudiobook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1, 2)
+	require.Len(t, f.audioFiles(seeded.ID), 1)
+
+	src := t.TempDir()
+	sources := audiobook(t, src, "Dune", 2)
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	require.True(t, ab.AskingJoin)
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerSeparate, JoinFileID: ab.Join.ID})
+	assert.Zero(t, resp.QuestionsLeft)
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	require.Len(t, f.libraryBooks(), 1)
+	assert.Len(t, f.audioFiles(seeded.ID), 2)
+	f.scan()
+	files := f.audioFiles(seeded.ID)
+	require.Len(t, files, 2)
+	for _, file := range files {
+		assert.Len(t, f.fileTracks(file.ID), 2)
+	}
+}
+
+func TestUpload_AnAudiobookCanMakeANewBookInstead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seedDiscs(1)
+	src := t.TempDir()
+	sources := audiobook(t, src, "Dune", 2)
+	resp := f.sendAll(f.create(sources...), sources...)
+	ab := resp.Audiobooks[0]
+	require.True(t, ab.AskingJoin)
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: uploads.UploadAudiobookAnswerNew, JoinFileID: ab.Join.ID})
+	assert.Zero(t, resp.QuestionsLeft)
+	assert.False(t, resp.Audiobooks[0].AskingJoin)
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 2)
+	assert.Len(t, f.audioFiles(seeded.ID), 1)
+}

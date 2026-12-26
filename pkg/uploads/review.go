@@ -32,6 +32,11 @@ type review struct {
 	user         *models.User
 	libraryNames map[int]string
 	supported    func(fileType string) bool
+	// audiobooks are the audiobook Files the Upload proposes, and
+	// libraryAudio the audiobook Files of the Books in libraries its Books
+	// are or join, by Book.
+	audiobooks   []*models.UploadAudiobook
+	libraryAudio map[int][]*models.File
 }
 
 func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upload) (*review, error) {
@@ -89,6 +94,12 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		}
 	}
 	if r.lostCopies, err = unreachableCopies(ctx, db, user, files); err != nil {
+		return nil, err
+	}
+	if err := db.NewSelect().Model(&r.audiobooks).Where("ua.upload_id = ?", upload.ID).Order("ua.id").Scan(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if r.libraryAudio, err = libraryAudioFiles(ctx, db, matches); err != nil {
 		return nil, err
 	}
 	var libs []*models.Library
@@ -190,6 +201,11 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 // askingCopy reports whether f is an exact copy of a library's File the
 // user hasn't said whether to add.
 func (r *review) askingCopy(f *models.UploadFile) bool {
+	// An audiobook is asked about once, and only when every Track is a
+	// copy.
+	if r.copyAsker(f) == nil {
+		return false
+	}
 	// Still asked while it converts again for another Library.
 	if f.CopyOfFileID == nil || r.lostCopies[*f.CopyOfFileID] || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
 		return false
@@ -210,8 +226,11 @@ func answered(b *models.UploadBook) bool {
 // question is what Shisho asks about a Book, answered or not, and whether
 // it's still asking. It asks only once the Book has a file that isn't
 // itself waiting on a question about a copy.
+//
+// A Book with an audiobook that could join the library Book's audiobook
+// File is asked about that instead, which says whether it's that Book too.
 func (r *review) question(b *models.UploadBook) (*string, bool) {
-	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) {
+	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) || r.joinsAudio(b) {
 		return nil, false
 	}
 	if b.Answer == nil {
@@ -300,6 +319,14 @@ func (r *review) questionsLeft() int {
 			n++
 		}
 	}
+	for _, a := range r.audiobooks {
+		if r.askingJoin(a) {
+			n++
+		}
+		if r.askingOrder(a) {
+			n++
+		}
+	}
 	return n
 }
 
@@ -312,6 +339,12 @@ func (r *review) addable(b *models.UploadBook) bool {
 	}
 	if _, asking := r.question(b); asking {
 		return false
+	}
+	for _, a := range r.audiobooksOf(b.ID) {
+		// One still arriving can't take Tracks once its Book is added.
+		if r.askingJoin(a) || r.askingOrder(a) || r.audiobookArriving(a) {
+			return false
+		}
 	}
 	for _, f := range r.included(b.ID) {
 		if f.Status == models.UploadFileStatusReady {

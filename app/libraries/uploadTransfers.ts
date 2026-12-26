@@ -518,7 +518,7 @@ export const uploadProgress = (upload: UploadResponse, sending: Transfer[]) => {
   let total = 0;
   for (const f of upload.files) {
     if (f.status === "removed") continue;
-    if (f.problem === "unsupported" || f.problem === "audio") continue;
+    if (f.problem === "unsupported") continue;
     total += f.size;
     arrived += arrivedBytes(f, sending);
   }

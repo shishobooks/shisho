@@ -1,12 +1,12 @@
 # Uploading Books
 
-You can add ebooks and comics to a library from your browser, without copying them into its folder yourself. Uploading needs a role with Uploads Write, such as the built-in **librarian** role, and access to the library the books go to. See [Users and Permissions](./users-and-permissions.md#built-in-roles).
+You can add ebooks, comics, and audiobooks to a library from your browser, without copying them into its folder yourself. Uploading needs a role with Uploads Write, such as the built-in **librarian** role, and access to the library the books go to. See [Users and Permissions](./users-and-permissions.md#built-in-roles).
 
 ## Upload Files
 
 Open a library and select **Add books**, or drop files or folders anywhere on the library page. To add files to a book you already have, such as another format, choose **Add files** from the book page's menu. Every file in that upload goes to that book.
 
-Shisho skips hidden files, [sidecar files](./sidecar-files.md), and files matching the `supplement_exclude_patterns` setting. Audiobooks can't be uploaded yet.
+Shisho skips hidden files, [sidecar files](./sidecar-files.md), and files matching the `supplement_exclude_patterns` setting.
 
 Each user has one upload open at a time. Finish or discard yours before starting another.
 
@@ -26,12 +26,20 @@ Files you remove, alone or with their book, stay on the server until the upload 
 
 If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
 
+### Audiobooks
+
+Audio files are grouped into audiobooks the way a scan groups them (see [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files)), and an audiobook and an ebook of the same title and author become one book.
+
+An audiobook's menu can reorder its tracks, split it into one file per track, or combine it with another audiobook of the same format in the book. Later scans keep the audiobooks as you left them. Until every file of the audiobook's folder has arrived, it can't be reordered, split, or combined.
+
 ### Answer Questions
 
 Shisho asks about:
 
 - **A book you already have.** When a book looks like one in the library you chose, or in another library you can access, choose whether to add its files to that book, to another book you pick, or to a new book.
-- **An exact copy of a file in a library.** Choose whether to leave it out or add another copy. A file chosen twice in one upload is added once.
+- **An exact copy of a file in a library.** Choose whether to leave it out or add another copy. A file chosen twice in one upload is added once. An audiobook is a copy only when every one of its tracks is.
+- **The order of an audiobook's tracks.** When neither the tags nor the file names number every track, put them in order and confirm it.
+- **An audiobook the book already has.** When the book has an audiobook of the same format and narrators, such as one missing a disc you're uploading, choose whether to add the files to it as tracks, placed wherever you put them among its tracks, to add them as another recording of the book, or to make a new book. Listening history stays with the audio it belongs to, and scans keep another recording apart.
 
 Books can be added once every question is answered.
 

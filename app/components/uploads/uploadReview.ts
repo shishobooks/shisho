@@ -1,10 +1,14 @@
 // What the upload page reads from an Upload, kept beside it so the parts
 // of the page agree with each other and with the server's review.
+import type { TrackOrderRow } from "@/components/library/TrackOrderList";
+import type { PickedBook } from "@/components/uploads/PickBookDialog";
 import type {
+  UploadAudiobookResponse,
   UploadBookResponse,
   UploadFileResponse,
   UploadLibraryBook,
   UploadResponse,
+  UploadTrackSlot,
 } from "@/types";
 import { formatCount, formatList } from "@/utils/format";
 
@@ -89,13 +93,123 @@ export const describeAdding = (
   ]);
 };
 
+/** The Books of the Upload a file can be moved to. */
+export const otherBooks = (upload: UploadResponse, bookId?: number) =>
+  upload.books.filter(
+    (b) =>
+      b.id !== bookId &&
+      !b.left_out &&
+      (b.status === "review" || (b.status === "added" && b.book_id !== null)),
+  );
+
+/** Where a file goes, as a move says it, for the Book the user picked. */
+export const moveTo = (picked: PickedBook) =>
+  "uploadBookId" in picked
+    ? { upload_book_id: picked.uploadBookId }
+    : { book_id: picked.bookId };
+
+/** A Book's audiobooks, each one audiobook File made of Tracks. */
+export const audiobooksOf = (upload: UploadResponse, bookId: number) =>
+  upload.audiobooks.filter((a) => a.upload_book_id === bookId);
+
+/** An audiobook's files in the order they play. */
+export const audiobookFiles = (
+  upload: UploadResponse,
+  audiobook: UploadAudiobookResponse,
+): UploadFileResponse[] => {
+  const byId = new Map(upload.files.map((f) => [f.id, f]));
+  return audiobook.file_ids.flatMap((id) => {
+    const f = byId.get(id);
+    return f ? [f] : [];
+  });
+};
+
+/** The audiobook a file is a Track of, when it's one. */
+export const audiobookOf = (upload: UploadResponse, fileId: number) =>
+  upload.audiobooks.find((a) => a.file_ids.includes(fileId));
+
+/** An Upload's file as a row of a Track order list. */
+export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => ({
+  key: `file:${f.id}`,
+  path: f.folder ? `${f.folder}/${f.name}` : f.name,
+  title: f.track_title,
+  durationSeconds: f.duration_seconds,
+});
+
+/**
+ * Where an audiobook's Tracks go among the library File's it could join,
+ * as rows: the File's own Tracks, and the Upload's files marked new.
+ */
+export const joinRows = (
+  upload: UploadResponse,
+  audiobook: UploadAudiobookResponse,
+): TrackOrderRow[] => {
+  const join = audiobook.join;
+  if (!join) return [];
+  const rows = new Map<string, TrackOrderRow>();
+  for (const t of join.tracks) {
+    rows.set(`track:${t.id}`, {
+      key: `track:${t.id}`,
+      path: t.relative_path,
+      title: t.title,
+      durationSeconds: t.duration_seconds,
+    });
+  }
+  for (const f of audiobookFiles(upload, audiobook)) {
+    rows.set(`file:${f.id}`, { ...fileTrackRow(f), tag: "New" });
+  }
+  return audiobook.join_order.flatMap((slot) => {
+    const row = rows.get(slotKey(slot));
+    return row ? [row] : [];
+  });
+};
+
+/** A row's key for a place in a join order. */
+export const slotKey = (slot: UploadTrackSlot) =>
+  slot.track_id !== null ? `track:${slot.track_id}` : `file:${slot.file_id}`;
+
+/** The place in a join order a row's key names. */
+export const keySlot = (key: string): UploadTrackSlot =>
+  key.startsWith("track:")
+    ? { track_id: Number(key.slice("track:".length)), file_id: null }
+    : { track_id: null, file_id: Number(key.slice("file:".length)) };
+
+/**
+ * rows with the library File's own Tracks back in the order they play, in
+ * the places they hold: an Upload places new Tracks among them, and only a
+ * Book's Reorder Tracks can reorder the File's.
+ */
+export const keepOwnOrder = (
+  rows: TrackOrderRow[],
+  own: TrackOrderRow[],
+): TrackOrderRow[] => {
+  let next = 0;
+  return rows.map((row) =>
+    row.key.startsWith("track:") ? (own[next++] ?? row) : row,
+  );
+};
+
 export type Question =
   | { kind: "copy"; id: string; file: UploadFileResponse; asking: boolean }
-  | { kind: "book"; id: string; book: UploadBookResponse; asking: boolean };
+  | { kind: "book"; id: string; book: UploadBookResponse; asking: boolean }
+  | {
+      kind: "order";
+      id: string;
+      book: UploadBookResponse;
+      audiobook: UploadAudiobookResponse;
+      asking: boolean;
+    }
+  | {
+      kind: "join";
+      id: string;
+      book: UploadBookResponse;
+      audiobook: UploadAudiobookResponse;
+      asking: boolean;
+    };
 
 /**
  * The Upload's questions in the order shown: each Book's copies, then the
- * Book itself.
+ * Book itself, then its audiobooks.
  */
 export const questionsOf = (upload: UploadResponse): Question[] => {
   const out: Question[] = [];
@@ -118,6 +232,27 @@ export const questionsOf = (upload: UploadResponse): Question[] => {
         book,
         asking: book.asking,
       });
+    }
+    for (const audiobook of audiobooksOf(upload, book.id)) {
+      if (audiobook.join !== null) {
+        out.push({
+          kind: "join",
+          id: `upload-question-join-${audiobook.id}`,
+          book,
+          audiobook,
+          asking: audiobook.asking_join,
+        });
+      }
+      // Asked once its folder has arrived, not shown as answered before.
+      if (audiobook.asks_order && !audiobook.arriving) {
+        out.push({
+          kind: "order",
+          id: `upload-question-order-${audiobook.id}`,
+          book,
+          audiobook,
+          asking: audiobook.asking_order,
+        });
+      }
     }
   }
   return out;

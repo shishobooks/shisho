@@ -37,7 +37,6 @@ import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import TopNav from "@/components/library/TopNav";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -54,20 +53,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  PickBookDialog,
-  type PickedBook,
-} from "@/components/uploads/PickBookDialog";
+import { PickBookDialog } from "@/components/uploads/PickBookDialog";
+import { TypeBadge } from "@/components/uploads/TypeBadge";
+import { AudiobookRows } from "@/components/uploads/UploadAudiobook";
 import { UploadDropTarget } from "@/components/uploads/uploadEntry";
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
+  audiobookOf,
+  audiobooksOf,
   describeAdding,
   includedFiles,
   isLeftOut,
   joinsLibraryBook,
   libraryBook,
   libraryBookId,
+  moveTo,
+  otherBooks,
   questionsOf,
 } from "@/components/uploads/uploadReview";
 import { useBook } from "@/hooks/queries/books";
@@ -124,7 +126,6 @@ import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 const PROBLEMS: Record<string, string> = {
   drm: "It's DRM-protected, so Shisho can't open it.",
   damaged: "Shisho can't read it. It may be damaged or not what its name says.",
-  audio: "Audiobooks can't be uploaded yet.",
 };
 
 const problemText = (file: UploadFileResponse) =>
@@ -140,13 +141,6 @@ const scrollToSection = (id: string) =>
       block: "start",
     }),
   );
-
-// A shared minimum width lines up the names beside the badges.
-const TypeBadge = ({ type }: { type: string | null }) => (
-  <Badge className="min-w-12 shrink-0 font-mono text-[10px]" variant="outline">
-    {type ? fileTypeLabel(type) : "?"}
-  </Badge>
-);
 
 const destinationKey = (libraryId: number | null, pathId: number | null) =>
   libraryId && pathId ? `${libraryId}:${pathId}` : "";
@@ -411,20 +405,6 @@ const Start = ({
     </div>
   );
 };
-
-/** The Books of the Upload a file can be moved to. */
-const otherBooks = (upload: UploadResponse, bookId?: number) =>
-  upload.books.filter(
-    (b) =>
-      b.id !== bookId &&
-      !b.left_out &&
-      (b.status === "review" || (b.status === "added" && b.book_id !== null)),
-  );
-
-const moveTo = (picked: PickedBook) =>
-  "uploadBookId" in picked
-    ? { upload_book_id: picked.uploadBookId }
-    : { book_id: picked.bookId };
 
 const FileMenu = ({
   upload,
@@ -826,16 +806,45 @@ const BookRow = ({
       </div>
       {open && (
         <div>
-          {rows.map(({ file: f, m }) => (
-            <FileRow
-              added={m.status === "added" && !added}
-              book={m}
-              editable={m.status === "review"}
-              file={f}
-              key={f.id}
-              upload={upload}
-            />
-          ))}
+          {/* An audiobook's files show under it, after the other main files. */}
+          {rows
+            .filter(
+              ({ file: f }) => !f.supplement && !audiobookOf(upload, f.id),
+            )
+            .map(({ file: f, m }) => (
+              <FileRow
+                added={m.status === "added" && !added}
+                book={m}
+                editable={m.status === "review"}
+                file={f}
+                key={f.id}
+                upload={upload}
+              />
+            ))}
+          {members.flatMap((m) =>
+            audiobooksOf(upload, m.id).map((a) => (
+              <AudiobookRows
+                added={m.status === "added" && !added}
+                audiobook={a}
+                book={m}
+                editable={m.status === "review"}
+                key={`audiobook-${a.id}`}
+                upload={upload}
+              />
+            )),
+          )}
+          {rows
+            .filter(({ file: f }) => f.supplement)
+            .map(({ file: f, m }) => (
+              <FileRow
+                added={m.status === "added" && !added}
+                book={m}
+                editable={m.status === "review"}
+                file={f}
+                key={f.id}
+                upload={upload}
+              />
+            ))}
         </div>
       )}
     </div>
@@ -1224,6 +1233,35 @@ const ProblemsBody = ({
   />
 );
 
+// Files left out, one row for an audiobook that's a copy: adding it adds
+// every Track. The row is its file that names what it's a copy of.
+const leftOutRows = (files: UploadFileResponse[]) => {
+  const rows: { file: UploadFileResponse; tracks: number }[] = [];
+  const byAudiobook = new Map<
+    number,
+    { file: UploadFileResponse; tracks: number }
+  >();
+  for (const f of files) {
+    const id = f.copy_of_upload_file_id === null ? f.upload_audiobook_id : null;
+    if (id === null) {
+      rows.push({ file: f, tracks: 1 });
+      continue;
+    }
+    const row = byAudiobook.get(id);
+    if (!row) {
+      const added = { file: f, tracks: 1 };
+      byAudiobook.set(id, added);
+      rows.push(added);
+      continue;
+    }
+    row.tracks++;
+    if (row.file.copy_of_book_id === null && f.copy_of_book_id !== null) {
+      row.file = f;
+    }
+  }
+  return rows;
+};
+
 // Copies left out, which can still be added.
 const LeftOutBody = ({ items }: { items: ListedFile[] }) => {
   const answer = useAnswerUploadCopy();
@@ -1312,28 +1350,31 @@ const Review = ({
           detail: problemText(f),
           attachable: f.problem === "unsupported",
         })),
-      leftOut: upload.files
-        .filter(
+      leftOut: leftOutRows(
+        upload.files.filter(
           (f) =>
             f.status === "ready" &&
             isLeftOut(f) &&
             f.upload_book_id !== null &&
             inReview.has(f.upload_book_id),
-        )
-        .map((f) => {
-          const copyOf = libraryBook(upload, f.copy_of_book_id);
-          return {
-            id: f.id,
-            name: f.name,
-            type: f.file_type,
-            detail:
-              f.copy_of_upload_file_id !== null
-                ? "Chosen more than once in this upload"
-                : copyOf
-                  ? `Already in ${copyOf.library_name}, in ${copyOf.title}`
-                  : "Already in one of your libraries",
-          };
-        }),
+        ),
+      ).map(({ file: f, tracks }) => {
+        const copyOf = libraryBook(upload, f.copy_of_book_id);
+        return {
+          id: f.id,
+          name:
+            tracks > 1
+              ? `${f.name} and ${formatCount(tracks - 1, "more Track")}`
+              : f.name,
+          type: f.file_type,
+          detail:
+            f.copy_of_upload_file_id !== null
+              ? "Chosen more than once in this upload"
+              : copyOf
+                ? `Already in ${copyOf.library_name}, in ${copyOf.title}`
+                : "Already in one of your libraries",
+        };
+      }),
       // Files taken out, alone or with their Book, each with the Book it
       // was part of.
       removed: upload.files

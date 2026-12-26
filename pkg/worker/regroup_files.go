@@ -227,7 +227,15 @@ func (w *Worker) applyTrackOrder(ctx context.Context, file *models.File, before,
 	if !isPinnedFile(file) {
 		grouping = models.FileGroupingCombined
 	}
-	moves := books.TrackMoves(before, after)
+	return w.applyTrackList(ctx, file, before, after, books.TrackMoves(before, after), grouping, nil, nil)
+}
+
+// applyTrackList stores after as file's Tracks, moving what the File stores
+// as a time by moves, and deleting the rows of removed, Tracks of before
+// that after leaves out. stored, when set, runs once they're stored, with
+// after's new rows given their ids, before anything moves on disk. The
+// rest is as applyTrackOrder says.
+func (w *Worker) applyTrackList(ctx context.Context, file *models.File, before, after []*models.FileTrack, moves []reading.AudioTrackMove, grouping string, removed []*models.FileTrack, stored func() error) error {
 	list := books.AudioTrackList{
 		FileID:              file.ID,
 		BookID:              file.BookID,
@@ -237,6 +245,11 @@ func (w *Worker) applyTrackOrder(ctx context.Context, file *models.File, before,
 		UpdatedAt:           file.UpdatedAt,
 		Grouping:            grouping,
 		Moves:               moves,
+	}
+	var freed []string
+	for _, t := range removed {
+		list.Removed = append(list.Removed, t.ID)
+		freed = append(freed, t.Filepath)
 	}
 	list.JoinedChapters, list.ChapterSource = moveEditedChapters(file, moves)
 
@@ -257,9 +270,15 @@ func (w *Worker) applyTrackOrder(ctx context.Context, file *models.File, before,
 	if _, err := w.bookService.ApplyAudioRegroup(ctx, books.AudioRegroup{
 		LibraryID:       file.LibraryID,
 		Lists:           []books.AudioTrackList{list},
+		FreedPaths:      freed,
 		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
 	}); err != nil {
 		return err
+	}
+	if stored != nil {
+		if err := stored(); err != nil {
+			return err
+		}
 	}
 
 	// The order is stored, so what follows it on disk happens even when the

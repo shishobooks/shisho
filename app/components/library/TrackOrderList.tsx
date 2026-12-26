@@ -11,6 +11,8 @@ export interface TrackOrderRow {
   /** The title tag, shown beneath the path. */
   title?: string | null;
   durationSeconds?: number | null;
+  /** A word beside the path, such as "New" for a file still to be added. */
+  tag?: string;
 }
 
 interface TrackOrderListProps<T extends TrackOrderRow> {
@@ -42,6 +44,7 @@ export function TrackOrderList<T extends TrackOrderRow>({
           index={index}
           primary={row.path}
           secondary={row.title}
+          tag={row.tag}
         />
       )}
     />

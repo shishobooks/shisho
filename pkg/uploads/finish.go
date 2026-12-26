@@ -72,6 +72,12 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 			Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		// The record names the File and Track each file became.
+		if _, err := tx.NewDelete().Model((*models.UploadAudiobook)(nil)).
+			Where("upload_id = ?", upload.ID).
+			Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
 		added, err := tx.NewSelect().Model((*models.UploadBook)(nil)).Where("upload_id = ?", upload.ID).Count(ctx)
 		if err != nil {
 			return errors.WithStack(err)

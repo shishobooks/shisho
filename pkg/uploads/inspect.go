@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -166,6 +167,9 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 			for _, id := range metadata.Identifiers {
 				file.Identifiers = append(file.Identifiers, id.Type+":"+id.Value)
 			}
+			if models.IsAudiobookFileType(fileType) {
+				audioFields(file, metadata)
+			}
 		}
 		file.Convertible = convertible
 		if conv != nil {
@@ -194,6 +198,7 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 			}
 			if _, err := tx.NewUpdate().Model(file).Column(
 				"status", "sha256", "title", "authors", "identifiers", "convertible",
+				"album", "narrators", "disc_number", "track_number", "duration_seconds", "track_title",
 				"converted_storage_id", "converted_file_type", "converted_size", "converted_with",
 				"copy_of_file_id", "copy_of_upload_file_id", "copy_answer", "updated_at",
 			).WherePK().Exec(ctx); err != nil {
@@ -223,6 +228,30 @@ func (s *Service) checkFile(ctx context.Context, fileID int) error {
 		})
 	}
 	return nil
+}
+
+// audioFields records what an audio file's tags say: its album, narrators,
+// disc and track numbers, length, and own title.
+func audioFields(file *models.UploadFile, md *mediafile.ParsedMetadata) {
+	optional := func(s string) *string {
+		if s = strings.TrimSpace(s); s == "" {
+			return nil
+		}
+		return &s
+	}
+	file.Album = optional(md.Album)
+	file.TrackTitle = optional(md.TrackTitle)
+	file.DiscNumber, file.TrackNumber = md.DiscNumber, md.TrackNumber
+	file.Narrators = models.StringList{}
+	for _, n := range md.Narrators {
+		if n = strings.TrimSpace(n); n != "" {
+			file.Narrators = append(file.Narrators, n)
+		}
+	}
+	if md.Duration > 0 {
+		seconds := md.Duration.Seconds()
+		file.DurationSeconds = &seconds
+	}
 }
 
 // uploadUser is the Upload's user, nil when the user is gone.
@@ -283,7 +312,14 @@ func hashFile(path string) (string, error) {
 // hasn't answered.
 func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload, user *models.User) error {
 	if upload.BookID != nil {
-		return s.groupIntoBook(ctx, db, upload, *upload.BookID)
+		if err := s.groupIntoBook(ctx, db, upload, *upload.BookID); err != nil {
+			return err
+		}
+		return s.assignAudiobooks(ctx, db, upload)
+	}
+	// Audio files make audiobooks first, which join Books whole.
+	if err := s.assignAudiobooks(ctx, db, upload); err != nil {
+		return err
 	}
 	touched := map[int]bool{}
 	r, err := s.loadReview(ctx, db, upload)
@@ -298,6 +334,10 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 			fileutils.LooksLikePDFSupplement(f.Name, s.cfg.PDFSupplementFilenames)
 	}
 	if err := s.group(ctx, db, upload, touched, func(f *models.UploadFile) bool { return !candidate(f) }); err != nil {
+		return err
+	}
+	// Books merged, their audiobooks are proposed again together.
+	if err := s.assignAudiobooks(ctx, db, upload); err != nil {
 		return err
 	}
 
@@ -339,7 +379,7 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 }
 
 // group puts each ready file not in a Book that take accepts into one, by
-// title and author.
+// title and author. An audiobook's files go into one Book together.
 func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, touched map[int]bool, take func(*models.UploadFile) bool) error {
 	books, err := s.uploadBooks(ctx, db, upload.ID)
 	if err != nil {
@@ -353,34 +393,191 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 	for _, b := range books {
 		bookStatus[b.ID] = b.Status
 	}
-	var grouped []*models.UploadFile
+	var units []*unit
+	byAudiobook := map[int]*unit{}
 	for _, f := range files {
 		switch {
 		case f.UploadBookID != nil && f.Supplement:
 			// A supplement says nothing of which book its Book is.
+			continue
 		case f.UploadBookID != nil && (f.Status == models.UploadFileStatusReady || f.Status == models.UploadFileStatusAdded || f.Status == models.UploadFileStatusConverting):
-			grouped = append(grouped, f)
 		case f.UploadBookID == nil && f.Status == models.UploadFileStatusReady && take(f):
-			grouped = append(grouped, f)
-		}
-	}
-	groups := groupFiles(grouped)
-	for i, f := range grouped {
-		if f.UploadBookID != nil {
+		default:
 			continue
 		}
-		bookID, err := s.bookFor(ctx, db, upload, grouped, groups, i, bookStatus)
-		if err != nil {
-			return err
+		if f.UploadAudiobookID != nil && isAudio(f) {
+			if u := byAudiobook[*f.UploadAudiobookID]; u != nil {
+				u.files = append(u.files, f)
+				if u.bookID == nil {
+					u.bookID = f.UploadBookID
+				}
+				continue
+			}
+			u := &unit{files: []*models.UploadFile{f}, bookID: f.UploadBookID, audiobook: true}
+			byAudiobook[*f.UploadAudiobookID] = u
+			units = append(units, u)
+			continue
 		}
-		touched[bookID] = true
-		f.UploadBookID = &bookID
-		f.UpdatedAt = s.now()
-		if _, err := db.NewUpdate().Model(f).Column("upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
-			return errors.WithStack(err)
+		units = append(units, &unit{files: []*models.UploadFile{f}, bookID: f.UploadBookID})
+	}
+	groups := groupUnits(units)
+	for i, u := range units {
+		if u.bookID == nil {
+			bookID, err := s.bookFor(ctx, db, upload, units, groups, i, bookStatus)
+			if err != nil {
+				return err
+			}
+			touched[bookID] = true
+			u.bookID = &bookID
+		}
+		for _, f := range u.files {
+			if f.UploadBookID != nil {
+				continue
+			}
+			touched[*u.bookID] = true
+			f.UploadBookID = u.bookID
+			f.UpdatedAt = s.now()
+			if _, err := db.NewUpdate().Model(f).Column("upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+	}
+	if err := s.retitleAudiobookBooks(ctx, db, books, files, units, touched); err != nil {
+		return err
+	}
+	return s.mergeAudiobookBooks(ctx, db, upload, books, files, units, groups, touched)
+}
+
+// mergeAudiobookBooks moves an audiobook whose Book Shisho made for it alone
+// into the Book of the same book by title and author, as once its Tracks
+// after the first gave it its title. A Book the user answered or sent
+// elsewhere stays.
+func (s *Service) mergeAudiobookBooks(ctx context.Context, db bun.IDB, upload *models.Upload, books []*models.UploadBook, files []*models.UploadFile, units []*unit, groups []int, touched map[int]bool) error {
+	byID := map[int]*models.UploadBook{}
+	for _, b := range books {
+		byID[b.ID] = b
+	}
+	// Every file a Book has, as one taken out, which the review lists in it.
+	held := map[int]int{}
+	for _, f := range files {
+		if f.UploadBookID != nil {
+			held[*f.UploadBookID]++
+		}
+	}
+	proposed := func(b *models.UploadBook) bool {
+		return b != nil && b.Status == models.UploadBookStatusReview && b.Answer == nil && b.TargetBookID == nil
+	}
+	// An audiobook the user moved, split, combined, ordered, or answered
+	// about stays in its Book, as one they made a separate book.
+	var kept []int
+	if err := db.NewSelect().Model((*models.UploadAudiobook)(nil)).Column("id").
+		Where("upload_id = ?", upload.ID).
+		Where("pinned OR answer IS NOT NULL").
+		Scan(ctx, &kept); err != nil {
+		return errors.WithStack(err)
+	}
+	for i, u := range units {
+		if !u.audiobook || u.bookID == nil || slices.Contains(kept, *u.files[0].UploadAudiobookID) {
+			continue
+		}
+		b := byID[*u.bookID]
+		if !proposed(b) || held[b.ID] != len(u.files) {
+			continue
+		}
+		for j, other := range units {
+			if j == i || groups[j] != groups[i] || other.bookID == nil || *other.bookID == b.ID {
+				continue
+			}
+			into := byID[*other.bookID]
+			if into == nil || into.Status != models.UploadBookStatusReview ||
+				!equalPtr(into.LibraryID, b.LibraryID) || !equalPtr(into.LibraryPathID, b.LibraryPathID) {
+				continue
+			}
+			for _, f := range u.files {
+				f.UploadBookID, f.UpdatedAt = &into.ID, s.now()
+				if _, err := db.NewUpdate().Model(f).Column("upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+			}
+			b.Status = models.UploadBookStatusRemoved
+			if _, err := db.NewDelete().Model(b).WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+			held[into.ID] += held[b.ID]
+			held[b.ID] = 0
+			delete(touched, b.ID)
+			touched[into.ID] = true
+			u.bookID = &into.ID
+			break
 		}
 	}
 	return nil
+}
+
+func equalPtr[T comparable](a, b *T) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// retitleAudiobookBooks names a new Book made only of an audiobook after
+// all of its Tracks so far: its first Track alone named it after that
+// Track, and Tracks arriving later join it without a name of their own.
+func (s *Service) retitleAudiobookBooks(ctx context.Context, db bun.IDB, books []*models.UploadBook, files []*models.UploadFile, units []*unit, touched map[int]bool) error {
+	byID := map[int]*models.UploadBook{}
+	for _, b := range books {
+		byID[b.ID] = b
+	}
+	for _, u := range units {
+		if !u.audiobook || u.bookID == nil {
+			continue
+		}
+		b := byID[*u.bookID]
+		if b == nil || b.Status != models.UploadBookStatusReview || b.TargetBookID != nil || b.Answer != nil {
+			continue
+		}
+		audiobookID := *u.files[0].UploadAudiobookID
+		only := true
+		for _, f := range files {
+			if f.UploadBookID != nil && *f.UploadBookID == b.ID && !f.Supplement && inBook(f) &&
+				(f.UploadAudiobookID == nil || *f.UploadAudiobookID != audiobookID) {
+				only = false
+			}
+		}
+		if title := u.title(); only && title != b.Title {
+			// Asked again whether it's a Book in a library, by its name.
+			touched[b.ID] = true
+			b.Title, b.UpdatedAt = title, s.now()
+			if _, err := db.NewUpdate().Model(b).Column("title", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+	}
+	return nil
+}
+
+// unit is what joins a Book whole: one file, or an audiobook's files.
+type unit struct {
+	files     []*models.UploadFile
+	bookID    *int
+	audiobook bool
+}
+
+// title is the title the unit gives a Book.
+func (u *unit) title() string {
+	if u.audiobook {
+		return audiobookTitle(u.files)
+	}
+	return fileTitle(u.files[0])
+}
+
+// authors are the authors the unit gives a Book: its first file's that
+// names any.
+func (u *unit) authors() models.StringList {
+	for _, f := range u.files {
+		if len(f.Authors) > 0 {
+			return f.Authors
+		}
+	}
+	return models.StringList{}
 }
 
 // groupIntoBook puts every ready file not in a Book into the one Book of
@@ -559,45 +756,42 @@ func equalIDs(a, b *int) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
-// bookFor is the Book file i of files joins: the first Book in the review
-// that a file of its group is in, or a new Book named for it.
-func (s *Service) bookFor(ctx context.Context, db bun.IDB, upload *models.Upload, files []*models.UploadFile, groups []int, i int, bookStatus map[int]string) (int, error) {
-	for j, other := range files {
-		if groups[j] != groups[i] || other.UploadBookID == nil {
+// bookFor is the Book unit i of units joins: the first Book in the review
+// that a unit of its group is in, or a new Book named for it.
+func (s *Service) bookFor(ctx context.Context, db bun.IDB, upload *models.Upload, units []*unit, groups []int, i int, bookStatus map[int]string) (int, error) {
+	u := units[i]
+	for j, other := range units {
+		if groups[j] != groups[i] || other.bookID == nil {
 			continue
 		}
-		if bookStatus[*other.UploadBookID] != models.UploadBookStatusReview {
+		if bookStatus[*other.bookID] != models.UploadBookStatusReview {
 			continue
 		}
 		// A Book named by a file with no authors takes the first that has
 		// them.
-		if len(files[i].Authors) > 0 {
+		if authors := u.authors(); len(authors) > 0 {
 			_, err := db.NewUpdate().Model((*models.UploadBook)(nil)).
-				Set("authors = ?", files[i].Authors).
+				Set("authors = ?", authors).
 				Set("updated_at = ?", s.now()).
-				Where("id = ?", *other.UploadBookID).
+				Where("id = ?", *other.bookID).
 				Where("authors = '[]'").
 				Exec(ctx)
 			if err != nil {
 				return 0, errors.WithStack(err)
 			}
 		}
-		return *other.UploadBookID, nil
+		return *other.bookID, nil
 	}
-	f := files[i]
 	now := s.now()
 	book := &models.UploadBook{
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		UploadID:      upload.ID,
-		Title:         fileTitle(f),
-		Authors:       f.Authors,
+		Title:         u.title(),
+		Authors:       u.authors(),
 		Status:        models.UploadBookStatusReview,
 		LibraryID:     upload.LibraryID,
 		LibraryPathID: upload.LibraryPathID,
-	}
-	if book.Authors == nil {
-		book.Authors = models.StringList{}
 	}
 	if _, err := db.NewInsert().Model(book).Exec(ctx); err != nil {
 		return 0, errors.WithStack(err)
@@ -615,15 +809,18 @@ func fileTitle(f *models.UploadFile) string {
 	return strings.TrimSuffix(f.Name, models.FileExtensionForPath(f.Name))
 }
 
-// groupFiles groups files by the book they're of, by title and author or a
-// shared identifier, and returns each file's group.
-func groupFiles(files []*models.UploadFile) []int {
-	keys := make([]bookmatch.Key, len(files))
-	for i, f := range files {
-		identity := bookmatch.Identity{Title: fileTitle(f), Authors: f.Authors, TitleOnly: len(f.Authors) == 0}
-		for _, id := range f.Identifiers {
-			if kind, value, ok := strings.Cut(id, ":"); ok {
-				identity.Identifiers = append(identity.Identifiers, bookmatch.Identifier{Type: kind, Value: value})
+// groupUnits groups units by the book they're of, by title and author or a
+// shared identifier, and returns each unit's group.
+func groupUnits(units []*unit) []int {
+	keys := make([]bookmatch.Key, len(units))
+	for i, u := range units {
+		authors := u.authors()
+		identity := bookmatch.Identity{Title: u.title(), Authors: authors, TitleOnly: len(authors) == 0}
+		for _, f := range u.files {
+			for _, id := range f.Identifiers {
+				if kind, value, ok := strings.Cut(id, ":"); ok {
+					identity.Identifiers = append(identity.Identifiers, bookmatch.Identifier{Type: kind, Value: value})
+				}
 			}
 		}
 		keys[i] = bookmatch.Prepare(identity)

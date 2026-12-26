@@ -1,27 +1,45 @@
 // What Shisho asks before it adds an Upload's Books: whether an exact copy
-// of a library's file is added, and whether a Book is one a library has.
-// An answered question shrinks to one line, which can be changed until its
+// of a library's file is added, whether a Book is one a library has, and
+// for an audiobook, whether its Tracks join the library Book's audiobook
+// and, when nothing numbers them, whether they're in the right order. An
+// answered question shrinks to one line, which can be changed until its
 // Book is added.
 import { Check } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
+import {
+  TrackOrderList,
+  type TrackOrderRow,
+} from "@/components/library/TrackOrderList";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import {
   addedType,
+  audiobookFiles,
+  audiobookOf,
+  fileTrackRow,
   includedFiles,
+  joinRows,
+  keepOwnOrder,
+  keySlot,
   libraryBook,
   type Question,
 } from "@/components/uploads/uploadReview";
 import {
+  useAnswerUploadAudiobook,
   useAnswerUploadBook,
   useAnswerUploadCopy,
+  useOrderUploadAudiobook,
 } from "@/hooks/queries/uploads";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
-import type { UploadLibraryBook, UploadResponse } from "@/types";
+import type {
+  AudiobookAnswer,
+  UploadLibraryBook,
+  UploadResponse,
+} from "@/types";
 import { fileTypeLabel, formatCount, formatList } from "@/utils/format";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
@@ -49,6 +67,7 @@ const QuestionRow = ({
   choices,
   answered,
   pending,
+  children,
 }: {
   id: string;
   title: string;
@@ -58,6 +77,8 @@ const QuestionRow = ({
   /** What the answer does, null while unanswered. */
   answered: string | null;
   pending: boolean;
+  /** Shown between the prompt and the choices, such as Tracks to order. */
+  children?: React.ReactNode;
 }) => {
   const [changing, setChanging] = useState(false);
   if (answered !== null && !changing) {
@@ -105,6 +126,7 @@ const QuestionRow = ({
         </h3>
         <p className="mt-1 text-muted-foreground">{prompt}</p>
       </div>
+      {children}
       <div className="flex flex-wrap items-center gap-2">
         {choices.map((c, i) => (
           <Button
@@ -141,6 +163,10 @@ const CopyQuestion = ({
   const answer = useAnswerUploadCopy();
   const { file } = question;
   const copyOf = libraryBook(upload, file.copy_of_book_id);
+  // Asked once for an audiobook, every Track of which is a copy.
+  const audiobook = audiobookOf(upload, file.id);
+  const tracks = audiobook ? audiobook.file_ids.length : 1;
+  const wholeAudiobook = tracks > 1;
   const run = (value: "leave_out" | "add") => () =>
     answer.mutate(
       { fileId: file.id, answer: value },
@@ -176,7 +202,9 @@ const CopyQuestion = ({
               file.converted_name === file.name
               ? `The ${fileTypeLabel(file.converted_from ?? file.file_type ?? "")} file it was converted from is`
               : `${file.name}, which it was converted from, is`
-            : "This exact file is"}{" "}
+            : wholeAudiobook
+              ? "Every Track of this audiobook is"
+              : "This exact file is"}{" "}
           {copyOf ? (
             <>
               already in {copyOf.library_name}, in <BookLink book={copyOf} />.
@@ -187,7 +215,11 @@ const CopyQuestion = ({
           Add another copy?
         </>
       }
-      title={file.converted_name ?? file.name}
+      title={
+        wholeAudiobook
+          ? `${file.name} and ${formatCount(tracks - 1, "more Track")}`
+          : (file.converted_name ?? file.name)
+      }
       types={[addedType(file)]}
     />
   );
@@ -323,6 +355,162 @@ const BookQuestion = ({
   );
 };
 
+// The rows as the server has them, kept as the user orders them until the
+// server's change, as when a Track arrives or another answer saves.
+const useRows = (rows: TrackOrderRow[]) => {
+  const key = rows.map((r) => r.key).join(",");
+  const [state, setState] = useState({ key, rows });
+  if (state.key !== key) setState({ key, rows });
+  const ordered = state.key === key ? state.rows : rows;
+  const setOrdered = (next: TrackOrderRow[]) => setState({ key, rows: next });
+  return [ordered, setOrdered] as const;
+};
+
+const OrderQuestion = ({
+  question,
+  upload,
+}: {
+  question: Extract<Question, { kind: "order" }>;
+  upload: UploadResponse;
+}) => {
+  const order = useOrderUploadAudiobook();
+  const { audiobook, book } = question;
+  const files = audiobookFiles(upload, audiobook);
+  const [rows, setRows] = useRows(files.map(fileTrackRow));
+  return (
+    <QuestionRow
+      answered={audiobook.asking_order ? null : "Order checked"}
+      choices={[
+        {
+          label: "This order is right",
+          chosen: !audiobook.asking_order,
+          run: () =>
+            order.mutate(
+              {
+                audiobookId: audiobook.id,
+                fileIds: rows.map((r) => Number(r.key.slice("file:".length))),
+              },
+              {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to save the order"),
+              },
+            ),
+        },
+      ]}
+      id={question.id}
+      pending={order.isPending}
+      prompt={`Neither the tags nor the names of these ${formatCount(files.length, "file")} say what order they play in. Put them in order.`}
+      title={book.title}
+      types={[audiobook.file_type]}
+    >
+      <TrackOrderList
+        disabled={order.isPending}
+        onReorder={setRows}
+        rows={rows}
+      />
+    </QuestionRow>
+  );
+};
+
+const JoinQuestion = ({
+  question,
+  upload,
+}: {
+  question: Extract<Question, { kind: "join" }>;
+  upload: UploadResponse;
+}) => {
+  const answer = useAnswerUploadAudiobook();
+  const { audiobook, book } = question;
+  const join = audiobook.join;
+  const [rows, setRows] = useRows(joinRows(upload, audiobook));
+  if (!join) return null;
+  // The File's own Tracks, in the order they play.
+  const own = joinRows(upload, audiobook).filter((r) =>
+    r.key.startsWith("track:"),
+  );
+  const match = libraryBook(upload, join.book_id);
+  const files = audiobookFiles(upload, audiobook);
+  const type = fileTypeLabel(join.file_type);
+  const save = (value: AudiobookAnswer) => () =>
+    answer.mutate(
+      {
+        audiobookId: audiobook.id,
+        answer: value,
+        joinFileId: join.id,
+        ...(value === "tracks"
+          ? { order: rows.map((r) => keySlot(r.key)) }
+          : {}),
+      },
+      { onError: (err) => toastRequestError(err, "Failed to save the answer") },
+    );
+  const chosen = book.answer === "new" ? "new" : audiobook.answer;
+  const narrated =
+    join.narrators.length > 0
+      ? `, narrated by ${formatList(join.narrators)}`
+      : "";
+  return (
+    <QuestionRow
+      answered={
+        audiobook.asking_join
+          ? null
+          : chosen === "tracks"
+            ? "Adding them as Tracks"
+            : chosen === "separate"
+              ? "Adding them as another recording"
+              : chosen === "new"
+                ? "Making a new book"
+                : null
+      }
+      choices={[
+        {
+          label: "Add as Tracks",
+          chosen: chosen === "tracks",
+          run: save("tracks"),
+        },
+        {
+          label: "Add as another recording",
+          chosen: chosen === "separate",
+          run: save("separate"),
+        },
+        {
+          label: "Make a new book",
+          chosen: chosen === "new",
+          run: save("new"),
+        },
+      ]}
+      id={question.id}
+      pending={answer.isPending}
+      prompt={
+        <>
+          {match ? (
+            <>
+              {match.library_name} has <BookLink book={match} />
+            </>
+          ) : (
+            "A library has this book"
+          )}{" "}
+          with its {type} audiobook of{" "}
+          {formatCount(join.tracks.length, "Track")}
+          {narrated}. Add{" "}
+          {files.length === 1
+            ? "this file"
+            : `these ${formatCount(files.length, "file")}`}{" "}
+          to it as Tracks, where you put them below, or as another recording of
+          the book?
+        </>
+      }
+      title={book.title}
+      types={[audiobook.file_type]}
+    >
+      <TrackOrderList
+        disabled={answer.isPending}
+        onReorder={(next) => setRows(keepOwnOrder(next, own))}
+        rows={rows}
+      />
+    </QuestionRow>
+  );
+};
+
 /** The questions Shisho asks before adding the Upload's Books. */
 export const UploadQuestions = ({
   upload,
@@ -357,6 +545,10 @@ export const UploadQuestions = ({
         {questions.map((q) =>
           q.kind === "copy" ? (
             <CopyQuestion key={q.id} question={q} upload={upload} />
+          ) : q.kind === "order" ? (
+            <OrderQuestion key={q.id} question={q} upload={upload} />
+          ) : q.kind === "join" ? (
+            <JoinQuestion key={q.id} question={q} upload={upload} />
           ) : (
             <BookQuestion
               key={q.id}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/uploads"
 )
@@ -48,6 +50,10 @@ func (w *Worker) ParseUpload(ctx context.Context, path, name, fileType string) (
 		metadata = &mediafile.ParsedMetadata{}
 	}
 	metadata.Title = deriveInitialTitle(name, true, metadata)
+	if models.IsAudiobookFileType(fileType) && len(metadata.Narrators) == 0 {
+		// As a Track's narrators are when its tags have none.
+		metadata.Narrators = extractNarratorsFromFilepath(name, "", true)
+	}
 	return metadata, nil
 }
 
@@ -71,10 +77,16 @@ func (w *Worker) UploadFileTypeSupported(fileType string) bool {
 // supplement is recorded as one of that Book's, as a Scan records the
 // supplements in a Book's folder, and a main file the Scan's rules would
 // make a supplement, as a PDF named like a map, stays a main file.
+//
+// An audio file joins a File of its Book's folder as a Track, as a Scan
+// groups them, except the Files opts.KeepFileIDs names, which keep their
+// Tracks. Nothing is organized: OrganizeUploadedBook does that once the
+// Book's files are in.
 func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, opts uploads.ImportOptions) (fileID, bookID int, err error) {
 	if opts.Supplement {
 		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
 	}
+	ctx = withUploadImport(ctx, opts.KeepFileIDs)
 	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
@@ -88,6 +100,376 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 		}
 	}
 	return result.File.ID, result.Book.ID, nil
+}
+
+// uploadImportKey marks a context in which an Upload adds files: no
+// enricher runs, however the scan was reached, the Book is organized only
+// once its files are in, and a regroup leaves the Files in keep as they
+// are.
+type uploadImportKey struct{}
+
+type uploadImport struct {
+	keep map[int]bool
+}
+
+func withUploadImport(ctx context.Context, keep []int) context.Context {
+	ui := &uploadImport{keep: map[int]bool{}}
+	for _, id := range keep {
+		ui.keep[id] = true
+	}
+	return withBookOrganizeDeferred(context.WithValue(ctx, uploadImportKey{}, ui))
+}
+
+func uploadImportFrom(ctx context.Context) *uploadImport {
+	ui, _ := ctx.Value(uploadImportKey{}).(*uploadImport)
+	return ui
+}
+
+// keptByUpload reports whether an Upload adding files keeps a File's
+// Tracks as they are.
+func keptByUpload(ctx context.Context, fileID int) bool {
+	ui := uploadImportFrom(ctx)
+	return ui != nil && ui.keep[fileID]
+}
+
+// ArrangeUploadedAudio makes the audiobook Files of Book bookID hold the
+// Tracks in groups, each group one File with its Tracks in the order
+// given, as the user's corrections in an Upload said: Files are combined
+// and reordered as a user's Combine and Reorder Tracks do, which pins them.
+// A File a Scan would then group or order differently, such as one
+// recording beside another of the same narrators, is pinned too, so later
+// Scans keep it (ADR 0035).
+func (w *Worker) ArrangeUploadedAudio(ctx context.Context, bookID int, groups [][]int) error {
+	ctx = withUploadImport(ctx, nil)
+	owners := func() (map[int]*models.File, []*models.File, error) {
+		book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
+		if err != nil {
+			return nil, nil, err
+		}
+		owner := map[int]*models.File{}
+		var audio []*models.File
+		for _, f := range book.Files {
+			if !isMainAudioFile(f) {
+				continue
+			}
+			full, err := w.bookService.RetrieveFileWithRelations(ctx, f.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			audio = append(audio, full)
+			for _, t := range full.Tracks {
+				owner[t.ID] = full
+			}
+		}
+		return owner, audio, nil
+	}
+
+	// Combine each group spread over several Files, one at a time, since
+	// each changes the Files.
+	for range len(groups) + 1 {
+		owner, _, err := owners()
+		if err != nil {
+			return err
+		}
+		var combine []int
+		for _, g := range groups {
+			var ids []int
+			for _, trackID := range g {
+				if f := owner[trackID]; f != nil && !slices.Contains(ids, f.ID) {
+					ids = append(ids, f.ID)
+				}
+			}
+			if len(ids) > 1 {
+				combine = ids
+				break
+			}
+		}
+		if combine == nil {
+			break
+		}
+		if err := w.CombineAudioFiles(ctx, bookID, combine); err != nil {
+			return err
+		}
+	}
+
+	owner, _, err := owners()
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if len(g) == 0 {
+			continue
+		}
+		f := owner[g[0]]
+		if f == nil {
+			return errors.Errorf("uploaded Track %d isn't in an audiobook File of book %d", g[0], bookID)
+		}
+		current := make([]int, 0, len(f.Tracks))
+		for _, t := range fileTrackRows(f) {
+			current = append(current, t.ID)
+		}
+		if slices.Equal(current, g) {
+			continue
+		}
+		if !sameIDs(current, g) {
+			return errors.Errorf("file %d holds other Tracks than an uploaded audiobook's", f.ID)
+		}
+		if err := w.ReorderAudioTracks(ctx, f.ID, current, g); err != nil {
+			return err
+		}
+	}
+
+	owner, audio, err := owners()
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if len(g) == 0 {
+			continue
+		}
+		f := owner[g[0]]
+		if f == nil {
+			return errors.Errorf("uploaded Track %d isn't in an audiobook File of book %d", g[0], bookID)
+		}
+		if isPinnedFile(f) || !scanRegroups(f, audio) {
+			continue
+		}
+		f.Grouping = models.FileGroupingCombined
+		if len(f.Tracks) < 2 {
+			f.Grouping = models.FileGroupingSplit
+		}
+		if err := w.bookService.UpdateFile(ctx, f, books.UpdateFileOptions{Columns: []string{"grouping"}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sameIDs(a, b []int) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// scanRegroups reports whether a Scan would give an audiobook File other
+// Tracks, or another order, than it has, beside the other audiobook Files
+// of its Book as they're stored: as when it would merge with another of
+// the same File Type and narrators.
+func scanRegroups(file *models.File, files []*models.File) bool {
+	bookDir := fileutils.AudioBookDir(file.Filepath, nil)
+	var tracks []*diskTrack
+	var stored []*models.File
+	for _, f := range files {
+		clone := *f
+		if f.ID == file.ID {
+			clone.Grouping = models.FileGroupingAutomatic
+		}
+		stored = append(stored, &clone)
+		for _, row := range fileTrackRows(f) {
+			if fileutils.AudioBookDir(row.Filepath, nil) != bookDir && f.ID != file.ID {
+				continue
+			}
+			copied := *row
+			tracks = append(tracks, &diskTrack{path: row.Filepath, fileType: f.FileType, track: &copied, owner: f})
+		}
+	}
+	for _, plan := range planAudioGroups(bookDir, tracks, stored, nil) {
+		if plan.file == nil || plan.file.ID != file.ID {
+			continue
+		}
+		return len(plan.merges) > 0 || !slices.Equal(trackPathsOf(plan.tracks), models.TrackPaths(fileTrackRows(file)))
+	}
+	return true
+}
+
+// JoinUploadedTracks adds the audio files an Upload placed beside an
+// audiobook File to it as Tracks. order is every Track the File is to
+// have, in play order: its own by id, and the new ones by path. listed are
+// the File's Tracks in the order the user saw them, so a File changed since
+// isn't joined on a stale plan (books.ErrStaleAudioRegroup). Everything
+// stored as a time in the File moves with its Track, as when Tracks are
+// reordered, and the File is pinned unless a Scan would give it these
+// Tracks in this order too. stored is given the new Tracks' ids, in order's
+// order, as soon as they're stored and before organizing renames them, and
+// they're returned too.
+func (w *Worker) JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []uploads.TrackSlot, stored func(trackIDs []int) error) ([]int, error) {
+	ctx = withUploadImport(ctx, nil)
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if !isMainAudioFile(file) {
+		return nil, books.ErrReorderNeedsTracks
+	}
+	before, err := w.combineTrackRows(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]*models.FileTrack, len(before))
+	current := make([]int, len(before))
+	for i, t := range before {
+		current[i] = t.ID
+		byID[t.ID] = t
+		if t.DurationSeconds <= 0 {
+			return nil, books.ErrReorderUnknownLength
+		}
+	}
+	if !slices.Equal(current, listed) {
+		return nil, books.ErrStaleAudioRegroup
+	}
+	after := make([]*models.FileTrack, 0, len(order))
+	var added []*models.FileTrack
+	for _, slot := range order {
+		if slot.Path == "" {
+			t, ok := byID[slot.TrackID]
+			if !ok {
+				return nil, books.ErrStaleAudioRegroup
+			}
+			row := *t
+			after = append(after, &row)
+			continue
+		}
+		stat, err := os.Stat(slot.Path)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		md, err := w.parseAudioTrack(ctx, slot.Path, file.FileType)
+		if err != nil {
+			return nil, err
+		}
+		modTime := stat.ModTime()
+		row := &models.FileTrack{Filepath: slot.Path, FilesizeBytes: stat.Size(), FileModifiedAt: &modTime}
+		applyTrackMetadata(row, md, true)
+		after = append(after, row)
+		added = append(added, row)
+	}
+	if len(after) != len(before)+len(added) {
+		return nil, books.ErrStaleAudioRegroup
+	}
+	wasPinned := isPinnedFile(file)
+	ids := make([]int, len(added))
+	record := func() error {
+		for i, t := range added {
+			ids[i] = t.ID
+		}
+		return stored(ids)
+	}
+	grouping := file.Grouping
+	if !wasPinned {
+		grouping = models.FileGroupingCombined
+	}
+	if err := w.applyTrackList(ctx, file, before, after, books.TrackMoves(before, after), grouping, nil, record); err != nil {
+		return nil, err
+	}
+	if !wasPinned {
+		if err := w.unpinIfScanAgrees(ctx, fileID); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// unpinIfScanAgrees makes a combined File automatic again when a Scan would
+// give it the same Tracks in the same order anyway, as after an Upload's
+// Tracks join it or are taken back from it.
+func (w *Worker) unpinIfScanAgrees(ctx context.Context, fileID int) error {
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	if file.Grouping != models.FileGroupingCombined {
+		return nil
+	}
+	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &file.BookID})
+	if err != nil {
+		return err
+	}
+	var audio []*models.File
+	for _, f := range book.Files {
+		if !isMainAudioFile(f) {
+			continue
+		}
+		full, err := w.bookService.RetrieveFileWithRelations(ctx, f.ID)
+		if err != nil {
+			return err
+		}
+		audio = append(audio, full)
+	}
+	if scanRegroups(file, audio) {
+		return nil
+	}
+	file.Grouping = models.FileGroupingAutomatic
+	return w.bookService.UpdateFile(ctx, file, books.UpdateFileOptions{Columns: []string{"grouping"}})
+}
+
+// RemoveUploadedTracks takes back Tracks an Upload added when their Book
+// can't be finished: it moves each to its held path (trackID to path).
+// Taken from a File that keeps other Tracks, as ones that joined a library's
+// File, everything the File stores as a time moves back with the Tracks it
+// falls in, undoing the join. A File left with none is scanned, which
+// removes it and, with its last File, the Book.
+func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string) error {
+	ctx = withUploadImport(ctx, nil)
+	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
+	if errors.Is(err, errcodes.NotFound("File")) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	before, err := w.combineTrackRows(ctx, file)
+	if err != nil {
+		return err
+	}
+	var after, removed []*models.FileTrack
+	for _, t := range before {
+		if _, ok := held[t.ID]; ok {
+			removed = append(removed, t)
+		} else {
+			row := *t
+			after = append(after, &row)
+		}
+	}
+	for _, t := range before {
+		dest, ok := held[t.ID]
+		if !ok {
+			continue
+		}
+		if _, err := os.Stat(t.Filepath); err == nil {
+			if err := fileutils.MoveFile(t.Filepath, dest); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
+			return errors.WithStack(err)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	if len(after) == 0 {
+		_, err = w.scanInternal(ctx, ScanOptions{FileID: fileID}, nil)
+		return err
+	}
+	if err := w.applyTrackList(ctx, file, before, after, removalMoves(before, held), file.Grouping, removed, nil); err != nil {
+		return err
+	}
+	// Pinned by the join, it needn't be once its Tracks are what a Scan
+	// makes again.
+	return w.unpinIfScanAgrees(ctx, fileID)
+}
+
+// removalMoves are where each of before's Tracks plays once the Tracks in
+// removed are taken out: a kept Track moves up past those, and what falls in
+// a removed Track lands as far into the next kept one.
+func removalMoves(before []*models.FileTrack, removed map[int]string) []reading.AudioTrackMove {
+	starts := models.TrackStarts(before)
+	moves := make([]reading.AudioTrackMove, len(before))
+	gone := 0.0
+	for i, t := range before {
+		moves[i] = reading.AudioTrackMove{FromSeconds: starts[i], ToSeconds: starts[i] - gone}
+		if _, ok := removed[t.ID]; ok {
+			gone += t.DurationSeconds
+		}
+	}
+	return moves
 }
 
 // importUploadedSupplement records the file at path as a supplement of

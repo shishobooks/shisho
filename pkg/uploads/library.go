@@ -178,7 +178,8 @@ func unreachableCopies(ctx context.Context, db bun.IDB, user *models.User, files
 }
 
 // findCopy is the File in the libraries the user can access, other than
-// those in exclude, that the held file at path is an exact copy of, or 0.
+// those in exclude, that the held file at path is an exact copy of, or of
+// one of whose Tracks, or 0.
 // Files of the same size are hashed then, since stored hashes cover only
 // part of some files.
 func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, sum string, exclude []int) (int, error) {
@@ -202,6 +203,25 @@ func findCopy(ctx context.Context, db bun.IDB, user *models.User, size int64, su
 	if err := q.Scan(ctx, &candidates); err != nil {
 		return 0, errors.WithStack(err)
 	}
+	// An audiobook File's Tracks are compared one by one, each naming its
+	// File.
+	tq := db.NewSelect().Model((*models.FileTrack)(nil)).ColumnExpr("ft.file_id AS id, ft.filepath").
+		Where("ft.filesize_bytes = ?", size).
+		Order("ft.file_id", "ft.sort_order")
+	if len(exclude) > 0 {
+		tq = tq.Where("ft.file_id NOT IN (?)", bun.List(exclude))
+	}
+	if ids := user.GetAccessibleLibraryIDs(); ids != nil {
+		tq = tq.Where("ft.library_id IN (?)", bun.List(ids))
+	}
+	var tracks []struct {
+		ID       int    `bun:"id"`
+		Filepath string `bun:"filepath"`
+	}
+	if err := tq.Scan(ctx, &tracks); err != nil {
+		return 0, errors.WithStack(err)
+	}
+	candidates = append(candidates, tracks...)
 	for _, c := range candidates {
 		if ctx.Err() != nil {
 			return 0, errors.WithStack(ctx.Err())

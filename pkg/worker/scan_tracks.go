@@ -556,7 +556,7 @@ func (w *Worker) regroupAudioFiles(ctx context.Context, library *models.Library,
 	}
 
 	groups := planAudioGroups(bookDir, tracks, mains, func(f *models.File) bool {
-		return foreign[f.ID] && movedFrom[f.ID] == ""
+		return (foreign[f.ID] && movedFrom[f.ID] == "") || keptByUpload(ctx, f.ID)
 	})
 
 	// What merges carry over is read before the transaction.

@@ -75,6 +75,48 @@ type MovePayload struct {
 	Separate      bool `json:"separate,omitempty"`
 }
 
+// CombineAudiobooksPayload names the audiobooks whose Tracks join one, of
+// the same Book and File Type.
+type CombineAudiobooksPayload struct {
+	ChangePayload `tstype:",extends"`
+	AudiobookIDs  []int `json:"audiobook_ids" validate:"required,min=1,max=10000"`
+}
+
+// TrackOrderPayload is every Track of an audiobook, by file id, in the
+// order they play.
+type TrackOrderPayload struct {
+	ChangePayload `tstype:",extends"`
+	FileIDs       []int `json:"file_ids" validate:"required,min=1,max=10000"`
+}
+
+// UploadAudiobookAnswerNew answers that an audiobook, and the files of its
+// Book, make a new Book rather than join the library Book Shisho found.
+const (
+	//tygo:emit export type AudiobookAnswer = UploadAudiobookAnswer | typeof UploadAudiobookAnswerNew;
+	UploadAudiobookAnswerNew = "new"
+)
+
+// AudiobookAnswerPayload answers whether an audiobook's Tracks join the
+// library audiobook File Shisho found.
+type AudiobookAnswerPayload struct {
+	ChangePayload `tstype:",extends"`
+	Answer        string `json:"answer" validate:"required,oneof=tracks separate new" tstype:"AudiobookAnswer"`
+	// JoinFileID is the library File the question was about, so an answer
+	// to a question Shisho has asked differently since isn't saved.
+	JoinFileID int `json:"join_file_id" validate:"required,min=1"`
+	// Order places the audiobook's Tracks among the File's, with the answer
+	// "tracks". The File's own keep their order. Left out, they go where
+	// Shisho proposes.
+	Order []UploadTrackSlot `json:"order,omitempty" validate:"max=20000,dive"`
+}
+
+// UploadTrackSlot is one place in the order of an audiobook joining a
+// library File: one of the File's Tracks, or one of the Upload's files.
+type UploadTrackSlot struct {
+	TrackID *int `json:"track_id" validate:"omitempty,min=1" tstype:"number | null,required"`
+	FileID  *int `json:"file_id" validate:"omitempty,min=1" tstype:"number | null,required"`
+}
+
 // RolePayload makes a file a supplement of its Book, or a main file.
 type RolePayload struct {
 	ChangePayload `tstype:",extends"`
@@ -94,6 +136,9 @@ type UploadResponse struct {
 	models.Upload `tstype:",extends"`
 	Books         []UploadBookResponse `json:"books"`
 	Files         []UploadFileResponse `json:"files"`
+	// Audiobooks are the audiobook Files its Books would have, each made
+	// of several of its files as Tracks.
+	Audiobooks []UploadAudiobookResponse `json:"audiobooks"`
 	// LibraryBooks are the Books in libraries that the Upload's questions
 	// are about and its files are going to.
 	LibraryBooks []UploadLibraryBook `json:"library_books"`
@@ -150,6 +195,51 @@ type UploadFileResponse struct {
 	// KeepsOriginal is true when a converted file's original is added
 	// beside it as a supplement.
 	KeepsOriginal bool `json:"keeps_original"`
+}
+
+// UploadAudiobookResponse is an audiobook File an Upload proposes.
+type UploadAudiobookResponse struct {
+	models.UploadAudiobook `tstype:",extends"`
+	UploadBookID           int `json:"upload_book_id"`
+	// FileIDs are its Tracks, the Upload's files, in the order they play.
+	FileIDs  []int  `json:"file_ids"`
+	FileType string `json:"file_type" tstype:"FileType"`
+	// AsksOrder is true when neither tags nor names number every Track,
+	// so Shisho asks the user to check the order, and AskingOrder while
+	// the user hasn't.
+	AsksOrder   bool `json:"asks_order"`
+	AskingOrder bool `json:"asking_order"`
+	// Arriving is true while files that could join it are still arriving,
+	// until when it can't be split, combined, or ordered.
+	Arriving bool `json:"arriving"`
+	// Join is the audiobook File of the same File Type and narrators in
+	// the library Book its Book is or goes to, which Shisho asks whether
+	// its Tracks join. Null when there's none.
+	Join       *UploadJoinFile `json:"join" tstype:"UploadJoinFile | null,required"`
+	AskingJoin bool            `json:"asking_join"`
+	// JoinOrder is where its Tracks go among Join's: the user's order, or
+	// the one Shisho suggests.
+	JoinOrder []UploadTrackSlot `json:"join_order"`
+}
+
+// UploadJoinFile is an audiobook File in a library an Upload's audiobook
+// could join as Tracks.
+type UploadJoinFile struct {
+	ID        int               `json:"id"`
+	BookID    int               `json:"book_id"`
+	FileType  string            `json:"file_type" tstype:"FileType"`
+	Narrators []string          `json:"narrators"`
+	Tracks    []UploadJoinTrack `json:"tracks"`
+}
+
+// UploadJoinTrack is one Track of an audiobook File an Upload's audiobook
+// could join.
+type UploadJoinTrack struct {
+	ID int `json:"id"`
+	// RelativePath is its path within its Book folder.
+	RelativePath    string  `json:"relative_path"`
+	Title           *string `json:"title" tstype:"string | null,required"`
+	DurationSeconds float64 `json:"duration_seconds"`
 }
 
 // UploadLibraryBook is a Book in a library an Upload refers to.

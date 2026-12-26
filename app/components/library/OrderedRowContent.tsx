@@ -1,4 +1,5 @@
 import TruncatedText from "@/components/library/TruncatedText";
+import { Badge } from "@/components/ui/badge";
 import { formatPlayerTime } from "@/utils/format";
 
 interface OrderedRowContentProps {
@@ -12,6 +13,8 @@ interface OrderedRowContentProps {
   /** The secondary line's full text, when it's cut down, such as a path. */
   secondaryTooltip?: string;
   durationSeconds?: number | null;
+  /** A word beside primary, such as "New" for a Track still to be added. */
+  tag?: string;
 }
 
 /**
@@ -26,6 +29,7 @@ export function OrderedRowContent({
   secondary,
   secondaryTooltip,
   durationSeconds,
+  tag,
 }: OrderedRowContentProps) {
   const length =
     durationSeconds != null ? formatPlayerTime(durationSeconds) : null;
@@ -35,7 +39,16 @@ export function OrderedRowContent({
         {index != null && (index + 1).toLocaleString()}
       </span>
       <div className="min-w-0 flex-1">
-        <TruncatedText className="truncate text-sm">{primary}</TruncatedText>
+        <div className="flex min-w-0 items-center gap-2">
+          <TruncatedText className="min-w-0 truncate text-sm">
+            {primary}
+          </TruncatedText>
+          {tag && (
+            <Badge className="shrink-0 text-[10px]" variant="secondary">
+              {tag}
+            </Badge>
+          )}
+        </div>
         {(secondary || length) && (
           <div className="flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground">
             {secondary && (

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/natsort"
 )
@@ -251,46 +252,21 @@ func trackPathsOf(tracks []*diskTrack) []string {
 	return paths
 }
 
-// orderTracks puts a group's files in play order: by disc and track number
-// when every file has a track number, every file or none has a disc number,
-// and no two share a pair; otherwise by a natural sort of the path within
-// the Book directory.
+// orderTracks puts a group's files in play order, as
+// models.TrackPlayOrder says, with paths within the Book directory.
 func orderTracks(tracks []*diskTrack, bookDir string) []*diskTrack {
-	ordered := slices.Clone(tracks)
-	if byTags(ordered) {
-		slices.SortStableFunc(ordered, func(a, b *diskTrack) int {
-			if d := deref(a.track.DiscNumber) - deref(b.track.DiscNumber); d != 0 {
-				return d
-			}
-			return *a.track.TrackNumber - *b.track.TrackNumber
-		})
-		return ordered
+	discs := make([]*int, len(tracks))
+	numbers := make([]*int, len(tracks))
+	paths := make([]string, len(tracks))
+	for i, t := range tracks {
+		discs[i], numbers[i], paths[i] = t.track.DiscNumber, t.track.TrackNumber, relativeTrackPath(t.path, bookDir)
 	}
-	slices.SortStableFunc(ordered, func(a, b *diskTrack) int {
-		return natsort.CompareFold(relativeTrackPath(a.path, bookDir), relativeTrackPath(b.path, bookDir))
-	})
+	order, _ := books.TrackPlayOrder(discs, numbers, paths)
+	ordered := make([]*diskTrack, len(order))
+	for i, j := range order {
+		ordered[i] = tracks[j]
+	}
 	return ordered
-}
-
-func byTags(tracks []*diskTrack) bool {
-	if len(tracks) < 2 {
-		return false
-	}
-	// Disc numbers count only when every Track has one, so a Track without
-	// one can't be placed against those with one.
-	withDiscs := tracks[0].track.DiscNumber != nil
-	seen := map[[2]int]bool{}
-	for _, t := range tracks {
-		if t.track.TrackNumber == nil || (t.track.DiscNumber != nil) != withDiscs {
-			return false
-		}
-		pair := [2]int{deref(t.track.DiscNumber), *t.track.TrackNumber}
-		if seen[pair] {
-			return false
-		}
-		seen[pair] = true
-	}
-	return true
 }
 
 func relativeTrackPath(path, bookDir string) string {
