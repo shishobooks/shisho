@@ -211,13 +211,17 @@ const AudiobookMenu = ({
   book,
   audiobook,
   files,
+  single,
 }: {
   upload: UploadResponse;
   book: UploadBookResponse;
   audiobook: UploadAudiobookResponse;
   files: UploadFileResponse[];
+  /** Shown as its one file, which can then be made a supplement. */
+  single: boolean;
 }) => {
   const [moving, setMoving] = useState(false);
+  const setRole = useSetUploadFileRole();
   const [reordering, setReordering] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const split = useSplitUploadAudiobook();
@@ -247,7 +251,13 @@ const AudiobookMenu = ({
   const failed = (action: string) => (err: unknown) =>
     toastRequestError(err, `Failed to ${action}`);
   // Named by its Tracks, to tell it from the Book's other audiobooks.
-  const name = `the audiobook of ${audiobookName(upload, audiobook)}`;
+  const name =
+    single && first
+      ? first.name
+      : `the audiobook of ${audiobookName(upload, audiobook)}`;
+  // A Book keeps a main file, unless its files join a library's Book.
+  const canBeSupplement =
+    single && first && (book.target_book_id !== null || anotherMain);
   return (
     <>
       <DropdownMenu>
@@ -321,6 +331,19 @@ const AudiobookMenu = ({
             >
               <FolderInput />
               Move to another book
+            </DropdownMenuItem>
+          )}
+          {canBeSupplement && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRole.mutate(
+                  { fileId: first.id, supplement: true },
+                  { onError: failed("change what the file is") },
+                )
+              }
+            >
+              <Paperclip />
+              Make supplement
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
@@ -468,6 +491,9 @@ export const AudiobookRows = ({
       own[i]
     );
   };
+  // One file that joins no library File is shown as that file, as a Scan
+  // makes it: an audiobook of one Track says nothing more.
+  const single = files.length === 1 && !joining && !joined;
   // Numbered by their places in the library's File, once they joined it.
   const place = (f: UploadFileResponse, i: number) =>
     joined?.places[audiobook.file_ids.indexOf(f.id)] ?? i + 1;
@@ -481,11 +507,13 @@ export const AudiobookRows = ({
             className="size-3.5 shrink-0 text-muted-foreground"
           />
           <span className="wrap-anywhere">
-            {joined
-              ? `${formatCount(files.length, "Track")} added to the audiobook in the library, of ${formatCount(joined.of, "Track")}`
-              : joining
-                ? `${formatCount(files.length, "Track")} for the audiobook in the library`
-                : `Audiobook, ${formatCount(files.length, "Track")}`}
+            {single
+              ? files[0].name
+              : joined
+                ? `${formatCount(files.length, "Track")} added to the audiobook in the library, of ${formatCount(joined.of, "Track")}`
+                : joining
+                  ? `${formatCount(files.length, "Track")} for the audiobook in the library`
+                  : `Audiobook, ${formatCount(files.length, "Track")}`}
           </span>
         </span>
         {added && (
@@ -510,39 +538,42 @@ export const AudiobookRows = ({
             audiobook={audiobook}
             book={book}
             files={files}
+            single={single}
             upload={upload}
           />
         )}
       </div>
-      <ol aria-label="Tracks">
-        {files.map((f, i) => (
-          <li
-            className="flex items-center gap-2 px-3 py-1.5 md:px-4 md:pl-14"
-            key={f.id}
-          >
-            <span className="w-12 shrink-0 text-right text-muted-foreground tabular-nums">
-              {place(f, i).toLocaleString()}
-            </span>
-            <span className="min-w-0 flex-1 wrap-anywhere">
-              {pathOf(f, i)}
-              {f.track_title && (
-                <span className="block text-muted-foreground">
-                  {f.track_title}
+      {!single && (
+        <ol aria-label="Tracks">
+          {files.map((f, i) => (
+            <li
+              className="flex items-center gap-2 px-3 py-1.5 md:px-4 md:pl-14"
+              key={f.id}
+            >
+              <span className="w-12 shrink-0 text-right text-muted-foreground tabular-nums">
+                {place(f, i).toLocaleString()}
+              </span>
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                {pathOf(f, i)}
+                {f.track_title && (
+                  <span className="block text-muted-foreground">
+                    {f.track_title}
+                  </span>
+                )}
+              </span>
+              {f.duration_seconds !== null && (
+                <span className="hidden font-mono text-muted-foreground sm:inline">
+                  {formatPlayerTime(f.duration_seconds)}
                 </span>
               )}
-            </span>
-            {f.duration_seconds !== null && (
-              <span className="hidden font-mono text-muted-foreground sm:inline">
-                {formatPlayerTime(f.duration_seconds)}
+              <span className="text-muted-foreground tabular-nums">
+                {formatFileSize(f.size)}
               </span>
-            )}
-            <span className="text-muted-foreground tabular-nums">
-              {formatFileSize(f.size)}
-            </span>
-            {editable && <TrackMenu book={book} file={f} upload={upload} />}
-          </li>
-        ))}
-      </ol>
+              {editable && <TrackMenu book={book} file={f} upload={upload} />}
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 };

@@ -1708,6 +1708,50 @@ describe("UploadPage questions and corrections", () => {
       ]);
     });
 
+    it("shows an audiobook of one file as that file, not as one Track", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.m4b",
+              file_type: "m4b",
+              upload_audiobook_id: 7,
+              track_title: "Dune",
+              duration_seconds: 65,
+            }),
+            file(2, { upload_book_id: 1, name: "Dune.epub" }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.queryByText(/1 Track/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("list", { name: "Tracks" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("Dune.m4b")).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", { name: "More for Dune.m4b" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Make supplement" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/files/1/role",
+          { upload_id: 3, revision: 5, supplement: true },
+        ],
+      ]);
+    });
+
     it("lists an audiobook left out as a copy once, and adds every Track", async () => {
       const copy = { copy_of_file_id: 9, copy_answer: "leave_out" as const };
       const upload = {
@@ -1768,7 +1812,7 @@ describe("UploadPage questions and corrections", () => {
       await user.click(screen.getByRole("button", { name: "Files of Dune" }));
       await user.click(
         screen.getByRole("button", {
-          name: "More for the audiobook of 01 Dune.mp3",
+          name: "More for 01 Dune.mp3",
         }),
       );
       await user.click(
