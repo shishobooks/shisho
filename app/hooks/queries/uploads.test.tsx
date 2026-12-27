@@ -46,6 +46,7 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
     },
   ],
   files: [],
+  audiobooks: [],
   book_id: null,
   library_books: [],
   questions_left: 0,

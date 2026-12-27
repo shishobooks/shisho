@@ -66,7 +66,7 @@ function createWrapper(
 }
 
 /** How many times the spy was asked to refetch the current Upload. */
-const uploadRefetches = (spy: ReturnType<typeof vi.spyOn>) =>
+const uploadRefetches = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.filter(
     ([filters]) =>
       (filters as { queryKey?: unknown[] } | undefined)?.queryKey?.[0] ===
