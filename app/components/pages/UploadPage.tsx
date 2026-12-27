@@ -644,7 +644,12 @@ const BookRow = ({
     .sort((a, b) => Number(a.file.supplement) - Number(b.file.supplement));
   const files = rows.map((r) => r.file);
   const types = [...new Set(files.filter((f) => !f.supplement).map(addedType))];
-  const total = files.reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
+  // In review, the size of what's still to add, beside the files of Books
+  // already added to the same library Book.
+  const total = files
+    .filter((f) => !inReview || f.status !== "added")
+    .reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
+  const shared = members.some((m) => m.status === "added");
   return (
     <div className="scroll-mt-44" id={`upload-book-${book.id}`}>
       <div
@@ -762,7 +767,11 @@ const BookRow = ({
         <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
           {inReview && (
             <Button
-              aria-label={`Remove ${title} from the upload`}
+              aria-label={
+                shared
+                  ? `Remove the files of ${title} not added yet`
+                  : `Remove ${title} from the upload`
+              }
               onClick={() =>
                 removeBook.mutate(book.id, {
                   onError: (err) =>
@@ -1626,6 +1635,13 @@ const Review = ({
         <section className="@container space-y-3" id="upload-books">
           <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
             {describeAdding(upload, books) || "Books"}
+            {/* Beside what's still to add, so the count isn't mistaken
+                for what the Add button adds. */}
+            {added.length > 0 && pending.length > 0 && (
+              <span className="text-sm font-normal text-muted-foreground">
+                {describeAdding(upload, added)} added
+              </span>
+            )}
             {arriving.length > 0 && (
               <span className="text-sm font-normal text-muted-foreground">
                 {formatCount(arriving.length, "file")} still arriving

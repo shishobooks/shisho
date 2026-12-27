@@ -866,6 +866,17 @@ func TestUpload_ACopyLeftOutOfAnAddedBookCanStillBeAdded(t *testing.T) {
 	require.NotNil(t, going.TargetBookID)
 	assert.Equal(t, seeded.ID, *going.TargetBookID)
 	assert.Zero(t, resp.QuestionsLeft)
+	// Only the copy goes in it; what was added stays in its own Book.
+	for _, fr := range resp.Files {
+		require.NotNil(t, fr.UploadBookID)
+		if fr.ID == copied.ID {
+			assert.Equal(t, going.ID, *fr.UploadBookID)
+		} else {
+			assert.NotEqual(t, going.ID, *fr.UploadBookID, fr.Name)
+		}
+	}
+	require.Len(t, resp.Audiobooks, 1)
+	assert.NotEqual(t, going.ID, resp.Audiobooks[0].UploadBookID)
 	resp = f.add()
 	assert.Len(t, f.libraryBook(seeded.ID).Files, 3)
 	assert.False(t, resp.Pending)

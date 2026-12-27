@@ -1199,6 +1199,74 @@ describe("UploadPage questions and corrections", () => {
     );
   });
 
+  it("doesn't count a copy still asked about among the files a Book question adds", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+          }),
+        ],
+        [
+          file(1, {
+            name: "Dune.epub",
+            upload_book_id: 1,
+            copy_of_file_id: 9,
+            copy_of_book_id: 41,
+            asking_copy: true,
+          }),
+          file(2, { name: "01 Dune.mp3", upload_book_id: 1, file_type: "mp3" }),
+        ],
+      ),
+      library_books: [dune],
+      questions_left: 2,
+    };
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByText(/to that book\?/).closest("li") as HTMLElement,
+    ).toHaveTextContent(/Add this file to that book\?/);
+  });
+
+  it("counts only what's still to add in a row shared with an added Book", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            status: "added",
+            book_id: 41,
+            target_book_id: 41,
+          }),
+          book(2, { title: "Dune", target_book_id: 41, answer: "existing" }),
+        ],
+        [
+          file(1, { name: "01.mp3", upload_book_id: 1, status: "added" }),
+          file(2, { name: "02.mp3", upload_book_id: 1, status: "added" }),
+          file(3, { name: "Dune.epub", upload_book_id: 2, size: 500 }),
+        ],
+      ),
+      library_books: [dune],
+    };
+    renderPage({ upload });
+    await flush();
+
+    const section = screen
+      .getByRole("heading", { name: /^3 files/ })
+      .closest("section") as HTMLElement;
+    expect(
+      within(section).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("3 files2 files added");
+    expect(within(section).getByText("500 B")).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", {
+        name: "Remove the files of Dune not added yet",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("says which other book an answer chose", async () => {
     const upload = {
       ...uploadOf(

@@ -20,6 +20,7 @@ import {
   audiobookFiles,
   audiobookOf,
   fileTrackRow,
+  hasCopyQuestion,
   includedFiles,
   joinRows,
   keepOwnOrder,
@@ -261,7 +262,13 @@ const BookQuestion = ({
       ? libraryBook(upload, book.target_book_id)
       : undefined;
   const here = libraryName(book.library_id) ?? "this library";
-  const files = includedFiles(upload, book.id);
+  // Not a copy still to be answered, which may yet be left out, unless
+  // every file is one.
+  const included = includedFiles(upload, book.id);
+  const decided = included.filter(
+    (f) => f.copy_answer !== null || !hasCopyQuestion(upload, f),
+  );
+  const files = decided.length > 0 ? decided : included;
   const types = [...new Set(files.map(addedType))];
   const save = (value: "existing" | "new", otherBookId?: number) =>
     answer.mutate(
