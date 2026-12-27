@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -397,6 +400,13 @@ func writeCatalogPDF(t *testing.T, catalogExtra string, extra ...string) string 
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
 		"<< /Type /Page /Parent 2 0 R >>",
 	}, extra...)
+	return writeObjectsPDF(t, objects, "")
+}
+
+// writeObjectsPDF writes a PDF of objects numbered from 1, whose first object
+// is the catalog, with trailerExtra added to the trailer.
+func writeObjectsPDF(t *testing.T, objects []string, trailerExtra string) string {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("%PDF-1.4\n")
 	offsets := make([]int, len(objects))
@@ -409,7 +419,7 @@ func writeCatalogPDF(t *testing.T, catalogExtra string, extra ...string) string 
 	for _, off := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, trailerExtra, xref)
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 	return path
@@ -480,4 +490,140 @@ func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
 			assert.Equal(t, tt.want, meta.Title)
 		})
 	}
+}
+
+// A PDF that pdfcpu turns down in validation, over a part Parse never reads,
+// still parses: here a shading in a page's resources has a malformed /BBox,
+// which viewers ignore.
+func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
+	t.Parallel()
+
+	path := writeObjectsPDF(t, []string{
+		"<< /Type /Catalog /Pages 2 0 R /Lang (en-US) /ViewerPreferences << /Direction /R2L >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+		"<< /Type /Page /Parent 2 0 R /Resources << /Shading << /Sh1 4 0 R >> >> >>",
+		"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> /BBox [8 null -1.057 1 1.083] >>",
+		// The title is UTF-16, as many PDFs write it.
+		"<< /Title <FEFF00420069006700200042006F006F006B> /Author (Alpha & Beta) /Subject (Afghans) /Keywords (crochet, patterns) /CreationDate (D:20130705133450Z) >>",
+	}, "/Info 5 0 R")
+	requireFailsValidation(t, path)
+
+	meta, err := Parse(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Big Book", meta.Title)
+	require.Len(t, meta.Authors, 2)
+	assert.Equal(t, "Alpha", meta.Authors[0].Name)
+	assert.Equal(t, "Beta", meta.Authors[1].Name)
+	assert.Equal(t, "Afghans", meta.Description)
+	assert.Equal(t, []string{"crochet", "patterns"}, meta.Tags)
+	require.NotNil(t, meta.ReleaseDate)
+	assert.Equal(t, time.Date(2013, 7, 5, 13, 34, 50, 0, time.UTC), meta.ReleaseDate.UTC())
+	require.NotNil(t, meta.PageCount)
+	assert.Equal(t, 1, *meta.PageCount)
+	require.NotNil(t, meta.Language)
+	assert.Equal(t, "en-US", *meta.Language)
+	rtl := models.ReadingDirectionRTL
+	assert.Equal(t, &rtl, meta.ReadingDirection)
+	assert.NotEmpty(t, meta.CoverData, "the cover is rendered from page 1")
+}
+
+// A PDF that fails validation gets the number of pages its page tree holds,
+// not the /Count it declares, which validation would otherwise have corrected.
+// Objects 3 and 5 are pages; object 3's shading fails validation.
+func TestParse_ValidationErrorCountsPages(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		catalog string
+		pages   string
+		want    int
+	}{
+		{name: "a wrong /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 500 >>", want: 2},
+		{name: "no /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] >>", want: 2},
+		{name: "a nonpositive /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count -1 >>", want: 2},
+		{name: "a page listed twice", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R 5 0 R] /Count 3 >>", want: 3},
+		{name: "a nested branch", pages: "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>", want: 2},
+		{
+			name:    "a page tree written in the catalog",
+			catalog: "<< /Type /Catalog /Pages << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> >>",
+			pages:   "<< >>",
+			want:    2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			catalog := tt.catalog
+			if catalog == "" {
+				catalog = "<< /Type /Catalog /Pages 2 0 R >>"
+			}
+			path := writeObjectsPDF(t, []string{
+				catalog,
+				tt.pages,
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Shading << /Sh1 4 0 R >> >> >>",
+				"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> /BBox [8 null -1.057 1 1.083] >>",
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+				"<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 >>",
+			}, "")
+			requireFailsValidation(t, path)
+
+			meta, err := Parse(path)
+			require.NoError(t, err)
+			require.NotNil(t, meta.PageCount)
+			assert.Equal(t, tt.want, *meta.PageCount)
+		})
+	}
+}
+
+// A PDF that fails validation and whose page tree can't be walked, or holds
+// no pages, is still turned down.
+func TestParse_ValidationErrorInPageTree(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		catalog string
+		pages   string
+	}{
+		{name: "a tree that holds itself", pages: "<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"},
+		{name: "a missing tree", catalog: "<< /Type /Catalog /Pages 9 0 R >>", pages: "<< >>"},
+		{name: "a page written into the tree", pages: "<< /Type /Pages /Kids [<< /Type /Page >> 3 0 R] /Count 2 /MediaBox [0 0 612 792] >>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			catalog := tt.catalog
+			if catalog == "" {
+				catalog = "<< /Type /Catalog /Pages 2 0 R >>"
+			}
+			path := writeObjectsPDF(t, []string{
+				catalog,
+				tt.pages,
+				"<< /Type /Page /Parent 2 0 R >>",
+			}, "")
+			requireFailsValidation(t, path)
+
+			_, err := Parse(path)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to count pages")
+		})
+	}
+}
+
+// requireFailsValidation fails the test unless pdfcpu turns path down in
+// validation, so a test of the fallback keeps testing it if a later pdfcpu
+// accepts the defect.
+func requireFailsValidation(t *testing.T, path string) {
+	t.Helper()
+	EnsurePdfcpuInit()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	ctx, err := api.ReadContext(context.Background(), f, conf)
+	require.NoError(t, err)
+	require.Error(t, validateContext(ctx), "pdfcpu accepts the file, so this test no longer covers the fallback")
 }
