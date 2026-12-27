@@ -308,7 +308,9 @@ func hashFile(path string) (string, error) {
 // every file joins that Book, as a supplement when Shisho can't open it.
 //
 // A file already in a Book never moves, and none joins a Book that was
-// taken out or added. Questions are asked again only of Books the user
+// taken out. One whose folder's Book is being added waits for it, and one
+// whose folder's Book was added joins the library's Book it became, in a
+// Book of the review going to it. Questions are asked again only of Books the user
 // hasn't answered.
 func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload, user *models.User) error {
 	if upload.BookID != nil {
@@ -362,6 +364,16 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 		}
 		pdf := r.canBeMain(f)
 		if book := r.folderBook(f.Folder, pdf); book != nil {
+			switch book.Status {
+			case models.UploadBookStatusQueued, models.UploadBookStatusAdding:
+				// Placed once it's added, or back in the review.
+				continue
+			case models.UploadBookStatusAdded:
+				book, err = s.bookGoingTo(ctx, db, upload, r, *book.BookID)
+				if err != nil {
+					return err
+				}
+			}
 			f.UploadBookID, f.Supplement, f.UpdatedAt = &book.ID, true, s.now()
 			if _, err := db.NewUpdate().Model(f).Column("upload_book_id", "supplement", "updated_at").WherePK().Exec(ctx); err != nil {
 				return errors.WithStack(err)
@@ -693,8 +705,8 @@ func arrivingTops(files []*models.UploadFile) map[string]bool {
 }
 
 // folderBook is the Book in the review that the main files in folder, or
-// in the nearest folder above it with any, all belong to, nil when they
-// make more than one or there are none. For a PDF, one of them must be
+// in the nearest folder above it with any, all belong to, whether or not
+// it has been added, nil when they make more than one or there are none. For a PDF, one of them must be
 // something other than a PDF, as a Scan requires.
 func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 	for dir := folder; dir != ""; dir = parentFolder(dir) {
@@ -720,7 +732,10 @@ func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 			continue
 		}
 		book := r.book(*bookID)
-		if book == nil || book.Status != models.UploadBookStatusReview || (pdf && !nonPDF) {
+		if book == nil || book.Status == models.UploadBookStatusRemoved || (pdf && !nonPDF) {
+			return nil
+		}
+		if book.Status == models.UploadBookStatusAdded && book.BookID == nil {
 			return nil
 		}
 		return book

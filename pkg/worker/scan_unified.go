@@ -2868,6 +2868,15 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	if isRootLevelFile {
 		fpBookPath = path
 	}
+	if ui := uploadImportFrom(ctx); ui != nil && ui.readFolderAs != "" && !isRootLevelFile && metadata != nil && strings.TrimSpace(metadata.Title) == "" {
+		// An Upload numbered the Book's folder only to keep it apart, so the
+		// title is read from the name the folder would have had.
+		metadata.Title = deriveInitialTitle(filepath.Join(filepath.Dir(tempBookPath), ui.readFolderAs, filepath.Base(path)), false, nil)
+		if metadata.FieldDataSources == nil {
+			metadata.FieldDataSources = map[string]string{}
+		}
+		metadata.FieldDataSources["title"] = models.DataSourceFilepath
+	}
 	applyFilepathFallbacks(metadata, path, fpBookPath, fileType, isRootLevelFile)
 
 	// Determine book path

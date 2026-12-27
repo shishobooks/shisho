@@ -87,6 +87,7 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
 	}
 	ctx = withUploadImport(ctx, opts.KeepFileIDs, opts.OneOfTracks)
+	uploadImportFrom(ctx).readFolderAs = opts.ReadFolderAs
 	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
@@ -113,6 +114,10 @@ type uploadImport struct {
 	// oneOfTracks marks a file imported as one of several Tracks of its
 	// audiobook, which isn't titled as a File of one Track.
 	oneOfTracks bool
+	// readFolderAs is the name the Book's folder would have had, had the
+	// Upload not numbered it to keep it apart from another, which a file
+	// naming no title is titled after.
+	readFolderAs string
 }
 
 func withUploadImport(ctx context.Context, keep []int, oneOfTracks bool) context.Context {

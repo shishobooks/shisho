@@ -470,6 +470,8 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 	src := t.TempDir()
 	sources := []source{
 		{path: testgen.GenerateEPUB(t, src, "gibson - neuromancer (retail).epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+		// A PDF names no title, so it's titled after its Book's folder.
+		{path: testgen.GeneratePDF(t, src, "Neuromancer.pdf", testgen.PDFOptions{})},
 	}
 	// A folder of the name the Book would get is taken, with someone's file.
 	taken := filepath.Join(f.libDir, "[William Gibson] Neuromancer")
@@ -482,7 +484,17 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		filepath.Join("[William Gibson] Neuromancer", "notes.txt"),
 		filepath.Join("[William Gibson] Neuromancer (2)", "gibson - neuromancer (retail).epub"),
+		filepath.Join("[William Gibson] Neuromancer (2)", "Neuromancer.pdf"),
+		filepath.Join("[William Gibson] Neuromancer (2)", "Neuromancer.pdf.cover.jpg"),
 	}, tree)
+	// The folder is numbered only to keep it apart, so it names the PDF as
+	// the folder it would have had.
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	for _, lf := range books[0].Files {
+		require.NotNil(t, lf.Name, lf.Filepath)
+		assert.Equal(t, "Neuromancer", *lf.Name, lf.Filepath)
+	}
 }
 
 func TestUpload_ScanWhileAddingNeverImportsTwice(t *testing.T) {

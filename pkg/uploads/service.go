@@ -166,6 +166,10 @@ type ImportOptions struct {
 	// audiobook, so the Book it makes isn't titled by its own title tag, as
 	// a File of one Track is, but as a Scan titles the whole.
 	OneOfTracks bool
+	// ReadFolderAs is the name the file's Book folder would have had when
+	// it was numbered to keep it apart from another: a file naming no
+	// title is titled after it, not after the numbered folder.
+	ReadFolderAs string
 }
 
 // TrackSlot is one Track of an audiobook File an Upload adds Tracks to:

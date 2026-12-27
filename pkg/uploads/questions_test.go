@@ -422,6 +422,78 @@ func TestUpload_FolderFilesBecomeSupplements(t *testing.T) {
 	assert.Equal(t, []string{"Dune.epub:main", "Dune.lit:supplement", "Dune.pdf:supplement"}, fileNames(duneBook.Files))
 }
 
+func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+		{path: writeFile(t, src, "Notes.lit", "a LIT file"), folder: "Dune/Extras"},
+	}
+	resp := f.create(sources...)
+	// The Book is added while the rest of its folder is still arriving.
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	duneID := books[0].ID
+
+	resp = f.sendAll(f.current(), sources[1:]...)
+	for _, name := range []string{"Map.pdf", "Notes.lit"} {
+		fr := file(t, resp, name)
+		require.NotNil(t, fr.UploadBookID, name)
+		assert.True(t, fr.Supplement, name)
+		for _, b := range resp.Books {
+			if b.ID == *fr.UploadBookID {
+				assert.Equal(t, &duneID, b.TargetBookID, name)
+			}
+		}
+	}
+	f.add()
+	require.Len(t, f.libraryBooks(), 1)
+	assert.Equal(t, []string{"Dune.epub:main", "Dune.lit:supplement", "Dune.pdf:supplement"}, fileNames(f.libraryBook(duneID).Files))
+}
+
+func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	sent := false
+	f.service().SetBeforeImport(func(string) {
+		if sent {
+			return
+		}
+		sent = true
+		// The map arrives and is checked while the Book is being added.
+		f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
+		deadline := time.Now().Add(10 * time.Second)
+		for file(t, f.current(), "Map.pdf").Status != models.UploadFileStatusReady && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	resp = f.add()
+	require.True(t, sent)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	m := file(t, resp, "Map.pdf")
+	require.NotNil(t, m.UploadBookID)
+	assert.True(t, m.Supplement)
+	for _, b := range resp.Books {
+		if b.ID == *m.UploadBookID {
+			assert.Equal(t, &books[0].ID, b.TargetBookID)
+		}
+	}
+}
+
 func TestUpload_CorrectsWhichBookAFileIsIn(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{notOrganized: true})

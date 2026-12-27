@@ -127,12 +127,38 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 			}
 		}
 		unlock = s.lock(uploadID)
+		if err := s.placeWaiting(ctx, upload); err != nil {
+			logger.FromContext(ctx).Err(err).Error("failed to place uploaded files that waited for their book", logger.Data{"upload_book_id": book.ID})
+		}
 		if err := s.touch(ctx, s.db, upload, false); err != nil {
 			logger.FromContext(ctx).Err(err).Error("failed to record activity on an upload")
 		}
 		unlock()
 		s.publish(upload)
 	}
+}
+
+// placeWaiting gives a Book to the files that waited while their folder's
+// Book was being added. The caller holds the Upload's lock.
+func (s *Service) placeWaiting(ctx context.Context, upload *models.Upload) error {
+	waiting, err := s.db.NewSelect().Model((*models.UploadFile)(nil)).
+		Where("uf.upload_id = ?", upload.ID).
+		Where("uf.status = ?", models.UploadFileStatusReady).
+		Where("uf.upload_book_id IS NULL").
+		Exists(ctx)
+	if err != nil || !waiting {
+		return errors.WithStack(err)
+	}
+	if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	user, err := auth.LoadUser(ctx, s.db, auth.LoadUserOptions{ID: &upload.UserID})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		return s.regroup(ctx, tx, upload, user)
+	})
 }
 
 // placement is one file a Book's file puts in its Library: the file
@@ -295,7 +321,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 	}
 
-	var folder string
+	var folder, readFolderAs string
 	if target != nil {
 		place, err := placeOf(target)
 		if err != nil {
@@ -323,7 +349,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 
 	if target == nil {
 		var release func()
-		folder, release, err = s.makeFolder(ctx, root, book, files)
+		folder, readFolderAs, release, err = s.makeFolder(ctx, root, book, files)
 		if err != nil {
 			return err
 		}
@@ -362,6 +388,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			s.placing.Lock()
 			defer s.placing.Unlock()
 		}
+		opts.ReadFolderAs = readFolderAs
 		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
 	inAudio := map[int]bool{}
@@ -794,7 +821,8 @@ func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
 // makeFolder makes the Book's own folder in the Library path, named as an
 // organized Book's folder is and never one that exists or a Book has, and
 // claims it from Scans and the folder monitor until release is called.
-func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (string, func(), error) {
+// When the name had to be numbered, readAs is the name it would have had.
+func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (dir, readAs string, release func(), err error) {
 	fileType := ""
 	if files[0].FileType != nil {
 		fileType = *files[0].FileType
@@ -812,7 +840,7 @@ func (s *Service) makeFolder(ctx context.Context, root string, book *models.Uplo
 		dir := filepath.Join(root, name)
 		held, err := s.db.NewSelect().Model((*models.Book)(nil)).Where("filepath = ?", dir).Exists(ctx)
 		if err != nil {
-			return "", nil, errors.WithStack(err)
+			return "", "", nil, errors.WithStack(err)
 		}
 		if held {
 			continue
@@ -823,11 +851,14 @@ func (s *Service) makeFolder(ctx context.Context, root string, book *models.Uplo
 			if os.IsExist(err) {
 				continue
 			}
-			return "", nil, errors.WithStack(err)
+			return "", "", nil, errors.WithStack(err)
 		}
-		return dir, release, nil
+		if n > 1 {
+			readAs = base
+		}
+		return dir, readAs, release, nil
 	}
-	return "", nil, errors.Errorf("no free folder name for %q in %s", base, root)
+	return "", "", nil, errors.Errorf("no free folder name for %q in %s", base, root)
 }
 
 // placedName is the name a file is given in its Book's folder: its own,
