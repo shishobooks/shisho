@@ -218,8 +218,10 @@ type UploadAudiobookResponse struct {
 	Join       *UploadJoinFile `json:"join" tstype:"UploadJoinFile | null,required"`
 	AskingJoin bool            `json:"asking_join"`
 	// JoinOrder is where its Tracks go among Join's: the user's order, or
-	// the one Shisho suggests.
+	// the one Shisho suggests. JoinPaths are where each of its Tracks would
+	// go in the Book's folder, as FileIDs lists them.
 	JoinOrder []UploadTrackSlot `json:"join_order"`
+	JoinPaths []string          `json:"join_paths"`
 	// Joined is where its Tracks went once its Book was added and they
 	// joined a library's audiobook File. Null when they didn't join one.
 	Joined *UploadJoined `json:"joined" tstype:"UploadJoined | null,required"`
@@ -228,10 +230,12 @@ type UploadAudiobookResponse struct {
 // UploadJoined is where an added audiobook's Tracks are in the library's
 // audiobook File they joined.
 type UploadJoined struct {
-	// Places are each Track's place in the File, counting from 1, as
-	// FileIDs lists them, and Of how many Tracks the File has.
-	Places []int `json:"places"`
-	Of     int   `json:"of"`
+	// Places are each Track's place in the File, counting from 1, and
+	// Paths each one's path in the Book's folder, as FileIDs lists them.
+	// Of is how many Tracks the File has.
+	Places []int    `json:"places"`
+	Paths  []string `json:"paths"`
+	Of     int      `json:"of"`
 }
 
 // UploadJoinFile is an audiobook File in a library an Upload's audiobook

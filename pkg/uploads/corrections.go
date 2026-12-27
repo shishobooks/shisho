@@ -94,6 +94,9 @@ func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int,
 			return ErrNotInReview
 		}
 		book, err := reviewBook(ctx, tx, upload, *file.UploadBookID)
+		if errors.Is(err, ErrNotInReview) && payload.Answer == models.UploadCopyAnswerAdd && leftOut(file) {
+			return s.addLeftOutCopy(ctx, tx, upload, user, file)
+		}
 		if err != nil {
 			return err
 		}
@@ -125,6 +128,44 @@ func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int,
 		}
 		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
 	})
+}
+
+// addLeftOutCopy adds anyway a copy left out of a Book that was then added
+// without it: it goes to the library's Book that Book became, with the rest
+// of its audiobook's Tracks left out there.
+func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.Upload, user *models.User, file *models.UploadFile) error {
+	r, err := s.loadReview(ctx, tx, upload)
+	if err != nil {
+		return err
+	}
+	from := r.book(*file.UploadBookID)
+	if from == nil || from.Status != models.UploadBookStatusAdded {
+		return ErrNotInReview
+	}
+	if from.BookID == nil {
+		// The Book it became was deleted since.
+		return ErrLibraryBookNotFound
+	}
+	to, err := s.bookGoingTo(ctx, tx, upload, r, *from.BookID)
+	if err != nil {
+		return err
+	}
+	moving := []*models.UploadFile{file}
+	if isAudio(file) && file.UploadAudiobookID != nil && file.CopyOfUploadFileID == nil {
+		moving = nil
+		for _, f := range r.audiobookFiles(*file.UploadAudiobookID) {
+			if leftOut(f) && f.CopyOfUploadFileID == nil && *f.UploadBookID == from.ID {
+				moving = append(moving, f)
+			}
+		}
+	}
+	for _, f := range moving {
+		f.UploadBookID, f.CopyAnswer, f.UpdatedAt = &to.ID, ptr(models.UploadCopyAnswerAdd), s.now()
+		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return s.regroup(ctx, tx, upload, user)
 }
 
 // Move moves a file to another Book: one of the Upload's, including one

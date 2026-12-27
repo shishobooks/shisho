@@ -1134,27 +1134,36 @@ const NameListBody = ({
   </section>
 );
 
-// Files taken out of the Upload, which Shisho keeps until it ends.
-const RemovedBody = ({ items }: { items: ListedFile[] }) => {
+// Files taken out of the Upload, which Shisho keeps until it ends. Once
+// the Upload is done there's no review left to put them back into.
+const RemovedBody = ({
+  items,
+  canPutBack,
+}: {
+  items: ListedFile[];
+  canPutBack: boolean;
+}) => {
   const restore = useRestoreUploadFile();
   return (
     <NameList
-      action={(item) => (
-        <Button
-          aria-label={`Put ${item.name} back`}
-          onClick={() =>
-            restore.mutate(item.id, {
-              onError: (err) =>
-                toastRequestError(err, "Failed to put the file back"),
-            })
-          }
-          size="sm"
-          variant="ghost"
-        >
-          <Undo2 aria-hidden="true" />
-          Put back
-        </Button>
-      )}
+      action={(item) =>
+        canPutBack && (
+          <Button
+            aria-label={`Put ${item.name} back`}
+            onClick={() =>
+              restore.mutate(item.id, {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to put the file back"),
+              })
+            }
+            size="sm"
+            variant="ghost"
+          >
+            <Undo2 aria-hidden="true" />
+            Put back
+          </Button>
+        )
+      }
       id="upload-removed"
       items={items}
       title="Removed"
@@ -1329,8 +1338,16 @@ const Review = ({
     questions,
   } = useMemo(() => {
     const titles = new Map(upload.books.map((b) => [b.id, b.title]));
-    const inReview = new Set(
-      upload.books.filter((b) => b.status === "review").map((b) => b.id),
+    // A copy left out of a Book added without it can still go to the
+    // library's Book that Book became.
+    const leftOutOf = new Set(
+      upload.books
+        .filter(
+          (b) =>
+            b.status === "review" ||
+            (b.status === "added" && b.book_id !== null),
+        )
+        .map((b) => b.id),
     );
     return {
       // Files still arriving, being checked, or waiting for the rest of
@@ -1356,7 +1373,7 @@ const Review = ({
             f.status === "ready" &&
             isLeftOut(f) &&
             f.upload_book_id !== null &&
-            inReview.has(f.upload_book_id),
+            leftOutOf.has(f.upload_book_id),
         ),
       ).map(({ file: f, tracks }) => {
         const copyOf = libraryBook(upload, f.copy_of_book_id);
@@ -1629,7 +1646,7 @@ const Review = ({
       )}
       {leftOut.length > 0 && <LeftOut items={leftOut} />}
       {problems.length > 0 && <Problems items={problems} upload={upload} />}
-      {removed.length > 0 && <Removed items={removed} />}
+      {removed.length > 0 && <Removed canPutBack={!done} items={removed} />}
 
       <ConfirmDialog
         confirmLabel="Discard upload"

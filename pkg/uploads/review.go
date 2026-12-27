@@ -220,15 +220,7 @@ func (r *review) waitingOnCopy(f *models.UploadFile) bool {
 	if r.askingCopy(f) {
 		return true
 	}
-	if f.UploadAudiobookID == nil || !isAudio(f) {
-		return false
-	}
-	for _, t := range r.audiobookFiles(*f.UploadAudiobookID) {
-		if r.askingCopy(t) {
-			return true
-		}
-	}
-	return false
+	return f.UploadAudiobookID != nil && isAudio(f) && r.askingAudiobookCopy(*f.UploadAudiobookID)
 }
 
 // answered reports whether the user has said where a Book's files go: to

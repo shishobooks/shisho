@@ -457,7 +457,17 @@ export const AudiobookRows = ({
     audiobook.answer === "tracks" &&
     !audiobook.asking_join;
   const { joined } = audiobook;
-  const paths = trackPaths(files);
+  // Where they are, or go, in the library Book's folder once they join its
+  // File, else their own folders where names repeat.
+  const own = trackPaths(files);
+  const pathOf = (f: UploadFileResponse, i: number) => {
+    const at = audiobook.file_ids.indexOf(f.id);
+    return (
+      joined?.paths[at] ??
+      (joining ? audiobook.join_paths[at] : undefined) ??
+      own[i]
+    );
+  };
   // Numbered by their places in the library's File, once they joined it.
   const place = (f: UploadFileResponse, i: number) =>
     joined?.places[audiobook.file_ids.indexOf(f.id)] ?? i + 1;
@@ -514,7 +524,7 @@ export const AudiobookRows = ({
               {place(f, i).toLocaleString()}
             </span>
             <span className="min-w-0 flex-1 wrap-anywhere">
-              {paths[i]}
+              {pathOf(f, i)}
               {f.track_title && (
                 <span className="block text-muted-foreground">
                   {f.track_title}

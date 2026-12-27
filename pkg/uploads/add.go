@@ -1207,12 +1207,6 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		roots = append(roots, lp.Filepath)
 	}
 	dir := fileutils.AudioBookDir(first, roots)
-	// Beside a File whose Tracks are in disc folders, a disc goes in one of
-	// its own.
-	inDiscs := false
-	for _, t := range p.join.Tracks {
-		inDiscs = inDiscs || filepath.Dir(t.Filepath) != dir
-	}
 	byID := map[int]*models.UploadFile{}
 	for _, f := range p.tracks {
 		byID[f.ID] = f
@@ -1240,13 +1234,7 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		}
 		// Never a converted file, which joinFile leaves out.
 		held := s.heldPath(f)
-		into := dir
-		// Its folder is a disc folder of the library Book's, as "CD2"
-		// chosen alone.
-		if base := path.Base(f.Folder); inDiscs && f.Folder != "" && models.IsDiscFolder(base, filepath.Base(dir)) {
-			into = filepath.Join(dir, fileutils.SanitizeFilename(base))
-		}
-		final, err := s.freePath(ctx, into, placedName(f), taken, true)
+		final, err := s.freePath(ctx, filepath.Join(dir, joinFolder(f, p.join.Tracks, dir)), placedName(f), taken, true)
 		if err != nil {
 			return err
 		}
@@ -1287,6 +1275,21 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 		return &addError{reason: "Shisho can't tell how long a Track of this audiobook is, so it can't place new Tracks among them."}
 	}
 	return err
+}
+
+// joinFolder is the folder within the Book folder dir that an upload file
+// joining the File of tracks goes in, "" for dir itself: beside Tracks in
+// disc folders, a disc goes in one of its own, named for the folder it was
+// chosen in when that's a disc folder, as "CD2" chosen alone.
+func joinFolder(f *models.UploadFile, tracks []*models.FileTrack, dir string) string {
+	inDiscs := false
+	for _, t := range tracks {
+		inDiscs = inDiscs || filepath.Dir(t.Filepath) != dir
+	}
+	if base := path.Base(f.Folder); inDiscs && f.Folder != "" && models.IsDiscFolder(base, filepath.Base(dir)) {
+		return fileutils.SanitizeFilename(base)
+	}
+	return ""
 }
 
 // takeBackTracks returns the audio files of a Book that couldn't be

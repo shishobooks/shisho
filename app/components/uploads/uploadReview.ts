@@ -174,7 +174,13 @@ export const joinRows = (
     });
   }
   for (const f of audiobookFiles(upload, audiobook)) {
-    rows.set(`file:${f.id}`, { ...fileTrackRow(f), tag: "New" });
+    // Where it would go in the Book's folder, beside the File's own.
+    const path = audiobook.join_paths[audiobook.file_ids.indexOf(f.id)];
+    rows.set(`file:${f.id}`, {
+      ...fileTrackRow(f),
+      ...(path ? { path } : {}),
+      tag: "New",
+    });
   }
   return audiobook.join_order.flatMap((slot) => {
     const row = rows.get(slotKey(slot));

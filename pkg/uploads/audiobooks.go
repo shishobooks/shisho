@@ -12,6 +12,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
@@ -359,9 +360,21 @@ func (r *review) joinOrder(a *models.UploadAudiobook, lf *models.File) []string 
 
 // asksOrder reports whether Shisho asks the user to check the order of an
 // audiobook's Tracks: neither tags nor names number every one, and they
-// don't join a library's File, whose order the user sets instead.
+// don't join a library's File, whose order the user sets instead. A copy's
+// order waits until the user says to add it.
 func (r *review) asksOrder(a *models.UploadAudiobook) bool {
-	return len(r.tracks(a)) > 1 && !r.numbered(a) && !r.joinsAsTracks(a)
+	return len(r.tracks(a)) > 1 && !r.numbered(a) && !r.joinsAsTracks(a) && !r.askingAudiobookCopy(a.ID)
+}
+
+// askingAudiobookCopy reports whether Shisho is asking whether to add an
+// audiobook that's a copy, which is asked of one of its Tracks.
+func (r *review) askingAudiobookCopy(id int) bool {
+	for _, f := range r.audiobookFiles(id) {
+		if r.askingCopy(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // askingOrder is asked once no file that could join the audiobook is still
@@ -769,6 +782,7 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 		AskingJoin:      r.askingJoin(a),
 		Arriving:        r.audiobookArriving(a),
 		JoinOrder:       []UploadTrackSlot{},
+		JoinPaths:       []string{},
 	}
 	tracks := r.tracks(a)
 	if len(tracks) == 0 {
@@ -793,6 +807,12 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 				item.JoinOrder = append(item.JoinOrder, slot)
 			}
 		}
+		if len(lf.Tracks) > 0 {
+			dir := fileutils.AudioBookDir(lf.Tracks[0].Filepath, nil)
+			for _, f := range tracks {
+				item.JoinPaths = append(item.JoinPaths, path.Join(joinFolder(f, lf.Tracks, dir), placedName(f)))
+			}
+		}
 	}
 	item.Joined = r.joined(a, tracks)
 	return item, true
@@ -810,13 +830,15 @@ func (r *review) joined(a *models.UploadAudiobook, tracks []*models.UploadFile) 
 		if lf.ID != *a.JoinFileID {
 			continue
 		}
-		out := &UploadJoined{Places: []int{}, Of: len(lf.Tracks)}
+		out := &UploadJoined{Places: []int{}, Paths: []string{}, Of: len(lf.Tracks)}
+		paths := models.TrackPathsInBook(lf.Tracks)
 		for _, f := range tracks {
 			place := slices.IndexFunc(lf.Tracks, func(t *models.FileTrack) bool { return f.TrackID != nil && t.ID == *f.TrackID })
 			if place < 0 {
 				return nil
 			}
 			out.Places = append(out.Places, place+1)
+			out.Paths = append(out.Paths, paths[place])
 		}
 		return out
 	}
