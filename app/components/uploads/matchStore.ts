@@ -24,6 +24,9 @@ export interface MatchEntry {
   /** The review of the match as the user left it. */
   draft?: IdentifyDraft;
   applying?: boolean;
+  /** Applied, though not yet recorded as accepted: accepting it again only
+   *  records it. */
+  applied?: boolean;
   /** Why applying the match failed. */
   error?: string;
 }
@@ -163,7 +166,9 @@ export const uploadMatches = {
   /** Picks a result, starting its review over. */
   pick(uploadId: number, fileId: number, result: PluginSearchResult) {
     updateEntry(uploadId, fileId, (e) =>
-      e.picked === result ? e : { ...e, picked: result, draft: undefined },
+      e.picked === result
+        ? e
+        : { ...e, picked: result, draft: undefined, applied: false },
     );
   },
 
@@ -183,12 +188,18 @@ export const uploadMatches = {
     }));
   },
 
-  /** Opens a File's match, keeping the lists in the order shown. */
+  /** Notes that a File's match was applied. */
+  applied(uploadId: number, fileId: number) {
+    updateEntry(uploadId, fileId, (e) => ({ ...e, applied: true }));
+  },
+
+  /** Opens a File's match, keeping the lists in the order shown, which
+   *  already follows the order kept while another was open. */
   open(uploadId: number, fileId: number | null, shown: FrozenOrder) {
     update(uploadId, (state) => ({
       ...state,
       open: fileId,
-      frozen: fileId === null ? null : (state.frozen ?? shown),
+      frozen: fileId === null ? null : shown,
     }));
   },
 };

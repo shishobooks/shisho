@@ -529,3 +529,62 @@ func TestUpload_AutomaticWaitsForIdentifyInTheBookItJoinsLater(t *testing.T) {
 	require.Equal(t, http.StatusOK, f.settle(resp, duneFile, models.UploadMetadataStateSkipped))
 	assert.Equal(t, models.UploadMetadataStateFilled, metadataOf(t, f.current(), laterFile).State)
 }
+
+// An ebook goes before an audiobook of its Book, though it joined the Book
+// through a later Upload Book.
+func TestUpload_AutomaticFillsAnEbookBeforeAnAudiobookOfItsBook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Confidence: 0.95}}, false)
+	src := t.TempDir()
+	dunePath := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	// In a folder of its own, so the audiobook needn't wait for it.
+	later := source{path: testgen.GenerateEPUB(t, t.TempDir(), "Arrakis.epub", testgen.EPUBOptions{Title: "Arrakis", Authors: []string{"Frank Herbert"}}), folder: "Later"}
+	tracks := audiobook(t, src, "", 2)
+	first := append([]source{{path: dunePath}}, tracks...)
+	resp := f.create(append(first, later)...)
+	resp = f.sendAll(resp, first...)
+	// The audiobook automatic, the ebook to identify.
+	resp = f.setAllAutomatic(resp)
+	f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "Dune.epub").ID),
+		uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataIdentify)})
+	resp = f.add()
+	added := book(t, resp, "Dune")
+	duneFile := libraryFile(t, resp, "Dune.epub")
+	audioFile := libraryFile(t, resp, "01 Dune.mp3")
+
+	resp = f.sendAll(resp, later)
+	f.move(resp, file(t, resp, "Arrakis.epub").ID, uploads.MovePayload{UploadBookID: &added.ID})
+	resp = f.add()
+	laterFile := libraryFile(t, resp, "Arrakis.epub")
+	require.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, audioFile).State)
+	require.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, laterFile).State)
+
+	// As once the ebook to identify is settled, before the runner looks.
+	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_metadata SET state = ? WHERE file_id = ?`, models.UploadMetadataStateSkipped, duneFile)
+	require.NoError(t, err)
+	next, err := f.service().NextToFill(f.ctx, resp.ID)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, laterFile, next.FileID)
+}
+
+// A role that can edit Books but not read them is told it can't read them.
+func TestUpload_IdentifySaysWhichPermissionIsMissing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO roles (name, description, is_system) VALUES ('writer', '', FALSE)`)
+	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, `INSERT INTO permissions (role_id, resource, operation)
+		SELECT id, 'uploads', 'write' FROM roles WHERE name = 'writer'
+		UNION ALL SELECT id, 'books', 'write' FROM roles WHERE name = 'writer'`)
+	require.NoError(t, err)
+	f.user = f.insertUser("writer", "writer", nil)
+
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "permission to read books")
+}

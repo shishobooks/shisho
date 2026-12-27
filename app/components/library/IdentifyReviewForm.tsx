@@ -138,6 +138,8 @@ interface IdentifyReviewFormProps {
   onDraftChange?: (draft: IdentifyDraft | undefined) => void;
   /** Called once applied, instead of onClose. */
   onApplied?: () => void;
+  /** Told when applying starts and ends. */
+  onApplyingChange?: (applying: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +332,7 @@ export function IdentifyReviewForm({
   bookFieldsOff,
   draft,
   onDraftChange,
+  onApplyingChange,
   onApplied,
 }: IdentifyReviewFormProps) {
   const filePageUrl = useFilePageUrl();
@@ -942,8 +945,10 @@ export function IdentifyReviewForm({
       cover,
     });
 
+    onApplyingChange?.(true);
     try {
       const result = await applyMutation.mutateAsync(payload);
+      onApplyingChange?.(false);
       toast.success(`Updated ${formatCount(totalChanges, "field")}.`);
       // The apply succeeded, but a selected value can still be skipped
       // (a proposed cover that could not be downloaded or decoded). Say so,
@@ -953,6 +958,7 @@ export function IdentifyReviewForm({
       }
       (onApplied ?? onClose)();
     } catch (err) {
+      onApplyingChange?.(false);
       toastRequestError(err, "Failed to apply metadata");
     }
   };

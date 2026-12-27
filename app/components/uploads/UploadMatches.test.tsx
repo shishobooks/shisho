@@ -309,6 +309,37 @@ describe("UploadMatches", () => {
     ).toBe(false);
   });
 
+  it("only records a match applied before its settle failed, rather than applying it twice", async () => {
+    const { request, user } = renderMatches({
+      upload: uploadWith([matchOf(11, 1)]),
+      books: [bookOf(1, "Dune", [11])],
+      searches: { Dune: searchOf([resultOf("Dune", 0.9)]) },
+    });
+    await flush();
+    await flush();
+    const original = request.getMockImplementation()!;
+    let failSettle = true;
+    request.mockImplementation(async (method, path, body) => {
+      if (path === "/uploads/current/matches/11" && failSettle) {
+        throw new ShishoAPIError("Shisho is busy.", "conflict", 409);
+      }
+      return original(method, path, body);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Accept" }));
+    await flush();
+    expect(screen.getByText("Shisho is busy.")).toBeInTheDocument();
+
+    failSettle = false;
+    await user.click(screen.getByRole("button", { name: "Accept" }));
+    await flush();
+    const sent = writes(request);
+    expect(sent.filter(([path]) => path === "/plugins/apply")).toHaveLength(1);
+    expect(
+      sent.filter(([path]) => path === "/uploads/current/matches/11"),
+    ).toHaveLength(2);
+  });
+
   it("changes only a later File's own fields by default", async () => {
     const { request, user } = renderMatches({
       upload: uploadWith([matchOf(12, 1, { sets_book: false })]),
@@ -435,6 +466,18 @@ describe("UploadMatches", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await flush();
     expect(settles()).toEqual([]);
+
+    // Saved with nothing changed.
+    await user.click(screen.getByRole("button", { name: /Edit by hand/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit the file" }));
+    await flush();
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await flush();
+    expect(settles()).toEqual([]);
+    if (screen.queryByRole("button", { name: "Cancel" })) {
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+    }
 
     await editBook();
     const title = screen.getByLabelText("Title");

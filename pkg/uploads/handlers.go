@@ -69,7 +69,9 @@ func refused(err error) error {
 	case errors.Is(err, ErrStillArriving):
 		return errcodes.InvalidState("Some files that could be Tracks of this audiobook are still arriving. Try again once they're in.")
 	case errors.Is(err, ErrCantIdentify):
-		return errcodes.PermissionDenied(models.ResourceBooks, models.OperationWrite)
+		denied := CantIdentifyError{Operation: models.OperationWrite}
+		errors.As(err, &denied)
+		return errcodes.PermissionDenied(models.ResourceBooks, denied.Operation)
 	case errors.Is(err, ErrNotListed):
 		return errcodes.NotFound("File")
 	case errors.Is(err, ErrMetadataSettled):

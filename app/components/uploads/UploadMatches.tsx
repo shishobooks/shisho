@@ -272,11 +272,33 @@ const MatchRow = ({
   const settleAs = (outcome: SettlePayload["outcome"]) =>
     settle.mutateAsync({ fileId: match.file_id, outcome });
 
+  const recordAccepted = async () => {
+    try {
+      await settleAs("accepted");
+      uploadMatches.applying(upload.id, match.file_id, false);
+    } catch (err) {
+      uploadMatches.applying(
+        upload.id,
+        match.file_id,
+        false,
+        requestErrorMessage(
+          err,
+          "The match was applied, but couldn't be marked as accepted",
+        ),
+      );
+    }
+  };
+
   const accept = async () => {
     const current = uploadMatches.get(upload.id, match.file_id);
     const picked = matchOf(current);
-    if (!book || !picked) return;
+    if (!book || !picked || current?.applying) return;
     uploadMatches.applying(upload.id, match.file_id, true);
+    // Applied already: only recorded, so it isn't applied twice.
+    if (current?.applied) {
+      await recordAccepted();
+      return;
+    }
     const planned = await reviewPayload({
       book,
       fileId: match.file_id,
@@ -301,21 +323,8 @@ const MatchRow = ({
       );
       return;
     }
-    try {
-      await settleAs("accepted");
-      uploadMatches.applying(upload.id, match.file_id, false);
-    } catch (err) {
-      // Applied all the same: accepting it again would apply it twice.
-      uploadMatches.applying(
-        upload.id,
-        match.file_id,
-        false,
-        requestErrorMessage(
-          err,
-          "The match was applied, but couldn't be marked as accepted",
-        ),
-      );
-    }
+    uploadMatches.applied(upload.id, match.file_id);
+    await recordAccepted();
   };
   const acceptRef = useRef(accept);
   useEffect(() => {
@@ -490,10 +499,13 @@ const MatchRow = ({
                 layout="page"
                 onApplied={() => {
                   onOpenChange(false);
-                  void settleAs("accepted").catch((err) =>
-                    toastRequestError(err, "Failed to settle the file"),
-                  );
+                  uploadMatches.applied(upload.id, match.file_id);
+                  uploadMatches.applying(upload.id, match.file_id, true);
+                  void recordAccepted();
                 }}
+                onApplyingChange={(applying) =>
+                  uploadMatches.applying(upload.id, match.file_id, applying)
+                }
                 onBack={() => setStep("search")}
                 onClose={() => onOpenChange(false)}
                 onDraftChange={(draft) =>
@@ -558,7 +570,10 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
   // The least certain first, and the ones still searching after; while a
   // match is open, both lists keep their order, rows stay in the list they
   // were in, and new ones go below.
-  const frozen = state.frozen;
+  // Only while the open File is still listed: once it's settled, the lists
+  // go back to their order.
+  const frozen =
+    state.open !== null && byFile.has(state.open) ? state.frozen : null;
   const shown = (ids: number[]) => ids.filter((id) => byFile.has(id));
   const fresh = (ids: number[]) =>
     ids.filter(
@@ -645,7 +660,7 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
           </Button>
           {toAccept.length > 0 && (
             <Button
-              disabled={accepting}
+              disabled={accepting || applying}
               onClick={() => void acceptAll()}
               size="sm"
             >

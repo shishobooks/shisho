@@ -3,6 +3,7 @@ package uploads
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -24,8 +25,18 @@ import (
 // user.
 var ErrMetadataSettled = errors.New("the file's metadata is already settled")
 
-// ErrCantIdentify is a user who can't edit Books choosing Identify.
+// ErrCantIdentify is a user who can't read or edit Books choosing
+// Identify. CantIdentifyError says which permission is missing.
 var ErrCantIdentify = errors.New("the user can't identify books")
+
+// CantIdentifyError is ErrCantIdentify for a user without Books Operation.
+type CantIdentifyError struct{ Operation string }
+
+func (e CantIdentifyError) Error() string {
+	return ErrCantIdentify.Error() + ": no books " + e.Operation
+}
+
+func (e CantIdentifyError) Is(target error) bool { return target == ErrCantIdentify }
 
 // ErrNotListed is a library File that isn't in the Upload's list of
 // matches.
@@ -69,20 +80,26 @@ func effectiveChoice(book *models.UploadBook, f *models.UploadFile) string {
 	return models.UploadMetadataIdentify
 }
 
-// canIdentify reports whether user can go through Identify, which reads
-// the Books it lists and needs Books Write to apply a match.
-func canIdentify(user *models.User) bool {
-	return user != nil &&
-		user.HasPermission(models.ResourceBooks, models.OperationRead) &&
-		user.HasPermission(models.ResourceBooks, models.OperationWrite)
+// identifyDenied is why user can't go through Identify, which reads the
+// Books it lists and needs Books Write to apply a match, or nil.
+func identifyDenied(user *models.User) error {
+	for _, op := range []string{models.OperationRead, models.OperationWrite} {
+		if user == nil || !user.HasPermission(models.ResourceBooks, op) {
+			return CantIdentifyError{Operation: op}
+		}
+	}
+	return nil
 }
+
+// canIdentify reports whether user can go through Identify.
+func canIdentify(user *models.User) bool { return identifyDenied(user) == nil }
 
 // SetMetadata chooses how every Book in the review, and the Books still to
 // come, get their metadata, and makes it the user's last choice. Files
 // with a choice of their own follow it.
 func (s *Service) SetMetadata(ctx context.Context, user *models.User, payload SetMetadataPayload) (UploadResponse, error) {
-	if !canIdentify(user) {
-		return UploadResponse{}, ErrCantIdentify
+	if err := identifyDenied(user); err != nil {
+		return UploadResponse{}, err
 	}
 	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		var ids []int
@@ -100,8 +117,8 @@ func (s *Service) SetMetadata(ctx context.Context, user *models.User, payload Se
 // SetBookMetadata chooses how one Book in the review gets its metadata, for
 // every File of it, and makes it the user's last choice.
 func (s *Service) SetBookMetadata(ctx context.Context, user *models.User, bookID int, payload SetMetadataPayload) (UploadResponse, error) {
-	if !canIdentify(user) {
-		return UploadResponse{}, ErrCantIdentify
+	if err := identifyDenied(user); err != nil {
+		return UploadResponse{}, err
 	}
 	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		if _, err := reviewBook(ctx, tx, upload, bookID); err != nil {
@@ -141,8 +158,8 @@ func (s *Service) chooseMetadata(ctx context.Context, tx bun.Tx, upload *models.
 // metadata, or with null, has it follow its Book. An audiobook's Tracks
 // share one choice.
 func (s *Service) SetFileMetadata(ctx context.Context, user *models.User, fileID int, payload SetFileMetadataPayload) (UploadResponse, error) {
-	if !canIdentify(user) {
-		return UploadResponse{}, ErrCantIdentify
+	if err := identifyDenied(user); err != nil {
+		return UploadResponse{}, err
 	}
 	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		file, err := uploadFile(ctx, tx, upload, fileID)
@@ -254,8 +271,8 @@ func (s *Service) uploadMetadata(ctx context.Context, db bun.IDB, uploadID int) 
 // accepted a match, skipped it, or edited it by hand. The automatic Files
 // of its Book waiting on it then take their turn.
 func (s *Service) Settle(ctx context.Context, user *models.User, fileID int, payload SettlePayload) (UploadResponse, error) {
-	if !canIdentify(user) {
-		return UploadResponse{}, ErrCantIdentify
+	if err := identifyDenied(user); err != nil {
+		return UploadResponse{}, err
 	}
 	return s.settle(ctx, user, payload.UploadID, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		row := &models.UploadMetadata{}
@@ -281,8 +298,8 @@ func (s *Service) Settle(ctx context.Context, user *models.User, fileID int, pay
 // SkipAll ends the list of matches: every File still in it keeps the
 // metadata it came with.
 func (s *Service) SkipAll(ctx context.Context, user *models.User, payload SkipAllPayload) (UploadResponse, error) {
-	if !canIdentify(user) {
-		return UploadResponse{}, ErrCantIdentify
+	if err := identifyDenied(user); err != nil {
+		return UploadResponse{}, err
 	}
 	return s.settle(ctx, user, payload.UploadID, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		return s.skipIdentify(ctx, tx, upload.ID)
@@ -362,13 +379,14 @@ func (s *Service) nextToFill(ctx context.Context, uploadID int) (*models.UploadM
 		fileIDs[i] = row.FileID
 	}
 	var files []*models.File
-	if err := s.db.NewSelect().Model(&files).Column("id", "book_id").
+	if err := s.db.NewSelect().Model(&files).Column("id", "book_id", "file_type").
 		Where("id IN (?)", bun.List(fileIDs)).Scan(ctx); err != nil {
 		return nil, errors.WithStack(err)
 	}
-	bookOf := map[int]int{}
+	bookOf, audio := map[int]int{}, map[int]bool{}
 	for _, f := range files {
 		bookOf[f.ID] = f.BookID
+		audio[f.ID] = models.IsAudiobookFileType(f.FileType)
 	}
 	blocked := map[int]bool{}
 	for _, row := range rows {
@@ -376,17 +394,37 @@ func (s *Service) nextToFill(ctx context.Context, uploadID int) (*models.UploadM
 			blocked[bookOf[row.FileID]] = true
 		}
 	}
+	// The first Book with a File whose turn it is, and in it an ebook before
+	// an audiobook, though they joined through different Upload Books.
+	var next *models.UploadMetadata
 	for _, row := range rows {
-		book := bookOf[row.FileID]
-		if blocked[book] {
+		if blocked[bookOf[row.FileID]] ||
+			(row.State != models.UploadMetadataStateWaiting && row.State != models.UploadMetadataStateFilling) {
 			continue
 		}
-		switch row.State {
-		case models.UploadMetadataStateWaiting, models.UploadMetadataStateFilling:
-			return row, nil
+		if next == nil {
+			next = row
+		} else if bookOf[row.FileID] == bookOf[next.FileID] && audio[next.FileID] && !audio[row.FileID] {
+			next = row
 		}
 	}
-	return nil, nil
+	return next, nil
+}
+
+// recordAttempts is how many times the runner tries to record a File's
+// outcome.
+const recordAttempts = 3
+
+// wait waits for d, or reports false when ctx ends first.
+func (s *Service) wait(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // runFiller fills in an Upload's automatic Files one at a time until none
@@ -429,11 +467,18 @@ func (s *Service) runFiller(ctx context.Context, uploadID int) {
 		case len(outcome.Failures) > 0:
 			row.State, row.Error = models.UploadMetadataStateFailed, &outcome.Failures[0]
 		}
-		unlock = s.lock(uploadID)
-		_, err = s.db.NewUpdate().Model(row).
-			Column("state", "plugin_scope", "plugin_id", "plugin_name", "confidence", "error", "updated_at").
-			WherePK().Exec(ctx)
-		unlock()
+		// Tried a few times: a File left being filled in keeps its Upload
+		// open until something starts the runner again.
+		for attempt := 1; ; attempt++ {
+			unlock = s.lock(uploadID)
+			_, err = s.db.NewUpdate().Model(row).
+				Column("state", "plugin_scope", "plugin_id", "plugin_name", "confidence", "error", "updated_at").
+				WherePK().Exec(ctx)
+			unlock()
+			if err == nil || attempt == recordAttempts || !s.wait(ctx, time.Duration(attempt)*time.Second) {
+				break
+			}
+		}
 		if err != nil {
 			s.filling.Delete(uploadID)
 			log.Err(err).Error("failed to record an uploaded file's metadata", logger.Data{"file_id": row.FileID})
