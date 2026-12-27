@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,10 +80,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	// This avoids data races when Parse is called concurrently.
 	EnsurePdfcpuInit()
 
-	conf := model.NewDefaultConfiguration()
-	conf.ValidationMode = model.ValidationRelaxed
-
-	ctx, err := api.ReadContext(context.Background(), f, conf)
+	ctx, err := readContext(f)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read PDF")
 	}
@@ -94,13 +92,28 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	// as a shading's malformed /BBox. PDFium renders and outlines such files
 	// fine, so read the metadata without validation rather than skip the file.
 	if err := validateContext(ctx); err != nil {
-		log.Warn("PDF failed validation, reading its metadata without it", logger.Data{
-			"path":  path,
-			"error": err.Error(),
-		})
+		data := logger.Data{"path": path, "error": err.Error()}
+		var validationErr *model.ValidationError
+		if errors.As(err, &validationErr) {
+			data["object"] = validationErr.ObjectNumber()
+		}
+		log.Warn("PDF failed validation, reading its metadata without it", data)
+		// A validation that fails partway leaves the objects it walked
+		// rewritten, such as page tree nodes with their /Kids cleared, so
+		// read the file again before reading anything from it.
+		if ctx, err = readContext(f); err != nil {
+			return nil, errors.Wrap(err, "failed to read PDF")
+		}
+		xrt = ctx.XRefTable
 		if err := readUnvalidatedMetadata(xrt); err != nil {
 			return nil, errors.Wrap(err, "failed to read PDF")
 		}
+	}
+
+	// The catalog holds Lang and the viewer preferences read below.
+	// Validation loads it, and the page count above does without validation.
+	if _, err := xrt.Catalog(); err != nil {
+		return nil, errors.Wrap(err, "failed to read PDF catalog")
 	}
 
 	// Extract title
@@ -158,7 +171,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 
 	// Extract language from the PDF document catalog (Lang entry, BCP 47).
 	// The pdfcpu XRefTable does not expose Lang as a dedicated field, but the
-	// catalog dict is accessible via RootDict once ReadContext reads the file.
+	// catalog dict is in RootDict once Catalog() has loaded it.
 	var language *string
 	if xrt.RootDict != nil {
 		if langObj, ok := xrt.RootDict["Lang"]; ok {
@@ -208,6 +221,17 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	}, nil
 }
 
+// readContext reads f from its start into a pdfcpu context, without
+// validating it.
+func readContext(f *os.File) (*model.Context, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	return api.ReadContext(context.Background(), f, conf)
+}
+
 // validateContext validates ctx as api.ReadAndValidate does, turning
 // pdfcpu's internal panics into errors.
 func validateContext(ctx *model.Context) (err error) {
@@ -215,27 +239,17 @@ func validateContext(ctx *model.Context) (err error) {
 	return api.ValidateContext(context.Background(), ctx)
 }
 
-// readUnvalidatedMetadata fills the fields of xrt that Parse reads and that
-// pdfcpu only sets while validating: the page count, and the document info
-// dictionary's entries. Validation also lets XMP metadata override the info
+// readUnvalidatedMetadata fills the fields of xrt, a context no validation
+// has touched, that Parse reads and that pdfcpu only sets while validating:
+// the page count, and the document info dictionary's entries. Validation also lets XMP metadata override the info
 // dictionary; this reads the info dictionary alone, and skips any entry it
 // can't decode.
 func readUnvalidatedMetadata(xrt *model.XRefTable) error {
-	if err := xrt.EnsurePageCount(); err != nil {
+	pageCount, err := countPages(xrt)
+	if err != nil {
 		return errors.Wrap(err, "failed to count pages")
 	}
-
-	fields := map[string]*string{
-		"Title":        &xrt.Title,
-		"Author":       &xrt.Author,
-		"Subject":      &xrt.Subject,
-		"Keywords":     &xrt.Keywords,
-		"CreationDate": &xrt.CreationDate,
-	}
-	// A validation that failed partway may have set some of them already.
-	for _, field := range fields {
-		*field = ""
-	}
+	xrt.PageCount = pageCount
 
 	if xrt.Info == nil {
 		return nil
@@ -244,12 +258,73 @@ func readUnvalidatedMetadata(xrt *model.XRefTable) error {
 	if err != nil || info == nil {
 		return nil //nolint:nilerr // the info dictionary is optional, so an unreadable one is the same as none
 	}
+	fields := map[string]*string{
+		"Title":        &xrt.Title,
+		"Author":       &xrt.Author,
+		"Subject":      &xrt.Subject,
+		"Keywords":     &xrt.Keywords,
+		"CreationDate": &xrt.CreationDate,
+	}
 	for key, field := range fields {
 		if value, err := xrt.DereferenceStringOrHexLiteral(info[key], model.V10, nil); err == nil {
 			*field = value
 		}
 	}
 	return nil
+}
+
+// maxPageTreeDepth bounds how deep countPages walks. Real page trees are a
+// few levels deep; this only stops a malformed one from running away.
+const maxPageTreeDepth = 64
+
+// countPages counts the pages in xrt's page tree by walking it. It never
+// trusts /Count, which validation would have checked against the tree.
+func countPages(xrt *model.XRefTable) (int, error) {
+	root, err := xrt.Pages()
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+	if root == nil {
+		return 0, errors.New("no page tree")
+	}
+	visited := map[int]bool{}
+	var walk func(obj types.Object, depth int) (int, error)
+	walk = func(obj types.Object, depth int) (int, error) {
+		if depth > maxPageTreeDepth {
+			return 0, errors.New("page tree is too deep")
+		}
+		if ref, ok := obj.(types.IndirectRef); ok {
+			if visited[ref.ObjectNumber.Value()] {
+				return 0, errors.Errorf("page tree holds object %d twice", ref.ObjectNumber.Value())
+			}
+			visited[ref.ObjectNumber.Value()] = true
+		}
+		node, err := xrt.DereferenceDict(obj)
+		if err != nil {
+			return 0, errors.WithStack(err)
+		}
+		if node == nil {
+			return 0, nil
+		}
+		kids, ok := node.Find("Kids")
+		if !ok {
+			return 1, nil
+		}
+		arr, err := xrt.DereferenceArray(kids)
+		if err != nil {
+			return 0, errors.WithStack(err)
+		}
+		count := 0
+		for _, kid := range arr {
+			n, err := walk(kid, depth+1)
+			if err != nil {
+				return 0, err
+			}
+			count += n
+		}
+		return count, nil
+	}
+	return walk(*root, 0)
 }
 
 // readingDirectionFromCatalog is the Reading Direction a PDF's viewer

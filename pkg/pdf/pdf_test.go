@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -491,7 +494,7 @@ func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
 
 // A PDF that pdfcpu turns down in validation, over a part Parse never reads,
 // still parses: here a shading in a page's resources has a malformed /BBox,
-// which viewers ignore, as a published crochet book's does.
+// which viewers ignore.
 func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
 	t.Parallel()
 
@@ -503,6 +506,7 @@ func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
 		// The title is UTF-16, as many PDFs write it.
 		"<< /Title <FEFF00420069006700200042006F006F006B> /Author (Alpha & Beta) /Subject (Afghans) /Keywords (crochet, patterns) /CreationDate (D:20130705133450Z) >>",
 	}, "/Info 5 0 R")
+	requireFailsValidation(t, path)
 
 	meta, err := Parse(path)
 	require.NoError(t, err)
@@ -524,18 +528,67 @@ func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
 	assert.NotEmpty(t, meta.CoverData, "the cover is rendered from page 1")
 }
 
-// A PDF that fails validation and has no page count to read either is still
-// turned down, since then its page tree, not some part of a page, is broken.
-func TestParse_ValidationErrorWithoutPageCount(t *testing.T) {
+// A PDF that fails validation gets the number of pages its page tree holds,
+// not the /Count it declares, which validation would otherwise have corrected.
+func TestParse_ValidationErrorCountsPages(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		pages string
+	}{
+		{name: "a wrong /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 500 /MediaBox [0 0 612 792] >>"},
+		{name: "no /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /MediaBox [0 0 612 792] >>"},
+		{name: "a nonpositive /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count -1 /MediaBox [0 0 612 792] >>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeObjectsPDF(t, []string{
+				"<< /Type /Catalog /Pages 2 0 R >>",
+				tt.pages,
+				"<< /Type /Page /Parent 2 0 R /Resources << /Shading << /Sh1 4 0 R >> >> >>",
+				"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> /BBox [8 null -1.057 1 1.083] >>",
+				"<< /Type /Page /Parent 2 0 R >>",
+			}, "")
+			requireFailsValidation(t, path)
+
+			meta, err := Parse(path)
+			require.NoError(t, err)
+			require.NotNil(t, meta.PageCount)
+			assert.Equal(t, 2, *meta.PageCount)
+		})
+	}
+}
+
+// A PDF that fails validation and whose page tree can't be walked is still
+// turned down: here the tree holds itself.
+func TestParse_ValidationErrorInPageTree(t *testing.T) {
 	t.Parallel()
 
 	path := writeObjectsPDF(t, []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R] /MediaBox [0 0 612 792] >>",
+		"<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
 		"<< /Type /Page /Parent 2 0 R >>",
 	}, "")
 
 	_, err := Parse(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to count pages")
+}
+
+// requireFailsValidation fails the test unless pdfcpu turns path down in
+// validation, so a test of the fallback keeps testing it if a later pdfcpu
+// accepts the defect.
+func requireFailsValidation(t *testing.T, path string) {
+	t.Helper()
+	EnsurePdfcpuInit()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	ctx, err := api.ReadContext(context.Background(), f, conf)
+	require.NoError(t, err)
+	require.Error(t, validateContext(ctx), "pdfcpu accepts the file, so this test no longer covers the fallback")
 }
