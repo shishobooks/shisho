@@ -209,6 +209,12 @@ func TestPluginAddsItsCatalogAgainFromTheMenu(t *testing.T) {
 	refused := s.run(Args{Command: "plugin-tap", Tap: "Add to OPDS catalog"})
 	assert.Empty(t, s.catalogs(refused))
 	assert.Contains(t, strings.Join(refused.Shown, " "), "Sign in again")
+
+	// From a menu built before the server was removed, it does nothing.
+	removed := s.run(Args{Command: "plugin-tap", Tap: "Add to OPDS catalog", RemoveFirst: true})
+	assert.Empty(t, removed.Plugin.Servers)
+	assert.Empty(t, s.catalogs(removed))
+	assert.NotContains(t, strings.Join(removed.Shown, " "), "Sign in again")
 }
 
 // Before v2026.07, KOReader's OPDS plugin holds its catalog list from when the

@@ -614,7 +614,7 @@ function Shisho:addCatalog(server)
     elseif written == "updated" then
         self:notify(T(_("%1 is already in KOReader's OPDS catalog list. Its entry now signs in as this Device."), label), 3)
     else
-        self:notify(_("KOReader's OPDS catalog list isn't there to add to. Turn on OPDS under Tools > More tools > Plugin management, restart KOReader, and try again."))
+        self:notify(_("KOReader's OPDS catalog list isn't there to add to. Turn on OPDS under Tools > More tools > Plugin management, in Built-in plugins if it has that, restart KOReader, and try again."))
     end
 end
 

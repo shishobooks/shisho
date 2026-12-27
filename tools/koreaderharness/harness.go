@@ -379,6 +379,10 @@ type Args struct {
 	Tap     string
 	Gesture bool
 	Twice   bool
+	// RemoveFirst removes every server from the plugin after plugin-tap
+	// builds the menu and before it taps, as a menu left open outlives a
+	// server.
+	RemoveFirst bool
 	// ToggleEnabled taps Enabled under the first server in plugin-menu.
 	ToggleEnabled bool
 	// SendHistory taps Send reading history under the first server in
@@ -564,6 +568,9 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.Tap != "" {
 		payload["tap"] = a.Tap
+	}
+	if a.RemoveFirst {
+		payload["remove_first"] = true
 	}
 	if a.Gesture {
 		payload["gesture"] = true
