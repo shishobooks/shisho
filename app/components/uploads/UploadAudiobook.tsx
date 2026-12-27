@@ -36,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { AddedFileName } from "@/components/uploads/AddedFileName";
 import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import { TypeBadge } from "@/components/uploads/TypeBadge";
 import {
@@ -45,6 +46,7 @@ import {
   includedFiles,
   moveTo,
   otherBooks,
+  shownAsFile,
   trackPaths,
 } from "@/components/uploads/uploadReview";
 import {
@@ -249,14 +251,15 @@ const AudiobookMenu = ({
   const first = files[0];
   const failed = (action: string) => (err: unknown) =>
     toastRequestError(err, `Failed to ${action}`);
-  // Named by its Tracks, to tell it from the Book's other audiobooks.
+  // Named by its Tracks, to tell it from the Book's other audiobooks, or
+  // as a file when it's shown as one.
   const name =
     single && first
       ? first.name
       : `the audiobook of ${audiobookName(upload, audiobook)}`;
+  const what = single ? "file" : "audiobook";
   // A Book keeps a main file, unless its files join a library's Book.
-  const canBeSupplement =
-    single && first && (book.target_book_id !== null || anotherMain);
+  const canLeaveBook = anotherMain || book.target_book_id !== null;
   return (
     <>
       <DropdownMenu>
@@ -274,6 +277,20 @@ const AudiobookMenu = ({
           align="end"
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
+          {/* First, as in a file's menu. */}
+          {single && first && canLeaveBook && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRole.mutate(
+                  { fileId: first.id, supplement: true },
+                  { onError: failed("change what the file is") },
+                )
+              }
+            >
+              <Paperclip />
+              Make supplement
+            </DropdownMenuItem>
+          )}
           {orderable && (
             <DropdownMenuItem
               // Opens after the menu closes, so the dialog keeps focus.
@@ -311,20 +328,7 @@ const AudiobookMenu = ({
                 : `Combine with ${audiobookName(upload, other)}`}
             </DropdownMenuItem>
           ))}
-          {canBeSupplement && (
-            <DropdownMenuItem
-              onSelect={() =>
-                setRole.mutate(
-                  { fileId: first.id, supplement: true },
-                  { onError: failed("change what the file is") },
-                )
-              }
-            >
-              <Paperclip />
-              Make supplement
-            </DropdownMenuItem>
-          )}
-          {first && (anotherMain || book.target_book_id !== null) && (
+          {first && canLeaveBook && (
             <DropdownMenuItem
               onSelect={() =>
                 move.mutate(
@@ -348,7 +352,7 @@ const AudiobookMenu = ({
           <DropdownMenuItem
             onSelect={() =>
               remove.mutate(audiobook.id, {
-                onError: failed("remove the audiobook"),
+                onError: failed(`remove the ${what}`),
               })
             }
           >
@@ -368,7 +372,7 @@ const AudiobookMenu = ({
       )}
       {moving && first && (
         <PickBookDialog
-          action="Move audiobook"
+          action={single ? "Move file" : "Move audiobook"}
           books={otherBooks(upload, book.id)}
           description={`Choose the book ${name} belongs to.`}
           excludeBookId={book.target_book_id ?? undefined}
@@ -376,7 +380,7 @@ const AudiobookMenu = ({
           onPick={(picked) =>
             move.mutate(
               { fileId: first.id, to: moveTo(picked) },
-              { onError: failed("move the audiobook") },
+              { onError: failed(`move the ${what}`) },
             )
           }
           open={moving}
@@ -451,7 +455,8 @@ const TrackMenu = ({
 
 /**
  * An audiobook in a Book's files: a row for the audiobook File it makes,
- * then its Tracks in the order they play.
+ * then its Tracks in the order they play, or for one file that joins no
+ * library File, a row for that file.
  */
 export const AudiobookRows = ({
   upload,
@@ -472,7 +477,7 @@ export const AudiobookRows = ({
     included.has(f.id),
   );
   if (files.length === 0) return null;
-  const size = files.reduce((n, f) => n + f.size, 0);
+  const size = files.reduce((n, f) => n + (f.converted_size ?? f.size), 0);
   const seconds = files.reduce((n, f) => n + (f.duration_seconds ?? 0), 0);
   const joining =
     audiobook.join !== null &&
@@ -490,9 +495,7 @@ export const AudiobookRows = ({
       own[i]
     );
   };
-  // One file that joins no library File is shown as that file, as a Scan
-  // makes it: an audiobook of one Track says nothing more.
-  const single = files.length === 1 && !joining && !joined;
+  const single = shownAsFile(audiobook, files.length);
   // Numbered by their places in the library's File, once they joined it.
   const place = (f: UploadFileResponse, i: number) =>
     joined?.places[audiobook.file_ids.indexOf(f.id)] ?? i + 1;
@@ -501,15 +504,17 @@ export const AudiobookRows = ({
       <div className="flex items-center gap-2 px-3 py-2 md:px-4 md:pl-14">
         <TypeBadge type={audiobook.file_type} />
         <span className="min-w-0 flex-1 wrap-anywhere">
-          <span className="font-medium">
-            {single
-              ? files[0].name
-              : joined
+          {single ? (
+            <AddedFileName file={files[0]} />
+          ) : (
+            <span className="font-medium">
+              {joined
                 ? `${formatCount(files.length, "Track")} added to the audiobook in the library, of ${formatCount(joined.of, "Track")}`
                 : joining
                   ? `${formatCount(files.length, "Track")} for the audiobook in the library`
                   : `Audiobook, ${formatCount(files.length, "Track")}`}
-          </span>
+            </span>
+          )}
         </span>
         {added && (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">

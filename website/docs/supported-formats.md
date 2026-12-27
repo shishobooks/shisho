@@ -51,7 +51,7 @@ An audiobook split into several `.m4a` or `.m4b` files becomes one M4B audiobook
 
 `.mp3` files are imported as **MP3** audiobooks, either one file per book or [several](#audiobooks-of-several-files). A scan reads these fields from their ID3 tags:
 
-- Title from the album tag, without a disc marker such as "(Disc 01)" that a CD rip adds to each disc's album. A book of one MP3 falls back to its title tag, and then to its folder's name.
+- Title from the album tag, without the disc marker, such as "(Disc 01)", when a CD rip names each disc in its album tags. A book of one MP3 falls back to its title tag, and then to its folder's name.
 - Authors from the artist tag, or the album artist tag when there is none.
 - Narrators from the composer tag.
 - Series, genre, tags, description, publisher, release date, and the link to the file's webpage as its URL, from the first file.

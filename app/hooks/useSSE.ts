@@ -23,9 +23,15 @@ import {
   refreshCurrentUpload,
 } from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
+import { API, ShishoAPIError } from "@/libraries/api";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
-import type { DeviceConnected, JobScanProgress, ListBooksQuery } from "@/types";
+import type {
+  DeviceConnected,
+  JobScanProgress,
+  ListBooksQuery,
+  MeResponse,
+} from "@/types";
 
 // The least time between two gallery refetches for a library while a scan
 // imports into it. Progress events come about once a second; each refetch
@@ -39,10 +45,9 @@ const STREAM_RETRY_MAX_MS = 30_000;
 
 export function useSSE() {
   const queryClient = useQueryClient();
-  const { demoMode, isAuthenticated, user } = useAuth();
+  const { demoMode, isAuthenticated, refetch: refetchAuth, user } = useAuth();
   // The server refuses the stream while a forced password reset is pending,
-  // and a browser EventSource never retries a refused stream, so it opens
-  // once the reset is done.
+  // so it opens once the reset is done.
   const passwordResetPending = user?.must_change_password ?? false;
   const bulkDownload = useContext(BulkDownloadContext);
 
@@ -50,8 +55,10 @@ export function useSSE() {
   // Synced via useLayoutEffect so it's always up-to-date before any async
   // callbacks fire.
   const bulkDownloadRef = useRef<BulkDownloadContextValue | null>(null);
+  const refetchAuthRef = useRef(refetchAuth);
   useLayoutEffect(() => {
     bulkDownloadRef.current = bulkDownload;
+    refetchAuthRef.current = refetchAuth;
   });
 
   useEffect(() => {
@@ -67,6 +74,7 @@ export function useSSE() {
     let es: EventSource | undefined;
     let reopenTimeout: ReturnType<typeof setTimeout> | undefined;
     let retryMs = STREAM_RETRY_MS;
+    let stopped = false;
 
     const handleJobCreated = () => {
       queryClient.invalidateQueries({ queryKey: [JobsQueryKey.ListJobs] });
@@ -285,7 +293,7 @@ export function useSSE() {
         // server restarts. That one is opened again here.
         if (stream.readyState !== EventSource.CLOSED) return;
         close(stream);
-        reopenTimeout = setTimeout(open, retryMs);
+        reopenTimeout = setTimeout(() => void reopen(), retryMs);
         retryMs = Math.min(retryMs * 2, STREAM_RETRY_MAX_MS);
       };
 
@@ -293,9 +301,30 @@ export function useSSE() {
         stream.addEventListener(type, listener);
       }
     };
+
+    // The server also refuses the stream once the session has ended or a
+    // password reset is pending, which no retry fixes. Asking who's signed
+    // in tells those apart from a server that's away: refetching it then
+    // signs the page out or asks for the reset, which closes this for good.
+    const reopen = async () => {
+      let shut = false;
+      try {
+        const me = await API.request<MeResponse>("GET", "/auth/me");
+        shut = me.must_change_password;
+      } catch (err) {
+        shut = err instanceof ShishoAPIError && err.status === 401;
+      }
+      if (stopped) return;
+      if (shut) {
+        void refetchAuthRef.current();
+        return;
+      }
+      open();
+    };
     open();
 
     return () => {
+      stopped = true;
       clearTimeout(logInvalidateTimeout);
       pendingBooksRefetch.forEach((timeout) => clearTimeout(timeout));
       clearTimeout(reopenTimeout);

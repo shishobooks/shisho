@@ -1761,6 +1761,86 @@ describe("UploadPage questions and corrections", () => {
       ]);
     });
 
+    it("names a converted audiobook file as it's added, as any file", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.flac",
+              file_type: "flac",
+              size: 900,
+              convertible: true,
+              converted_file_type: "m4b",
+              converted_name: "Dune.m4b",
+              converted_from: "flac",
+              converted_size: 300,
+              upload_audiobook_id: 7,
+            }),
+            file(2, { upload_book_id: 1, name: "Dune.epub" }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Dune.m4b")).toBeInTheDocument();
+      expect(screen.queryByText("Dune.flac")).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Converted from Dune.flac. The original is deleted once it's added.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText("300 B")).toBeInTheDocument();
+    });
+
+    it("shows a file whose folder is still arriving as the audiobook it's starting", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [track(1, "01 Dune.mp3", "Chapter 1")],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], arriving: true })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Audiobook, 1 Track")).toBeInTheDocument();
+    });
+
+    it("asks about an audiobook of one file that's a copy as about that file", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune" })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.m4b",
+              file_type: "m4b",
+              upload_audiobook_id: 7,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              asking_copy: true,
+            }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+        library_books: [dune],
+        questions_left: 1,
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByText(/This exact file is already in Books, in/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/This Track is/)).not.toBeInTheDocument();
+    });
+
     it("lists an audiobook left out as a copy once, and adds every Track", async () => {
       const copy = { copy_of_file_id: 9, copy_answer: "leave_out" as const };
       const upload = {
@@ -1823,6 +1903,10 @@ describe("UploadPage questions and corrections", () => {
         screen.getByRole("button", {
           name: "More for 01 Dune.mp3",
         }),
+      );
+      // As a file's menu starts, before what only an audiobook can do.
+      expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent(
+        "Make supplement",
       );
       await user.click(
         screen.getByRole("menuitem", { name: "Combine with 03 Dune.mp3" }),

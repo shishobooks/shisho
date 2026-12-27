@@ -62,11 +62,16 @@ func (t trackInfo) recordingKey() string {
 	return t.fileType + "\x00" + narratorKey(t.narrators)
 }
 
-// albumKey is what an album tag says the audiobook is, so tags that differ
-// only by case, spacing, or a disc marker, as a CD rip tags each disc, name
-// one album.
+// albumKey is what an album tag says, so tags that differ only by case or
+// spacing name one album.
 func albumKey(album string) string {
-	return strings.Join(strings.Fields(strings.ToLower(models.TrimDiscMarker(album))), " ")
+	return strings.Join(strings.Fields(strings.ToLower(album)), " ")
+}
+
+// discAlbumKey is albumKey without a disc marker, as a CD rip tags each
+// disc. Empty for a tag that is only a marker, which names no album.
+func discAlbumKey(album string) string {
+	return albumKey(models.TrimDiscMarker(album))
 }
 
 // audioFolder is the folder an audio file chosen in folder belongs to: a
@@ -84,7 +89,10 @@ func audioFolder(folder string) string {
 // narrators join when their album tags match, or when they share a folder
 // (disc folders counting as their parent) and their album tags don't
 // disagree: an untagged file joins its folder's one album, and stays apart
-// from a folder with several.
+// from a folder with several. Within a folder, or among files chosen on
+// their own, tags that differ only by a disc marker agree; across folders
+// they don't, since folders of one title's discs that aren't disc folders
+// are Books of their own in a Scan.
 func groupTracks(tracks []trackInfo) []int {
 	parent := make([]int, len(tracks))
 	for i := range parent {
@@ -105,22 +113,33 @@ func groupTracks(tracks []trackInfo) []int {
 
 	byAlbum := map[string]int{}
 	type folderKey struct{ recording, folder string }
+	type folderAlbum struct {
+		folderKey
+		album string
+	}
+	byFolderAlbum := map[folderAlbum]int{}
 	albums := map[folderKey][]string{}
 	firstAlbum := map[folderKey]int{}
 	untagged := map[folderKey]int{}
 	for i, t := range tracks {
-		album := albumKey(t.album)
+		album := discAlbumKey(t.album)
 		if album == "" {
 			continue
 		}
-		key := t.recordingKey() + "\x00" + album
+		key := t.recordingKey() + "\x00" + albumKey(t.album)
 		if first, ok := byAlbum[key]; ok {
 			union(first, i)
 		} else {
 			byAlbum[key] = i
 		}
-		if folder := audioFolder(t.folder); folder != "" {
-			fk := folderKey{t.recordingKey(), folder}
+		folder := audioFolder(t.folder)
+		fk := folderKey{t.recordingKey(), folder}
+		if first, ok := byFolderAlbum[folderAlbum{fk, album}]; ok {
+			union(first, i)
+		} else {
+			byFolderAlbum[folderAlbum{fk, album}] = i
+		}
+		if folder != "" {
 			if !slices.Contains(albums[fk], album) {
 				albums[fk] = append(albums[fk], album)
 			}
@@ -131,7 +150,7 @@ func groupTracks(tracks []trackInfo) []int {
 	}
 	for i, t := range tracks {
 		folder := audioFolder(t.folder)
-		if albumKey(t.album) != "" || folder == "" {
+		if discAlbumKey(t.album) != "" || folder == "" {
 			continue
 		}
 		fk := folderKey{t.recordingKey(), folder}

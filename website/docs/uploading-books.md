@@ -28,7 +28,7 @@ If Shisho grouped a file wrongly, open the file's menu to move it to another boo
 
 ### Audiobooks
 
-Audio files are grouped into audiobooks the way a scan groups them (see [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files)), except that files in one folder whose album tags name different books become separate audiobooks, so a series folder isn't made one audiobook. Album tags that differ only by a disc marker, such as "Skeleton Key (Disc 01)" and "Skeleton Key (Disc 02)", name one book. An audiobook and an ebook of the same title and author become one book.
+Audio files are grouped into audiobooks the way a scan groups them (see [audiobooks of several files](./supported-formats.md#audiobooks-of-several-files)), except that files in one folder whose album tags name different books become separate audiobooks, so a series folder isn't made one audiobook. An audiobook and an ebook of the same title and author become one book.
 
 An audiobook's menu can reorder its tracks, split it into one file per track, or combine it with another audiobook of the same format in the book. Later scans keep the audiobooks as you left them. Until every file in the folder you chose it from has arrived, it can't be reordered, split, or combined, and Shisho asks nothing about it yet.
 

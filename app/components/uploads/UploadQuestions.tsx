@@ -26,6 +26,7 @@ import {
   keepOwnOrder,
   keySlot,
   libraryBook,
+  shownAsFile,
   type Question,
 } from "@/components/uploads/uploadReview";
 import {
@@ -205,7 +206,7 @@ const CopyQuestion = ({
               : `${file.name}, which it was converted from, is`
             : wholeAudiobook
               ? "Every Track of this audiobook is"
-              : audiobook
+              : audiobook && !shownAsFile(audiobook, tracks)
                 ? "This Track is"
                 : "This exact file is"}{" "}
           {copyOf ? (

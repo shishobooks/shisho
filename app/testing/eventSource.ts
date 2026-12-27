@@ -15,7 +15,11 @@ export const flush = () =>
  * (`@/testing/WithSSE`).
  */
 export class MockEventSource {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
   static instances: MockEventSource[] = [];
+  readyState = MockEventSource.CONNECTING;
   url: string;
   onerror: (() => void) | null = null;
   onopen: (() => void) | null = null;

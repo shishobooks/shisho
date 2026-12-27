@@ -51,11 +51,37 @@ func TestTrimDiscMarker(t *testing.T) {
 		"Skeleton Key CD5":           "Skeleton Key",
 		" Skeleton Key ":             "Skeleton Key",
 		"Skeleton Key":               "Skeleton Key",
+		"Monsters, Inc. (Disc 01)":   "Monsters, Inc.",
 		"Disc 1":                     "",
 		"Discography":                "Discography",
 		"Disc 1 Extras":              "Disc 1 Extras",
 		"Abcd1":                      "Abcd1",
 	} {
 		assert.Equal(t, want, TrimDiscMarker(in), in)
+	}
+}
+
+func TestBookAlbum(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		albums []string
+		want   string
+	}{
+		{"no Tracks", nil, ""},
+		{"one album", []string{"Dune", "Dune"}, "Dune"},
+		{"each disc's album names its disc", []string{"Skeleton Key (Disc 01)", "skeleton key (Disc 02)"}, "Skeleton Key"},
+		{"a disc's album beside the album it names", []string{"Monsters, Inc. (Disc 01)", "Monsters, Inc."}, "Monsters, Inc."},
+		{"one disc keeps its album", []string{"Skeleton Key (Disc 01)", "Skeleton Key (Disc 01)"}, "Skeleton Key (Disc 01)"},
+		{"one Track keeps its album", []string{"Skeleton Key (Disc 01)"}, "Skeleton Key (Disc 01)"},
+		{"an album that's only a marker names none", []string{"Disc 1", "Disc 2"}, ""},
+		{"albums that differ otherwise keep the first", []string{"Dune (Disc 1)", "Foundation (Disc 2)"}, "Dune (Disc 1)"},
+		{"blank albums say nothing", []string{" Dune (Disc 1) ", "", "Dune (Disc 2)"}, "Dune"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, BookAlbum(tt.albums))
+		})
 	}
 }

@@ -1376,4 +1376,72 @@ func TestUpload_DiscsTaggedAsAlbumsOfTheirOwnAreOneAudiobook(t *testing.T) {
 		"Skeleton Key (Disc 01)/Track01.mp3", "Skeleton Key (Disc 01)/Track02.mp3",
 		"Skeleton Key (Disc 02)/Track01.mp3", "Skeleton Key (Disc 02)/Track02.mp3",
 	}, order)
+
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Equal(t, "Skeleton Key", books[0].Title)
+}
+
+// One disc's album keeps its disc marker, as a Scan titles it, since
+// nothing says the Book has more discs.
+func TestUpload_OneDiscTaggedAsItsDiscKeepsItsAlbum(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Skeleton Key", "01.mp3", testgen.MP3Options{Title: "Track 1", Album: "Skeleton Key (Disc 01)", Composer: "Simon Prebble", Track: "1", Duration: 1}),
+		mp3(t, src, "Skeleton Key", "02.mp3", testgen.MP3Options{Title: "Track 2", Album: "Skeleton Key (Disc 01)", Composer: "Simon Prebble", Track: "2", Duration: 1}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	assert.Equal(t, "Skeleton Key (Disc 01)", resp.Books[0].Title)
+
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Equal(t, "Skeleton Key (Disc 01)", books[0].Title)
+}
+
+// Album tags that are only disc markers say nothing of the book, so the
+// added Book keeps the title the review showed, its folder's name, rather
+// than its first Track's title.
+func TestUpload_AlbumsOfOnlyADiscMarkerTitleTheBookByItsFolder(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Dune", "01.mp3", testgen.MP3Options{Title: "Prologue", Album: "Disc 1", Composer: "Scott Brick", Track: "1", Duration: 1}),
+		mp3(t, src, "Dune", "02.mp3", testgen.MP3Options{Title: "Arrakis", Album: "Disc 2", Composer: "Scott Brick", Track: "2", Duration: 1}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.Equal(t, "Dune", resp.Books[0].Title)
+
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Equal(t, "Dune", books[0].Title)
+}
+
+// One M4B is titled by its title tag, as a Scan titles it: its album may
+// name its series rather than the book.
+func TestUpload_OneM4BIsTitledByItsTitle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	s := source{path: testgen.GenerateM4B(t, src, "Dune.m4b", testgen.M4BOptions{Title: "Dune Messiah", Album: "Dune Chronicles", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1})}
+	resp := f.sendAll(f.create(s), s)
+	require.Len(t, resp.Books, 1)
+	assert.Equal(t, "Dune Messiah", resp.Books[0].Title)
+
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	assert.Equal(t, "Dune Messiah", books[0].Title)
 }

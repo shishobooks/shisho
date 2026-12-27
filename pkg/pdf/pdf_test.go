@@ -454,7 +454,6 @@ func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
 	}{
 		{title: "TempFilePDF.indd", want: ""},
 		{title: "Microsoft Word - Dune.docx", want: ""},
-		{title: "Microsoft PowerPoint - Slides", want: ""},
 		{title: "chapter1.DOC", want: ""},
 		{title: "Layout.qxd", want: ""},
 		{title: "Manuscript.pages", want: ""},
@@ -462,6 +461,13 @@ func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
 		{title: "Mr. Smith Goes to Washington", want: "Mr. Smith Goes to Washington"},
 		{title: "Node.js in Action", want: "Node.js in Action"},
 		{title: "Vol. 2", want: "Vol. 2"},
+		// Endings that are also words or web addresses, and an Office name
+		// with no document after it, are kept.
+		{title: "A Guide to fast.ai", want: "A Guide to fast.ai"},
+		{title: "Building Character.ai", want: "Building Character.ai"},
+		{title: "The Skeleton.Key", want: "The Skeleton.Key"},
+		{title: "Last.fm", want: "Last.fm"},
+		{title: "Microsoft Excel - A Beginner's Guide", want: "Microsoft Excel - A Beginner's Guide"},
 	}
 	dir := t.TempDir()
 	for i, tt := range tests {

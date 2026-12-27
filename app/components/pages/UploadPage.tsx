@@ -53,6 +53,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AddedFileName } from "@/components/uploads/AddedFileName";
 import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import { TypeBadge } from "@/components/uploads/TypeBadge";
 import { AudiobookRows } from "@/components/uploads/UploadAudiobook";
@@ -114,12 +115,7 @@ import type {
   UploadResponse,
 } from "@/types";
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
-import {
-  fileTypeLabel,
-  formatCount,
-  formatFileSize,
-  formatList,
-} from "@/utils/format";
+import { formatCount, formatFileSize, formatList } from "@/utils/format";
 import { pathTails } from "@/utils/pathTails";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
@@ -534,19 +530,6 @@ const FileMenu = ({
   );
 };
 
-// What a converted file was made from, and what becomes of the original.
-const convertedText = (file: UploadFileResponse) => {
-  const from =
-    file.converted_from && file.converted_from !== file.file_type
-      ? `${file.name}, a ${fileTypeLabel(file.converted_from)} file`
-      : file.name;
-  return `Converted from ${from}. ${
-    file.keeps_original
-      ? "The original is kept as a supplement."
-      : "The original is deleted once it's added."
-  }`;
-};
-
 const FileRow = ({
   upload,
   book,
@@ -564,19 +547,7 @@ const FileRow = ({
   <div className="flex items-center gap-2 border-t bg-background/60 px-3 py-2 text-xs md:px-4 md:pl-14">
     <TypeBadge type={addedType(file)} />
     <span className="min-w-0 flex-1 wrap-anywhere">
-      <span className="font-medium">{file.converted_name ?? file.name}</span>
-      {file.status === "converting" ? (
-        <span className="flex items-center gap-1.5 text-muted-foreground">
-          <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-          Converting…
-        </span>
-      ) : (
-        file.converted_from && (
-          <span className="block text-muted-foreground">
-            {convertedText(file)}
-          </span>
-        )
-      )}
+      <AddedFileName file={file} />
     </span>
     {added && (
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground">

@@ -837,6 +837,27 @@ func TestScanTracks_DiscsTaggedAsAlbumsOfTheirOwnTitleTheBook(t *testing.T) {
 	assert.Len(t, files[0].Tracks, 2)
 }
 
+// One disc's album keeps its disc marker, since nothing says the Book has
+// more discs.
+func TestScanTracks_OneDiscTaggedAsItsDiscKeepsItsAlbum(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "Skeleton Key by Anthony Horowitz")
+	for _, tr := range []string{"1", "2"} {
+		testgen.GenerateMP3(t, bookDir, "Track0"+tr+".mp3", testgen.MP3Options{Album: "Skeleton Key (Disc 01)", Track: tr, Duration: 1})
+	}
+
+	require.NoError(t, tc.runScan())
+
+	allBooks := tc.listBooks()
+	require.Len(t, allBooks, 1)
+	assert.Equal(t, "Skeleton Key (Disc 01)", allBooks[0].Title)
+}
+
 // Disc folders named after the book, as many CD rips are, join the book in
 // the folder above them; a scan from before they counted as disc folders left
 // a Book per disc, which the next Scan folds into one.

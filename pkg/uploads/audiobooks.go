@@ -516,16 +516,22 @@ func (r *review) audiobookAsker(a *models.UploadAudiobook) *models.UploadFile {
 	return orderedTracks(a, files)[0]
 }
 
-// audiobookTitle is the title an audiobook gives its Book: its album
-// without a disc marker, as a Scan titles it, else the name of the folder
-// its Tracks share, else its first file's title.
+// audiobookTitle is the title an audiobook gives its Book, as a Scan titles
+// it (combineAudioMetadata): one file that isn't an MP3 by its own title,
+// else its album (models.BookAlbum), else the name of the folder its Tracks
+// share, else its first file's title.
 func audiobookTitle(files []*models.UploadFile) string {
+	if len(files) == 1 && (files[0].FileType == nil || *files[0].FileType != models.FileTypeMP3) {
+		return fileTitle(files[0])
+	}
+	var albums []string
 	for _, f := range files {
-		if f.Album != nil {
-			if album := models.TrimDiscMarker(*f.Album); album != "" {
-				return album
-			}
+		if f.Album != nil && models.TrimDiscMarker(*f.Album) != "" {
+			albums = append(albums, *f.Album)
 		}
+	}
+	if album := models.BookAlbum(albums); album != "" {
+		return album
 	}
 	if len(files) > 1 {
 		folder := audioFolder(files[0].Folder)

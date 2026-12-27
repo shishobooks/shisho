@@ -6,11 +6,12 @@ import (
 	"unicode"
 )
 
-// discMarkerRE matches the disc marker that ends a disc folder's name: CD,
-// Disc or Disk, then an optional separator and a number (and "of" a count),
-// in any case (ADR 0035). The marker either is the whole name or follows a
-// space, separator or bracket, so "CD1", "Skeleton Key (Disc 05)" and
-// "Title - CD 2" all end in one, and "Discography" and "Disc 1 Extras" don't.
+// discMarkerRE matches the disc marker that ends a disc folder's name or an
+// album tagged per disc: CD, Disc or Disk, then an optional separator and a
+// number (and "of" a count), in any case (ADR 0035). The marker either is
+// the whole name or follows a space, separator or bracket, so "CD1",
+// "Skeleton Key (Disc 05)" and "Title - CD 2" all end in one, and
+// "Discography" and "Disc 1 Extras" don't.
 var discMarkerRE = regexp.MustCompile(`(?i)(?:^|[\s._\-(\[])(?:cd|disc|disk)[\s._-]*\d+(?:\s*of\s*\d+)?[)\]]?$`)
 
 // IsDiscFolder reports whether a directory named name, in a directory named
@@ -42,14 +43,39 @@ func foldName(s string) string {
 	}, s)
 }
 
-// TrimDiscMarker is s without the disc marker it ends in, or the separator
+// TrimDiscMarker is s without the disc marker it ends in and the separator
 // before it, as an album tagged per disc ("Skeleton Key (Disc 01)") names
-// the whole book.
+// the whole book. A period stays, since it can end the title ("Monsters,
+// Inc.").
 func TrimDiscMarker(s string) string {
 	s = strings.TrimSpace(s)
 	loc := discMarkerRE.FindStringIndex(s)
 	if loc == nil {
 		return s
 	}
-	return strings.TrimSpace(strings.TrimRight(s[:loc[0]], " \t-_.,:;"))
+	return strings.TrimSpace(strings.TrimRight(s[:loc[0]], " \t-_,:;"))
+}
+
+// BookAlbum is the album that the Tracks of one File, in play order, name
+// their Book by: the first Track's, without its disc marker when another
+// Track's album differs from it only by one, as a CD rip tags each disc
+// ("Skeleton Key (Disc 01)", "Skeleton Key (Disc 02)"). One disc keeps its
+// marker, since nothing says the Book has more. Empty when the first
+// Track's album is blank or only a marker, which names no album.
+func BookAlbum(albums []string) string {
+	if len(albums) == 0 {
+		return ""
+	}
+	first := strings.TrimSpace(albums[0])
+	trimmed := TrimDiscMarker(first)
+	if trimmed == "" {
+		return ""
+	}
+	for _, a := range albums[1:] {
+		a = strings.TrimSpace(a)
+		if a != "" && !strings.EqualFold(a, first) && strings.EqualFold(TrimDiscMarker(a), trimmed) {
+			return trimmed
+		}
+	}
+	return first
 }

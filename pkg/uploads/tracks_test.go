@@ -57,8 +57,28 @@ func TestGroupTracks(t *testing.T) {
 			want:   []int{0, 0},
 		},
 		{
+			name:   "an album tag with a disc marker joins the same album without one",
+			tracks: []trackInfo{mp3("", "Monsters, Inc. (Disc 01)"), mp3("", "Monsters, Inc.")},
+			want:   []int{0, 0},
+		},
+		{
 			name:   "files chosen on their own join across disc markers in their album tags",
 			tracks: []trackInfo{mp3("", "Dune - CD1"), mp3("", "Dune - CD2"), mp3("", "Dune")},
+			want:   []int{0, 0, 0},
+		},
+		{
+			name:   "album tags that differ by a disc marker don't join disc folders chosen without their parent",
+			tracks: []trackInfo{mp3("Disc 1", "Skeleton Key (Disc 01)"), mp3("Disc 2", "Skeleton Key (Disc 02)")},
+			want:   []int{0, 1},
+		},
+		{
+			name:   "album tags that differ by a disc marker don't join folders that are Books of their own",
+			tracks: []trackInfo{mp3("Anthony Horowitz/Skeleton Key (Disc 01)", "Skeleton Key (Disc 01)"), mp3("Anthony Horowitz/Skeleton Key (Disc 02)", "Skeleton Key (Disc 02)")},
+			want:   []int{0, 1},
+		},
+		{
+			name:   "an album tag joins its folder's tags that differ by a disc marker",
+			tracks: []trackInfo{mp3("Dune", "Dune (Disc 1)"), mp3("Dune", "Dune (Disc 2)"), mp3("Dune", "")},
 			want:   []int{0, 0, 0},
 		},
 		{

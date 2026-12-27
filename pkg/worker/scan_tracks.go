@@ -1210,7 +1210,7 @@ func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*
 	md := combineAudioMetadata(fileType, tracks, parsed)
 	// An Upload imports an audiobook's Tracks one by one, and the first
 	// alone isn't titled by its title tag, as the whole isn't.
-	if ui := uploadImportFrom(ctx); ui != nil && ui.oneOfTracks && len(tracks) == 1 && fileType == models.FileTypeMP3 && strings.TrimSpace(md.Album) == "" {
+	if ui := uploadImportFrom(ctx); ui != nil && ui.oneOfTracks && len(tracks) == 1 && fileType == models.FileTypeMP3 && models.TrimDiscMarker(md.Album) == "" {
 		md.Title = ""
 	}
 	return md, nil
@@ -1221,16 +1221,19 @@ func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*
 // is the first Track's with art, and the chapters are each Track's own,
 // shifted to where it starts, or else one chapter per Track named by its
 // title tag or file name, a File of one Track included. An MP3 is titled by
-// its album, or for one Track by its title tag; a File of several M4B Tracks
-// prefers its album too, since each part has its own title.
+// its album (models.BookAlbum), or for one Track by its title tag; a File of
+// several M4B Tracks prefers its album too, since each part has its own
+// title.
 func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []*mediafile.ParsedMetadata) *mediafile.ParsedMetadata {
 	first := *parsed[0]
 	md := &first
 	multi := len(parsed) > 1
 
-	// An album tagged per disc ("Skeleton Key (Disc 01)") names the book
-	// without its disc marker.
-	album := models.TrimDiscMarker(first.Album)
+	albums := make([]string, len(parsed))
+	for i, p := range parsed {
+		albums[i] = p.Album
+	}
+	album := models.BookAlbum(albums)
 	switch {
 	case fileType == models.FileTypeMP3:
 		md.Title = album

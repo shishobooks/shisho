@@ -128,6 +128,23 @@ export const audiobookFiles = (
 export const audiobookOf = (upload: UploadResponse, fileId: number) =>
   upload.audiobooks.find((a) => a.file_ids.includes(fileId));
 
+/** Whether an audiobook's files join, or joined, a File in the library. */
+export const joinsLibraryFile = (audiobook: UploadAudiobookResponse) =>
+  audiobook.joined !== null ||
+  (audiobook.join !== null &&
+    audiobook.answer === "tracks" &&
+    !audiobook.asking_join);
+
+/**
+ * Whether an audiobook of `count` files is shown as that one file, as a Scan
+ * makes it: an audiobook of one Track says nothing more. While others of its
+ * folder arrive, it's the audiobook they may join.
+ */
+export const shownAsFile = (
+  audiobook: UploadAudiobookResponse,
+  count: number,
+) => count === 1 && !audiobook.arriving && !joinsLibraryFile(audiobook);
+
 /**
  * Each file's name with the folders the others don't share, as "Disc 1/01
  * Dune.mp3", so Tracks of one name in two discs can be told apart.

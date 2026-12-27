@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -298,19 +297,16 @@ func parsePDFDate(s string) (time.Time, bool) {
 }
 
 // sourceDocumentExts are extensions of the documents PDFs are exported
-// from: layout programs, word processors, and the like.
+// from: layout programs, word processors, and the like. Endings that are
+// also words or web addresses, such as .ai, .fm, and .key, aren't among
+// them, so a title like "A Guide to fast.ai" is kept.
 var sourceDocumentExts = map[string]bool{
-	".ai": true, ".doc": true, ".docx": true, ".dot": true, ".dotx": true,
-	".fm": true, ".htm": true, ".html": true, ".idml": true, ".indd": true,
-	".key": true, ".odp": true, ".odt": true, ".p65": true, ".pages": true,
-	".pdf": true, ".pm6": true, ".ppt": true, ".pptx": true, ".ps": true,
-	".psd": true, ".pub": true, ".qxd": true, ".qxp": true, ".rtf": true,
-	".tex": true, ".txt": true, ".wpd": true,
+	".doc": true, ".docx": true, ".dot": true, ".dotx": true, ".htm": true,
+	".html": true, ".idml": true, ".indd": true, ".odp": true, ".odt": true,
+	".p65": true, ".pages": true, ".pdf": true, ".pm6": true, ".ppt": true,
+	".pptx": true, ".psd": true, ".qxd": true, ".qxp": true, ".rtf": true,
+	".txt": true, ".wpd": true,
 }
-
-// officeTitleRE matches the title Microsoft Office gives a PDF it exports:
-// the program, then the document's name.
-var officeTitleRE = regexp.MustCompile(`^Microsoft (Word|PowerPoint|Excel|Publisher) - `)
 
 // bookTitle is the book's title from a PDF's Title, "" when it's the name
 // of the document the PDF was exported from, as InDesign and Word leave
@@ -318,9 +314,6 @@ var officeTitleRE = regexp.MustCompile(`^Microsoft (Word|PowerPoint|Excel|Publis
 // used instead.
 func bookTitle(raw string) string {
 	title := strings.TrimSpace(raw)
-	if officeTitleRE.MatchString(title) {
-		return ""
-	}
 	if sourceDocumentExts[strings.ToLower(filepath.Ext(title))] {
 		return ""
 	}
