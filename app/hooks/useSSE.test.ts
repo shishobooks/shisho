@@ -14,7 +14,11 @@ import { useSSE } from "./useSSE";
 
 // Mock EventSource
 class MockEventSource {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
   static instances: MockEventSource[] = [];
+  readyState = MockEventSource.CONNECTING;
   url: string;
   onerror: (() => void) | null = null;
   onopen: (() => void) | null = null;
@@ -298,5 +302,85 @@ describe("useSSE", () => {
     expect(uploadRefetches()).toBe(1);
     act(() => es.onopen?.());
     expect(uploadRefetches()).toBe(2);
+  });
+
+  describe("when the stream drops", () => {
+    const uploadRefetches = (spy: ReturnType<typeof vi.spyOn>) =>
+      spy.mock.calls.filter(
+        ([filters]) =>
+          (filters as { queryKey?: unknown[] } | undefined)?.queryKey?.[0] ===
+          UploadsQueryKey.CurrentUpload,
+      ).length;
+
+    // The browser gives up on a stream refused with an error status, as a
+    // proxy answers 502 while the server restarts.
+    const giveUp = (es: MockEventSource) => {
+      es.readyState = MockEventSource.CLOSED;
+      act(() => es.onerror?.());
+    };
+
+    it("leaves retrying to the browser while it's still retrying", () => {
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      const es = MockEventSource.instances[0];
+      act(() => es.onerror?.());
+      act(() => vi.advanceTimersByTime(60_000));
+
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(es.close).not.toHaveBeenCalled();
+    });
+
+    it("opens it again once the browser gives up, and catches the Upload up", () => {
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      const first = MockEventSource.instances[0];
+      giveUp(first);
+      expect(first.close).toHaveBeenCalled();
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(MockEventSource.instances).toHaveLength(2);
+      const second = MockEventSource.instances[1];
+      expect(second.url).toBe("/api/events");
+      expect(second.listeners["upload.changed"]).toHaveLength(1);
+
+      const before = uploadRefetches(invalidateSpy);
+      act(() => second.onopen?.());
+      expect(uploadRefetches(invalidateSpy)).toBe(before + 1);
+    });
+
+    it("waits longer after each failed try, and starts over once it opens", () => {
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(MockEventSource.instances).toHaveLength(2);
+
+      giveUp(MockEventSource.instances[1]);
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(MockEventSource.instances).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(MockEventSource.instances).toHaveLength(3);
+
+      act(() => MockEventSource.instances[2].onopen?.());
+      giveUp(MockEventSource.instances[2]);
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(MockEventSource.instances).toHaveLength(4);
+    });
+
+    it("never opens it again after unmounting", () => {
+      const { unmount } = renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      unmount();
+      act(() => vi.advanceTimersByTime(60_000));
+
+      expect(MockEventSource.instances).toHaveLength(1);
+    });
   });
 });

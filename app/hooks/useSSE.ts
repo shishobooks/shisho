@@ -32,6 +32,11 @@ import type { DeviceConnected, JobScanProgress, ListBooksQuery } from "@/types";
 // reloads the page of Books on screen.
 const SCAN_REFETCH_INTERVAL_MS = 3000;
 
+// How long to wait before opening the stream again once the browser gives
+// up on it, doubling after each failed try up to the most.
+const STREAM_RETRY_MS = 1000;
+const STREAM_RETRY_MAX_MS = 30_000;
+
 export function useSSE() {
   const queryClient = useQueryClient();
   const { demoMode, isAuthenticated, user } = useAuth();
@@ -59,23 +64,9 @@ export function useSSE() {
       return;
     }
 
-    const es = new EventSource("/api/events");
-
-    // What changed before the stream opened was never sent: the Upload may
-    // have been fetched before it first opened, and the stream drops when
-    // the server restarts, as it does for an upgrade, until the browser
-    // reopens it. The Upload, whose Books are added and checked in the
-    // background, is asked for again each time it opens.
-    es.onopen = () => {
-      void checkServerBuild();
-      void invalidateCurrentUpload(queryClient);
-    };
-
-    es.onerror = () => {
-      // EventSource auto-reconnects on error. Log for debugging visibility
-      // but don't take action — reconnection is handled by the browser.
-      console.debug("[SSE] Connection error, will auto-reconnect");
-    };
+    let es: EventSource | undefined;
+    let reopenTimeout: ReturnType<typeof setTimeout> | undefined;
+    let retryMs = STREAM_RETRY_MS;
 
     const handleJobCreated = () => {
       queryClient.invalidateQueries({ queryKey: [JobsQueryKey.ListJobs] });
@@ -256,28 +247,59 @@ export function useSSE() {
       }, 500);
     };
 
-    es.addEventListener("job.created", handleJobCreated);
-    es.addEventListener("job.status_changed", handleJobStatusChanged);
-    es.addEventListener("bulk_download.progress", handleBulkDownloadProgress);
-    es.addEventListener("log.entry", handleLogEntry);
-    es.addEventListener("scan.progress", handleScanProgress);
-    es.addEventListener("device.connected", handleDeviceConnected);
-    es.addEventListener("upload.changed", handleUploadChanged);
+    const listeners: [string, (event: MessageEvent) => void][] = [
+      ["job.created", handleJobCreated],
+      ["job.status_changed", handleJobStatusChanged],
+      ["bulk_download.progress", handleBulkDownloadProgress],
+      ["log.entry", handleLogEntry],
+      ["scan.progress", handleScanProgress],
+      ["device.connected", handleDeviceConnected],
+      ["upload.changed", handleUploadChanged],
+    ];
+
+    const close = (stream: EventSource) => {
+      for (const [type, listener] of listeners) {
+        stream.removeEventListener(type, listener);
+      }
+      stream.close();
+    };
+
+    const open = () => {
+      const stream = new EventSource("/api/events");
+      es = stream;
+
+      // What changed before the stream opened was never sent: the Upload
+      // may have been fetched before it first opened, and the stream drops
+      // when the server restarts, as it does for an upgrade, until it's
+      // open again. The Upload, whose Books are added and checked in the
+      // background, is asked for again each time it opens.
+      stream.onopen = () => {
+        retryMs = STREAM_RETRY_MS;
+        void checkServerBuild();
+        void invalidateCurrentUpload(queryClient);
+      };
+
+      stream.onerror = () => {
+        // The browser retries a stream that drops, but gives up for good on
+        // one refused with an error status, as a proxy answers 502 while the
+        // server restarts. That one is opened again here.
+        if (stream.readyState !== EventSource.CLOSED) return;
+        close(stream);
+        reopenTimeout = setTimeout(open, retryMs);
+        retryMs = Math.min(retryMs * 2, STREAM_RETRY_MAX_MS);
+      };
+
+      for (const [type, listener] of listeners) {
+        stream.addEventListener(type, listener);
+      }
+    };
+    open();
 
     return () => {
       clearTimeout(logInvalidateTimeout);
       pendingBooksRefetch.forEach((timeout) => clearTimeout(timeout));
-      es.removeEventListener("job.created", handleJobCreated);
-      es.removeEventListener("job.status_changed", handleJobStatusChanged);
-      es.removeEventListener(
-        "bulk_download.progress",
-        handleBulkDownloadProgress,
-      );
-      es.removeEventListener("log.entry", handleLogEntry);
-      es.removeEventListener("scan.progress", handleScanProgress);
-      es.removeEventListener("device.connected", handleDeviceConnected);
-      es.removeEventListener("upload.changed", handleUploadChanged);
-      es.close();
+      clearTimeout(reopenTimeout);
+      if (es) close(es);
     };
   }, [demoMode, isAuthenticated, passwordResetPending, queryClient]);
 }
