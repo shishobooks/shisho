@@ -62,8 +62,11 @@ func (t trackInfo) recordingKey() string {
 	return t.fileType + "\x00" + narratorKey(t.narrators)
 }
 
+// albumKey is what an album tag says the audiobook is, so tags that differ
+// only by case, spacing, or a disc marker, as a CD rip tags each disc, name
+// one album.
 func albumKey(album string) string {
-	return strings.Join(strings.Fields(strings.ToLower(album)), " ")
+	return strings.Join(strings.Fields(strings.ToLower(models.TrimDiscMarker(album))), " ")
 }
 
 // audioFolder is the folder an audio file chosen in folder belongs to: a

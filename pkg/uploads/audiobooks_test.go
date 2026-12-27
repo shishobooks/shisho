@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -1346,4 +1347,33 @@ func TestUpload_JoinedTracksSharingANameShowTheNamesTheyGet(t *testing.T) {
 		got[id] = ab.Joined.Paths[i]
 	}
 	assert.Equal(t, got, shown)
+}
+
+// A CD rip whose album tags name each disc ("Skeleton Key (Disc 01)") makes
+// one audiobook of one Book named for the book, as a Scan of the folder does.
+func TestUpload_DiscsTaggedAsAlbumsOfTheirOwnAreOneAudiobook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	var sources []source
+	for _, disc := range []string{"01", "02"} {
+		for _, tr := range []string{"2", "1"} {
+			sources = append(sources, mp3(t, src, "Skeleton Key by Anthony Horowitz/Skeleton Key (Disc "+disc+")", "Track0"+tr+".mp3",
+				testgen.MP3Options{Title: "Track " + tr, Album: "Skeleton Key (Disc " + disc + ")", Composer: "Simon Prebble", Track: tr, Duration: 1}))
+		}
+	}
+
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	assert.Equal(t, "Skeleton Key", resp.Books[0].Title)
+	require.Len(t, resp.Audiobooks, 1)
+	var order []string
+	for _, id := range resp.Audiobooks[0].FileIDs {
+		fr := uploadFileResp(t, resp, id)
+		order = append(order, path.Base(fr.Folder)+"/"+fr.Name)
+	}
+	assert.Equal(t, []string{
+		"Skeleton Key (Disc 01)/Track01.mp3", "Skeleton Key (Disc 01)/Track02.mp3",
+		"Skeleton Key (Disc 02)/Track01.mp3", "Skeleton Key (Disc 02)/Track02.mp3",
+	}, order)
 }

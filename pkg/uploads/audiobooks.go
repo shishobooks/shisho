@@ -516,12 +516,15 @@ func (r *review) audiobookAsker(a *models.UploadAudiobook) *models.UploadFile {
 	return orderedTracks(a, files)[0]
 }
 
-// audiobookTitle is the title an audiobook gives its Book: its album, else
-// the name of the folder its Tracks share, else its first file's title.
+// audiobookTitle is the title an audiobook gives its Book: its album
+// without a disc marker, as a Scan titles it, else the name of the folder
+// its Tracks share, else its first file's title.
 func audiobookTitle(files []*models.UploadFile) string {
 	for _, f := range files {
-		if f.Album != nil && strings.TrimSpace(*f.Album) != "" {
-			return strings.TrimSpace(*f.Album)
+		if f.Album != nil {
+			if album := models.TrimDiscMarker(*f.Album); album != "" {
+				return album
+			}
 		}
 	}
 	if len(files) > 1 {

@@ -812,6 +812,31 @@ func TestScanTracks_TitledDiscFoldersOfSeveralBooks(t *testing.T) {
 	assert.Len(t, tc.mainAudioFiles(), 2)
 }
 
+// Discs whose album tags name each disc ("Skeleton Key (Disc 01)") title the
+// Book for the book, not its first disc.
+func TestScanTracks_DiscsTaggedAsAlbumsOfTheirOwnTitleTheBook(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "Skeleton Key by Anthony Horowitz")
+	for _, disc := range []string{"01", "02"} {
+		dir := testgen.CreateSubDir(t, bookDir, "Skeleton Key (Disc "+disc+")")
+		testgen.GenerateMP3(t, dir, "Track01.mp3", testgen.MP3Options{Album: "Skeleton Key (Disc " + disc + ")", Track: "1", Duration: 1})
+	}
+
+	require.NoError(t, tc.runScan())
+
+	allBooks := tc.listBooks()
+	require.Len(t, allBooks, 1)
+	assert.Equal(t, "Skeleton Key", allBooks[0].Title)
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Len(t, files[0].Tracks, 2)
+}
+
 // Disc folders named after the book, as many CD rips are, join the book in
 // the folder above them; a scan from before they counted as disc folders left
 // a Book per disc, which the next Scan folds into one.

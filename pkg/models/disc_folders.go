@@ -41,3 +41,15 @@ func foldName(s string) string {
 		return -1
 	}, s)
 }
+
+// TrimDiscMarker is s without the disc marker it ends in, or the separator
+// before it, as an album tagged per disc ("Skeleton Key (Disc 01)") names
+// the whole book.
+func TrimDiscMarker(s string) string {
+	s = strings.TrimSpace(s)
+	loc := discMarkerRE.FindStringIndex(s)
+	if loc == nil {
+		return s
+	}
+	return strings.TrimSpace(strings.TrimRight(s[:loc[0]], " \t-_.,:;"))
+}

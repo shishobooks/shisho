@@ -1228,14 +1228,17 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 	md := &first
 	multi := len(parsed) > 1
 
+	// An album tagged per disc ("Skeleton Key (Disc 01)") names the book
+	// without its disc marker.
+	album := models.TrimDiscMarker(first.Album)
 	switch {
 	case fileType == models.FileTypeMP3:
-		md.Title = strings.TrimSpace(first.Album)
+		md.Title = album
 		if md.Title == "" && !multi {
 			md.Title = strings.TrimSpace(first.TrackTitle)
 		}
-	case multi && strings.TrimSpace(first.Album) != "":
-		md.Title = strings.TrimSpace(first.Album)
+	case multi && album != "":
+		md.Title = album
 	}
 
 	var duration time.Duration

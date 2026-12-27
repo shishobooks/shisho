@@ -38,3 +38,24 @@ func TestIsDiscFolder_TitleMustBeInTheParentName(t *testing.T) {
 		assert.Equal(t, tc.want, IsDiscFolder(tc.name, tc.parent), "%q in %q", tc.name, tc.parent)
 	}
 }
+
+// An album tagged per disc, as CD rips often are, names the book without
+// its disc marker.
+func TestTrimDiscMarker(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"Skeleton Key (Disc 01)":     "Skeleton Key",
+		"Skeleton Key - CD 2":        "Skeleton Key",
+		"Skeleton Key, Disc 3":       "Skeleton Key",
+		"Skeleton Key [Disk 4 of 6]": "Skeleton Key",
+		"Skeleton Key CD5":           "Skeleton Key",
+		" Skeleton Key ":             "Skeleton Key",
+		"Skeleton Key":               "Skeleton Key",
+		"Disc 1":                     "",
+		"Discography":                "Discography",
+		"Disc 1 Extras":              "Disc 1 Extras",
+		"Abcd1":                      "Abcd1",
+	} {
+		assert.Equal(t, want, TrimDiscMarker(in), in)
+	}
+}
