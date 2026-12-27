@@ -506,14 +506,14 @@ func (r *review) copyAsker(f *models.UploadFile) *models.UploadFile {
 // which is left out without asking, once every file that could join it is
 // in. Nil when it isn't a copy.
 func (r *review) audiobookAsker(a *models.UploadAudiobook) *models.UploadFile {
-	if r.audiobookArriving(a) {
+	// Asked of each Track, so what most audiobooks, which aren't copies,
+	// answer comes first, before the Upload's files or the Tracks' order
+	// are read.
+	files := slices.DeleteFunc(r.audiobookFiles(a.ID), func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil })
+	if len(files) == 0 || r.audiobookCopyOf(files) == 0 || r.audiobookArriving(a) {
 		return nil
 	}
-	files := orderedTracks(a, slices.DeleteFunc(r.audiobookFiles(a.ID), func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil }))
-	if len(files) == 0 || r.audiobookCopyOf(files) == 0 {
-		return nil
-	}
-	return files[0]
+	return orderedTracks(a, files)[0]
 }
 
 // audiobookTitle is the title an audiobook gives its Book: its album, else
@@ -820,13 +820,14 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 			join.Tracks = append(join.Tracks, UploadJoinTrack{ID: t.ID, RelativePath: paths[i], Title: t.Title, DurationSeconds: t.DurationSeconds})
 		}
 		item.Join = join
-		for _, key := range r.joinOrder(a, lf) {
+		order := r.joinOrder(a, lf)
+		for _, key := range order {
 			if slot, ok := keySlot(key); ok {
 				item.JoinOrder = append(item.JoinOrder, slot)
 			}
 		}
 		if len(lf.Tracks) > 0 {
-			item.JoinPaths = joinPaths(lf, tracks)
+			item.JoinPaths = joinPaths(lf, tracks, order)
 		}
 	}
 	item.Joined = r.joined(a, tracks)
@@ -834,27 +835,45 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 }
 
 // joinPaths are where tracks joining the library File lf go in its Book's
-// folder, named as placing them names them: a name another of them took, or
-// one of lf's own Tracks has there, gets a number. A preview, since what's
-// on disk by then can still take a name.
-func joinPaths(lf *models.File, tracks []*models.UploadFile) []string {
+// folder, in the order of tracks, named as placing them in the join order
+// names them: a name one placed before took, or one of lf's own Tracks has
+// there, gets a number. A preview, since what's on disk by then can still
+// take a name.
+func joinPaths(lf *models.File, tracks []*models.UploadFile, order []string) []string {
 	dir := fileutils.AudioBookDir(lf.Tracks[0].Filepath, nil)
 	own := map[string]bool{}
 	for _, t := range lf.Tracks {
 		own[strings.ToLower(t.Filepath)] = true
 	}
-	taken := map[string]bool{}
-	out := make([]string, 0, len(tracks))
+	byID := map[int]*models.UploadFile{}
 	for _, f := range tracks {
+		byID[f.ID] = f
+	}
+	taken := map[string]bool{}
+	paths := map[int]string{}
+	name := func(f *models.UploadFile) {
+		if _, done := paths[f.ID]; done {
+			return
+		}
 		folder := joinFolder(f, lf.Tracks, dir)
-		name := uniqueName(placedName(f), taken)
+		n := uniqueName(placedName(f), taken)
 		for range 1000 {
-			if !own[strings.ToLower(filepath.Join(dir, folder, name))] {
+			if !own[strings.ToLower(filepath.Join(dir, folder, n))] {
 				break
 			}
-			name = uniqueName(placedName(f), taken)
+			n = uniqueName(placedName(f), taken)
 		}
-		out = append(out, path.Join(folder, name))
+		paths[f.ID] = path.Join(folder, n)
+	}
+	for _, key := range order {
+		if slot, ok := keySlot(key); ok && slot.FileID != nil && byID[*slot.FileID] != nil {
+			name(byID[*slot.FileID])
+		}
+	}
+	out := make([]string, 0, len(tracks))
+	for _, f := range tracks {
+		name(f)
+		out = append(out, paths[f.ID])
 	}
 	return out
 }

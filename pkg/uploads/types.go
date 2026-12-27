@@ -176,6 +176,10 @@ type UploadBookResponse struct {
 	// TargetLost is true when the Book in a library it was to join is in
 	// one the user can no longer access, so it's added as a new Book.
 	TargetLost bool `json:"target_lost"`
+	// TakesCopies is true when a copy left out of it can still be added: to
+	// it while it's in review, or once it's added, to the library's Book it
+	// became, while the user can reach that Book.
+	TakesCopies bool `json:"takes_copies"`
 }
 
 // UploadFileResponse is one file of an Upload.

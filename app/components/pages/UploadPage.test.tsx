@@ -75,9 +75,12 @@ const file = (
   ...overrides,
 });
 
-// A Book as the test sets it; uploadOf works out whether it's addable, as
-// the server does, unless the test says.
-type BookFixture = Omit<UploadBookResponse, "addable"> & { addable?: boolean };
+// A Book as the test sets it; uploadOf works out whether it's addable and
+// takes copies, as the server does, unless the test says.
+type BookFixture = Omit<UploadBookResponse, "addable" | "takes_copies"> & {
+  addable?: boolean;
+  takes_copies?: boolean;
+};
 
 const book = (
   id: number,
@@ -154,6 +157,9 @@ const uploadOf = (
           b.blocked === null &&
           !b.asking &&
           included(b, files, ["ready"])),
+      takes_copies:
+        b.takes_copies ??
+        (b.status === "review" || (b.status === "added" && b.book_id !== null)),
     })),
     files,
     audiobooks: [],
@@ -172,8 +178,9 @@ const uploadOf = (
           books.some(
             (b) =>
               b.id === f.upload_book_id &&
-              (b.status === "review" ||
-                (b.status === "added" && b.book_id !== null)),
+              (b.takes_copies ??
+                (b.status === "review" ||
+                  (b.status === "added" && b.book_id !== null))),
           ),
       ),
   };
@@ -1996,6 +2003,43 @@ describe("UploadPage questions and corrections", () => {
       expect(within(tracks).getByRole("listitem").textContent).toMatch(
         /^2CD2\/Disc 2\.mp3/,
       );
+    });
+
+    it("doesn't offer a copy left out of a Book in a library the user lost", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              status: "added",
+              book_id: 41,
+              asking: false,
+              takes_copies: false,
+            }),
+          ],
+          [
+            file(1, {
+              name: "Dune.epub",
+              upload_book_id: 1,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              copy_answer: "leave_out",
+            }),
+            { ...track(2, "01 Dune.mp3", "One"), status: "added" as const },
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [2] })],
+        pending: false,
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByRole("heading", { name: "Upload complete" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Add Dune.epub anyway" }),
+      ).not.toBeInTheDocument();
     });
 
     it("still offers a copy left out of a Book added without it", async () => {

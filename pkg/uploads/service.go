@@ -341,14 +341,15 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	for _, b := range r.books {
 		question, asking := r.question(b)
 		resp.Books = append(resp.Books, UploadBookResponse{
-			UploadBook: *b,
-			Question:   question,
-			Asking:     asking,
-			LeftOut:    r.bookLeftOut(b),
-			Converting: r.converting(b),
-			Blocked:    r.blocked(b),
-			Addable:    r.addable(b),
-			TargetLost: b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			UploadBook:  *b,
+			Question:    question,
+			Asking:      asking,
+			LeftOut:     r.bookLeftOut(b),
+			Converting:  r.converting(b),
+			Blocked:     r.blocked(b),
+			Addable:     r.addable(b),
+			TargetLost:  b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			TakesCopies: r.takesCopies(b),
 		})
 		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {

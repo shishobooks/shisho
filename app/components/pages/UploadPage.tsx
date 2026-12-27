@@ -1350,13 +1350,7 @@ const Review = ({
     // A copy left out of a Book added without it can still go to the
     // library's Book that Book became.
     const leftOutOf = new Set(
-      upload.books
-        .filter(
-          (b) =>
-            b.status === "review" ||
-            (b.status === "added" && b.book_id !== null),
-        )
-        .map((b) => b.id),
+      upload.books.filter((b) => b.takes_copies).map((b) => b.id),
     );
     return {
       // Files still arriving, being checked, or waiting for the rest of

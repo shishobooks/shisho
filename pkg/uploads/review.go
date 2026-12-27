@@ -203,7 +203,7 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 func (r *review) askingCopy(f *models.UploadFile) bool {
 	// An audiobook is asked about once, and only when every Track is a
 	// copy.
-	return r.copyAsker(f) != nil && r.copyOpen(f)
+	return r.copyOpen(f) && r.copyAsker(f) != nil
 }
 
 // copyOpen reports whether the question a copy asks, for itself or its
@@ -381,19 +381,24 @@ func (r *review) complete() bool {
 	return r.upload.AddedLast && !r.pending() && !r.copiesToAdd()
 }
 
-// copiesToAdd reports whether a copy left out can still be added: one of a
-// Book in the review, or of one added since, which then goes to the
-// library's Book that one became.
+// copiesToAdd reports whether a copy left out can still be added.
 func (r *review) copiesToAdd() bool {
 	for _, f := range r.files {
 		if f.Status != models.UploadFileStatusReady || !leftOut(f) || f.UploadBookID == nil {
 			continue
 		}
-		if b := r.book(*f.UploadBookID); b != nil && (b.Status == models.UploadBookStatusReview || (b.Status == models.UploadBookStatusAdded && b.BookID != nil)) {
+		if b := r.book(*f.UploadBookID); b != nil && r.takesCopies(b) {
 			return true
 		}
 	}
 	return false
+}
+
+// takesCopies reports whether a copy left out of b can still be added: to
+// b while it's in review, or once it's added, to the library's Book it
+// became, while the user can reach that Book.
+func (r *review) takesCopies(b *models.UploadBook) bool {
+	return b.Status == models.UploadBookStatusReview || (b.Status == models.UploadBookStatusAdded && b.BookID != nil && !r.unreachable[*b.BookID])
 }
 
 // pending reports whether the Upload has a file to arrive, be checked, or

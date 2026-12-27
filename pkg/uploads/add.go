@@ -836,10 +836,25 @@ func uniqueName(name string, taken map[string]bool) string {
 	return candidate
 }
 
-// isDirNotEmpty reports whether err is from removing a folder that isn't
-// empty.
-func isDirNotEmpty(err error) bool {
-	return errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST)
+// removeEmptyFolder removes dir if it's an empty folder, and leaves it
+// otherwise: when it isn't there or holds anything, or something else, as a
+// file or a link, took its name.
+func removeEmptyFolder(dir string) error {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	err = os.Remove(dir)
+	if err == nil || os.IsNotExist(err) || errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		return nil
+	}
+	return errors.WithStack(err)
 }
 
 // tempPath is where a file is moved before it takes its name in a Library,
@@ -970,7 +985,7 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		}
 	}
 	for _, dir := range joinedDirs {
-		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) && !isDirNotEmpty(err) {
+		if err := removeEmptyFolder(dir); err != nil {
 			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
 		}
 	}

@@ -1126,6 +1126,57 @@ func TestUpload_AnAudiobookLeftOutOfAnAddedBookCanStillBeAdded(t *testing.T) {
 	}
 }
 
+// An audiobook left out as a copy and added anyway keeps the order the user
+// gave its Tracks, though a Track chosen twice stays left out.
+func TestUpload_AnAudiobookAddedAnywayKeepsItsOrder(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	seeded := f.seed(filepath.Join(f.libDir, "[Frank Herbert] Dune"), "Dune", func(dir string) {
+		mp3(t, dir, "", "01 Dune.mp3", testgen.MP3Options{Title: "One", Album: "Dune", Composer: "Scott Brick", Track: "1", Duration: 2})
+		mp3(t, dir, "", "02 Dune.mp3", testgen.MP3Options{Title: "Two", Album: "Dune", Composer: "Scott Brick", Track: "2", Duration: 2})
+	})
+	audio := f.audioFiles(seeded.ID)
+	require.Len(t, audio, 1)
+	src := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "Dune"), 0o755))
+	sources := []source{{path: dune(t, filepath.Join(src, "Dune")), folder: "Dune"}}
+	for _, track := range f.fileTracks(audio[0].ID) {
+		data, err := os.ReadFile(track.Filepath)
+		require.NoError(t, err)
+		s := source{path: filepath.Join(src, "Dune", filepath.Base(track.Filepath)), folder: "Dune"}
+		require.NoError(t, os.WriteFile(s.path, data, 0o600))
+		sources = append(sources, s)
+	}
+	data, err := os.ReadFile(sources[1].path)
+	require.NoError(t, err)
+	again := source{path: filepath.Join(src, "Dune", "Again.mp3"), folder: "Dune"}
+	require.NoError(t, os.WriteFile(again.path, data, 0o600))
+	sources = append(sources, again)
+
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	require.Len(t, ab.FileIDs, 2)
+	one, two := ab.FileIDs[0], ab.FileIDs[1]
+	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{two, one}})
+	resp = f.answerCopy(resp, two, models.UploadCopyAnswerLeaveOut)
+	resp = f.answer(resp, book(t, resp, "Dune").ID, models.UploadBookAnswerExisting)
+	resp = f.add()
+	require.Len(t, f.libraryBook(seeded.ID).Files, 2)
+
+	resp = f.answerCopy(resp, one, models.UploadCopyAnswerAdd)
+	moved := uploadFileResp(t, resp, one)
+	require.NotNil(t, moved.UploadAudiobookID)
+	for _, a := range resp.Audiobooks {
+		if a.ID == *moved.UploadAudiobookID {
+			assert.True(t, a.Pinned)
+			assert.Equal(t, []int{two, one}, a.FileIDs)
+		}
+	}
+	twice := uploadFileResp(t, resp, file(t, resp, "Again.mp3").ID)
+	assert.NotEqual(t, moved.UploadAudiobookID, twice.UploadAudiobookID)
+}
+
 // Once the user can't reach the library a disc joined a File in, the record
 // shows nothing of that File, and a copy left out can't go to its Book.
 func TestUpload_NothingOfALibraryTheUserLostShowsOrTakesCopies(t *testing.T) {
@@ -1169,6 +1220,9 @@ func TestUpload_NothingOfALibraryTheUserLostShowsOrTakesCopies(t *testing.T) {
 	require.NoError(t, err)
 	resp = f.current()
 	assert.Nil(t, resp.Audiobooks[0].Joined)
+	// Nor can the copy be added there, so the Upload is done.
+	assert.False(t, resp.Books[0].TakesCopies)
+	assert.True(t, resp.Complete)
 	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/copy", copyID), uploads.CopyAnswerPayload{ChangePayload: at(resp), Answer: models.UploadCopyAnswerAdd})
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
@@ -1251,4 +1305,45 @@ func TestUpload_AJoinedTrackNamedLikeTheFilesOwnShowsItsNewName(t *testing.T) {
 	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
 	require.NotNil(t, resp.Audiobooks[0].Joined)
 	assert.Equal(t, []string{"01 Dune (2).mp3"}, resp.Audiobooks[0].Joined.Paths)
+}
+
+// Joined Tracks that share a name are numbered in the order they join, as
+// shown before they're added, whatever order the user put them in.
+func TestUpload_JoinedTracksSharingANameShowTheNamesTheyGet(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	f.seed(filepath.Join(f.libDir, "[Frank Herbert] Dune"), "Dune", func(dir string) {
+		mp3(t, dir, "", "01 Dune.mp3", testgen.MP3Options{Title: "One", Album: "Dune", Composer: "Scott Brick", Track: "1", Duration: 2})
+		mp3(t, dir, "", "05 Dune.mp3", testgen.MP3Options{Title: "Five", Album: "Dune", Composer: "Scott Brick", Track: "5", Duration: 2})
+	})
+
+	src := t.TempDir()
+	tracks := []source{
+		mp3(t, src, "Dune/A", "Part.mp3", testgen.MP3Options{Title: "Two", Album: "Dune", Composer: "Scott Brick", Track: "2", Duration: 3}),
+		mp3(t, src, "Dune/B", "Part.mp3", testgen.MP3Options{Title: "Three", Album: "Dune", Composer: "Scott Brick", Track: "3", Duration: 4}),
+	}
+	resp := f.sendAll(f.create(tracks...), tracks...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	require.NotNil(t, ab.Join)
+	require.Len(t, ab.FileIDs, 2)
+	trackSlot := func(id int) uploads.UploadTrackSlot { return uploads.UploadTrackSlot{TrackID: &id} }
+	fileSlot := func(id int) uploads.UploadTrackSlot { return uploads.UploadTrackSlot{FileID: &id} }
+	order := []uploads.UploadTrackSlot{trackSlot(ab.Join.Tracks[0].ID), fileSlot(ab.FileIDs[1]), fileSlot(ab.FileIDs[0]), trackSlot(ab.Join.Tracks[1].ID)}
+	resp = f.audiobookChange(ab.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: ab.Join.ID, Order: order})
+	ab = resp.Audiobooks[0]
+	shown := map[int]string{}
+	for i, id := range ab.FileIDs {
+		shown[id] = ab.JoinPaths[i]
+	}
+
+	resp = f.add()
+	require.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	ab = resp.Audiobooks[0]
+	require.NotNil(t, ab.Joined)
+	got := map[int]string{}
+	for i, id := range ab.FileIDs {
+		got[id] = ab.Joined.Paths[i]
+	}
+	assert.Equal(t, got, shown)
 }

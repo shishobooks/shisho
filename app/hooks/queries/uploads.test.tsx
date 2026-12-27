@@ -42,6 +42,7 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
       blocked: null,
       addable: status === "review",
       target_lost: false,
+      takes_copies: status === "review",
     },
   ],
   files: [],

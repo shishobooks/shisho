@@ -152,24 +152,35 @@ func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.
 		return err
 	}
 	moving := []*models.UploadFile{file}
-	if isAudio(file) && file.UploadAudiobookID != nil && file.CopyOfUploadFileID == nil {
-		moving = nil
-		for _, f := range r.audiobookFiles(*file.UploadAudiobookID) {
-			if leftOut(f) && f.CopyOfUploadFileID == nil && *f.UploadBookID == from.ID {
-				moving = append(moving, f)
+	// Files that leave the audiobook for one of their own: a Track chosen
+	// twice, added anyway out of an audiobook whose files stay, or the ones
+	// chosen twice that stay behind when the audiobook goes, which keeps its
+	// order.
+	var detached []*models.UploadFile
+	if isAudio(file) && file.UploadAudiobookID != nil {
+		files := r.audiobookFiles(*file.UploadAudiobookID)
+		if file.CopyOfUploadFileID == nil {
+			moving = nil
+			for _, f := range files {
+				if leftOut(f) && f.CopyOfUploadFileID == nil && *f.UploadBookID == from.ID {
+					moving = append(moving, f)
+				} else {
+					detached = append(detached, f)
+				}
 			}
+		} else if len(files) > 1 {
+			detached = moving
+		}
+	}
+	for _, f := range detached {
+		f.UploadAudiobookID, f.UpdatedAt = nil, s.now()
+		if _, err := tx.NewUpdate().Model(f).Column("upload_audiobook_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
 		}
 	}
 	for _, f := range moving {
 		f.UploadBookID, f.CopyAnswer, f.UpdatedAt = &to.ID, ptr(models.UploadCopyAnswerAdd), s.now()
-		// Out of an audiobook with files that stay, as an added Track chosen
-		// twice, into one of its own.
-		if f.UploadAudiobookID != nil && slices.ContainsFunc(r.audiobookFiles(*f.UploadAudiobookID), func(o *models.UploadFile) bool {
-			return !slices.Contains(moving, o)
-		}) {
-			f.UploadAudiobookID = nil
-		}
-		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "upload_audiobook_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 	}
