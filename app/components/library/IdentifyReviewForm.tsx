@@ -64,24 +64,13 @@ import {
 import {
   usePluginApply,
   usePluginIdentifierTypes,
-  type PluginApplyPayload,
   type PluginSearchResult,
 } from "@/hooks/queries/plugins";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
 import { toastRequestError } from "@/libraries/api";
-import { cn, isPageBasedFileType } from "@/libraries/utils";
-import {
-  AuthorRoleWriter,
-  FileTypeCBZ,
-  SourceIntentPlugin,
-  SourceIntentUser,
-  SourcesKeyFileName,
-  type Book,
-  type File,
-  type SourceIntents,
-} from "@/types";
+import { cn } from "@/libraries/utils";
+import { AuthorRoleWriter, FileTypeCBZ, type Book } from "@/types";
 import { AUTHOR_ROLES, formatAuthorCredits } from "@/utils/authorRoles";
-import { fileCoverUrl } from "@/utils/coverUrl";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileTypeLabel,
@@ -92,24 +81,33 @@ import {
 } from "@/utils/format";
 import { hasAnyCBZFile } from "@/utils/hasAnyCBZFile";
 import { pageThumbnailSize } from "@/utils/pageUrl";
-import {
-  fieldGroupMembers,
-  isFieldGroupEnabled,
-} from "@/utils/pluginFieldGroups";
 import { formatSeriesNumber } from "@/utils/seriesNumber";
 
+import { aggregateDecisions, defaultDecision } from "./identify-decisions";
 import {
-  aggregateDecisions,
-  defaultDecision,
-  type FieldScope,
-} from "./identify-decisions";
+  authorsEqual,
+  BOOK_FIELDS,
+  bookFieldSources,
+  coverChoice,
+  coverSources,
+  currentValues,
+  fieldDisabledFor,
+  FILE_FIELDS,
+  findFile,
+  identifyApplyPayload,
+  identifyDefaults,
+  initialDecisionsFor,
+  initialFieldStatuses,
+  orderedNamesEqual,
+  seriesEntriesEqual,
+  validateSeriesEntries,
+  type AuthorEntry,
+  type FieldKey,
+  type IdentifyDraft,
+  type SeriesEntry,
+} from "./identify-review";
 import {
-  booleanSourceIntent,
-  identifierCollectionIntent,
-  identifierEntryIntent,
   identifierSetsEqual,
-  resolveIdentifiers,
-  scalarSourceIntent,
   type FieldStatus,
   type IdentifierEntry,
 } from "./identify-utils";
@@ -127,84 +125,19 @@ interface IdentifyReviewFormProps {
   onBack: () => void;
   onClose: () => void;
   onHasChangesChange?: (hasChanges: boolean) => void;
-}
-
-interface AuthorEntry {
-  name: string;
-  role?: string;
-}
-
-interface SeriesEntry {
-  name: string;
-  number: string;
-  numberEnd: string;
-  unit: "" | "volume" | "chapter";
-}
-
-type BookFieldKey =
-  | "title"
-  | "subtitle"
-  | "authors"
-  | "series"
-  | "genres"
-  | "tags"
-  | "description";
-type FileFieldKey =
-  | "cover"
-  | "name"
-  | "narrators"
-  | "publisher"
-  | "language"
-  | "release_date"
-  | "url"
-  | "identifiers"
-  | "abridged";
-type FieldKey = BookFieldKey | FileFieldKey;
-
-const BOOK_FIELDS: BookFieldKey[] = [
-  "title",
-  "subtitle",
-  "authors",
-  "series",
-  "genres",
-  "tags",
-  "description",
-];
-const FILE_FIELDS: FileFieldKey[] = [
-  "cover",
-  "name",
-  "narrators",
-  "publisher",
-  "language",
-  "release_date",
-  "url",
-  "identifiers",
-  "abridged",
-];
-
-// Some plugin disabled-field keys are camelCase (releaseDate); accept both.
-const PLUGIN_FIELD_ALIASES: Record<FieldKey, string[]> = {
-  release_date: ["release_date", "releaseDate"],
-  // No other aliases needed today; keep the lookup explicit for future fields.
-  title: ["title"],
-  subtitle: ["subtitle"],
-  authors: ["authors"],
-  series: fieldGroupMembers("series"),
-  genres: ["genres"],
-  tags: ["tags"],
-  description: ["description"],
-  cover: ["cover"],
-  name: ["name"],
-  narrators: ["narrators"],
-  publisher: ["publisher"],
-  language: ["language"],
-  url: ["url"],
-  identifiers: ["identifiers"],
-  abridged: ["abridged"],
-};
-
-function fieldScope(k: FieldKey): FieldScope {
-  return (BOOK_FIELDS as string[]).includes(k) ? "book" : "file";
+  /** In a dialog, as from a Book's page, or in a page, as an Upload's
+   *  matches are. */
+  layout?: "dialog" | "page";
+  /** Starts with every Book field unchecked, for a File that only changes
+   *  its own fields by default. */
+  bookFieldsOff?: boolean;
+  /** Where the review starts, as the user left it before. */
+  draft?: IdentifyDraft;
+  /** Told the review's values and checked rows as they change, and
+   *  undefined once they're back to where the review started. */
+  onDraftChange?: (draft: IdentifyDraft | undefined) => void;
+  /** Called once applied, instead of onClose. */
+  onApplied?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -248,199 +181,6 @@ function useImageDimensions(src: string | undefined) {
   }, [src]);
 
   return state;
-}
-
-function resolveScalar(
-  current: string | undefined | null,
-  incoming: string | undefined | null,
-): { value: string; status: FieldStatus } {
-  const cur = current?.trim() ?? "";
-  const inc = incoming?.trim() ?? "";
-
-  if (!cur && inc) return { value: inc, status: "new" };
-  if (cur && !inc) return { value: cur, status: "unchanged" };
-  if (cur === inc) return { value: cur, status: "unchanged" };
-  return { value: inc, status: "changed" };
-}
-
-function resolveAbridged(
-  current: boolean | undefined | null,
-  incoming: boolean | undefined | null,
-): { value: boolean | null; status: FieldStatus } {
-  const cur = current ?? null;
-  const inc = incoming ?? null;
-
-  if (cur === null && inc !== null) return { value: inc, status: "new" };
-  if (cur !== null && inc === null) return { value: cur, status: "unchanged" };
-  if (cur === inc) return { value: cur, status: "unchanged" };
-  return { value: inc, status: "changed" };
-}
-
-function orderedNamesEqual(current: string[], incoming: string[]): boolean {
-  return (
-    current.length === incoming.length &&
-    current.every((name, i) => name.trim() === incoming[i].trim())
-  );
-}
-
-function authorsEqual(
-  current: AuthorEntry[],
-  incoming: AuthorEntry[],
-): boolean {
-  return (
-    current.length === incoming.length &&
-    current.every(
-      (author, i) =>
-        author.name.trim() === incoming[i].name.trim() &&
-        (author.role?.trim() ?? "") === (incoming[i].role?.trim() ?? ""),
-    )
-  );
-}
-
-/** The plugin proposes at most one membership; the form edits an ordered list. */
-function proposedSeriesEntries(result: PluginSearchResult): SeriesEntry[] {
-  if (!result.series) return [];
-  return [
-    {
-      name: result.series,
-      number: result.series_number?.toString() ?? "",
-      numberEnd: result.series_number_end?.toString() ?? "",
-      unit: (result.series_number_unit ?? "") as SeriesEntry["unit"],
-    },
-  ];
-}
-
-/** Memberships are ordered and their Series Number group is atomic, so the
- *  name, start, end, and unit of each position must all match. Numbers compare
- *  as values so "1" and "1.0" are the same position. */
-function seriesEntriesEqual(
-  current: SeriesEntry[],
-  incoming: SeriesEntry[],
-): boolean {
-  const numberKey = (value: string) => {
-    const parsed = parseFloat(value);
-    return Number.isFinite(parsed) ? String(parsed) : "";
-  };
-  const key = (s: SeriesEntry) =>
-    `${s.name.trim()}|${numberKey(s.number)}|${numberKey(s.numberEnd)}|${s.unit}`;
-  return (
-    current.length === incoming.length &&
-    current.every((entry, i) => key(entry) === key(incoming[i]))
-  );
-}
-
-function nameSetsEqual(current: string[], incoming: string[]): boolean {
-  const currentSet = new Set(current.map((name) => name.trim()));
-  const incomingSet = new Set(incoming.map((name) => name.trim()));
-  return (
-    currentSet.size === incomingSet.size &&
-    [...currentSet].every((name) => incomingSet.has(name))
-  );
-}
-
-function resolveArray(
-  current: string[],
-  incoming: string[],
-): { value: string[]; status: FieldStatus } {
-  if (current.length === 0 && incoming.length > 0)
-    return { value: incoming, status: "new" };
-  if (current.length > 0 && incoming.length === 0)
-    return { value: current, status: "unchanged" };
-  const curSorted = [...current].sort();
-  const incSorted = [...incoming].sort();
-  if (
-    curSorted.length === incSorted.length &&
-    curSorted.every((v, i) => v === incSorted[i])
-  ) {
-    return { value: current, status: "unchanged" };
-  }
-  return { value: incoming, status: "changed" };
-}
-
-function resolveNarrators(
-  current: string[],
-  incoming: string[],
-): { value: string[]; status: FieldStatus } {
-  if (current.length === 0 && incoming.length > 0)
-    return { value: incoming, status: "new" };
-  if (incoming.length === 0 || orderedNamesEqual(current, incoming))
-    return { value: current, status: "unchanged" };
-  return { value: incoming, status: "changed" };
-}
-
-function resolveAuthors(
-  current: AuthorEntry[],
-  incoming: AuthorEntry[],
-): { value: AuthorEntry[]; status: FieldStatus } {
-  if (current.length === 0 && incoming.length > 0)
-    return { value: incoming, status: "new" };
-  if (current.length > 0 && incoming.length === 0)
-    return { value: current, status: "unchanged" };
-  if (authorsEqual(current, incoming)) {
-    return { value: current, status: "unchanged" };
-  }
-  return { value: incoming, status: "changed" };
-}
-
-interface SeriesValidationError {
-  /** The entry the message is about. */
-  index: number;
-  /** The input in that entry that is marked invalid. */
-  field: "start" | "end";
-  message: string;
-}
-
-function validateSeriesEntries(
-  entries: SeriesEntry[],
-): SeriesValidationError | undefined {
-  for (const [index, entry] of entries.entries()) {
-    if (!entry.name.trim()) continue;
-    const hasStart = entry.number !== "";
-    const hasEnd = entry.numberEnd !== "";
-    const error = (field: "start" | "end", message: string) => ({
-      index,
-      field,
-      message,
-    });
-    if (hasEnd && !hasStart) {
-      return error("start", "Series range end requires a start.");
-    }
-    if (entry.unit !== "" && !hasStart) {
-      return error("start", "Series number unit requires a start.");
-    }
-    if (hasStart && !Number.isFinite(Number(entry.number))) {
-      return error("start", "Series numbers must be finite.");
-    }
-    if (hasEnd && !Number.isFinite(Number(entry.numberEnd))) {
-      return error("end", "Series numbers must be finite.");
-    }
-    if (hasEnd && Number(entry.numberEnd) <= Number(entry.number)) {
-      return error("end", "Series range end must be greater than its start.");
-    }
-  }
-  return undefined;
-}
-
-function resolveSeries(
-  current: SeriesEntry[],
-  incoming: SeriesEntry[],
-): { value: SeriesEntry[]; status: FieldStatus } {
-  if (current.length === 0 && incoming.length > 0)
-    return { value: incoming, status: "new" };
-  if (current.length > 0 && incoming.length === 0)
-    return { value: current, status: "unchanged" };
-  if (seriesEntriesEqual(current, incoming)) {
-    return { value: current, status: "unchanged" };
-  }
-  return { value: incoming, status: "changed" };
-}
-
-function findFile(book: Book, fileId?: number): File | undefined {
-  if (fileId) return book.files?.find((f) => f.id === fileId);
-  // Fall back to the first MAIN file rather than the first file overall, so
-  // a book whose first file is a supplement doesn't surface supplement
-  // metadata (Name, narrators, identifiers) into the identify dialog.
-  return book.files?.find((f) => f.file_role === "main") ?? book.files?.[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -586,6 +326,11 @@ export function IdentifyReviewForm({
   onBack,
   onClose,
   onHasChangesChange,
+  layout = "dialog",
+  bookFieldsOff,
+  draft,
+  onDraftChange,
+  onApplied,
 }: IdentifyReviewFormProps) {
   const filePageUrl = useFilePageUrl();
   // Prefixes the ids that link each FieldRow label to its control.
@@ -595,17 +340,8 @@ export function IdentifyReviewForm({
   const applyMutation = usePluginApply();
   const { data: pluginIdentifierTypes } = usePluginIdentifierTypes();
 
-  // The plugin's field settings as the search result reports them: each
-  // listed field is off and the rest are on.
-  const disabledFieldsRaw = useMemo(
-    () =>
-      Object.fromEntries(
-        (result.disabled_fields ?? []).map((field) => [field, false]),
-      ),
-    [result.disabled_fields],
-  );
-  const isDisabled = (field: FieldKey) =>
-    !isFieldGroupEnabled(PLUGIN_FIELD_ALIASES[field], disabledFieldsRaw);
+  // The plugin's field settings as the search result reports them.
+  const isDisabled = useMemo(() => fieldDisabledFor(result), [result]);
 
   // Plugin display name for the source pill in the header. The search result
   // carries it, so an Editor needs no plugin management permission to see it.
@@ -616,157 +352,79 @@ export function IdentifyReviewForm({
   // Map each book-level field key to its current data source on the book.
   // Used by defaultDecision to determine whether the plugin value should
   // default ON (low-priority source) or OFF (high-priority source).
-  const bookFieldSource: Record<BookFieldKey, string | undefined> = useMemo(
-    () => ({
-      title: book.title_source || undefined,
-      subtitle: book.subtitle_source ?? undefined,
-      authors: book.author_source || undefined,
-      series: book.series_source ?? undefined,
-      genres: book.genre_source ?? undefined,
-      tags: book.tag_source ?? undefined,
-      description: book.description_source ?? undefined,
-    }),
-    [
-      book.title_source,
-      book.subtitle_source,
-      book.author_source,
-      book.series_source,
-      book.genre_source,
-      book.tag_source,
-      book.description_source,
-    ],
-  );
+  const bookFieldSource = useMemo(() => bookFieldSources(book), [book]);
 
   // ---- Extract current values ----
-  const currentAuthors: AuthorEntry[] = useMemo(
-    () =>
-      (book.authors ?? []).map((a) => ({
-        name: a.person?.name ?? "",
-        role: a.role,
-      })),
-    [book.authors],
-  );
-
-  const currentNarrators: string[] = useMemo(
-    () => (file?.narrators ?? []).map((n) => n.person?.name ?? ""),
-    [file?.narrators],
-  );
-
-  const currentSeriesEntries: SeriesEntry[] = useMemo(
-    () =>
-      (book.book_series ?? []).map((bs) => ({
-        name: bs.series?.name ?? "",
-        number: bs.series_number?.toString() ?? "",
-        numberEnd: bs.series_number_end?.toString() ?? "",
-        unit: (bs.series_number_unit ?? "") as SeriesEntry["unit"],
-      })),
-    [book.book_series],
-  );
-
-  const currentGenres: string[] = useMemo(
-    () => (book.book_genres ?? []).map((bg) => bg.genre?.name ?? ""),
-    [book.book_genres],
-  );
-
-  const currentTags: string[] = useMemo(
-    () => (book.book_tags ?? []).map((bt) => bt.tag?.name ?? ""),
-    [book.book_tags],
-  );
-
-  const currentIdentifiers: IdentifierEntry[] = useMemo(
-    () =>
-      (file?.identifiers ?? []).map((id) => ({
-        type: id.type,
-        value: id.value,
-      })),
-    [file?.identifiers],
-  );
+  const current = useMemo(() => currentValues(book, file), [book, file]);
+  const {
+    authors: currentAuthors,
+    narrators: currentNarrators,
+    series: currentSeriesEntries,
+    genres: currentGenres,
+    tags: currentTags,
+    identifiers: currentIdentifiers,
+  } = current;
 
   // ---- Compute smart merge defaults ----
-  const defaults = useMemo(() => {
-    const incomingAuthors: AuthorEntry[] = (result.authors ?? []).map((a) => ({
-      name: a.name,
-      role: a.role,
-    }));
-    const incomingIdentifiers: IdentifierEntry[] = (
-      result.identifiers ?? []
-    ).map((id) => ({ type: id.type, value: id.value }));
-
-    const incomingSeries = proposedSeriesEntries(result);
-
-    return {
-      title: resolveScalar(book.title, result.title),
-      subtitle: resolveScalar(book.subtitle, result.subtitle),
-      description: resolveScalar(book.description, result.description),
-      authors: resolveAuthors(currentAuthors, incomingAuthors),
-      narrators: resolveNarrators(currentNarrators, result.narrators ?? []),
-      series: resolveSeries(currentSeriesEntries, incomingSeries),
-      genres: resolveArray(currentGenres, result.genres ?? []),
-      tags: resolveArray(currentTags, result.tags ?? []),
-      publisher: resolveScalar(file?.publisher?.name, result.publisher),
-      releaseDate: resolveScalar(
-        file?.release_date ? file.release_date.split("T")[0] : undefined,
-        result.release_date ? result.release_date.split("T")[0] : undefined,
-      ),
-      url: resolveScalar(file?.url, result.url),
-      language: resolveScalar(file?.language, result.language),
-      abridged: resolveAbridged(file?.abridged, result.abridged),
-      identifiers: resolveIdentifiers(currentIdentifiers, incomingIdentifiers),
-    };
-  }, [
-    book,
-    result,
-    currentAuthors,
-    currentNarrators,
-    currentSeriesEntries,
-    currentGenres,
-    currentTags,
-    currentIdentifiers,
-    file,
-  ]);
+  const defaults = useMemo(
+    () => identifyDefaults(book, file, result, current),
+    [book, file, result, current],
+  );
 
   // ---- Form state (values) ----
-  const [title, setTitle] = useState(defaults.title.value);
-  const [subtitle, setSubtitle] = useState(defaults.subtitle.value);
-  const [description, setDescription] = useState(defaults.description.value);
-  const [authors, setAuthors] = useState<AuthorEntry[]>(defaults.authors.value);
+  // A draft the user left starts the review where they left it.
+  const [title, setTitle] = useState(draft?.title ?? defaults.title.value);
+  const [subtitle, setSubtitle] = useState(
+    draft?.subtitle ?? defaults.subtitle.value,
+  );
+  const [description, setDescription] = useState(
+    draft?.description ?? defaults.description.value,
+  );
+  const [authors, setAuthors] = useState<AuthorEntry[]>(
+    draft?.authors ?? defaults.authors.value,
+  );
   const [narrators, setNarrators] = useState<string[]>(
-    defaults.narrators.value,
+    draft?.narrators ?? defaults.narrators.value,
   );
   const narratorItems = useMemo(
     () => narrators.map((name) => ({ name })),
     [narrators],
   );
-  const [seriesEntries, setSeriesEntries] = useState<SeriesEntry[]>(() =>
-    defaults.series.value.map((entry) => ({ ...entry })),
+  const [seriesEntries, setSeriesEntries] = useState<SeriesEntry[]>(
+    () =>
+      draft?.seriesEntries ??
+      defaults.series.value.map((entry) => ({ ...entry })),
   );
-  const [genres, setGenres] = useState<string[]>(defaults.genres.value);
-  const [tags, setTags] = useState<string[]>(defaults.tags.value);
+  const [genres, setGenres] = useState<string[]>(
+    draft?.genres ?? defaults.genres.value,
+  );
+  const [tags, setTags] = useState<string[]>(
+    draft?.tags ?? defaults.tags.value,
+  );
   const [genresPending, setGenresPending] = useState(false);
   const [tagsPending, setTagsPending] = useState(false);
-  const [publisher, setPublisher] = useState(defaults.publisher.value);
-  const [releaseDate, setReleaseDate] = useState(defaults.releaseDate.value);
-  const [url, setUrl] = useState(defaults.url.value);
-  const [language, setLanguage] = useState(defaults.language.value);
+  const [publisher, setPublisher] = useState(
+    draft?.publisher ?? defaults.publisher.value,
+  );
+  const [releaseDate, setReleaseDate] = useState(
+    draft?.releaseDate ?? defaults.releaseDate.value,
+  );
+  const [url, setUrl] = useState(draft?.url ?? defaults.url.value);
+  const [language, setLanguage] = useState(
+    draft?.language ?? defaults.language.value,
+  );
   const [abridged, setAbridged] = useState<boolean | null>(
-    defaults.abridged.value,
+    draft ? draft.abridged : defaults.abridged.value,
   );
   const [identifiers, setIdentifiers] = useState<IdentifierEntry[]>(
-    defaults.identifiers.value,
+    draft?.identifiers ?? defaults.identifiers.value,
   );
 
   // ---- Name field (file.Name) ----
-  // Surfaced as a real per-field decision. The proposal is the plugin's
-  // title (plugins don't model file.Name separately), and a result without a
-  // title keeps the File's Name, as a Scan does. Source attribution:
-  // `"plugin"` when the saved value matches the proposal, `"user"` otherwise.
-  const resolvedName = useMemo(
-    () => resolveScalar(file?.name, result.title),
-    [file?.name, result.title],
-  );
-  const initialName = resolvedName.value;
-  const initialNameStatus = resolvedName.status;
-  const [name, setName] = useState(initialName);
+  // Surfaced as a real per-field decision. Source attribution: `"plugin"`
+  // when the saved value matches the proposal, `"user"` otherwise.
+  const initialName = defaults.name.value;
+  const [name, setName] = useState(draft?.name ?? initialName);
 
   // ---- Identifier types ----
   const availableIdentifierTypes = useMemo(
@@ -798,28 +456,19 @@ export function IdentifyReviewForm({
   );
 
   const isCbz = file?.file_type === FileTypeCBZ;
-  const isFilePageBased = isPageBasedFileType(file?.file_type);
   const isAudiobook = file != null && isAudiobookFileType(file.file_type);
 
   // ---- Cover state ----
-  const newCoverUrl = !isFilePageBased ? result.cover_url : undefined;
-  const newCoverPage =
-    isFilePageBased &&
-    result.cover_page != null &&
-    result.cover_page >= 0 &&
-    (file?.page_count == null || result.cover_page < file.page_count)
-      ? result.cover_page
-      : undefined;
-  const newCoverPreviewUrl =
-    newCoverUrl ??
-    (file && newCoverPage != null
-      ? filePageUrl(file, newCoverPage, pageThumbnailSize(144))
-      : undefined);
-  const currentCoverUrl = file?.cover_image_filename
-    ? fileCoverUrl(file)
-    : undefined;
-  const currentCoverPage = file?.cover_page ?? null;
-  const isPageBasedCoverChoice = isFilePageBased && newCoverPage != null;
+  const cover = coverSources(file, result, (f, page) =>
+    filePageUrl(f, page, pageThumbnailSize(144)),
+  );
+  const {
+    newCoverPage,
+    newCoverPreviewUrl,
+    currentCoverUrl,
+    currentCoverPage,
+    isPageBasedCoverChoice,
+  } = cover;
   const currentCover = useImageDimensions(
     isPageBasedCoverChoice ? undefined : currentCoverUrl,
   );
@@ -828,9 +477,12 @@ export function IdentifyReviewForm({
   );
   const currentCoverDims = currentCover.dims;
   const newCoverDims = newCover.dims;
-  const hasCoverChoice = isPageBasedCoverChoice
-    ? !!newCoverPreviewUrl
-    : !!newCoverDims && currentCover.settled;
+  const {
+    hasCoverChoice,
+    preferCurrentCover,
+    defaultCoverSelection,
+    coverStatus: initialCoverStatus,
+  } = coverChoice(cover, currentCover, newCover, isDisabled("cover"));
   // Until both covers have loaded, a URL cover may still turn out to be a
   // proposed change.
   const coverPending =
@@ -838,60 +490,17 @@ export function IdentifyReviewForm({
     !isPageBasedCoverChoice &&
     !!newCoverPreviewUrl &&
     !(newCover.settled && currentCover.settled);
-  const preferCurrentCover = isPageBasedCoverChoice
-    ? !!currentCoverUrl &&
-      currentCoverPage !== null &&
-      currentCoverPage === newCoverPage
-    : !!currentCoverDims &&
-      !!newCoverDims &&
-      currentCoverDims.w * currentCoverDims.h >=
-        newCoverDims.w * newCoverDims.h;
-  const defaultCoverSelection: "current" | "new" =
-    hasCoverChoice && !isDisabled("cover") && !preferCurrentCover
-      ? "new"
-      : "current";
   const [userCoverSelection, setUserCoverSelection] = useState<
     "current" | "new" | null
-  >(null);
+  >(draft?.coverSelection ?? null);
   const coverSelection: "current" | "new" =
     userCoverSelection ?? defaultCoverSelection;
 
   // ---- Initial field statuses (plugin vs saved — for default decisions) ----
-  const initialFieldStatus: Record<FieldKey, FieldStatus> = useMemo(() => {
-    const seriesStatus: FieldStatus = defaults.series.status;
-
-    const coverStatus: FieldStatus =
-      hasCoverChoice && !preferCurrentCover
-        ? currentCoverUrl
-          ? "changed"
-          : "new"
-        : "unchanged";
-
-    return {
-      title: defaults.title.status,
-      subtitle: defaults.subtitle.status,
-      authors: defaults.authors.status,
-      series: seriesStatus,
-      genres: defaults.genres.status,
-      tags: defaults.tags.status,
-      description: defaults.description.status,
-      cover: coverStatus,
-      name: initialNameStatus,
-      narrators: defaults.narrators.status,
-      publisher: defaults.publisher.status,
-      language: defaults.language.status,
-      release_date: defaults.releaseDate.status,
-      url: defaults.url.status,
-      identifiers: defaults.identifiers.status,
-      abridged: defaults.abridged.status,
-    };
-  }, [
-    defaults,
-    hasCoverChoice,
-    preferCurrentCover,
-    currentCoverUrl,
-    initialNameStatus,
-  ]);
+  const initialFieldStatus: Record<FieldKey, FieldStatus> = useMemo(
+    () => initialFieldStatuses(defaults, initialCoverStatus),
+    [defaults, initialCoverStatus],
+  );
 
   // ---- Live field statuses (form state vs saved — updates as user edits) ----
   const fieldStatus: Record<FieldKey, FieldStatus> = useMemo(() => {
@@ -1013,29 +622,20 @@ export function IdentifyReviewForm({
   ]);
 
   // ---- Decision state ----
-  const initialDecisions: Record<FieldKey, boolean> = useMemo(() => {
-    const out = {} as Record<FieldKey, boolean>;
-    for (const k of [...BOOK_FIELDS, ...FILE_FIELDS] as FieldKey[]) {
-      if (isDisabled(k)) {
-        out[k] = false;
-        continue;
-      }
-      const scope = fieldScope(k);
-      out[k] = defaultDecision({
-        scope,
-        status: initialFieldStatus[k],
-        fieldSource:
-          scope === "book" ? bookFieldSource[k as BookFieldKey] : undefined,
-      });
-    }
-    return out;
-    // isDisabled is stable for the component's lifetime (closes over
-    // disabledFieldsRaw which is derived from result.disabled_fields).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFieldStatus, bookFieldSource]);
+  const initialDecisions: Record<FieldKey, boolean> = useMemo(
+    () =>
+      initialDecisionsFor({
+        statuses: initialFieldStatus,
+        bookFieldSource,
+        isDisabled,
+        bookFieldsOff,
+      }),
+    [initialFieldStatus, bookFieldSource, isDisabled, bookFieldsOff],
+  );
 
-  const [decisions, setDecisions] =
-    useState<Record<FieldKey, boolean>>(initialDecisions);
+  const [decisions, setDecisions] = useState<Record<FieldKey, boolean>>(
+    draft?.decisions ?? initialDecisions,
+  );
   const seriesValidation = decisions.series
     ? validateSeriesEntries(seriesEntries)
     : undefined;
@@ -1072,13 +672,11 @@ export function IdentifyReviewForm({
 
   const bookApplicableKeys = useMemo(
     () => BOOK_FIELDS.filter((k) => !isDisabled(k)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [disabledFieldsRaw],
+    [isDisabled],
   );
   const fileApplicableKeys = useMemo(
     () => visibleFileFields.filter((k) => !isDisabled(k)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleFileFields, disabledFieldsRaw],
+    [visibleFileFields, isDisabled],
   );
   const allApplicableKeys: FieldKey[] = useMemo(
     () => [...bookApplicableKeys, ...fileApplicableKeys],
@@ -1132,12 +730,13 @@ export function IdentifyReviewForm({
   );
 
   // ---- Section collapse state (initial: collapsed iff selected count is 0) ----
+  const startDecisions = draft?.decisions ?? initialDecisions;
   const initialBookCollapsed =
     bookApplicableKeys.length > 0 &&
-    bookApplicableKeys.every((k) => !initialDecisions[k]);
+    bookApplicableKeys.every((k) => !startDecisions[k]);
   const initialFileCollapsed =
     fileApplicableKeys.length > 0 &&
-    fileApplicableKeys.every((k) => !initialDecisions[k]);
+    fileApplicableKeys.every((k) => !startDecisions[k]);
   const [bookCollapsed, setBookCollapsed] = useState(initialBookCollapsed);
   const [fileCollapsed, setFileCollapsed] = useState(initialFileCollapsed);
 
@@ -1151,7 +750,8 @@ export function IdentifyReviewForm({
   // Only the first time: a background refresh of the book can reload the
   // current cover and flip hasCoverChoice again, and by then the user may
   // have unchecked the cover or collapsed the section on purpose.
-  const coverDefaultAppliedRef = useRef(hasCoverChoice);
+  // A draft already holds the user's cover decision.
+  const coverDefaultAppliedRef = useRef(hasCoverChoice || draft !== undefined);
   useEffect(() => {
     if (
       !coverDefaultAppliedRef.current &&
@@ -1172,11 +772,12 @@ export function IdentifyReviewForm({
       if (desired) setFileCollapsed(false);
     }
     if (hasCoverChoice) coverDefaultAppliedRef.current = true;
-    // isDisabled is recreated each render; the closure captures its current
-    // value at effect commit, which is what we want. Intentionally omitted
-    // from deps to avoid re-running on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasCoverChoice, initialFieldStatus.cover, userCoverSelection]);
+  }, [
+    hasCoverChoice,
+    initialFieldStatus.cover,
+    userCoverSelection,
+    isDisabled,
+  ]);
 
   // ---- File section hint ----
   const fileSectionHint = useMemo(() => {
@@ -1274,125 +875,72 @@ export function IdentifyReviewForm({
     onHasChangesChange?.(hasChanges || genresPending || tagsPending);
   }, [hasChanges, genresPending, tagsPending, onHasChangesChange]);
 
+  // ---- The draft, as the user leaves it ----
+  const liveDraft: IdentifyDraft = useMemo(
+    () => ({
+      title,
+      subtitle,
+      description,
+      authors,
+      narrators,
+      seriesEntries,
+      genres,
+      tags,
+      publisher,
+      releaseDate,
+      url,
+      language,
+      abridged,
+      identifiers,
+      name,
+      decisions,
+      coverSelection: userCoverSelection,
+    }),
+    [
+      title,
+      subtitle,
+      description,
+      authors,
+      narrators,
+      seriesEntries,
+      genres,
+      tags,
+      publisher,
+      releaseDate,
+      url,
+      language,
+      abridged,
+      identifiers,
+      name,
+      decisions,
+      userCoverSelection,
+    ],
+  );
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  });
+  // Nothing once the review is back to its defaults, so a review opened and
+  // left as it was, or undone, follows them.
+  useEffect(() => {
+    onDraftChangeRef.current?.(hasChanges ? liveDraft : undefined);
+  }, [liveDraft, hasChanges]);
+
   // ---- Submit ----
   const handleSubmit = async () => {
     if (titleValidationError || seriesValidationError) {
       toast.error(titleValidationError ?? seriesValidationError);
       return;
     }
-    const fields: Record<string, unknown> = {};
-    // Intent compares the final value to the raw Plugin Proposal (ADR 0006);
-    // for identifiers, the proposal also holds the File's kept entries. The
-    // server decides whether it is a no-op against stored metadata.
-    const sources: SourceIntents = {};
-    if (decisions.title) {
-      fields.title = title;
-      sources.title = scalarSourceIntent(title, result.title);
-    }
-    if (decisions.subtitle) {
-      fields.subtitle = subtitle;
-      sources.subtitle = scalarSourceIntent(subtitle, result.subtitle);
-    }
-    if (decisions.description) {
-      fields.description = description;
-      sources.description = scalarSourceIntent(description, result.description);
-    }
-    if (decisions.authors) {
-      fields.authors = authors.map((a) => ({ name: a.name, role: a.role }));
-      sources.authors = authorsEqual(authors, result.authors ?? [])
-        ? SourceIntentPlugin
-        : SourceIntentUser;
-    }
-    if (decisions.narrators) {
-      fields.narrators = narrators;
-      sources.narrators = orderedNamesEqual(narrators, result.narrators ?? [])
-        ? SourceIntentPlugin
-        : SourceIntentUser;
-    }
-    if (decisions.series) {
-      const finalSeries = seriesEntries.filter((s) => s.name.trim());
-      fields.series = finalSeries.map((s) => ({
-        name: s.name,
-        number: s.number !== "" ? parseFloat(s.number) : undefined,
-        series_number_end:
-          s.numberEnd !== "" ? parseFloat(s.numberEnd) : undefined,
-        series_number_unit: s.unit !== "" ? s.unit : undefined,
-      }));
-      sources.series = seriesEntriesEqual(
-        finalSeries,
-        proposedSeriesEntries(result),
-      )
-        ? SourceIntentPlugin
-        : SourceIntentUser;
-    }
-    if (decisions.genres) {
-      fields.genres = genres;
-      sources.genres = nameSetsEqual(genres, result.genres ?? [])
-        ? SourceIntentPlugin
-        : SourceIntentUser;
-    }
-    if (decisions.tags) {
-      fields.tags = tags;
-      sources.tags = nameSetsEqual(tags, result.tags ?? [])
-        ? SourceIntentPlugin
-        : SourceIntentUser;
-    }
-    if (decisions.publisher) {
-      fields.publisher = publisher;
-      sources.publisher = scalarSourceIntent(publisher, result.publisher);
-    }
-    if (decisions.release_date) {
-      fields.release_date = releaseDate;
-      sources.release_date = scalarSourceIntent(
-        releaseDate,
-        result.release_date?.split("T")[0],
-      );
-    }
-    if (decisions.url) {
-      fields.url = url;
-      sources.url = scalarSourceIntent(url, result.url);
-    }
-    if (decisions.language) {
-      fields.language = language;
-      sources.language = scalarSourceIntent(language, result.language);
-    }
-    if (decisions.abridged) {
-      fields.abridged = abridged;
-      sources.abridged = booleanSourceIntent(abridged, result.abridged);
-    }
-    if (decisions.identifiers) {
-      const proposedIdentifiers = result.identifiers ?? [];
-      fields.identifiers = identifiers.map((id) => ({
-        type: id.type,
-        value: id.value,
-        source: identifierEntryIntent(id, proposedIdentifiers),
-      }));
-      sources.identifiers = identifierCollectionIntent(
-        identifiers,
-        defaults.identifiers.value,
-      );
-    }
-    if (decisions.cover && coverSelection === "new") {
-      if (newCoverUrl) {
-        fields.cover_url = newCoverUrl;
-      } else if (newCoverPage != null) {
-        fields.cover_page = newCoverPage;
-      }
-    }
-
-    const payload: PluginApplyPayload = {
-      book_id: book.id,
-      file_id: fileId,
-      fields,
-      sources,
-      plugin_scope: result.plugin_scope,
-      plugin_id: result.plugin_id,
-    };
-
-    if (decisions.name) {
-      payload.file_name = name;
-      sources[SourcesKeyFileName] = scalarSourceIntent(name, result.title);
-    }
+    const payload = identifyApplyPayload({
+      book,
+      fileId,
+      result,
+      draft: liveDraft,
+      coverSelection,
+      defaultIdentifiers: defaults.identifiers.value,
+      cover,
+    });
 
     try {
       const result = await applyMutation.mutateAsync(payload);
@@ -1403,7 +951,7 @@ export function IdentifyReviewForm({
       for (const warning of result.warnings) {
         toast.warning(warning);
       }
-      onClose();
+      (onApplied ?? onClose)();
     } catch (err) {
       toastRequestError(err, "Failed to apply metadata");
     }
@@ -1476,17 +1024,24 @@ export function IdentifyReviewForm({
     return isProposedOrEdited(initialFieldStatus, fieldStatus, k);
   };
 
+  const Header = layout === "dialog" ? DialogHeader : PageHeader;
+  const Footer = layout === "dialog" ? DialogFooter : PageFooter;
+
   return (
     <>
-      <DialogHeader className="flex-row items-center gap-3 pl-10">
-        <DialogTitle className="sr-only">Identify {book.title}</DialogTitle>
-        <DialogDescription className="sr-only">
-          Review and apply metadata from {pluginDisplayName}
-        </DialogDescription>
+      <Header className="flex-row items-center gap-3 pl-10">
+        {layout === "dialog" && (
+          <>
+            <DialogTitle className="sr-only">Identify {book.title}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Review and apply metadata from {pluginDisplayName}
+            </DialogDescription>
+          </>
+        )}
         {/* Back button mirrors the close button's positioning (absolute, same
             offset and styling) so they appear symmetric across the header. */}
         <Button
-          aria-label="Back"
+          aria-label={layout === "dialog" ? "Back" : "Other matches"}
           className="absolute left-3 top-1/2 -translate-y-1/2 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2"
           onClick={onBack}
           variant="unstyled"
@@ -1507,7 +1062,7 @@ export function IdentifyReviewForm({
           <span className="h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_8px_var(--primary)]" />
           {pluginDisplayName}
         </span>
-      </DialogHeader>
+      </Header>
 
       {/* Select-all bar — sits outside the scroll body so there is no gap
           between the dialog header and this bar. */}
@@ -2445,7 +2000,7 @@ export function IdentifyReviewForm({
           )}
       </div>
 
-      <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3 sm:justify-between">
+      <Footer className="flex-row flex-wrap items-center justify-between gap-3 sm:justify-between">
         <Button
           className="text-xs"
           disabled={!hasChanges}
@@ -2504,7 +2059,39 @@ export function IdentifyReviewForm({
             )}
           </Button>
         </div>
-      </DialogFooter>
+      </Footer>
     </>
+  );
+}
+
+// In a page, the review's header and footer are bands like a dialog's,
+// without its close button.
+function PageHeader({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn(
+        "relative flex shrink-0 flex-col border-b bg-muted px-5 py-4 text-left",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function PageFooter({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 gap-2 border-t bg-muted px-5 py-4",
+        className,
+      )}
+      {...props}
+    />
   );
 }

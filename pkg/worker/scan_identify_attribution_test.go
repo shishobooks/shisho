@@ -90,7 +90,7 @@ const identifyTestEnricherJS = `var plugin = (function() {
 // newIdentifyServer serves the real POST /plugins/search and
 // /plugins/apply routes against the test database, with the same store wiring
 // pkg/server uses.
-func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
+func newIdentifyServer(t *testing.T, tc *testContext, opts ...func(*plugins.EnrichDeps)) *echo.Echo {
 	t.Helper()
 
 	e := echo.New()
@@ -106,7 +106,7 @@ func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
 			return next(c)
 		}
 	})
-	plugins.RegisterIdentifyRoutes(g, tc.worker.pluginService, tc.worker.pluginManager, &plugins.EnrichDeps{
+	deps := &plugins.EnrichDeps{
 		BookStore:       store,
 		RelStore:        store,
 		IdentStore:      store,
@@ -122,7 +122,11 @@ func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
 		// The server default from the worker's config, as pkg/server passes
 		// it, so Identify and scans read one setting.
 		DefaultConfidenceThreshold: tc.worker.config.EnrichmentConfidenceThreshold,
-	})
+	}
+	for _, opt := range opts {
+		opt(deps)
+	}
+	plugins.RegisterIdentifyRoutes(g, tc.worker.pluginService, tc.worker.pluginManager, tc.db, deps)
 	return e
 }
 
@@ -581,4 +585,43 @@ func TestIdentifyApply_StoredRepeatsAreMergedWithoutChangingSource(t *testing.T)
 		assert.Equal(t, rows[0].ID, book.Authors[0].ID, "the first row is kept, not recreated")
 		assert.Equal(t, models.DataSourceManual, book.AuthorSource, "the same credits keep their source")
 	}
+}
+
+// cleanupAfterGenre runs the orphan genre cleanup right after each genre is
+// found or created, as a Scan or a delete finishing meanwhile would.
+type cleanupAfterGenre struct{ svc *genres.Service }
+
+func (c cleanupAfterGenre) FindOrCreateGenre(ctx context.Context, name string, libraryID int) (*models.Genre, error) {
+	genre, err := c.svc.FindOrCreateGenre(ctx, name, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.svc.CleanupOrphanedGenres(ctx); err != nil {
+		return nil, err
+	}
+	return genre, nil
+}
+
+// A genre an apply creates survives a cleanup that runs before the apply
+// links it to the Book.
+func TestIdentifyApply_KeepsWhatItCreatesFromACleanupMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	f := newIdentifyScanFixture(t)
+	book, file := f.retrieve(t)
+	e := newIdentifyServer(t, f.tc, func(deps *plugins.EnrichDeps) {
+		deps.GenreFinder = cleanupAfterGenre{genres.NewService(f.tc.db)}
+	})
+	postIdentifyApply(t, e, plugins.PluginApplyPayload{
+		BookID:      book.ID,
+		FileID:      &file.ID,
+		Fields:      map[string]any{"genres": []any{"Brand New Genre"}},
+		PluginScope: "test",
+		PluginID:    "auto-enricher",
+	})
+
+	book, _ = f.retrieve(t)
+	require.Len(t, book.BookGenres, 1)
+	require.NotNil(t, book.BookGenres[0].Genre)
+	assert.Equal(t, "Brand New Genre", book.BookGenres[0].Genre.Name)
 }

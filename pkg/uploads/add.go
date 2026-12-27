@@ -428,6 +428,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	if err := s.importer.OrganizeUploadedBook(ctx, bookID, lib.OrganizeFileStructure); err != nil {
 		return err
 	}
+	joined := map[int]bool{}
 	for _, p := range plans {
 		if p.join == nil {
 			continue
@@ -435,8 +436,16 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		if err := s.joinTracks(ctx, p, lib, taken, claim); err != nil {
 			return err
 		}
+		for _, f := range p.tracks {
+			joined[f.ID] = true
+		}
 	}
 
+	// Asked before the transaction, which holds the one connection.
+	identifies, err := s.importer.IdentifiesInLibrary(ctx, lib.ID)
+	if err != nil {
+		return err
+	}
 	unlock := s.lock(upload.ID)
 	defer unlock()
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -454,11 +463,19 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			Set("updated_at = ?", now).
 			Where("id IN (?)", bun.List(ids)).
 			Exec(ctx)
-		return errors.WithStack(err)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if !identifies {
+			// Nothing to choose, so nothing is listed.
+			return nil
+		}
+		return s.queueMetadata(ctx, tx, user, book, target == nil, files, joined)
 	})
 	if err != nil {
 		return err
 	}
+	s.startFilling(upload.ID)
 	for _, f := range files {
 		if f.ConvertedStorageID != nil && !keep[f.ID] {
 			s.removeHeld(f)

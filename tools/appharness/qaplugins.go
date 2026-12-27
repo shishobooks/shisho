@@ -71,6 +71,13 @@ func qaFull(p qaPlugin, title string, confidence float64) qaResult {
 //   - a result without an identifier the File has: Beta's for Paper
 //     Compass, which lacks the File's ISBN
 //
+// For the sample files to upload (uploadSampleTitles), they cover the same
+// cases, so uploads can be filled in both ways: The Salt Road (Alpha high,
+// Beta low), Lanterns at Low Tide (both below the threshold), The Quiet
+// Orchard, whose EPUB and PDF are one Book, and The Tide Atlas (Beta
+// higher), Glass Harbor, an EPUB and an audiobook of one title, and A Field
+// Guide to Fog and Low Fog (Beta only).
+//
 // Other Books get no result from either.
 func qaPlugins() []qaPlugin {
 	alpha := qaPlugin{id: "qa-alpha", name: "QA Alpha", identifierType: "qa_alpha"}
@@ -87,6 +94,13 @@ func qaPlugins() []qaPlugin {
 			Confidence: 0.97,
 		},
 		"Paper Compass": qaFull(alpha, "Paper Compass", 0.86),
+
+		"The Salt Road":        qaFull(alpha, "The Salt Road", 0.95),
+		"Lanterns at Low Tide": qaFull(alpha, "Lanterns at Low Tide", 0.62),
+		"The Quiet Orchard":    qaFull(alpha, "The Quiet Orchard", 0.88),
+		"The Tide Atlas":       qaFull(alpha, "The Tide Atlas", 0.80),
+		"Starling Vol. 1":      qaFull(alpha, "Starling Vol. 1", 0.91),
+		"Glass Harbor":         qaFull(alpha, "Glass Harbor", 0.93),
 	}
 	beta.results = map[string]qaResult{
 		"The Harness Novel":    qaFull(beta, "The Harness Novel", 0.88),
@@ -95,6 +109,14 @@ func qaPlugins() []qaPlugin {
 		"Harness Manual":       qaFull(beta, "Harness Manual", 0.55),
 		"Orchard Ledger":       qaFull(beta, "Orchard Ledger", 0.90),
 		"Paper Compass":        qaFull(beta, "Paper Compass", 0.95),
+
+		"The Salt Road":        qaFull(beta, "The Salt Road", 0.70),
+		"Lanterns at Low Tide": qaFull(beta, "Lanterns at Low Tide", 0.58),
+		"A Field Guide to Fog": qaFull(beta, "A Field Guide to Fog", 0.91),
+		"The Quiet Orchard":    qaFull(beta, "The Quiet Orchard", 0.93),
+		"The Tide Atlas":       qaFull(beta, "The Tide Atlas", 0.86),
+		"Starling Vol. 2":      qaFull(beta, "Starling Vol. 2", 0.76),
+		"Low Fog":              qaFull(beta, "Low Fog", 0.89),
 	}
 	return []qaPlugin{alpha, beta}
 }
@@ -136,12 +158,14 @@ var plugin = (function () {
 // writeQAPlugins writes the QA metadata plugins into pluginDir's local
 // scope.
 func writeQAPlugins(pluginDir string) error {
-	// Every seeded title, so a Book a plugin has no result for is still
-	// recognized by its path rather than matched by a title it was given.
+	// Every seeded and sample title, so a Book a plugin has no result for is
+	// still recognized by its path rather than matched by a title it was
+	// given.
 	var titles []string
 	for _, f := range slices.Concat(fixtures, annexFixtures, qaFixtures) {
 		titles = append(titles, f.Title)
 	}
+	titles = append(titles, uploadSampleTitles...)
 	seeded, err := json.Marshal(titles)
 	if err != nil {
 		return errors.WithStack(err)

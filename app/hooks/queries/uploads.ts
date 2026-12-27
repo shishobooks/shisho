@@ -13,8 +13,10 @@ import type {
   CreateUploadPayload,
   MovePayload,
   SetDestinationPayload,
+  SettlePayload,
   UploadBookAnswer,
   UploadCopyAnswer,
+  UploadMetadataMode,
   UploadOptionsResponse,
   UploadResponse,
   UploadTrackSlot,
@@ -315,6 +317,67 @@ export const useRemoveUploadAudiobook = () =>
       `/uploads/current/audiobooks/${audiobookId}/remove`,
       at,
     ),
+  );
+
+/** Chooses Identify or Automatic for every Book of the Upload. */
+export const useSetUploadMetadata = () =>
+  useUploadChange<UploadMetadataMode>((metadata, at) =>
+    API.request("POST", "/uploads/current/metadata", { ...at, metadata }),
+  );
+
+/** Chooses Identify or Automatic for one Book, and its files. */
+export const useSetUploadBookMetadata = () =>
+  useUploadChange<{ bookId: number; metadata: UploadMetadataMode }>(
+    ({ bookId, metadata }, at) =>
+      API.request("POST", `/uploads/current/books/${bookId}/metadata`, {
+        ...at,
+        metadata,
+      }),
+  );
+
+/** Chooses Identify or Automatic for one file, or with null, its Book's. */
+export const useSetUploadFileMetadata = () =>
+  useUploadChange<{ fileId: number; metadata: UploadMetadataMode | null }>(
+    ({ fileId, metadata }, at) =>
+      API.request("POST", `/uploads/current/files/${fileId}/metadata`, {
+        ...at,
+        metadata,
+      }),
+  );
+
+// Matches are settled many at a time, as by Accept all, so these carry no
+// revision and run outside the queue of changes; each refetches the Upload
+// rather than showing its answer, which a later one may have overtaken.
+const useSettleChange = <TVariables>(
+  request: (variables: TVariables, uploadId: number) => Promise<unknown>,
+) => {
+  const queryClient = useQueryClient();
+  return useMutation<unknown, ShishoAPIError, TVariables>({
+    mutationFn: (variables) =>
+      request(variables, changeOf(queryClient).upload_id),
+    onSettled: () => refreshCurrentUpload(queryClient),
+  });
+};
+
+/**
+ * Says what the user did with a library File waiting to be identified:
+ * accepted a match, skipped it, or edited it by hand.
+ */
+export const useSettleUploadMatch = () =>
+  useSettleChange<{ fileId: number } & Omit<SettlePayload, "upload_id">>(
+    ({ fileId, outcome }, uploadId) =>
+      API.request("POST", `/uploads/current/matches/${fileId}`, {
+        upload_id: uploadId,
+        outcome,
+      } satisfies SettlePayload),
+  );
+
+/** Ends the list of matches, every File keeping its metadata. */
+export const useSkipUploadMatches = () =>
+  useSettleChange<void>((_, uploadId) =>
+    API.request("POST", "/uploads/current/matches/skip", {
+      upload_id: uploadId,
+    }),
   );
 
 export const useAddUploadBooks = () =>

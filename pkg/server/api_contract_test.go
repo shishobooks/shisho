@@ -923,6 +923,30 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 		{
+			name:   "choosing a way to fill in metadata that isn't offered",
+			method: http.MethodPost, path: "/api/uploads/current/metadata",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"metadata":"maybe"}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "choosing metadata for a book the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/books/999999/metadata",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"metadata":"automatic"}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "choosing metadata for a file the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/files/999999/metadata",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"metadata":"automatic"}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "settling a file the upload's matches don't list",
+			method: http.MethodPost, path: "/api/uploads/current/matches/999999",
+			body:   fmt.Sprintf(`{"upload_id":%d,"outcome":"skipped"}`, upload.ID),
+			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+		},
+		{
 			name:   "adding an upload's books before any arrive",
 			method: http.MethodPost, path: "/api/uploads/current/add",
 			body:   uploadAt,

@@ -1,3 +1,7 @@
+import type {
+  PluginSearchParams,
+  PluginSearchResult,
+} from "@/hooks/queries/plugins";
 import {
   SourceIntentPlugin,
   SourceIntentUser,
@@ -207,4 +211,48 @@ export function booleanSourceIntent(
   return finalValue !== null && finalValue === proposal
     ? SourceIntentPlugin
     : SourceIntentUser;
+}
+
+/**
+ * The search Identify starts with for one of a Book's Files: its Name, else
+ * the Book's title, by the Book's first author, with the File's
+ * identifiers. Without a File, the one Identify picks. The search names
+ * the File only when the Book has more than one main File, unless asked
+ * to, so the server uses a single-file Book's first File.
+ */
+export function initialIdentifySearch(
+  book: Book,
+  file?: File,
+  nameFile = false,
+) {
+  const mainFiles = book.files?.filter((f) => f.file_role === "main") ?? [];
+  const searched = file ?? pickInitialFile(book);
+  const query = searched?.name?.trim() || book.title;
+  const author = book.authors?.[0]?.person?.name ?? "";
+  const fileId = nameFile || mainFiles.length > 1 ? searched?.id : undefined;
+  const identifiers = (searched?.identifiers ?? []).map((id) => ({
+    type: id.type,
+    value: id.value,
+  }));
+  const params: PluginSearchParams | null = query
+    ? {
+        query,
+        bookId: book.id,
+        fileId,
+        author: author || undefined,
+        identifiers: identifiers.length > 0 ? identifiers : undefined,
+      }
+    : null;
+  return { file: searched, query, author, identifiers, fileId, params };
+}
+
+/** The highest-scoring result, else the first: what Identify suggests. */
+export function bestMatch(
+  results: PluginSearchResult[],
+): PluginSearchResult | undefined {
+  let best: PluginSearchResult | undefined;
+  for (const r of results) {
+    if (!best || (r.confidence ?? -1) > (best.confidence ?? -1)) best = r;
+  }
+  return best;
 }

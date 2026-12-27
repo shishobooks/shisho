@@ -81,6 +81,8 @@ func (e *DisabledError) Error() string { return e.Reason }
 // Scan does and imports them through the Scan's own path.
 type Importer interface {
 	Converter
+	AudioImporter
+	MetadataImporter
 	// ParseUpload reads a held file's metadata, with the title a Book of it
 	// would get, from name when the metadata has none, and an audio file's
 	// narrators from name when its tags have none. A DRM-protected file
@@ -95,6 +97,21 @@ type Importer interface {
 	// audio file joins a File of its folder as a Track, as a Scan groups
 	// them, except the Files opts keeps.
 	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
+	// OrganizeUploadedBook finishes a Book once its files are imported,
+	// organizing it when organize is set.
+	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
+	// RemoveUploadedFile moves an imported file to heldPath and removes
+	// its File, as when its Book can't be finished.
+	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
+	// ClaimUploadFolder keeps Scans and the monitor out of dir until
+	// release is called.
+	ClaimUploadFolder(dir string) (release func())
+}
+
+// AudioImporter is what an Upload needs of the worker to add audiobooks:
+// to group the Tracks of the Files it made, add Tracks to a File already
+// in a library, and take them back.
+type AudioImporter interface {
 	// ArrangeUploadedAudio makes the audiobook Files of a Book hold the
 	// Tracks in groups, by id, each group one File in the order given, and
 	// pins each File a Scan would group or order otherwise.
@@ -105,20 +122,11 @@ type Importer interface {
 	// soon as they're stored, before they're renamed on disk, so taking
 	// them back can find them.
 	JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []TrackSlot, stored func(trackIDs []int) error) ([]int, error)
-	// OrganizeUploadedBook finishes a Book once its files are imported,
-	// organizing it when organize is set.
-	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
-	// RemoveUploadedFile moves an imported file to heldPath and removes
-	// its File, as when its Book can't be finished.
-	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
 	// RemoveUploadedTracks moves Tracks of a File, by id, to their held
 	// paths and drops them from it, removing the File when none is left.
 	// A File that keeps Tracks gets grouping, when it's set, in the same
 	// change.
 	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error
-	// ClaimUploadFolder keeps Scans and the monitor out of dir until
-	// release is called.
-	ClaimUploadFolder(dir string) (release func())
 }
 
 // Converter is what an Upload needs of the worker to convert files with a
@@ -192,8 +200,10 @@ type Service struct {
 	placing sync.Mutex
 	// admitting is held while a transfer's space is checked and reserved.
 	admitting sync.Mutex
-	// adding holds the Uploads whose Books are being added.
-	adding sync.Map
+	// adding holds the Uploads whose Books are being added, and filling
+	// those whose Files are being filled in automatically.
+	adding  sync.Map
+	filling sync.Map
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -330,6 +340,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		Files:         make([]UploadFileResponse, 0, len(r.files)),
 		Audiobooks:    []UploadAudiobookResponse{},
 		LibraryBooks:  []UploadLibraryBook{},
+		Matches:       []UploadMetadataResponse{},
 		QuestionsLeft: r.questionsLeft(),
 		Pending:       r.pending(),
 		Complete:      r.complete(),
@@ -416,6 +427,27 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	for _, a := range r.audiobooks {
 		if item, ok := r.audiobookResponse(a); ok {
 			resp.Audiobooks = append(resp.Audiobooks, item)
+		}
+	}
+	if len(r.metadata) > 0 {
+		fileIDs := make([]int, len(r.metadata))
+		for i, m := range r.metadata {
+			fileIDs[i] = m.FileID
+		}
+		var rows []struct {
+			ID     int `bun:"id"`
+			BookID int `bun:"book_id"`
+		}
+		if err := s.db.NewSelect().Model((*models.File)(nil)).Column("id", "book_id").
+			Where("id IN (?)", bun.List(fileIDs)).Scan(ctx, &rows); err != nil {
+			return UploadResponse{}, errors.WithStack(err)
+		}
+		bookOf := map[int]int{}
+		for _, row := range rows {
+			bookOf[row.ID] = row.BookID
+		}
+		for _, m := range r.metadata {
+			resp.Matches = append(resp.Matches, UploadMetadataResponse{UploadMetadata: *m, BookID: bookOf[m.FileID]})
 		}
 	}
 	list := make([]int, 0, len(ids))

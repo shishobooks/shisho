@@ -69,6 +69,8 @@ interface BookEditDialogProps {
   book: Book;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once a change is saved, not when the dialog closes unchanged. */
+  onSaved?: () => void;
 }
 
 interface SeriesEntry {
@@ -116,6 +118,7 @@ export function BookEditDialog({
   book,
   open,
   onOpenChange,
+  onSaved,
 }: BookEditDialogProps) {
   const [title, setTitle] = useState(book.title);
   const [sortTitle, setSortTitle] = useState(book.sort_title || "");
@@ -454,6 +457,7 @@ export function BookEditDialog({
       }
       return;
     }
+    onSaved?.();
 
     // Reset initial values so hasChanges becomes false, then close via effect
     // Use effective sort title (not semantic) to match hasChanges comparison

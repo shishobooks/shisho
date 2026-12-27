@@ -7,6 +7,7 @@ import type {
   UploadBookResponse,
   UploadFileResponse,
   UploadLibraryBook,
+  UploadMetadataResponse,
   UploadResponse,
   UploadTrackSlot,
 } from "@/types";
@@ -307,3 +308,29 @@ export const questionsOf = (upload: UploadResponse): Question[] => {
   }
   return out;
 };
+
+const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
+  identify: "Waiting for you",
+  waiting: "Waiting to be filled in",
+  filling: "Filling in…",
+  filled: "Filled in automatically",
+  no_match: "No match found",
+  failed: "Couldn't be filled in",
+  accepted: "Identified",
+  skipped: "Kept the file's metadata",
+  edited: "Edited by hand",
+};
+
+/** What came of filling in a File's metadata, in a few words. */
+export const outcomeLabel = (match: UploadMetadataResponse) =>
+  OUTCOMES[match.state];
+
+/** The Upload's record of how the library File a file became got its
+ *  metadata. */
+export const matchOfFile = (
+  upload: UploadResponse,
+  file: Pick<UploadFileResponse, "file_id">,
+) =>
+  file.file_id === null
+    ? undefined
+    : upload.matches.find((m) => m.file_id === file.file_id);

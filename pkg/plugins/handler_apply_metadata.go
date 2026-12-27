@@ -11,6 +11,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/orphanguard"
 	"github.com/shishobooks/shisho/pkg/search"
 )
 
@@ -33,6 +34,10 @@ func (h *handler) applyMetadata(c echo.Context) error {
 
 	ctx := c.Request().Context()
 	log := logger.FromContext(ctx)
+	// A cleanup running meanwhile, as after a Scan or a delete, would
+	// otherwise delete what the apply just created before it's linked.
+	ctx, end := orphanguard.Begin(ctx, h.db)
+	defer end()
 
 	if title, ok := payload.Fields["title"].(string); ok && strings.TrimSpace(title) == "" {
 		return errcodes.ValidationError("Title cannot be blank")

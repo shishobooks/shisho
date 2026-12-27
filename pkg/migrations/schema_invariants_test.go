@@ -29,7 +29,9 @@ import (
 // plural anyway (a "children" table, say). Keep this list short and give each
 // entry a reason. The check is only a suffix test: uncountable names such as
 // user_library_access and series already pass.
-var nonPluralTables = map[string]string{}
+var nonPluralTables = map[string]string{
+	"upload_metadata": "metadata is uncountable; each row is how one uploaded File's metadata is filled in",
+}
 
 // fkWithoutOnDelete lists foreign keys, as "table(col, ...)", that are allowed
 // to keep SQLite's default NO ACTION. Empty: every foreign key must say what

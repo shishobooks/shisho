@@ -28,6 +28,7 @@ import {
   type FileIdentifier,
 } from "@/types";
 
+import { reviewPayload, type IdentifyDraft } from "./identify-review";
 import {
   identifierCollectionIntent,
   identifierEntryIntent,
@@ -256,6 +257,9 @@ function renderForm(
     result?: PluginSearchResult;
     fileId?: number;
     onHasChangesChange?: (hasChanges: boolean) => void;
+    bookFieldsOff?: boolean;
+    onDraftChange?: (draft: IdentifyDraft | undefined) => void;
+    layout?: "dialog" | "page";
   } = {},
 ) {
   const queryClient = new QueryClient({
@@ -271,9 +275,12 @@ function renderForm(
       <Dialog open>
         <IdentifyReviewForm
           book={opts.book ?? makeBook()}
+          bookFieldsOff={opts.bookFieldsOff}
           fileId={opts.fileId}
+          layout={opts.layout}
           onBack={onBack}
           onClose={onClose}
+          onDraftChange={opts.onDraftChange}
           onHasChangesChange={opts.onHasChangesChange}
           result={opts.result ?? makeResult()}
         />
@@ -2724,5 +2731,135 @@ describe("IdentifyReviewForm component", () => {
       expect(payload.fields).not.toHaveProperty("abridged");
       expect(payload.sources).not.toHaveProperty("abridged");
     });
+  });
+});
+
+// An Upload's Accept all applies what the review would without opening it,
+// so the two must send the same.
+describe("the review's payload without the form", () => {
+  beforeEach(() => {
+    applyMock.mockReset();
+    applyMock.mockResolvedValue({ warnings: [] });
+  });
+
+  const pageUrl = (_file: File, page: number) => `/page/${page}`;
+  const book = () =>
+    makeBook({
+      title: "Dune",
+      title_source: DataSourceFilepath,
+      description: "",
+      files: [
+        makeFile({
+          name: "Dune",
+          identifiers: [{ type: "asin", value: "B000" } as FileIdentifier],
+        }),
+      ],
+    });
+  const result = () =>
+    makeResult({
+      title: "Dune (Deluxe)",
+      description: "A desert planet.",
+      publisher: "Ace",
+      genres: ["Science Fiction"],
+      identifiers: [{ type: "isbn_13", value: "9780441013593" }],
+    });
+
+  it("is what Apply sends from a review left as it opened", async () => {
+    const user = createUser();
+    renderForm({ book: book(), result: result(), layout: "page" });
+    await user.click(getApplyButton());
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+
+    const computed = await reviewPayload({
+      book: book(),
+      result: result(),
+      pageUrl,
+    });
+    expect(computed).toEqual({ payload: applyMock.mock.calls[0][0] });
+    expect(applyMock.mock.calls[0][0].fields.title).toBe("Dune (Deluxe)");
+  });
+
+  it("leaves the Book's fields alone for a File that changes only its own", async () => {
+    const user = createUser();
+    renderForm({ book: book(), result: result(), bookFieldsOff: true });
+    await user.click(getApplyButton());
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+
+    const sent = applyMock.mock.calls[0][0];
+    expect(sent.fields).not.toHaveProperty("title");
+    expect(sent.fields).not.toHaveProperty("description");
+    expect(sent.fields.publisher).toBe("Ace");
+    expect(
+      await reviewPayload({
+        book: book(),
+        result: result(),
+        bookFieldsOff: true,
+        pageUrl,
+      }),
+    ).toEqual({ payload: sent });
+  });
+
+  it("applies the user's changes from the draft they left", async () => {
+    const user = createUser();
+    let draft: IdentifyDraft | undefined;
+    renderForm({
+      book: book(),
+      result: result(),
+      onDraftChange: (d) => {
+        draft = d;
+      },
+    });
+    const title = screen.getByLabelText(/^Title$/);
+    await user.clear(title);
+    await user.type(title, "Dune: Mine");
+    await user.click(getApplyButton());
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+
+    expect(draft?.title).toBe("Dune: Mine");
+    expect(
+      await reviewPayload({ book: book(), result: result(), draft, pageUrl }),
+    ).toEqual({ payload: applyMock.mock.calls[0][0] });
+  });
+
+  it("forgets the draft once the user undoes their change", async () => {
+    const user = createUser();
+    const drafts: Array<IdentifyDraft | undefined> = [];
+    renderForm({
+      book: book(),
+      result: result(),
+      onDraftChange: (d) => drafts.push(d),
+    });
+    const titleCheckbox = screen.getByRole("checkbox", {
+      name: /apply title/i,
+    });
+    await user.click(titleCheckbox);
+    await waitFor(() =>
+      expect(drafts[drafts.length - 1]?.decisions.title).toBe(false),
+    );
+    await user.click(titleCheckbox);
+    await waitFor(() => expect(drafts[drafts.length - 1]).toBeUndefined());
+  });
+
+  it("refuses a draft whose title is blank", async () => {
+    const first = await reviewPayload({
+      book: book(),
+      result: result(),
+      pageUrl,
+    });
+    expect("payload" in first).toBe(true);
+    const user = createUser();
+    let draft: IdentifyDraft | undefined;
+    renderForm({
+      book: book(),
+      result: result(),
+      onDraftChange: (d) => {
+        draft = d;
+      },
+    });
+    await user.clear(screen.getByLabelText(/^Title$/));
+    await waitFor(() => expect(draft?.title).toBe(""));
+    expect(
+      await reviewPayload({ book: book(), result: result(), draft, pageUrl }),
+    ).toEqual({ error: "Title cannot be blank" });
   });
 });

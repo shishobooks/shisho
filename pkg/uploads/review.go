@@ -37,6 +37,9 @@ type review struct {
 	// are or join, by Book.
 	audiobooks   []*models.UploadAudiobook
 	libraryAudio map[int][]*models.File
+	// metadata are the Files the Upload added, listed for Identify or to
+	// be filled in automatically.
+	metadata []*models.UploadMetadata
 }
 
 func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upload) (*review, error) {
@@ -100,6 +103,9 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		return nil, errors.WithStack(err)
 	}
 	if r.libraryAudio, err = libraryAudioFiles(ctx, db, matches); err != nil {
+		return nil, err
+	}
+	if r.metadata, err = s.uploadMetadata(ctx, db, upload.ID); err != nil {
 		return nil, err
 	}
 	var libs []*models.Library
@@ -402,8 +408,14 @@ func (r *review) takesCopies(b *models.UploadBook) bool {
 }
 
 // pending reports whether the Upload has a file to arrive, be checked, or
-// be sorted into a Book, or a Book to add.
+// be sorted into a Book, a Book to add, or a File whose metadata is
+// waiting to be identified or filled in.
 func (r *review) pending() bool {
+	for _, m := range r.metadata {
+		if !models.UploadMetadataSettled(m.State) {
+			return true
+		}
+	}
 	for _, f := range r.files {
 		switch f.Status {
 		case models.UploadFileStatusWaiting, models.UploadFileStatusChecking, models.UploadFileStatusConverting:

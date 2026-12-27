@@ -68,6 +68,12 @@ func refused(err error) error {
 		return errcodes.ValidationError("Only audiobooks of one book and file type can be combined.")
 	case errors.Is(err, ErrStillArriving):
 		return errcodes.InvalidState("Some files that could be Tracks of this audiobook are still arriving. Try again once they're in.")
+	case errors.Is(err, ErrCantIdentify):
+		return errcodes.PermissionDenied(models.ResourceBooks, models.OperationWrite)
+	case errors.Is(err, ErrNotListed):
+		return errcodes.NotFound("File")
+	case errors.Is(err, ErrMetadataSettled):
+		return errcodes.InvalidState("This file's metadata is already settled.")
 	case errors.Is(err, ErrTracksTaken):
 		return errcodes.InvalidState("Another audiobook in this upload is already being added as Tracks of that file. Combine the two first.")
 	}
@@ -394,4 +400,88 @@ func (h *handler) answerAudiobook(c echo.Context) error {
 
 func (h *handler) removeAudiobook(c echo.Context) error {
 	return audiobookChange(h, c, h.service.RemoveAudiobook)
+}
+
+func (h *handler) setMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SetMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetMetadata(c.Request().Context(), user, params)
+	})
+}
+
+func (h *handler) setBookMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := SetMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetBookMetadata(c.Request().Context(), user, bookID, params)
+	})
+}
+
+func (h *handler) setFileMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SetFileMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetFileMetadata(c.Request().Context(), user, fileID, params)
+	})
+}
+
+// settle records what the user did with a File waiting to be identified,
+// by the library File's id.
+func (h *handler) settle(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "libraryFileId", "File")
+	if err != nil {
+		return err
+	}
+	params := SettlePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.Settle(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) skipAll(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SkipAllPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SkipAll(c.Request().Context(), user, params)
+	})
 }

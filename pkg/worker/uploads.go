@@ -815,3 +815,62 @@ func (w *Worker) startUploads() {
 		}
 	}()
 }
+
+// enrichOutcomeKey marks a context in which an Upload fills in a File's
+// metadata automatically, which records what the enrichers came to.
+type enrichOutcomeKey struct{}
+
+func enrichOutcomeFrom(ctx context.Context) *uploads.EnrichOutcome {
+	outcome, _ := ctx.Value(enrichOutcomeKey{}).(*uploads.EnrichOutcome)
+	return outcome
+}
+
+// pluginLabel is the name a plugin is shown by.
+func pluginLabel(rt *plugins.Runtime) string {
+	if name := rt.Manifest().Name; name != "" {
+		return name
+	}
+	return rt.PluginID()
+}
+
+// IdentifiesInLibrary reports whether a Library has a metadata plugin that
+// Identify would search: one that runs for every new file, or only when
+// identifying.
+func (w *Worker) IdentifiesInLibrary(ctx context.Context, libraryID int) (bool, error) {
+	if w.pluginManager == nil {
+		return false, nil
+	}
+	runtimes, err := w.pluginManager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	return len(runtimes) > 0, nil
+}
+
+// EnrichUploadedFile fills in the metadata of a File an Upload added, with
+// the one plugin result a Scan would pick (ADR 0041), searching with its
+// Book's title and authors as they are now. It goes through the Scan's own
+// path for a File already in the library, so the overwrite rules keep what
+// a plugin or a person gave the Book (ADR 0027), and the Book is organized
+// as a rescan organizes it.
+func (w *Worker) EnrichUploadedFile(ctx context.Context, fileID int) (uploads.EnrichOutcome, error) {
+	outcome := &uploads.EnrichOutcome{}
+	ctx = context.WithValue(ctx, enrichOutcomeKey{}, outcome)
+	result, err := w.scanInternal(ctx, ScanOptions{FileID: fileID}, nil)
+	if err != nil {
+		return *outcome, err
+	}
+	if result != nil && result.Book != nil {
+		book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &result.Book.ID})
+		if err != nil {
+			// Filled in all the same; the monitor may only scan its files
+			// again.
+			logger.FromContext(ctx).Err(err).Warn("failed to load an uploaded book after filling it in", logger.Data{"book_id": result.Book.ID})
+		} else {
+			for _, f := range book.Files {
+				w.ignoreMonitorPath(f.Filepath)
+			}
+		}
+	}
+	return *outcome, nil
+}

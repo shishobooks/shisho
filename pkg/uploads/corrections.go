@@ -279,6 +279,8 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 				Status:        models.UploadBookStatusReview,
 				LibraryID:     from.LibraryID,
 				LibraryPathID: from.LibraryPathID,
+				// The File's choice, which it made its own Book's.
+				Metadata: effectiveChoice(from, file),
 			}
 			if to.Authors == nil {
 				to.Authors = models.StringList{}

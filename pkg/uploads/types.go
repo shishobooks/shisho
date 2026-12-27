@@ -142,6 +142,9 @@ type UploadResponse struct {
 	// LibraryBooks are the Books in libraries that the Upload's questions
 	// are about and its files are going to.
 	LibraryBooks []UploadLibraryBook `json:"library_books"`
+	// Matches are the Files its Books made once added, listed for
+	// Identify or to be filled in automatically, and what happened to each.
+	Matches []UploadMetadataResponse `json:"matches"`
 	// QuestionsLeft counts the questions to answer before Books can be
 	// added.
 	QuestionsLeft int `json:"questions_left"`
@@ -296,7 +299,49 @@ type UploadDestination struct {
 	// OrganizesFiles is the Library's organize setting, which names and
 	// places the Books added there.
 	OrganizesFiles bool `json:"organizes_files"`
+	// Identifies is true when the Library has a metadata plugin Identify
+	// would search, so there's a choice of how Books added there get their
+	// metadata.
+	Identifies bool `json:"identifies"`
 	// UnavailableReason says why Shisho can't add Books there, null when
 	// it can.
 	UnavailableReason *string `json:"unavailable_reason" tstype:"string | null,required"`
+}
+
+// UploadMetadataResponse is a File an Upload added, and how its metadata
+// is filled in.
+type UploadMetadataResponse struct {
+	models.UploadMetadata `tstype:",extends"`
+	// BookID is the library Book the File is in.
+	BookID int `json:"book_id"`
+}
+
+// SetMetadataPayload chooses how Books get their metadata once added.
+type SetMetadataPayload struct {
+	ChangePayload `tstype:",extends"`
+	Metadata      string `json:"metadata" validate:"required,oneof=identify automatic" tstype:"UploadMetadataMode"`
+}
+
+// SetFileMetadataPayload chooses how one File gets its metadata, or with
+// null, has it follow its Book.
+type SetFileMetadataPayload struct {
+	ChangePayload `tstype:",extends"`
+	Metadata      *string `json:"metadata" validate:"omitempty,oneof=identify automatic" tstype:"UploadMetadataMode | null"`
+}
+
+// SettlePayload says what the user did with a File waiting to be
+// identified. It carries no revision, since matches are accepted many at a
+// time: only that it's this Upload's.
+type SettlePayload struct {
+	UploadID int `json:"upload_id" validate:"required,min=1"`
+	// Outcome is accepted after a match was applied, skipped to keep the
+	// File's metadata as it came, or edited after the user edited it by
+	// hand.
+	Outcome string `json:"outcome" validate:"required,oneof=accepted skipped edited" tstype:"\"accepted\" | \"skipped\" | \"edited\""`
+}
+
+// SkipAllPayload ends the list of matches, keeping the metadata of every
+// File still in it.
+type SkipAllPayload struct {
+	UploadID int `json:"upload_id" validate:"required,min=1"`
 }

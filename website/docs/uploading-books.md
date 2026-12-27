@@ -53,9 +53,24 @@ A file that an [input converter plugin](./plugins/overview.md) handles, such as 
 
 The original is kept as a supplement of the book unless the plugin has [Delete originals after converting](./plugins/overview.md#delete-originals-after-converting) on, and no later scan converts it again.
 
+### Metadata
+
+When the library a book goes to has [metadata plugins](./plugins/overview.md), choose under **Metadata** how its files are filled in once added:
+
+- **Identify** lists each file's best match for you to check, as [Identify](./metadata.md#editing-and-identify) does on a book page.
+- **Automatic** applies the match a scan would apply, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold.
+
+With a role that can't edit books, your books are filled in automatically. A library without metadata plugins offers no choice; edit its books once they're added.
+
 ## Add the Books
 
 You can add books as soon as their files arrive, while others are still sending. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
+
+### Check the Matches
+
+Files on **Identify** are listed under **Check the matches** once their books are added, where you review each match as in Identify. A book's second file, or a file added to a book you already have, changes only its own details unless you tick the book's.
+
+The upload stays open until every listed file is settled, and **Continue upload** on the library page leads back to it. Your picks and changes last while you use the rest of Shisho, but reloading the page loses them and searches the unsettled files again.
 
 ### Discard an Upload
 

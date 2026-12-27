@@ -74,6 +74,33 @@ const (
 	UploadAudiobookAnswerSeparate = "separate"
 )
 
+// How an Upload's Books get their metadata once they're added: Identify,
+// where the user goes through the matches, or Automatic, which applies the
+// result a Scan would pick.
+const (
+	//tygo:emit export type UploadMetadataMode = typeof UploadMetadataIdentify | typeof UploadMetadataAutomatic;
+	UploadMetadataIdentify  = "identify"
+	UploadMetadataAutomatic = "automatic"
+)
+
+// What happened to the metadata of a File an Upload added: listed for the
+// user to identify, waiting its turn to be filled in automatically or being
+// filled in, filled in from a plugin's result, left as it came because no
+// result passed or a plugin failed, or settled by the user: a match
+// accepted, skipped, or edited by hand.
+const (
+	//tygo:emit export type UploadMetadataState = typeof UploadMetadataStateIdentify | typeof UploadMetadataStateWaiting | typeof UploadMetadataStateFilling | typeof UploadMetadataStateFilled | typeof UploadMetadataStateNoMatch | typeof UploadMetadataStateFailed | typeof UploadMetadataStateAccepted | typeof UploadMetadataStateSkipped | typeof UploadMetadataStateEdited;
+	UploadMetadataStateIdentify = "identify"
+	UploadMetadataStateWaiting  = "waiting"
+	UploadMetadataStateFilling  = "filling"
+	UploadMetadataStateFilled   = "filled"
+	UploadMetadataStateNoMatch  = "no_match"
+	UploadMetadataStateFailed   = "failed"
+	UploadMetadataStateAccepted = "accepted"
+	UploadMetadataStateSkipped  = "skipped"
+	UploadMetadataStateEdited   = "edited"
+)
+
 // Upload is one user's batch of files sent from their browser (ADR 0040).
 // See "Upload" in CONTEXT.md. A user has at most one open.
 type Upload struct {
@@ -100,6 +127,9 @@ type Upload struct {
 	LibraryPathID *int `json:"library_path_id" tstype:"number | null,required"`
 	// BookID is the Book "Add files" was chosen on, which every file joins.
 	BookID *int `json:"book_id" tstype:"number | null,required"`
+	// Metadata is the user's last choice of how Books get their metadata,
+	// which new Books, and the user's next Upload, start on.
+	Metadata string `bun:",nullzero,notnull,default:'identify'" json:"metadata" tstype:"UploadMetadataMode"`
 }
 
 // UploadBook is a Book an Upload proposes, and where it goes.
@@ -127,6 +157,9 @@ type UploadBook struct {
 	// which it asks about, and Answer is the user's.
 	MatchBookID *int    `json:"match_book_id" tstype:"number | null,required"`
 	Answer      *string `json:"answer" tstype:"UploadBookAnswer | null,required"`
+	// Metadata is how its Files get their metadata once it's added, unless
+	// a File has its own.
+	Metadata string `bun:",nullzero,notnull,default:'identify'" json:"metadata" tstype:"UploadMetadataMode"`
 }
 
 // UploadFile is one file of an Upload: while the Upload is open, a file
@@ -199,6 +232,9 @@ type UploadFile struct {
 	TrackTitle      *string    `json:"track_title" tstype:"string | null,required"`
 	// TrackID is the Track an added audio file became.
 	TrackID *int `json:"track_id" tstype:"number | null,required"`
+	// Metadata is the file's own choice of how it gets its metadata, null
+	// when it follows its Book's. An audiobook's Tracks share one.
+	Metadata *string `json:"metadata" tstype:"UploadMetadataMode | null,required"`
 }
 
 // UploadAudiobook is an audiobook File an Upload proposes, made of the
@@ -226,4 +262,42 @@ type UploadAudiobook struct {
 	// JoinGrouping is the Grouping of the File its Tracks joined, as the
 	// join found it, which taking them back restores.
 	JoinGrouping *string `json:"-"`
+}
+
+// UploadMetadata is a File an Upload added, and how it gets its metadata:
+// listed for the user to identify, or filled in automatically in its turn.
+type UploadMetadata struct {
+	bun.BaseModel `bun:"table:upload_metadata,alias:um" tstype:"-"`
+
+	ID           int       `bun:",pk,nullzero" json:"id"`
+	CreatedAt    time.Time `json:"-"`
+	UpdatedAt    time.Time `json:"-"`
+	UploadID     int       `bun:",nullzero" json:"-"`
+	UploadBookID int       `bun:",nullzero" json:"upload_book_id"`
+	FileID       int       `bun:",nullzero" json:"file_id"`
+	// Position is its turn within its Book: Files to identify first, and
+	// ebooks before audiobooks.
+	Position int    `bun:",notnull" json:"position"`
+	Mode     string `bun:",nullzero" json:"mode" tstype:"UploadMetadataMode"`
+	State    string `bun:",nullzero" json:"state" tstype:"UploadMetadataState"`
+	// SetsBook marks the first File of a new Book, which can set the Book's
+	// fields. The others change only their own by default.
+	SetsBook bool `bun:",notnull" json:"sets_book"`
+	// The plugin whose result filled it in automatically, with its score,
+	// or why no result could.
+	PluginScope *string  `json:"plugin_scope" tstype:"string | null,required"`
+	PluginID    *string  `json:"plugin_id" tstype:"string | null,required"`
+	PluginName  *string  `json:"plugin_name" tstype:"string | null,required"`
+	Confidence  *float64 `json:"confidence" tstype:"number | null,required"`
+	Error       *string  `json:"error" tstype:"string | null,required"`
+}
+
+// UploadMetadataSettled reports whether a File's metadata needs nothing more
+// from the user or Shisho.
+func UploadMetadataSettled(state string) bool {
+	switch state {
+	case UploadMetadataStateIdentify, UploadMetadataStateWaiting, UploadMetadataStateFilling:
+		return false
+	}
+	return true
 }

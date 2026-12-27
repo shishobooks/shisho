@@ -14,7 +14,14 @@ import {
   Scissors,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import {
   TrackOrderList,
@@ -464,6 +471,7 @@ export const AudiobookRows = ({
   audiobook,
   editable,
   added,
+  metadata,
 }: {
   upload: UploadResponse;
   book: UploadBookResponse;
@@ -471,6 +479,8 @@ export const AudiobookRows = ({
   editable: boolean;
   /** Shown on an audiobook added before the rest of its row's files. */
   added?: boolean;
+  /** How it gets its metadata, or what came of it, from its first Track. */
+  metadata?: (first: UploadFileResponse) => ReactNode;
 }) => {
   const included = new Set(includedFiles(upload, book.id).map((f) => f.id));
   const files = audiobookFiles(upload, audiobook).filter((f) =>
@@ -516,6 +526,7 @@ export const AudiobookRows = ({
             </span>
           )}
         </span>
+        {metadata?.(files[0])}
         {added && (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
             <Check

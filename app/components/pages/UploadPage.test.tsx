@@ -11,6 +11,7 @@ import { setAuth } from "@/testing/auth";
 import type {
   UploadBookResponse,
   UploadFileResponse,
+  UploadMetadataResponse,
   UploadOptionsResponse,
   UploadResponse,
 } from "@/types";
@@ -30,6 +31,7 @@ const options: UploadOptionsResponse = {
       library_path_id: 11,
       path: "/books",
       organizes_files: true,
+      identifies: false,
       unavailable_reason: null,
     },
   ],
@@ -72,6 +74,7 @@ const file = (
   duration_seconds: null,
   track_title: null,
   track_id: null,
+  metadata: null,
   ...overrides,
 });
 
@@ -103,6 +106,7 @@ const book = (
   converting: false,
   blocked: null,
   target_lost: false,
+  metadata: "identify",
   ...overrides,
 });
 
@@ -164,6 +168,8 @@ const uploadOf = (
     files,
     audiobooks: [],
     library_books: [],
+    matches: [],
+    metadata: "identify",
     questions_left: 0,
     pending,
     // As when an Add left it nothing to do, not even a copy left out that
@@ -221,6 +227,7 @@ const renderPage = ({
         return current ?? undefined;
       }
       if (method === "GET" && get) return get(path);
+      if (path === "/plugins/search") return { results: [] };
       answer?.(path, (next) => {
         current = next;
       });
@@ -2325,5 +2332,228 @@ describe("UploadPage questions and corrections", () => {
         screen.getByRole("button", { name: "Add Dune.epub anyway" }),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("UploadPage metadata", () => {
+  beforeEach(() => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    setAuth({ permissions: ["books:read", "books:write", "uploads:write"] });
+  });
+
+  afterEach(() => {
+    toast.dismiss();
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const identifying: UploadOptionsResponse = {
+    ...options,
+    destinations: options.destinations.map((d) => ({ ...d, identifies: true })),
+  };
+
+  const metadataOf = (
+    fileId: number,
+    bookId: number,
+    state: UploadMetadataResponse["state"],
+    overrides: Partial<UploadMetadataResponse> = {},
+  ): UploadMetadataResponse => ({
+    id: fileId,
+    upload_book_id: bookId,
+    book_id: 40 + bookId,
+    file_id: fileId,
+    position: 0,
+    mode: "identify",
+    state,
+    sets_book: true,
+    plugin_scope: null,
+    plugin_id: null,
+    plugin_name: null,
+    confidence: null,
+    error: null,
+    ...overrides,
+  });
+
+  it("chooses Identify or Automatic for a Book, every Book, or one file", async () => {
+    const upload = uploadOf(
+      [book(1), book(2, { metadata: "automatic" })],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { upload_book_id: 1, name: "Dune.mobi" }),
+        file(3, { upload_book_id: 2 }),
+      ],
+    );
+    const { request, user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+    });
+    await flush();
+
+    const all = screen.getByRole("combobox", {
+      name: "Metadata for every book",
+    });
+    expect(all).toHaveTextContent("Mixed");
+    await user.click(all);
+    await user.click(screen.getByRole("option", { name: /^Automatic/ }));
+    await flush();
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Metadata for Book 1" }),
+    );
+    await user.click(screen.getByRole("option", { name: /^Automatic/ }));
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Files of Book 1" }));
+    await user.click(
+      screen.getByRole("combobox", { name: "Metadata for Dune.mobi" }),
+    );
+    await user.click(screen.getByRole("option", { name: /^Automatic/ }));
+    await flush();
+
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/metadata",
+        { upload_id: 3, revision: 5, metadata: "automatic" },
+      ],
+      [
+        "POST",
+        "/uploads/current/books/1/metadata",
+        { upload_id: 3, revision: 5, metadata: "automatic" },
+      ],
+      [
+        "POST",
+        "/uploads/current/files/2/metadata",
+        { upload_id: 3, revision: 5, metadata: "automatic" },
+      ],
+    ]);
+  });
+
+  it("offers no choice to a role that can't edit books, which gets Automatic", async () => {
+    setAuth({ permissions: ["books:read", "uploads:write"] });
+    renderPage({
+      upload: uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      uploadOptions: identifying,
+    });
+    await flush();
+
+    expect(
+      screen.queryByRole("combobox", { name: /^Metadata for/ }),
+    ).toBeNull();
+    expect(screen.getByText("Automatic")).toBeInTheDocument();
+  });
+
+  it("offers no choice for a library without metadata plugins, and links to edit the Book once added", async () => {
+    renderPage({
+      upload: uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+    });
+    await flush();
+    expect(
+      screen.queryByRole("combobox", { name: /^Metadata for/ }),
+    ).toBeNull();
+    expect(screen.getByText("No metadata plugins")).toBeInTheDocument();
+    cleanup();
+    vi.restoreAllMocks();
+
+    renderPage({
+      upload: uploadOf(
+        [book(1, { status: "added", book_id: 42 })],
+        [file(1, { upload_book_id: 1, status: "added", file_id: 7 })],
+      ),
+    });
+    await flush();
+    expect(screen.getByRole("link", { name: "Edit the book" })).toHaveAttribute(
+      "href",
+      "/libraries/1/books/42",
+    );
+  });
+
+  it("keeps the Upload open while files wait to be checked, and leads to them", async () => {
+    const scrolled = vi
+      .spyOn(HTMLElement.prototype, "scrollIntoView")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: false })),
+    );
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 0;
+    });
+    const upload = {
+      ...uploadOf(
+        [book(1, { status: "added", book_id: 41 })],
+        [file(1, { upload_book_id: 1, status: "added", file_id: 7 })],
+      ),
+      matches: [metadataOf(7, 1, "identify")],
+      pending: true,
+      complete: false,
+    };
+    const { user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/books/41"
+          ? { id: 41, library_id: 1, title: "Book 1", files: [] }
+          : [],
+    });
+    await flush();
+
+    expect(screen.getByText("1 file to check")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Finish upload|Done/ }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Check 1 file" }));
+    await flush();
+    expect(scrolled).toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", {
+        name: /Check the matches|Unmatched files/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("says what came of each file once added", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { status: "added", book_id: 41 })],
+        [
+          file(1, { upload_book_id: 1, status: "added", file_id: 7 }),
+          file(2, {
+            upload_book_id: 1,
+            status: "added",
+            file_id: 8,
+            name: "Dune.mobi",
+          }),
+          file(3, {
+            upload_book_id: 1,
+            status: "added",
+            file_id: 9,
+            name: "Dune.cbz",
+          }),
+        ],
+      ),
+      matches: [
+        metadataOf(7, 1, "accepted"),
+        metadataOf(8, 1, "filled", {
+          mode: "automatic",
+          plugin_name: "Alpha",
+        }),
+        metadataOf(9, 1, "no_match", { mode: "automatic" }),
+      ],
+    };
+    const { user } = renderPage({ upload, uploadOptions: identifying });
+    await flush();
+
+    expect(
+      screen.getByText(
+        "Identified, Filled in automatically, and No match found",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Files of Book 1" }));
+    expect(screen.getByText("Identified")).toBeInTheDocument();
+    expect(screen.getByText("Filled in automatically")).toBeInTheDocument();
+    expect(screen.getByText("No match found")).toBeInTheDocument();
   });
 });

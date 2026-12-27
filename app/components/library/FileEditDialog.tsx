@@ -102,6 +102,8 @@ interface FileEditDialogProps {
   book?: Book;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once a change is saved, not when the dialog closes unchanged. */
+  onSaved?: () => void;
 }
 
 // Extract YYYY-MM-DD from an ISO 8601 date string
@@ -120,6 +122,7 @@ export function FileEditDialog({
   book,
   open,
   onOpenChange,
+  onSaved,
 }: FileEditDialogProps) {
   const filePageUrl = useFilePageUrl();
   const [narrators, setNarrators] = useState<string[]>(
@@ -761,6 +764,7 @@ export function FileEditDialog({
       }
       return;
     }
+    onSaved?.();
 
     // Reset initial values so hasChanges becomes false, then close via effect.
     // For coverPage, use pendingCoverPage if set, otherwise keep the current

@@ -720,7 +720,10 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_files")
 	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_metadata")
+	require.NoError(t, err)
 	fileID := resp.Files[0].ID
+	automatic := models.UploadMetadataAutomatic
 
 	for _, req := range []struct {
 		method, path string
@@ -740,6 +743,11 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{fileID}}},
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerSeparate, JoinFileID: 1}},
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/remove", at(resp)},
+		{http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: automatic}},
+		{http.MethodPost, "/api/uploads/current/books/1/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: automatic}},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/metadata", fileID), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: &automatic}},
+		{http.MethodPost, "/api/uploads/current/matches/1", uploads.SettlePayload{UploadID: resp.ID, Outcome: models.UploadMetadataStateSkipped}},
+		{http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)
@@ -837,7 +845,7 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 23)
+	require.Len(t, routes, 28)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {

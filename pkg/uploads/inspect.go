@@ -654,7 +654,8 @@ func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Up
 		TargetBookID:  &bookID,
 		// Chosen by the user, so it isn't asked about, though an answer
 		// says a Book deleted since is gone.
-		Answer: ptr(models.UploadBookAnswerExisting),
+		Answer:   ptr(models.UploadBookAnswerExisting),
+		Metadata: upload.Metadata,
 	}
 	if _, err := db.NewInsert().Model(book).Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)
@@ -820,6 +821,7 @@ func (s *Service) bookFor(ctx context.Context, db bun.IDB, upload *models.Upload
 		Status:        models.UploadBookStatusReview,
 		LibraryID:     upload.LibraryID,
 		LibraryPathID: upload.LibraryPathID,
+		Metadata:      upload.Metadata,
 	}
 	if _, err := db.NewInsert().Model(book).Exec(ctx); err != nil {
 		return 0, errors.WithStack(err)

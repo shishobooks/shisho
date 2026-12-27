@@ -78,6 +78,11 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 			Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		// Files still to identify keep the metadata they came with, and
+		// the automatic Files waiting on them take their turn.
+		if err := s.skipIdentify(ctx, tx, upload.ID); err != nil {
+			return err
+		}
 		added, err := tx.NewSelect().Model((*models.UploadBook)(nil)).Where("upload_id = ?", upload.ID).Count(ctx)
 		if err != nil {
 			return errors.WithStack(err)
@@ -97,6 +102,7 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 	for _, f := range dropped {
 		s.removeHeld(f)
 	}
+	s.startFilling(upload.ID)
 	s.publish(upload)
 	return nil
 }
@@ -211,7 +217,7 @@ func (s *Service) recover(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return s.recoverFilling(ctx)
 }
 
 // clearUnheld deletes files Shisho made in upload_dir for files no Upload

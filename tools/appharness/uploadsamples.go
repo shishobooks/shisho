@@ -29,6 +29,15 @@ const uploadSampleDRM = `<?xml version="1.0"?>
   </enc:EncryptedData>
 </encryption>`
 
+// uploadSampleTitles are the titles of the sample files to upload, so the
+// QA metadata plugins (qaplugins.go) can find them.
+var uploadSampleTitles = []string{
+	"The Salt Road", "Lanterns at Low Tide", "A Field Guide to Fog", "Winter in Kessel",
+	"The Quiet Orchard", "Starling Vol. 1", "Starling Vol. 2", "The Long Voyage",
+	"The Tide Atlas", "Glass Harbor", "Two Rivers", "The Quiet Hours",
+	"North Wind", "South Wind", "Low Fog",
+}
+
 // writeUploadSamples writes files to drop on the upload page into dir: a
 // folder of unrelated ebooks, one title as an EPUB and a PDF in different
 // folders, comics, a file of bigSize bytes or so, files Shisho skips or

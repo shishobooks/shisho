@@ -1034,17 +1034,21 @@ func TestUpload_ATrackChosenTwiceAddedAnywayIsItsOwnAudiobook(t *testing.T) {
 	again := source{path: filepath.Join(src, "B", "01 Dune.mp3"), folder: "B"}
 	require.NoError(t, os.WriteFile(again.path, data, 0o600))
 
-	resp := f.sendAll(f.create(first, again), first, again)
+	f.sendAll(f.create(first, again), first, again)
+	resp := f.add()
+	require.False(t, resp.Pending)
+	// Either copy can be the one added: its Book is first when its file
+	// is inspected first.
 	var keptID, twiceID int
 	for _, fr := range resp.Files {
-		if fr.Folder == "B" {
-			twiceID = fr.ID
-		} else {
+		if fr.Status == models.UploadFileStatusAdded {
 			keptID = fr.ID
+		} else {
+			twiceID = fr.ID
 		}
 	}
-	resp = f.add()
-	require.False(t, resp.Pending)
+	require.NotZero(t, keptID)
+	require.NotZero(t, twiceID)
 	added := uploadFileResp(t, resp, keptID)
 	require.NotNil(t, added.UploadAudiobookID)
 

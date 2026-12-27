@@ -534,7 +534,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	pluginIdentifyGroup := e.Group("/plugins")
 	pluginIdentifyGroup.Use(authMiddleware.Authenticate)
 	pluginIdentifyGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
-	plugins.RegisterIdentifyRoutes(pluginIdentifyGroup, pluginService, pm, enrichDeps)
+	plugins.RegisterIdentifyRoutes(pluginIdentifyGroup, pluginService, pm, db, enrichDeps)
 
 	// Identifier types: book and file pages read them for every role, so they
 	// need only books:read. Keep them out of the config:write management group

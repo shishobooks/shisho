@@ -94,7 +94,7 @@ func (f *fixture) seed(dir string, title string, write func(dir string)) *models
 func (f *fixture) libraryBook(id int) *models.Book {
 	f.t.Helper()
 	b := &models.Book{}
-	require.NoError(f.t, f.db.NewSelect().Model(b).Relation("Files").Where("b.id = ?", id).Scan(f.ctx))
+	require.NoError(f.t, f.db.NewSelect().Model(b).Relation("Files").Relation("Files.Publisher").Where("b.id = ?", id).Scan(f.ctx))
 	return b
 }
 

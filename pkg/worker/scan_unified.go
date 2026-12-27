@@ -4045,6 +4045,9 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 			logWarn("enricher search failed", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 				"error": sErr.Error(),
 			}))
+			if outcome := enrichOutcomeFrom(ctx); outcome != nil {
+				outcome.Failures = append(outcome.Failures, pluginLabel(rt)+" failed: "+sErr.Error())
+			}
 			continue
 		}
 		if searchResp == nil || len(searchResp.Results) == 0 {
@@ -4126,6 +4129,11 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		enricherSource := models.PluginDataSource(rt.Scope(), rt.PluginID())
 		mergeEnrichedMetadata(&enrichedMeta, filteredMetadata, enricherSource)
 		enrichedMeta.DataSource = enricherSource
+		if outcome := enrichOutcomeFrom(ctx); outcome != nil {
+			outcome.Applied = true
+			outcome.PluginScope, outcome.PluginID, outcome.PluginName = rt.Scope(), rt.PluginID(), pluginLabel(rt)
+			outcome.Confidence = winner.metadata.Confidence
+		}
 	}
 
 	// Merge file-parsed metadata as fallback and apply page-based cover
