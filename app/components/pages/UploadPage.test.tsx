@@ -160,8 +160,22 @@ const uploadOf = (
     library_books: [],
     questions_left: 0,
     pending,
-    // As when an Add left it nothing to do.
-    complete: !pending && books.some((b) => b.status === "added"),
+    // As when an Add left it nothing to do, not even a copy left out that
+    // can still be added.
+    complete:
+      !pending &&
+      books.some((b) => b.status === "added") &&
+      !files.some(
+        (f) =>
+          f.status === "ready" &&
+          f.copy_answer === "leave_out" &&
+          books.some(
+            (b) =>
+              b.id === f.upload_book_id &&
+              (b.status === "review" ||
+                (b.status === "added" && b.book_id !== null)),
+          ),
+      ),
   };
 };
 
@@ -462,6 +476,38 @@ describe("UploadPage", () => {
     expect(writes(request)).toEqual([
       ["POST", "/uploads/current/finish", { upload_id: 3, revision: 5 }],
     ]);
+  });
+
+  it("waits for the user after the rest is taken out, even with a Book added", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, { status: "added", book_id: 42 }),
+          { ...book(2, { title: "Map" }), status: "removed" as const },
+        ],
+        [
+          file(1, { upload_book_id: 1, status: "added" }),
+          file(2, { name: "map.pdf", upload_book_id: 2, status: "removed" }),
+        ],
+      ),
+      complete: false,
+    };
+    renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.queryByRole("heading", { name: "Upload complete" }),
+    ).toBeNull();
+    // Something was added, which the status marks.
+    expect(
+      screen.getByText("1 book added").closest("div")!.querySelector("svg"),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Put map.pdf back" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Finish upload" }),
+    ).toBeInTheDocument();
   });
 
   it("lists removed files without putting them back once the Upload is done", async () => {
@@ -1995,6 +2041,41 @@ describe("UploadPage questions and corrections", () => {
           { upload_id: 3, revision: 5, answer: "add" },
         ],
       ]);
+    });
+
+    it("doesn't count an audiobook still asked about as a copy in a Book question", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              match_book_id: 41,
+              question: "in_library",
+            }),
+          ],
+          [
+            file(1, { name: "Dune.epub", upload_book_id: 1 }),
+            {
+              ...track(2, "01 Dune.mp3", "One"),
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              asking_copy: true,
+            },
+            track(3, "02 Dune.mp3", "Two"),
+            track(4, "03 Dune.mp3", "Three"),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [2, 3, 4] })],
+        library_books: [dune],
+        questions_left: 2,
+      };
+      renderPage({ upload });
+      await flush();
+      const question = screen
+        .getByText(/to that book\?/)
+        .closest("li") as HTMLElement;
+      expect(question).toHaveTextContent(/Add this file to that book\?/);
+      expect(within(question).queryByText("MP3")).toBeNull();
     });
 
     it("isn't complete while a copy left out can still be added", async () => {

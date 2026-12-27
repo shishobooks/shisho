@@ -65,7 +65,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 	}
 	var matches []int
 	for _, b := range books {
-		for _, id := range []*int{b.MatchBookID, b.TargetBookID} {
+		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {
 				matches = append(matches, *id)
 			}
@@ -203,9 +203,12 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 func (r *review) askingCopy(f *models.UploadFile) bool {
 	// An audiobook is asked about once, and only when every Track is a
 	// copy.
-	if r.copyAsker(f) == nil {
-		return false
-	}
+	return r.copyAsker(f) != nil && r.copyOpen(f)
+}
+
+// copyOpen reports whether the question a copy asks, for itself or its
+// audiobook, is unanswered.
+func (r *review) copyOpen(f *models.UploadFile) bool {
 	// Still asked while it converts again for another Library.
 	if f.CopyOfFileID == nil || r.lostCopies[*f.CopyOfFileID] || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
 		return false
@@ -254,6 +257,7 @@ func (r *review) question(b *models.UploadBook) (*string, bool) {
 		for _, f := range r.included(b.ID) {
 			if !r.waitingOnCopy(f) {
 				ready = true
+				break
 			}
 		}
 		if !ready {
@@ -364,6 +368,28 @@ func (r *review) addable(b *models.UploadBook) bool {
 	}
 	for _, f := range r.included(b.ID) {
 		if f.Status == models.UploadFileStatusReady {
+			return true
+		}
+	}
+	return false
+}
+
+// complete reports whether an Add, the user's last change, has left the
+// Upload nothing to do. Taking out what's left never completes it, so what
+// was taken out can be put back until the user finishes it.
+func (r *review) complete() bool {
+	return r.upload.AddedLast && !r.pending() && !r.copiesToAdd()
+}
+
+// copiesToAdd reports whether a copy left out can still be added: one of a
+// Book in the review, or of one added since, which then goes to the
+// library's Book that one became.
+func (r *review) copiesToAdd() bool {
+	for _, f := range r.files {
+		if f.Status != models.UploadFileStatusReady || !leftOut(f) || f.UploadBookID == nil {
+			continue
+		}
+		if b := r.book(*f.UploadBookID); b != nil && (b.Status == models.UploadBookStatusReview || (b.Status == models.UploadBookStatusAdded && b.BookID != nil)) {
 			return true
 		}
 	}

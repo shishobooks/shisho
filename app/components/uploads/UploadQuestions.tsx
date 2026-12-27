@@ -20,8 +20,8 @@ import {
   audiobookFiles,
   audiobookOf,
   fileTrackRow,
-  hasCopyQuestion,
   includedFiles,
+  isLibraryTrackRow,
   joinRows,
   keepOwnOrder,
   keySlot,
@@ -262,12 +262,15 @@ const BookQuestion = ({
       ? libraryBook(upload, book.target_book_id)
       : undefined;
   const here = libraryName(book.library_id) ?? "this library";
-  // Not a copy still to be answered, which may yet be left out, unless
-  // every file is one.
+  // Not a copy still to be answered, which may yet be left out, nor the
+  // rest of an audiobook it asks for, unless every file is one.
   const included = includedFiles(upload, book.id);
-  const decided = included.filter(
-    (f) => f.copy_answer !== null || !hasCopyQuestion(upload, f),
+  const asked = new Set(
+    upload.files
+      .filter((f) => f.asking_copy)
+      .flatMap((f) => audiobookOf(upload, f.id)?.file_ids ?? [f.id]),
   );
+  const decided = included.filter((f) => !asked.has(f.id));
   const files = decided.length > 0 ? decided : included;
   const types = [...new Set(files.map(addedType))];
   const save = (value: "existing" | "new", otherBookId?: number) =>
@@ -434,9 +437,7 @@ const JoinQuestion = ({
   const [rows, setRows] = useRows(joinRows(upload, audiobook));
   if (!join) return null;
   // The File's own Tracks, in the order they play.
-  const own = joinRows(upload, audiobook).filter((r) =>
-    r.key.startsWith("track:"),
-  );
+  const own = joinRows(upload, audiobook).filter(isLibraryTrackRow);
   const match = libraryBook(upload, join.book_id);
   const files = audiobookFiles(upload, audiobook);
   const type = fileTypeLabel(join.file_type);
@@ -513,7 +514,7 @@ const JoinQuestion = ({
     >
       <TrackOrderList
         disabled={answer.isPending}
-        isLocked={(row) => row.key.startsWith("track:")}
+        isLocked={isLibraryTrackRow}
         onReorder={(next) => setRows(keepOwnOrder(next, own))}
         rows={rows}
       />

@@ -332,7 +332,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		LibraryBooks:  []UploadLibraryBook{},
 		QuestionsLeft: r.questionsLeft(),
 		Pending:       r.pending(),
-		Complete:      upload.Complete && !r.pending(),
+		Complete:      r.complete(),
 	}
 	ids := map[int]bool{}
 	if upload.BookID != nil {
@@ -478,10 +478,10 @@ func (s *Service) touch(ctx context.Context, db bun.IDB, upload *models.Upload, 
 	upload.UpdatedAt = now
 	columns := []string{"active_at", "updated_at"}
 	if userChange {
-		// Complete again only once an Add leaves nothing to do.
+		// An Add sets it again after this.
 		upload.Revision++
-		upload.Complete = false
-		columns = append(columns, "revision", "complete")
+		upload.AddedLast = false
+		columns = append(columns, "revision", "added_last")
 	}
 	_, err := db.NewUpdate().Model(upload).Column(columns...).WherePK().Exec(ctx)
 	return errors.WithStack(err)

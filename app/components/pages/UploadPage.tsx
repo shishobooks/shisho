@@ -1450,8 +1450,7 @@ const Review = ({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold">
-            {/* Not complete while a copy left out can still be added. */}
-            {done && leftOut.length === 0
+            {done
               ? "Upload complete"
               : into
                 ? `Add files to ${into.title}`

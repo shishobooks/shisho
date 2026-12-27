@@ -16,8 +16,8 @@ import (
 )
 
 // Create starts an Upload of the files the browser is about to send. A user
-// has one Upload open at a time: one with nothing left to add is finished
-// first, and otherwise ErrUploadOpen is returned. Hidden files, Shisho's
+// has one Upload open at a time: one an Add completed is finished first,
+// and otherwise ErrUploadOpen is returned. Hidden files, Shisho's
 // own sidecars and covers, and files the supplement exclusion patterns
 // match are left out. Empty files are listed as damaged and never sent. A
 // file of a type Shisho can't open is sent, since a converter may make a
@@ -178,8 +178,9 @@ func newStorageID(name string) (string, error) {
 	return hex.EncodeToString(b) + strings.ToLower(models.FileExtensionForPath(name)), nil
 }
 
-// endIfDone ends the user's open Upload when it has nothing left to arrive
-// or add, and returns ErrUploadOpen when it has.
+// endIfDone ends the user's open Upload when an Add completed it, and
+// returns ErrUploadOpen when none has. One whose files were all taken out
+// waits for the user, who can still put them back.
 func (s *Service) endIfDone(ctx context.Context, user *models.User) error {
 	for {
 		existing, err := s.openUpload(ctx, s.db, user.ID)
@@ -216,11 +217,11 @@ func (s *Service) endLockedIfDone(ctx context.Context, user *models.User, upload
 	if _, adding := s.adding.Load(existing.ID); adding {
 		return false, ErrUploadOpen
 	}
-	pending, err := s.hasPending(ctx, existing)
+	r, err := s.loadReview(ctx, s.db, existing)
 	if err != nil {
 		return false, err
 	}
-	if pending {
+	if !r.complete() {
 		return false, ErrUploadOpen
 	}
 	return true, s.end(ctx, existing)

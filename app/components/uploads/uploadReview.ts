@@ -128,7 +128,6 @@ export const audiobookFiles = (
 export const audiobookOf = (upload: UploadResponse, fileId: number) =>
   upload.audiobooks.find((a) => a.file_ids.includes(fileId));
 
-/** An Upload's file as a row of a Track order list. */
 /**
  * Each file's name with the folders the others don't share, as "Disc 1/01
  * Dune.mp3", so Tracks of one name in two discs can be told apart.
@@ -147,6 +146,7 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
   return files.map((f, i) => [...parts[i].slice(shared), f.name].join("/"));
 };
 
+/** An Upload's file as a row of a Track order list. */
 export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => ({
   key: `file:${f.id}`,
   path: f.folder ? `${f.folder}/${f.name}` : f.name,
@@ -192,6 +192,10 @@ export const joinRows = (
 export const slotKey = (slot: UploadTrackSlot) =>
   slot.track_id !== null ? `track:${slot.track_id}` : `file:${slot.file_id}`;
 
+/** Whether a join order's row is one of the library File's own Tracks. */
+export const isLibraryTrackRow = (row: TrackOrderRow) =>
+  row.key.startsWith("track:");
+
 /** The place in a join order a row's key names. */
 export const keySlot = (key: string): UploadTrackSlot =>
   key.startsWith("track:")
@@ -209,7 +213,7 @@ export const keepOwnOrder = (
 ): TrackOrderRow[] => {
   let next = 0;
   return rows.map((row) =>
-    row.key.startsWith("track:") ? (own[next++] ?? row) : row,
+    isLibraryTrackRow(row) ? (own[next++] ?? row) : row,
   );
 };
 

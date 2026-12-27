@@ -1243,6 +1243,9 @@ func TestUpload_TakingOutTheLastFileLeavesTheUploadOpen(t *testing.T) {
 	resp = decode[uploads.UploadResponse](t, rec)
 	assert.False(t, resp.Pending)
 	assert.False(t, resp.Complete)
+	// Starting another doesn't end it either, so the file isn't lost.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{LibraryID: &f.lib.ID, Files: []uploads.CreateUploadFile{{Name: "Other.epub", Size: 10}}})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 
 	// It can still be put back, and finishing is the user's to do.
 	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", id), at(resp))
@@ -1270,6 +1273,33 @@ func TestUpload_TakingOutTheLastBookAfterAnAddLeavesTheUploadOpen(t *testing.T) 
 	assert.False(t, resp.Complete)
 
 	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Neuromancer.epub").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
+}
+
+// What settles after an Add, as a file found damaged once it arrives,
+// doesn't keep the Upload from completing.
+func TestUpload_AnAddCompletesAnUploadOnceTheRestSettles(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	broken := source{path: writeFile(t, src, "Broken.epub", "this is not a zip")}
+	f.sendAll(f.create(dune, broken), dune)
+	resp := f.add()
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+
+	resp = f.sendAll(f.current(), broken)
+	require.NotNil(t, file(t, resp, "Broken.epub").Problem)
+	assert.False(t, resp.Pending)
+	assert.True(t, resp.Complete)
+
+	// Taking out the damaged file is a change of the user's, which leaves
+	// finishing to them.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Broken.epub").ID), at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp = decode[uploads.UploadResponse](t, rec)
 	assert.False(t, resp.Pending)

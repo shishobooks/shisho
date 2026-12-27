@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -37,7 +38,7 @@ func (e *addError) Error() string { return e.reason }
 // in the background, while the rest keep arriving. Nothing is added while
 // a question is unanswered.
 func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error) {
-	return s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.changeAs(ctx, user, payload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		r, err := s.loadReview(ctx, tx, upload)
 		if err != nil {
 			return err
@@ -129,27 +130,9 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 		if err := s.touch(ctx, s.db, upload, false); err != nil {
 			logger.FromContext(ctx).Err(err).Error("failed to record activity on an upload")
 		}
-		if err := s.completeIfDone(ctx, upload); err != nil {
-			logger.FromContext(ctx).Err(err).Error("failed to complete an upload")
-		}
 		unlock()
 		s.publish(upload)
 	}
-}
-
-// completeIfDone marks upload complete when the Add has left it nothing to
-// do. Callers hold the Upload's lock.
-func (s *Service) completeIfDone(ctx context.Context, upload *models.Upload) error {
-	r, err := s.loadReview(ctx, s.db, upload)
-	if err != nil {
-		return err
-	}
-	if r.pending() {
-		return nil
-	}
-	upload.Complete = true
-	_, err = s.db.NewUpdate().Model(upload).Column("complete").WherePK().Exec(ctx)
-	return errors.WithStack(err)
 }
 
 // placement is one file a Book's file puts in its Library: the file
@@ -542,7 +525,8 @@ func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder stri
 	if s.beforeImport != nil {
 		s.beforeImport(final)
 	}
-	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, ImportOptions{IntoBookID: *bookID, Supplement: f.Supplement, KeepFileIDs: opts.KeepFileIDs, OneOfTracks: opts.OneOfTracks})
+	opts.IntoBookID, opts.Supplement = *bookID, f.Supplement
+	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, opts)
 	if err != nil {
 		return err
 	}
@@ -852,6 +836,12 @@ func uniqueName(name string, taken map[string]bool) string {
 	return candidate
 }
 
+// isDirNotEmpty reports whether err is from removing a folder that isn't
+// empty.
+func isDirNotEmpty(err error) bool {
+	return errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST)
+}
+
 // tempPath is where a file is moved before it takes its name in a Library,
 // hidden so it's never taken for a Book's file while partly copied.
 func tempPath(final string) string {
@@ -945,8 +935,9 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		}
 	}
 	// Disc folders, read before the placed paths are cleared: a new Book's,
-	// and one a disc that joined a library's File was put in.
-	var discDirs []string
+	// and one a disc that joined a library's File was put in, which may be
+	// the library's own.
+	var discDirs, joinedDirs []string
 	for _, f := range files {
 		if f.PlacedPath == nil || !isAudio(f) {
 			continue
@@ -954,8 +945,11 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		dir := filepath.Dir(*f.PlacedPath)
 		ours := book.Folder != nil && discFolder(f) != "" && fileutils.PathInside(dir, *book.Folder) && dir != *book.Folder
 		joined := book.Folder == nil && models.IsDiscFolder(filepath.Base(dir), filepath.Base(filepath.Dir(dir)))
-		if (ours || joined) && !slices.Contains(discDirs, dir) {
+		if ours && !slices.Contains(discDirs, dir) {
 			discDirs = append(discDirs, dir)
+		}
+		if joined && !slices.Contains(joinedDirs, dir) {
+			joinedDirs = append(joinedDirs, dir)
 		}
 	}
 	for _, f := range files {
@@ -968,9 +962,15 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		}
 	}
 	// Disc folders first, which keep the Book's folder from looking empty.
-	// Only empty ones go, so a library's own disc folder stays.
+	// Only empty ones go, so a library's own disc folder stays, with
+	// whatever it holds.
 	for _, dir := range discDirs {
 		if _, err := fileutils.CleanupEmptyDirectory(dir, fileutils.DirectoryCleanupPatterns()...); err != nil {
+			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
+		}
+	}
+	for _, dir := range joinedDirs {
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) && !isDirNotEmpty(err) {
 			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
 		}
 	}
@@ -1298,16 +1298,22 @@ func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Libra
 // joinFolder is the folder within the Book folder dir that an upload file
 // joining the File of tracks goes in, "" for dir itself: beside Tracks in
 // disc folders, a disc goes in one of its own, named for the folder it was
-// chosen in when that's a disc folder, as "CD2" chosen alone.
+// chosen in when that's a disc folder, as "CD2" chosen alone. Never one
+// that's a link, which could lead out of the library.
 func joinFolder(f *models.UploadFile, tracks []*models.FileTrack, dir string) string {
 	inDiscs := false
 	for _, t := range tracks {
 		inDiscs = inDiscs || filepath.Dir(t.Filepath) != dir
 	}
-	if base := path.Base(f.Folder); inDiscs && f.Folder != "" && models.IsDiscFolder(base, filepath.Base(dir)) {
-		return fileutils.SanitizeFilename(base)
+	base := path.Base(f.Folder)
+	if !inDiscs || f.Folder == "" || !models.IsDiscFolder(base, filepath.Base(dir)) {
+		return ""
 	}
-	return ""
+	name := fileutils.SanitizeFilename(base)
+	if info, err := os.Lstat(filepath.Join(dir, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
+	return name
 }
 
 // takeBackTracks returns the audio files of a Book that couldn't be

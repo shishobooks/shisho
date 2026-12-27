@@ -659,15 +659,21 @@ func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Up
 // known yet.
 func (r *review) folderArriving(folder string) bool {
 	top, _, _ := strings.Cut(folder, "/")
+	return r.arrivingTops()[top]
+}
+
+// arrivingTops are the top folders of files still arriving or being
+// checked, found in one pass, so checking an audiobook of many Tracks
+// doesn't read every file once for each Track.
+func (r *review) arrivingTops() map[string]bool {
+	tops := map[string]bool{}
 	for _, f := range r.files {
-		if f.Status != models.UploadFileStatusWaiting && f.Status != models.UploadFileStatusChecking {
-			continue
-		}
-		if other, _, _ := strings.Cut(f.Folder, "/"); other == top {
-			return true
+		if f.Status == models.UploadFileStatusWaiting || f.Status == models.UploadFileStatusChecking {
+			top, _, _ := strings.Cut(f.Folder, "/")
+			tops[top] = true
 		}
 	}
-	return false
+	return tops
 }
 
 // folderBook is the Book in the review that the main files in folder, or

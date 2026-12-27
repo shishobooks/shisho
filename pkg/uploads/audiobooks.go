@@ -282,7 +282,9 @@ func (r *review) joinChanged(a *models.UploadAudiobook) bool {
 	}
 	lf := r.joinFile(a)
 	if lf == nil {
-		return *a.Answer == models.UploadAudiobookAnswerTracks
+		// One that's become a copy as a whole is another recording once
+		// added anyway, whatever was answered before.
+		return *a.Answer == models.UploadAudiobookAnswerTracks && r.audiobookCopyOf(r.audiobookFiles(a.ID)) == 0
 	}
 	if a.JoinFileID == nil || *a.JoinFileID != lf.ID {
 		return true
@@ -369,12 +371,12 @@ func (r *review) asksOrder(a *models.UploadAudiobook) bool {
 // askingAudiobookCopy reports whether Shisho is asking whether to add an
 // audiobook that's a copy, which is asked of one of its Tracks.
 func (r *review) askingAudiobookCopy(id int) bool {
-	for _, f := range r.audiobookFiles(id) {
-		if r.askingCopy(f) {
-			return true
-		}
+	a := r.audiobook(id)
+	if a == nil {
+		return false
 	}
-	return false
+	asker := r.audiobookAsker(a)
+	return asker != nil && r.copyOpen(asker)
 }
 
 // askingOrder is asked once no file that could join the audiobook is still
@@ -389,8 +391,12 @@ func (r *review) askingOrder(a *models.UploadAudiobook) bool {
 // user can't split, combine, or order it until they're in, since one pinned
 // never takes another file.
 func (r *review) audiobookArriving(a *models.UploadAudiobook) bool {
+	tops := r.arrivingTops()
+	if len(tops) == 0 {
+		return false
+	}
 	for _, f := range r.audiobookFiles(a.ID) {
-		if r.folderArriving(f.Folder) {
+		if top, _, _ := strings.Cut(f.Folder, "/"); tops[top] {
 			return true
 		}
 	}
@@ -485,17 +491,29 @@ func (r *review) copyAsker(f *models.UploadFile) *models.UploadFile {
 	if f.UploadAudiobookID == nil || !isAudio(f) {
 		return f
 	}
-	// Asked of its first Track that isn't chosen twice in the Upload, which
-	// is left out without asking, once every file that could join it is in.
 	a := r.audiobook(*f.UploadAudiobookID)
-	if a == nil || r.audiobookArriving(a) {
+	if a == nil {
+		return nil
+	}
+	if asker := r.audiobookAsker(a); asker != nil && asker.ID == f.ID {
+		return f
+	}
+	return nil
+}
+
+// audiobookAsker is the Track that asks whether an audiobook that's a copy
+// as a whole is added: its first that isn't chosen twice in the Upload,
+// which is left out without asking, once every file that could join it is
+// in. Nil when it isn't a copy.
+func (r *review) audiobookAsker(a *models.UploadAudiobook) *models.UploadFile {
+	if r.audiobookArriving(a) {
 		return nil
 	}
 	files := orderedTracks(a, slices.DeleteFunc(r.audiobookFiles(a.ID), func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil }))
-	if len(files) == 0 || files[0].ID != f.ID || r.audiobookCopyOf(files) == 0 {
+	if len(files) == 0 || r.audiobookCopyOf(files) == 0 {
 		return nil
 	}
-	return f
+	return files[0]
 }
 
 // audiobookTitle is the title an audiobook gives its Book: its album, else
@@ -808,25 +826,49 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 			}
 		}
 		if len(lf.Tracks) > 0 {
-			dir := fileutils.AudioBookDir(lf.Tracks[0].Filepath, nil)
-			for _, f := range tracks {
-				item.JoinPaths = append(item.JoinPaths, path.Join(joinFolder(f, lf.Tracks, dir), placedName(f)))
-			}
+			item.JoinPaths = joinPaths(lf, tracks)
 		}
 	}
 	item.Joined = r.joined(a, tracks)
 	return item, true
 }
 
+// joinPaths are where tracks joining the library File lf go in its Book's
+// folder, named as placing them names them: a name another of them took, or
+// one of lf's own Tracks has there, gets a number. A preview, since what's
+// on disk by then can still take a name.
+func joinPaths(lf *models.File, tracks []*models.UploadFile) []string {
+	dir := fileutils.AudioBookDir(lf.Tracks[0].Filepath, nil)
+	own := map[string]bool{}
+	for _, t := range lf.Tracks {
+		own[strings.ToLower(t.Filepath)] = true
+	}
+	taken := map[string]bool{}
+	out := make([]string, 0, len(tracks))
+	for _, f := range tracks {
+		folder := joinFolder(f, lf.Tracks, dir)
+		name := uniqueName(placedName(f), taken)
+		for range 1000 {
+			if !own[strings.ToLower(filepath.Join(dir, folder, name))] {
+				break
+			}
+			name = uniqueName(placedName(f), taken)
+		}
+		out = append(out, path.Join(folder, name))
+	}
+	return out
+}
+
 // joined is where an added audiobook's tracks are in the library's File
 // they joined, nil when they didn't join one or it no longer has them all.
 func (r *review) joined(a *models.UploadAudiobook, tracks []*models.UploadFile) *UploadJoined {
 	b := r.audiobookBook(a)
-	if b == nil || b.Status != models.UploadBookStatusAdded || b.TargetBookID == nil ||
+	// Nothing of a Book in a library the user can no longer reach.
+	if b == nil || b.Status != models.UploadBookStatusAdded || r.target(b) == nil ||
 		a.Answer == nil || *a.Answer != models.UploadAudiobookAnswerTracks || a.JoinFileID == nil {
 		return nil
 	}
-	for _, lf := range r.libraryAudio[*b.TargetBookID] {
+	for _, lf := range r.libraryAudio[*r.target(b)] {
 		if lf.ID != *a.JoinFileID {
 			continue
 		}

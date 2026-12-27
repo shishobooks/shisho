@@ -142,8 +142,9 @@ func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.
 	if from == nil || from.Status != models.UploadBookStatusAdded {
 		return ErrNotInReview
 	}
-	if from.BookID == nil {
-		// The Book it became was deleted since.
+	if from.BookID == nil || r.unreachable[*from.BookID] {
+		// The Book it became was deleted since, or is in a library the
+		// user can no longer reach.
 		return ErrLibraryBookNotFound
 	}
 	to, err := s.bookGoingTo(ctx, tx, upload, r, *from.BookID)
@@ -161,7 +162,14 @@ func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.
 	}
 	for _, f := range moving {
 		f.UploadBookID, f.CopyAnswer, f.UpdatedAt = &to.ID, ptr(models.UploadCopyAnswerAdd), s.now()
-		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+		// Out of an audiobook with files that stay, as an added Track chosen
+		// twice, into one of its own.
+		if f.UploadAudiobookID != nil && slices.ContainsFunc(r.audiobookFiles(*f.UploadAudiobookID), func(o *models.UploadFile) bool {
+			return !slices.Contains(moving, o)
+		}) {
+			f.UploadAudiobookID = nil
+		}
+		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "upload_audiobook_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 	}

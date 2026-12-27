@@ -12,6 +12,12 @@ import (
 // when it was made against an outdated copy, then saves it as a new
 // revision and answers with the Upload as it now is.
 func (s *Service) change(ctx context.Context, user *models.User, at ChangePayload, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
+	return s.changeAs(ctx, user, at, false, fn)
+}
+
+// changeAs is change, recording whether it's an Add, which an Upload needs
+// as its last change to be complete.
+func (s *Service) changeAs(ctx context.Context, user *models.User, at ChangePayload, add bool, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
@@ -31,7 +37,15 @@ func (s *Service) change(ctx context.Context, user *models.User, at ChangePayloa
 		if err := fn(ctx, tx, upload); err != nil {
 			return err
 		}
-		return s.touch(ctx, tx, upload, true)
+		if err := s.touch(ctx, tx, upload, true); err != nil {
+			return err
+		}
+		if !add {
+			return nil
+		}
+		upload.AddedLast = true
+		_, err := tx.NewUpdate().Model(upload).Column("added_last").WherePK().Exec(ctx)
+		return errors.WithStack(err)
 	})
 	if err != nil {
 		return UploadResponse{}, err

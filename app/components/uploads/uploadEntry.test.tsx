@@ -115,6 +115,26 @@ describe("AddBooksButton", () => {
     ).toBeInTheDocument();
   });
 
+  it("leads back to an Upload whose files were all taken out, not finishing it", async () => {
+    const request = renderButton(
+      {
+        ...doneUpload,
+        files: [{ id: 1, status: "removed", upload_book_id: 5 }],
+        books: [{ id: 5, status: "removed" }],
+        complete: false,
+      } as unknown as UploadResponse,
+      { disabled_reason: null, destinations: [] },
+    );
+    await flush();
+    fireEvent.click(screen.getByRole("link", { name: "Continue upload" }));
+    await flush();
+    expect(request).not.toHaveBeenCalledWith(
+      "POST",
+      "/uploads/current/finish",
+      expect.anything(),
+    );
+  });
+
   it("finishes an Upload that's done, so the page starts a new one", async () => {
     const request = renderButton(doneUpload, {
       disabled_reason: null,
