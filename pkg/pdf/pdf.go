@@ -3,6 +3,8 @@ package pdf
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +90,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	xrt := ctx.XRefTable
 
 	// Extract title
-	title := strings.TrimSpace(xrt.Title)
+	title := bookTitle(xrt.Title)
 
 	// Extract authors (split on comma, ampersand, or semicolon)
 	var authors []mediafile.ParsedAuthor
@@ -293,4 +295,34 @@ func parsePDFDate(s string) (time.Time, bool) {
 	}
 
 	return time.Time{}, false
+}
+
+// sourceDocumentExts are extensions of the documents PDFs are exported
+// from: layout programs, word processors, and the like.
+var sourceDocumentExts = map[string]bool{
+	".ai": true, ".doc": true, ".docx": true, ".dot": true, ".dotx": true,
+	".fm": true, ".htm": true, ".html": true, ".idml": true, ".indd": true,
+	".key": true, ".odp": true, ".odt": true, ".p65": true, ".pages": true,
+	".pdf": true, ".pm6": true, ".ppt": true, ".pptx": true, ".ps": true,
+	".psd": true, ".pub": true, ".qxd": true, ".qxp": true, ".rtf": true,
+	".tex": true, ".txt": true, ".wpd": true,
+}
+
+// officeTitleRE matches the title Microsoft Office gives a PDF it exports:
+// the program, then the document's name.
+var officeTitleRE = regexp.MustCompile(`^Microsoft (Word|PowerPoint|Excel|Publisher) - `)
+
+// bookTitle is the book's title from a PDF's Title, "" when it's the name
+// of the document the PDF was exported from, as InDesign and Word leave
+// ("TempFilePDF.indd", "Microsoft Word - Dune.docx"), so the file's name is
+// used instead.
+func bookTitle(raw string) string {
+	title := strings.TrimSpace(raw)
+	if officeTitleRE.MatchString(title) {
+		return ""
+	}
+	if sourceDocumentExts[strings.ToLower(filepath.Ext(title))] {
+		return ""
+	}
+	return title
 }
