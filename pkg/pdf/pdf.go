@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/fault"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 	"github.com/pkg/errors"
@@ -81,12 +82,26 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	conf := model.NewDefaultConfiguration()
 	conf.ValidationMode = model.ValidationRelaxed
 
-	ctx, err := api.ReadAndValidate(context.Background(), f, conf)
+	ctx, err := api.ReadContext(context.Background(), f, conf)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read PDF")
 	}
 
 	xrt := ctx.XRefTable
+
+	// Validation walks the whole file, including page resources Parse never
+	// reads, and refuses a file over a defect there that viewers ignore, such
+	// as a shading's malformed /BBox. PDFium renders and outlines such files
+	// fine, so read the metadata without validation rather than skip the file.
+	if err := validateContext(ctx); err != nil {
+		log.Warn("PDF failed validation, reading its metadata without it", logger.Data{
+			"path":  path,
+			"error": err.Error(),
+		})
+		if err := readUnvalidatedMetadata(xrt); err != nil {
+			return nil, errors.Wrap(err, "failed to read PDF")
+		}
+	}
 
 	// Extract title
 	title := bookTitle(xrt.Title)
@@ -143,7 +158,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 
 	// Extract language from the PDF document catalog (Lang entry, BCP 47).
 	// The pdfcpu XRefTable does not expose Lang as a dedicated field, but the
-	// catalog dict is accessible via RootDict after ReadAndValidate populates it.
+	// catalog dict is accessible via RootDict once ReadContext reads the file.
 	var language *string
 	if xrt.RootDict != nil {
 		if langObj, ok := xrt.RootDict["Lang"]; ok {
@@ -191,6 +206,50 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 		DataSource:       models.DataSourcePDFMetadata,
 		ReadingDirection: readingDirection,
 	}, nil
+}
+
+// validateContext validates ctx as api.ReadAndValidate does, turning
+// pdfcpu's internal panics into errors.
+func validateContext(ctx *model.Context) (err error) {
+	defer fault.Catch(&err)
+	return api.ValidateContext(context.Background(), ctx)
+}
+
+// readUnvalidatedMetadata fills the fields of xrt that Parse reads and that
+// pdfcpu only sets while validating: the page count, and the document info
+// dictionary's entries. Validation also lets XMP metadata override the info
+// dictionary; this reads the info dictionary alone, and skips any entry it
+// can't decode.
+func readUnvalidatedMetadata(xrt *model.XRefTable) error {
+	if err := xrt.EnsurePageCount(); err != nil {
+		return errors.Wrap(err, "failed to count pages")
+	}
+
+	fields := map[string]*string{
+		"Title":        &xrt.Title,
+		"Author":       &xrt.Author,
+		"Subject":      &xrt.Subject,
+		"Keywords":     &xrt.Keywords,
+		"CreationDate": &xrt.CreationDate,
+	}
+	// A validation that failed partway may have set some of them already.
+	for _, field := range fields {
+		*field = ""
+	}
+
+	if xrt.Info == nil {
+		return nil
+	}
+	info, err := xrt.DereferenceDict(*xrt.Info)
+	if err != nil || info == nil {
+		return nil //nolint:nilerr // the info dictionary is optional, so an unreadable one is the same as none
+	}
+	for key, field := range fields {
+		if value, err := xrt.DereferenceStringOrHexLiteral(info[key], model.V10, nil); err == nil {
+			*field = value
+		}
+	}
+	return nil
 }
 
 // readingDirectionFromCatalog is the Reading Direction a PDF's viewer

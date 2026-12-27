@@ -397,6 +397,13 @@ func writeCatalogPDF(t *testing.T, catalogExtra string, extra ...string) string 
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
 		"<< /Type /Page /Parent 2 0 R >>",
 	}, extra...)
+	return writeObjectsPDF(t, objects, "")
+}
+
+// writeObjectsPDF writes a PDF of objects numbered from 1, whose first object
+// is the catalog, with trailerExtra added to the trailer.
+func writeObjectsPDF(t *testing.T, objects []string, trailerExtra string) string {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("%PDF-1.4\n")
 	offsets := make([]int, len(objects))
@@ -409,7 +416,7 @@ func writeCatalogPDF(t *testing.T, catalogExtra string, extra ...string) string 
 	for _, off := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, trailerExtra, xref)
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 	return path
@@ -480,4 +487,55 @@ func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
 			assert.Equal(t, tt.want, meta.Title)
 		})
 	}
+}
+
+// A PDF that pdfcpu turns down in validation, over a part Parse never reads,
+// still parses: here a shading in a page's resources has a malformed /BBox,
+// which viewers ignore, as a published crochet book's does.
+func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
+	t.Parallel()
+
+	path := writeObjectsPDF(t, []string{
+		"<< /Type /Catalog /Pages 2 0 R /Lang (en-US) /ViewerPreferences << /Direction /R2L >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+		"<< /Type /Page /Parent 2 0 R /Resources << /Shading << /Sh1 4 0 R >> >> >>",
+		"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> /BBox [8 null -1.057 1 1.083] >>",
+		// The title is UTF-16, as many PDFs write it.
+		"<< /Title <FEFF00420069006700200042006F006F006B> /Author (Alpha & Beta) /Subject (Afghans) /Keywords (crochet, patterns) /CreationDate (D:20130705133450Z) >>",
+	}, "/Info 5 0 R")
+
+	meta, err := Parse(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Big Book", meta.Title)
+	require.Len(t, meta.Authors, 2)
+	assert.Equal(t, "Alpha", meta.Authors[0].Name)
+	assert.Equal(t, "Beta", meta.Authors[1].Name)
+	assert.Equal(t, "Afghans", meta.Description)
+	assert.Equal(t, []string{"crochet", "patterns"}, meta.Tags)
+	require.NotNil(t, meta.ReleaseDate)
+	assert.Equal(t, time.Date(2013, 7, 5, 13, 34, 50, 0, time.UTC), meta.ReleaseDate.UTC())
+	require.NotNil(t, meta.PageCount)
+	assert.Equal(t, 1, *meta.PageCount)
+	require.NotNil(t, meta.Language)
+	assert.Equal(t, "en-US", *meta.Language)
+	rtl := models.ReadingDirectionRTL
+	assert.Equal(t, &rtl, meta.ReadingDirection)
+	assert.NotEmpty(t, meta.CoverData, "the cover is rendered from page 1")
+}
+
+// A PDF that fails validation and has no page count to read either is still
+// turned down, since then its page tree, not some part of a page, is broken.
+func TestParse_ValidationErrorWithoutPageCount(t *testing.T) {
+	t.Parallel()
+
+	path := writeObjectsPDF(t, []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /MediaBox [0 0 612 792] >>",
+		"<< /Type /Page /Parent 2 0 R >>",
+	}, "")
+
+	_, err := Parse(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to count pages")
 }
