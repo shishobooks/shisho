@@ -29,6 +29,7 @@ const openUpload = {
   books: [],
   files: [{ id: 1, status: "waiting" }],
   pending: true,
+  complete: false,
 } as unknown as UploadResponse;
 
 const doneUpload = {
@@ -36,6 +37,7 @@ const doneUpload = {
   books: [{ id: 5, status: "added" }],
   files: [{ id: 1, status: "added", upload_book_id: 5 }],
   pending: false,
+  complete: true,
 } as unknown as UploadResponse;
 
 const renderButton = (

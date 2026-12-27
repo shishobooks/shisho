@@ -49,6 +49,7 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
   library_books: [],
   questions_left: 0,
   pending: status !== "added",
+  complete: status === "added",
 });
 
 describe("Upload changes", () => {

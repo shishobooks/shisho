@@ -129,9 +129,27 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 		if err := s.touch(ctx, s.db, upload, false); err != nil {
 			logger.FromContext(ctx).Err(err).Error("failed to record activity on an upload")
 		}
+		if err := s.completeIfDone(ctx, upload); err != nil {
+			logger.FromContext(ctx).Err(err).Error("failed to complete an upload")
+		}
 		unlock()
 		s.publish(upload)
 	}
+}
+
+// completeIfDone marks upload complete when the Add has left it nothing to
+// do. Callers hold the Upload's lock.
+func (s *Service) completeIfDone(ctx context.Context, upload *models.Upload) error {
+	r, err := s.loadReview(ctx, s.db, upload)
+	if err != nil {
+		return err
+	}
+	if r.pending() {
+		return nil
+	}
+	upload.Complete = true
+	_, err = s.db.NewUpdate().Model(upload).Column("complete").WherePK().Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // placement is one file a Book's file puts in its Library: the file

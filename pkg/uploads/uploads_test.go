@@ -1207,3 +1207,71 @@ func TestUpload_PutsBackWhatWasTakenOut(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Empty(t, f.heldFiles())
 }
+
+// Taking out what's left doesn't finish an Upload, so what was taken out
+// can still be put back; only an Add that leaves nothing to do completes it.
+func TestUpload_OnlyAnAddCompletesAnUpload(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	resp := f.sendAll(f.create(dune, neuromancer), dune, neuromancer)
+	assert.False(t, resp.Complete)
+
+	// Taking out one Book and adding the other completes it.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", book(t, resp, "Neuromancer").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+	resp = f.add()
+	assert.False(t, resp.Pending)
+	assert.True(t, resp.Complete)
+}
+
+func TestUpload_TakingOutTheLastFileLeavesTheUploadOpen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	resp := f.sendAll(f.create(dune), dune)
+	id := file(t, resp, "Dune.epub").ID
+
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
+
+	// It can still be put back, and finishing is the user's to do.
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.True(t, resp.Pending)
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+}
+
+// A Book added while another is still arriving doesn't complete the
+// Upload, nor does taking out the other afterwards.
+func TestUpload_TakingOutTheLastBookAfterAnAddLeavesTheUploadOpen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	f.sendAll(f.create(dune, neuromancer), dune)
+	resp := f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Neuromancer.epub").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
+}

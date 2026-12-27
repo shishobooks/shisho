@@ -119,32 +119,8 @@ const included = (
 const uploadOf = (
   books: BookFixture[],
   files: UploadFileResponse[],
-): UploadResponse => ({
-  id: 3,
-  created_at: "",
-  updated_at: "",
-  revision: 5,
-  finished_at: null,
-  library_id: 1,
-  library_path_id: 11,
-  book_id: null,
-  books: books.map((b) => ({
-    ...b,
-    addable:
-      b.addable ??
-      (b.status === "review" &&
-        (b.library_path_id !== null || b.target_book_id !== null) &&
-        !b.left_out &&
-        !b.converting &&
-        b.blocked === null &&
-        !b.asking &&
-        included(b, files, ["ready"])),
-  })),
-  files,
-  audiobooks: [],
-  library_books: [],
-  questions_left: 0,
-  pending:
+): UploadResponse => {
+  const pending =
     files.some(
       (f) =>
         ["waiting", "checking", "converting"].includes(f.status) ||
@@ -157,8 +133,37 @@ const uploadOf = (
         (b.status === "review" &&
           !b.left_out &&
           included(b, files, ["ready", "converting"])),
-    ),
-});
+    );
+  return {
+    id: 3,
+    created_at: "",
+    updated_at: "",
+    revision: 5,
+    finished_at: null,
+    library_id: 1,
+    library_path_id: 11,
+    book_id: null,
+    books: books.map((b) => ({
+      ...b,
+      addable:
+        b.addable ??
+        (b.status === "review" &&
+          (b.library_path_id !== null || b.target_book_id !== null) &&
+          !b.left_out &&
+          !b.converting &&
+          b.blocked === null &&
+          !b.asking &&
+          included(b, files, ["ready"])),
+    })),
+    files,
+    audiobooks: [],
+    library_books: [],
+    questions_left: 0,
+    pending,
+    // As when an Add left it nothing to do.
+    complete: !pending && books.some((b) => b.status === "added"),
+  };
+};
 
 const flush = () =>
   act(async () => {
@@ -432,6 +437,30 @@ describe("UploadPage", () => {
     ]);
   });
 
+  it("keeps a file taken out until the user finishes, even with nothing left", async () => {
+    const upload = uploadOf(
+      [{ ...book(1), status: "removed" }],
+      [file(1, { name: "map.pdf", upload_book_id: 1, status: "removed" })],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.queryByRole("heading", { name: "Upload complete" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Put map.pdf back" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Discard upload" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Finish upload" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/finish", { upload_id: 3, revision: 5 }],
+    ]);
+  });
+
   it("lists removed files without putting them back once the Upload is done", async () => {
     const upload = uploadOf(
       [book(1, { status: "added", book_id: 42 })],
@@ -691,6 +720,7 @@ describe("UploadPage", () => {
         books: [{ ...upload.books[0], status: "added", book_id: 42 }],
         files: [{ ...upload.files[0], status: "added" }],
         pending: false,
+        complete: true,
       });
     });
     await flush();

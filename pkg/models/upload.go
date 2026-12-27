@@ -91,6 +91,10 @@ type Upload struct {
 	// ends by itself.
 	ActiveAt   time.Time  `json:"-"`
 	FinishedAt *time.Time `json:"finished_at" tstype:"string | null,required"`
+	// Complete is set when an Add leaves the Upload nothing to do, and
+	// cleared by the user's next change, so taking out what's left never
+	// completes it.
+	Complete bool `bun:",notnull" json:"-"`
 	// LibraryID and LibraryPathID are where new Books start.
 	LibraryID     *int `json:"library_id" tstype:"number | null,required"`
 	LibraryPathID *int `json:"library_path_id" tstype:"number | null,required"`

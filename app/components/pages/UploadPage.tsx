@@ -1143,8 +1143,8 @@ const NameListBody = ({
   </section>
 );
 
-// Files taken out of the Upload, which Shisho keeps until it ends. Once
-// the Upload is done there's no review left to put them back into.
+// Files taken out of the Upload, which Shisho keeps until it ends. Once an
+// Add has completed the Upload, they stay out.
 const RemovedBody = ({
   items,
   canPutBack,
@@ -1430,6 +1430,9 @@ const Review = ({
   const ready = pending.filter((b) => b.addable);
   const adding = pending.filter((b) => b.status !== "review").length;
   const done = uploadIsDone(upload);
+  // Nothing to arrive or add, though what was taken out can still be put
+  // back until the user finishes it.
+  const idle = !upload.pending;
   const firstQuestion = questions.find((q) => q.asking);
   const libraryName = (id: number | null) =>
     destinations.find((d) => d.library_id === id)?.library_name;
@@ -1525,7 +1528,7 @@ const Review = ({
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
                   Checking {formatCount(arriving.length, "file")}
                 </>
-              ) : done ? (
+              ) : idle ? (
                 <>
                   <Check
                     aria-hidden="true"
@@ -1564,7 +1567,7 @@ const Review = ({
             </div>
           )}
         </div>
-        {done && (
+        {idle && (
           <Button
             className="shrink-0"
             disabled={finish.isPending}
@@ -1596,7 +1599,7 @@ const Review = ({
               navigate(to ? `/libraries/${to}` : "/");
             }}
           >
-            Done
+            {done ? "Done" : "Finish upload"}
           </Button>
         )}
         {firstQuestion ? (

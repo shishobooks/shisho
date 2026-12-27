@@ -149,6 +149,11 @@ type UploadResponse struct {
 	// converted, or join a Book, or a Book is still to be added: until
 	// then the Upload isn't done.
 	Pending bool `json:"pending"`
+	// Complete is true once an Add left the Upload nothing to do, until
+	// the user changes it again. Taking out what's left doesn't complete
+	// it, so what was taken out can still be put back until the user
+	// finishes it.
+	Complete bool `json:"complete"`
 }
 
 // UploadBookResponse is one of an Upload's Books.

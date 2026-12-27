@@ -22,7 +22,7 @@ As files arrive, Shisho groups them into books by title and author, whichever fo
 
 Each book starts in the library you uploaded from, and you can send any book to another library or library folder you can access. Your choices save as you make them, so you can leave and come back.
 
-Files you remove, alone or with their book, stay on the server until the upload ends, so you can put them back until then.
+You can put back files you remove, alone or with their book, until you add the rest of the upload or finish it. Removing everything doesn't end the upload, so choose **Finish upload** when you're done.
 
 If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
 
