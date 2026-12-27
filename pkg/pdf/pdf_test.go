@@ -530,51 +530,86 @@ func TestParse_ValidationErrorOutsideWhatParseReads(t *testing.T) {
 
 // A PDF that fails validation gets the number of pages its page tree holds,
 // not the /Count it declares, which validation would otherwise have corrected.
+// Objects 3 and 5 are pages; object 3's shading fails validation.
 func TestParse_ValidationErrorCountsPages(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name  string
-		pages string
+		name    string
+		catalog string
+		pages   string
+		want    int
 	}{
-		{name: "a wrong /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 500 /MediaBox [0 0 612 792] >>"},
-		{name: "no /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /MediaBox [0 0 612 792] >>"},
-		{name: "a nonpositive /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count -1 /MediaBox [0 0 612 792] >>"},
+		{name: "a wrong /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 500 >>", want: 2},
+		{name: "no /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] >>", want: 2},
+		{name: "a nonpositive /Count", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count -1 >>", want: 2},
+		{name: "a page listed twice", pages: "<< /Type /Pages /Kids [3 0 R 5 0 R 5 0 R] /Count 3 >>", want: 3},
+		{name: "a nested branch", pages: "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>", want: 2},
+		{
+			name:    "a page tree written in the catalog",
+			catalog: "<< /Type /Catalog /Pages << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> >>",
+			pages:   "<< >>",
+			want:    2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			catalog := tt.catalog
+			if catalog == "" {
+				catalog = "<< /Type /Catalog /Pages 2 0 R >>"
+			}
 			path := writeObjectsPDF(t, []string{
-				"<< /Type /Catalog /Pages 2 0 R >>",
+				catalog,
 				tt.pages,
-				"<< /Type /Page /Parent 2 0 R /Resources << /Shading << /Sh1 4 0 R >> >> >>",
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Shading << /Sh1 4 0 R >> >> >>",
 				"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> /BBox [8 null -1.057 1 1.083] >>",
-				"<< /Type /Page /Parent 2 0 R >>",
+				"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+				"<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 >>",
 			}, "")
 			requireFailsValidation(t, path)
 
 			meta, err := Parse(path)
 			require.NoError(t, err)
 			require.NotNil(t, meta.PageCount)
-			assert.Equal(t, 2, *meta.PageCount)
+			assert.Equal(t, tt.want, *meta.PageCount)
 		})
 	}
 }
 
-// A PDF that fails validation and whose page tree can't be walked is still
-// turned down: here the tree holds itself.
+// A PDF that fails validation and whose page tree can't be walked, or holds
+// no pages, is still turned down.
 func TestParse_ValidationErrorInPageTree(t *testing.T) {
 	t.Parallel()
 
-	path := writeObjectsPDF(t, []string{
-		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
-		"<< /Type /Page /Parent 2 0 R >>",
-	}, "")
+	tests := []struct {
+		name    string
+		catalog string
+		pages   string
+	}{
+		{name: "a tree that holds itself", pages: "<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"},
+		{name: "a missing tree", catalog: "<< /Type /Catalog /Pages 9 0 R >>", pages: "<< >>"},
+		{name: "a page written into the tree", pages: "<< /Type /Pages /Kids [<< /Type /Page >> 3 0 R] /Count 2 /MediaBox [0 0 612 792] >>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			catalog := tt.catalog
+			if catalog == "" {
+				catalog = "<< /Type /Catalog /Pages 2 0 R >>"
+			}
+			path := writeObjectsPDF(t, []string{
+				catalog,
+				tt.pages,
+				"<< /Type /Page /Parent 2 0 R >>",
+			}, "")
+			requireFailsValidation(t, path)
 
-	_, err := Parse(path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to count pages")
+			_, err := Parse(path)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to count pages")
+		})
+	}
 }
 
 // requireFailsValidation fails the test unless pdfcpu turns path down in

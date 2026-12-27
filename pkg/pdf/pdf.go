@@ -278,44 +278,66 @@ func readUnvalidatedMetadata(xrt *model.XRefTable) error {
 const maxPageTreeDepth = 64
 
 // countPages counts the pages in xrt's page tree by walking it. It never
-// trusts /Count, which validation would have checked against the tree.
+// trusts /Count, which validation would have checked against the tree. It
+// counts as PDFium, which renders the pages, does: a node with no /Kids is
+// a page, and a page listed twice counts twice. A branch reached twice, a
+// child that isn't an indirect reference, or a tree with no pages fails.
 func countPages(xrt *model.XRefTable) (int, error) {
-	root, err := xrt.Pages()
+	catalog, err := xrt.Catalog()
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+	// The catalog's /Pages is read directly rather than through xrt.Pages(),
+	// which turns down a tree written into the catalog that validation would
+	// have repaired.
+	rootObj, _ := catalog.Find("Pages")
+	root, err := xrt.DereferenceDict(rootObj)
 	if err != nil {
 		return 0, errors.WithStack(err)
 	}
 	if root == nil {
 		return 0, errors.New("no page tree")
 	}
+
 	visited := map[int]bool{}
-	var walk func(obj types.Object, depth int) (int, error)
-	walk = func(obj types.Object, depth int) (int, error) {
-		if depth > maxPageTreeDepth {
-			return 0, errors.New("page tree is too deep")
-		}
-		if ref, ok := obj.(types.IndirectRef); ok {
-			if visited[ref.ObjectNumber.Value()] {
-				return 0, errors.Errorf("page tree holds object %d twice", ref.ObjectNumber.Value())
-			}
-			visited[ref.ObjectNumber.Value()] = true
-		}
-		node, err := xrt.DereferenceDict(obj)
-		if err != nil {
-			return 0, errors.WithStack(err)
-		}
-		if node == nil {
-			return 0, nil
-		}
-		kids, ok := node.Find("Kids")
+	if ref, ok := rootObj.(types.IndirectRef); ok {
+		visited[ref.ObjectNumber.Value()] = true
+	}
+	var walk func(node types.Dict, depth int) (int, error)
+	walk = func(node types.Dict, depth int) (int, error) {
+		kidsObj, ok := node.Find("Kids")
 		if !ok {
 			return 1, nil
 		}
-		arr, err := xrt.DereferenceArray(kids)
+		if depth >= maxPageTreeDepth {
+			return 0, errors.New("page tree is too deep")
+		}
+		kids, err := xrt.DereferenceArray(kidsObj)
 		if err != nil {
 			return 0, errors.WithStack(err)
 		}
 		count := 0
-		for _, kid := range arr {
+		for i, kidObj := range kids {
+			if kidObj == nil {
+				continue
+			}
+			ref, ok := kidObj.(types.IndirectRef)
+			if !ok {
+				return 0, errors.Errorf("page tree kid %d is a %T, not an indirect reference", i, kidObj)
+			}
+			kid, err := xrt.DereferenceDict(ref)
+			if err != nil {
+				return 0, errors.WithStack(err)
+			}
+			if kid == nil {
+				continue
+			}
+			if _, isBranch := kid.Find("Kids"); isBranch {
+				if visited[ref.ObjectNumber.Value()] {
+					return 0, errors.Errorf("page tree holds node %d twice", ref.ObjectNumber.Value())
+				}
+				visited[ref.ObjectNumber.Value()] = true
+			}
 			n, err := walk(kid, depth+1)
 			if err != nil {
 				return 0, err
@@ -324,7 +346,14 @@ func countPages(xrt *model.XRefTable) (int, error) {
 		}
 		return count, nil
 	}
-	return walk(*root, 0)
+	count, err := walk(root, 0)
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		return 0, errors.New("page tree has no pages")
+	}
+	return count, nil
 }
 
 // readingDirectionFromCatalog is the Reading Direction a PDF's viewer
