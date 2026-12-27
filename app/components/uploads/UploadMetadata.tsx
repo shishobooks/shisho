@@ -1,7 +1,9 @@
 // How an Upload's Books get their metadata once added: the user's choice
 // of Identify or Automatic, and what came of it for each File.
 import { AlertTriangle, Check, Clock, Loader2 } from "lucide-react";
+import type { ReactNode } from "react";
 
+import { pluginFailureReason } from "@/components/library/identify-utils";
 import TruncatedText from "@/components/library/TruncatedText";
 import {
   Select,
@@ -14,6 +16,11 @@ import { cn } from "@/libraries/utils";
 import type { UploadMetadataMode, UploadMetadataResponse } from "@/types";
 
 import { outcomeLabel } from "./uploadReview";
+
+const MODES: Record<UploadMetadataMode, string> = {
+  identify: "Identify",
+  automatic: "Automatic",
+};
 
 export const MetadataSelect = ({
   value,
@@ -36,14 +43,17 @@ export const MetadataSelect = ({
   >
     <SelectTrigger
       aria-label={label}
-      className={cn("h-8 gap-2 text-xs", className)}
+      className={cn("h-8 gap-2 text-left text-xs", className)}
     >
-      <SelectValue placeholder="Mixed" />
+      {/* The name alone, without the line under it in the list. */}
+      <SelectValue placeholder="Mixed">
+        {value ? MODES[value] : undefined}
+      </SelectValue>
     </SelectTrigger>
     <SelectContent>
       <SelectItem value="identify">
         <span>
-          Identify
+          {MODES.identify}
           <span className="block text-xs text-muted-foreground">
             Check each match yourself
           </span>
@@ -51,7 +61,7 @@ export const MetadataSelect = ({
       </SelectItem>
       <SelectItem value="automatic">
         <span>
-          Automatic
+          {MODES.automatic}
           <span className="block text-xs text-muted-foreground">
             Use the best match, as a scan does
           </span>
@@ -96,10 +106,40 @@ export const MetadataOutcome = ({
       </span>
       {source && <span className="text-xs wrap-anywhere">{source}</span>}
       {match.state === "failed" && match.error && (
-        <span className="text-xs text-destructive wrap-anywhere">
-          {match.error}
+        <span className="text-xs text-destructive wrap-break-word">
+          {pluginFailureReason(match.error)}
         </span>
       )}
     </span>
   );
 };
+
+/**
+ * A file's metadata in a row of a Book's files, under the Book's Metadata
+ * column, or on a line of its own on a phone, so the file's name has the
+ * row.
+ */
+export const MetadataCell = ({ children }: { children: ReactNode }) => (
+  <span className="order-last flex min-w-0 basis-full pl-8 empty:hidden @min-[40rem]:order-none @min-[40rem]:w-40 @min-[40rem]:shrink-0 @min-[40rem]:basis-auto @min-[40rem]:pl-0 @min-[40rem]:empty:flex">
+    {children}
+  </span>
+);
+
+/** Where a row's menu would be, so the columns before it line up. */
+export const MenuSpace = () => (
+  <span aria-hidden="true" className="hidden w-8 shrink-0 @min-[40rem]:block" />
+);
+
+/** A row's menu, as wide as the Book rows' last column when aligned. */
+export const MenuSlot = ({
+  aligned,
+  children,
+}: {
+  aligned: boolean;
+  children: ReactNode;
+}) =>
+  aligned ? (
+    <span className="flex w-8 shrink-0 justify-center">{children}</span>
+  ) : (
+    children
+  );

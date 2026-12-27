@@ -196,10 +196,14 @@ export function IdentifySearchResults({
     return ids;
   }, [searchQuery.data?.results]);
 
-  const pluginLabel = (result: PluginSearchResult) =>
-    ambiguousIds.has(result.plugin_id)
-      ? `${result.plugin_scope}/${result.plugin_id}`
-      : result.plugin_id;
+  // Named as the plugin names itself, with its scope where two scopes have
+  // a plugin of that id.
+  const pluginLabel = (result: PluginSearchResult) => {
+    const name = result.plugin_name || result.plugin_id;
+    return ambiguousIds.has(result.plugin_id)
+      ? `${name} (${result.plugin_scope})`
+      : name;
+  };
 
   const resolveAuthors = (result: PluginSearchResult): string | undefined => {
     if (!result.authors || result.authors.length === 0) return undefined;

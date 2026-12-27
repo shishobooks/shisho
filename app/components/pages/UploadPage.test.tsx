@@ -2375,6 +2375,25 @@ describe("UploadPage metadata", () => {
     ...overrides,
   });
 
+  it("says a Book is mixed when one of its files is set otherwise", async () => {
+    const upload = uploadOf(
+      [book(1, { metadata: "automatic" })],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, { upload_book_id: 1, name: "Dune.mobi", metadata: "identify" }),
+      ],
+    );
+    renderPage({ upload, uploadOptions: identifying });
+    await flush();
+
+    expect(
+      screen.getByRole("combobox", { name: "Metadata for Book 1" }),
+    ).toHaveTextContent(/^Mixed$/);
+    expect(
+      screen.getByRole("combobox", { name: "Metadata for every book" }),
+    ).toHaveTextContent(/^Mixed$/);
+  });
+
   it("chooses Identify or Automatic for a Book, every Book, or one file", async () => {
     const upload = uploadOf(
       [book(1), book(2, { metadata: "automatic" })],
@@ -2500,16 +2519,16 @@ describe("UploadPage metadata", () => {
     });
     await flush();
 
-    expect(screen.getByText("1 file to check")).toBeInTheDocument();
+    expect(screen.getByText("1 file to review")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Finish upload|Done/ }),
     ).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Check 1 file" }));
+    await user.click(screen.getByRole("button", { name: "Review 1 file" }));
     await flush();
     expect(scrolled).toHaveBeenCalled();
     expect(
       screen.getByRole("heading", {
-        name: /Check the matches|Unmatched files/,
+        name: /Review the matches|Unmatched files/,
       }),
     ).toBeInTheDocument();
   });

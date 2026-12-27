@@ -6,6 +6,7 @@ import {
   booleanSourceIntent,
   computeIdentifyEmptyState,
   pickInitialFile,
+  pluginFailureReason,
   resolveIdentifiers,
   scalarSourceIntent,
 } from "./identify-utils";
@@ -272,5 +273,26 @@ describe("pickInitialFile", () => {
   it("falls back to first when all are reviewed", () => {
     const files = [file(10, { reviewed: true }), file(20, { reviewed: true })];
     expect(pickInitialFile({ files } as unknown as Book)?.id).toBe(10);
+  });
+});
+
+describe("pluginFailureReason", () => {
+  it("leaves out the hook, the Error prefix, and the plugin's stack", () => {
+    expect(
+      pluginFailureReason(
+        "metadataEnricher.search failed: Error: QA Beta is broken on purpose at search (<eval>:250:15(3))",
+      ),
+    ).toBe("QA Beta is broken on purpose");
+    expect(
+      pluginFailureReason(
+        "QA Beta failed: metadataEnricher.search failed: Error: boom at search (<eval>:2:9(3))\n\tat <eval>:5:1(4)",
+      ),
+    ).toBe("QA Beta failed: boom");
+  });
+
+  it("keeps a message with nothing to leave out", () => {
+    expect(pluginFailureReason("the service is down")).toBe(
+      "the service is down",
+    );
   });
 });

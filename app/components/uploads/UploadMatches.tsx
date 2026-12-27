@@ -9,7 +9,7 @@ import {
   Loader2,
   Search,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { BookEditDialog } from "@/components/library/BookEditDialog";
@@ -18,6 +18,7 @@ import { reviewPayload } from "@/components/library/identify-review";
 import {
   bestMatch,
   initialIdentifySearch,
+  pluginFailureReason,
 } from "@/components/library/identify-utils";
 import { IdentifyReviewForm } from "@/components/library/IdentifyReviewForm";
 import {
@@ -27,6 +28,7 @@ import {
 } from "@/components/library/IdentifySearch";
 import QueryError from "@/components/library/QueryError";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,17 +97,20 @@ const EditByHand = ({
   book,
   file,
   onEdited,
+  describedBy,
 }: {
   book: Book;
   file: File | undefined;
   onEdited: () => void;
+  /** The row's heading, which says which File it's for. */
+  describedBy: string;
 }) => {
   const [editing, setEditing] = useState<"book" | "file" | null>(null);
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="ghost">
+          <Button aria-describedby={describedBy} size="sm" variant="ghost">
             Edit by hand
             <ChevronDown aria-hidden="true" />
           </Button>
@@ -257,6 +262,7 @@ const MatchRow = ({
   const apply = usePluginApply();
   const filePageUrl = useFilePageUrl();
   const [step, setStep] = useState<"review" | "search">("review");
+  const headingId = useId();
   const result = matchOf(entry);
   const searching = !entry?.response && !entry?.searchError;
 
@@ -337,6 +343,7 @@ const MatchRow = ({
 
   const skip = (
     <Button
+      aria-describedby={headingId}
       disabled={entry?.applying || settle.isPending}
       onClick={() =>
         settleAs("skipped").catch((err) =>
@@ -352,6 +359,7 @@ const MatchRow = ({
   const edit = book && (
     <EditByHand
       book={book}
+      describedBy={headingId}
       file={file}
       onEdited={() =>
         void settleAs("edited").catch((err) =>
@@ -376,13 +384,15 @@ const MatchRow = ({
     <li className="scroll-mt-44 text-sm wrap-anywhere">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 md:px-4">
         <div className="min-w-0 flex-1">
-          <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
-            {book?.title}
-            {file && <TypeBadge type={file.file_type} />}
-          </h3>
-          {file && several && (
-            <p className="text-xs text-muted-foreground">{fileLabel(file)}</p>
-          )}
+          <div id={headingId}>
+            <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
+              {book?.title}
+              {file && <TypeBadge type={file.file_type} />}
+            </h3>
+            {file && several && (
+              <p className="text-xs text-muted-foreground">{fileLabel(file)}</p>
+            )}
+          </div>
           {searching ? (
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-3 animate-spin" />
@@ -394,7 +404,7 @@ const MatchRow = ({
             </p>
           ) : result ? (
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {result.title !== book?.title && (
+              {result.title && result.title !== book?.title && (
                 <span className="font-medium text-foreground">
                   {result.title} ·{" "}
                 </span>
@@ -411,6 +421,11 @@ const MatchRow = ({
               Searched for {searchedFor(entry.params)}
             </p>
           )}
+          {result && !open && (entry?.picked || entry?.draft) && (
+            <p className="mt-0.5 text-xs text-primary">
+              {entry.draft ? "With your changes" : "Your pick"}
+            </p>
+          )}
           {failures.map((f) => (
             <p
               className="mt-0.5 flex items-start gap-1 text-xs text-destructive"
@@ -420,7 +435,10 @@ const MatchRow = ({
                 aria-hidden="true"
                 className="mt-0.5 size-3 shrink-0"
               />
-              {f.plugin_name || f.plugin_id} failed: {f.message}
+              <span className="min-w-0">
+                {f.plugin_name || f.plugin_id} failed:{" "}
+                {pluginFailureReason(f.message)}
+              </span>
             </p>
           ))}
           {entry?.error && (
@@ -430,7 +448,7 @@ const MatchRow = ({
           )}
         </div>
         {result && <ConfidenceBadge className="shrink-0" result={result} />}
-        <div className="flex basis-full flex-wrap items-center justify-end gap-2 @min-[40rem]:basis-auto">
+        <div className="grid basis-full grid-cols-2 gap-2 @min-[28rem]:flex @min-[28rem]:flex-wrap @min-[28rem]:items-center @min-[28rem]:justify-end @min-[40rem]:basis-auto">
           {entry?.searchError && (
             <Button
               onClick={() => uploadMatches.retry(upload.id, match.file_id)}
@@ -442,6 +460,7 @@ const MatchRow = ({
           )}
           {!searching && (
             <Button
+              aria-describedby={headingId}
               aria-expanded={open}
               onClick={() => {
                 setStep(result ? "review" : "search");
@@ -453,7 +472,7 @@ const MatchRow = ({
               {open ? (
                 "Close"
               ) : result ? (
-                "Check it"
+                "Review"
               ) : (
                 <>
                   <Search aria-hidden="true" />
@@ -470,6 +489,7 @@ const MatchRow = ({
           )}
           {result && !open && (
             <Button
+              aria-describedby={headingId}
               disabled={entry?.applying}
               onClick={() => void accept()}
               size="sm"
@@ -535,6 +555,7 @@ const MatchRow = ({
 export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
   const state = useUploadMatches(upload.id);
   const skipAll = useSkipUploadMatches();
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const acceptors = useRef(new Map<number, () => Promise<void>>());
   const register = useCallback(
@@ -554,6 +575,10 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
     const r = matchOf(state.entries.get(id));
     return r ? (r.confidence ?? 0) : null;
   };
+  // Ordered by how certain the first match found was, so picking another
+  // doesn't move the row.
+  const rank = (id: number) =>
+    state.entries.get(id)?.rank ?? confidence(id) ?? 0;
   const searchingIds = waiting
     .filter((m) => {
       const e = state.entries.get(m.file_id);
@@ -563,7 +588,7 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
   const matched = waiting
     .map((m) => m.file_id)
     .filter((id) => confidence(id) !== null)
-    .sort((a, b) => confidence(a)! - confidence(b)! || a - b);
+    .sort((a, b) => rank(a) - rank(b) || a - b);
   const unmatchedNow = waiting
     .map((m) => m.file_id)
     .filter((id) => confidence(id) === null && !searchingIds.includes(id));
@@ -591,6 +616,11 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
   );
   // A match being applied can't be skipped from under it.
   const applying = waiting.some((m) => state.entries.get(m.file_id)?.applying);
+  // What skipping all throws away: matches picked or changed.
+  const changed = waiting.filter((m) => {
+    const e = state.entries.get(m.file_id);
+    return e?.picked || e?.draft;
+  }).length;
 
   const acceptAll = async () => {
     setAccepting(true);
@@ -636,7 +666,7 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">
-            {listed.length > 0 ? "Check the matches" : "Unmatched files"}
+            {listed.length > 0 ? "Review the matches" : "Unmatched files"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {listed.length > 0
@@ -647,12 +677,7 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
         <div className="flex gap-2">
           <Button
             disabled={skipAll.isPending || accepting || applying}
-            onClick={() =>
-              skipAll.mutate(undefined, {
-                onError: (err) =>
-                  toastRequestError(err, "Failed to skip the files"),
-              })
-            }
+            onClick={() => setConfirmingSkip(true)}
             size="sm"
             variant="outline"
           >
@@ -669,11 +694,32 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
               ) : (
                 <Check aria-hidden="true" />
               )}
-              Accept all {toAccept.length.toLocaleString()}
+              Accept {formatCount(toAccept.length, "match", "matches")}
             </Button>
           )}
         </div>
       </div>
+      <ConfirmDialog
+        confirmLabel="Skip all"
+        description={
+          `${formatCount(waiting.length, "file")} will keep the metadata in ${waiting.length === 1 ? "it" : "them"}.` +
+          (changed > 0
+            ? ` What you picked or changed for ${formatCount(changed, "file")} is lost.`
+            : "")
+        }
+        isPending={skipAll.isPending}
+        onConfirm={() =>
+          skipAll.mutate(undefined, {
+            onError: (err) =>
+              toastRequestError(err, "Failed to skip the files"),
+            onSettled: () => setConfirmingSkip(false),
+          })
+        }
+        onOpenChange={setConfirmingSkip}
+        open={confirmingSkip}
+        title="Skip every match?"
+        variant="default"
+      />
       {listed.length > 0 && (
         <ul aria-label="Matches" className="divide-y rounded-md border bg-card">
           {listed.map(row)}

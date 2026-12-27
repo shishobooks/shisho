@@ -504,7 +504,7 @@ describe("IdentifyBookDialog search sequencing", () => {
 
     expect(
       await screen.findByText(
-        /Scans skip this result: it's below test's 85% confidence threshold/,
+        /Scans skip this result: it's below Test Plugin's 85% confidence threshold/,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText(/Scans skip this result/)).toHaveLength(1);
@@ -535,7 +535,7 @@ describe("IdentifyBookDialog search sequencing", () => {
 
     expect(await screen.findByText("84.9%")).toBeInTheDocument();
     expect(
-      screen.getByText(/below test's 85.0% confidence threshold/),
+      screen.getByText(/below Test Plugin's 85.0% confidence threshold/),
     ).toBeInTheDocument();
   });
 

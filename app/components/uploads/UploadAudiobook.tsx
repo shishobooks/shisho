@@ -47,6 +47,11 @@ import { AddedFileName } from "@/components/uploads/AddedFileName";
 import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import { TypeBadge } from "@/components/uploads/TypeBadge";
 import {
+  MenuSlot,
+  MenuSpace,
+  MetadataCell,
+} from "@/components/uploads/UploadMetadata";
+import {
   audiobookFiles,
   audiobooksOf,
   fileTrackRow,
@@ -68,6 +73,7 @@ import {
 import { useCan } from "@/hooks/useCan";
 import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { toastRequestError } from "@/libraries/api";
+import { cn } from "@/libraries/utils";
 import type {
   UploadAudiobookResponse,
   UploadBookResponse,
@@ -511,7 +517,12 @@ export const AudiobookRows = ({
     joined?.places[audiobook.file_ids.indexOf(f.id)] ?? i + 1;
   return (
     <div className="border-t bg-background/60 text-xs">
-      <div className="flex items-center gap-2 px-3 py-2 md:px-4 md:pl-14">
+      <div
+        className={cn(
+          "flex items-center gap-2 px-3 py-2 md:px-4 md:pl-14",
+          metadata && "flex-wrap @min-[40rem]:flex-nowrap @min-[40rem]:gap-x-3",
+        )}
+      >
         <TypeBadge type={audiobook.file_type} />
         <span className="min-w-0 flex-1 wrap-anywhere">
           {single ? (
@@ -526,7 +537,6 @@ export const AudiobookRows = ({
             </span>
           )}
         </span>
-        {metadata?.(files[0])}
         {added && (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
             <Check
@@ -541,17 +551,27 @@ export const AudiobookRows = ({
             {formatPlayerTime(seconds)}
           </span>
         )}
-        <span className="text-muted-foreground tabular-nums">
+        {metadata && <MetadataCell>{metadata(files[0])}</MetadataCell>}
+        <span
+          className={cn(
+            "text-muted-foreground tabular-nums",
+            metadata && "shrink-0 text-right @min-[40rem]:w-20",
+          )}
+        >
           {formatFileSize(size)}
         </span>
-        {editable && (
-          <AudiobookMenu
-            audiobook={audiobook}
-            book={book}
-            files={files}
-            single={single}
-            upload={upload}
-          />
+        {editable ? (
+          <MenuSlot aligned={metadata !== undefined}>
+            <AudiobookMenu
+              audiobook={audiobook}
+              book={book}
+              files={files}
+              single={single}
+              upload={upload}
+            />
+          </MenuSlot>
+        ) : (
+          metadata && <MenuSpace />
         )}
       </div>
       {!single && (

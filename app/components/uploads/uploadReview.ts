@@ -311,7 +311,7 @@ export const questionsOf = (upload: UploadResponse): Question[] => {
 
 const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
   identify: "Waiting for you",
-  waiting: "Waiting to be filled in",
+  waiting: "Not filled in yet",
   filling: "Filling in…",
   filled: "Filled in automatically",
   no_match: "No match found",
@@ -321,9 +321,26 @@ const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
   edited: "Edited by hand",
 };
 
-/** What came of filling in a File's metadata, in a few words. */
-export const outcomeLabel = (match: UploadMetadataResponse) =>
-  OUTCOMES[match.state];
+/** What came of filling in a File's metadata, in a few words, said of
+ *  several Files when files is more than one. */
+export const outcomeLabel = (match: UploadMetadataResponse, files = 1) =>
+  match.state === "skipped" && files > 1
+    ? "Kept the files' metadata"
+    : OUTCOMES[match.state];
+
+/**
+ * How a Book in the review gets its metadata: its choice, or undefined when
+ * one of its Files was set otherwise.
+ */
+export const bookMetadataChoice = (
+  upload: UploadResponse,
+  book: UploadBookResponse,
+) =>
+  includedFiles(upload, book.id).some(
+    (f) => !f.supplement && f.metadata !== null && f.metadata !== book.metadata,
+  )
+    ? undefined
+    : book.metadata;
 
 /** The Upload's record of how the library File a file became got its
  *  metadata. */

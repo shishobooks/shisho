@@ -253,7 +253,7 @@ describe("UploadMatches", () => {
     await flush();
     await flush();
 
-    await user.click(screen.getByRole("button", { name: "Accept all 2" }));
+    await user.click(screen.getByRole("button", { name: "Accept 2 matches" }));
     await flush();
 
     const sent = writes(request);
@@ -298,7 +298,7 @@ describe("UploadMatches", () => {
       return original(method, path, body);
     });
 
-    await user.click(screen.getByRole("button", { name: "Accept all 2" }));
+    await user.click(screen.getByRole("button", { name: "Accept 2 matches" }));
     await flush();
 
     expect(
@@ -362,11 +362,15 @@ describe("UploadMatches", () => {
     );
   });
 
-  it("skips every File still listed", async () => {
+  it("skips every File still listed once the user confirms", async () => {
     const { request, user } = renderMatches(twoBooks());
     await flush();
 
     await user.click(screen.getByRole("button", { name: "Skip all" }));
+    await flush();
+    expect(writes(request)).toEqual([]);
+    const dialog = screen.getByRole("dialog", { name: "Skip every match?" });
+    await user.click(within(dialog).getByRole("button", { name: "Skip all" }));
     await flush();
 
     expect(writes(request)).toEqual([
@@ -398,6 +402,49 @@ describe("UploadMatches", () => {
 
     expect(screen.getByText("Beta failed: Beta is down.")).toBeInTheDocument();
     expect(screen.queryByText("No match found")).toBeNull();
+  });
+
+  it("names the plugin alone for a match with no title of its own", async () => {
+    renderMatches({
+      upload: uploadWith([matchOf(11, 1)]),
+      books: [bookOf(1, "Dune", [11])],
+      searches: { Dune: searchOf([resultOf("", 0.9)]) },
+    });
+    await flush();
+    await flush();
+
+    const row = screen.getByRole("list", { name: "Matches" });
+    expect(within(row).getByText("Alpha")).toBeInTheDocument();
+    expect(within(row).queryByText(/·/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Accept 1 match" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says why a plugin failed without its stack", async () => {
+    renderMatches({
+      upload: uploadWith([matchOf(11, 1)]),
+      books: [bookOf(1, "Dune", [11])],
+      searches: {
+        Dune: {
+          results: [],
+          errors: [
+            {
+              plugin_scope: "local",
+              plugin_id: "beta",
+              plugin_name: "Beta",
+              message:
+                "metadataEnricher.search failed: Error: Beta is down at search (<eval>:250:15(3))",
+            },
+          ],
+          total_plugins: 1,
+        },
+      },
+    });
+    await flush();
+    await flush();
+
+    expect(screen.getByText("Beta failed: Beta is down")).toBeInTheDocument();
   });
 
   it("keeps an unmatched row where it is while the user searches again", async () => {
@@ -504,7 +551,7 @@ describe("UploadMatches", () => {
     expect(screen.getByText("Searching…")).toBeInTheDocument();
   });
 
-  it("keeps the rows in place while a match is open", async () => {
+  it("keeps the rows in place while a match is open and after", async () => {
     const setup = twoBooks();
     const { user } = renderMatches(setup);
     await flush();
@@ -514,7 +561,7 @@ describe("UploadMatches", () => {
     // Opening Dune, then picking its weaker match, which would put it
     // first.
     await user.click(
-      within(list()).getAllByRole("button", { name: /Check it/ })[1],
+      within(list()).getAllByRole("button", { name: /^Review/ })[1],
     );
     await flush();
     await user.click(screen.getByRole("button", { name: "Other matches" }));
@@ -528,9 +575,11 @@ describe("UploadMatches", () => {
     await flush();
     expect(rowTitles(list())).toEqual(["Neuromancer", "Dune"]);
 
+    // Ordered by the match first found, so the row doesn't jump.
     await user.click(within(list()).getByRole("button", { name: "Close" }));
     await flush();
-    expect(rowTitles(list())).toEqual(["Dune", "Neuromancer"]);
+    expect(rowTitles(list())).toEqual(["Neuromancer", "Dune"]);
+    expect(within(list()).getByText("Your pick")).toBeInTheDocument();
   });
 
   it("keeps the user's changes to a match while they move around Shisho", async () => {
@@ -542,7 +591,7 @@ describe("UploadMatches", () => {
     await flush();
     await flush();
 
-    await user.click(screen.getByRole("button", { name: /Check it/ }));
+    await user.click(screen.getByRole("button", { name: /^Review/ }));
     await flush();
     const title = screen.getByLabelText(/^Title$/);
     await user.clear(title);

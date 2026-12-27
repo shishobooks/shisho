@@ -256,3 +256,17 @@ export function bestMatch(
   }
   return best;
 }
+
+/**
+ * Why a plugin's search failed, as a person reads it: without the hook it
+ * was in, the "Error:" of a thrown error, or the stack of the plugin code
+ * it was thrown in.
+ */
+export function pluginFailureReason(message: string): string {
+  const reason = message
+    .replace(/\s+at (?:\S+ )?\(?<eval>[\s\S]*$/, "")
+    .replace(/\b[a-z]\w*\.\w+ failed: /g, "")
+    .replace(/(^|: )Error: /g, "$1")
+    .trim();
+  return reason || message;
+}

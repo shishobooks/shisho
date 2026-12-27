@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { IdentifyDraft } from "@/components/library/identify-review";
+import { bestMatch } from "@/components/library/identify-utils";
 import {
   searchPlugins,
   type PluginSearchParams,
@@ -17,6 +18,8 @@ export interface MatchEntry {
   /** What was searched for, and what it found once done. */
   params: PluginSearchParams;
   response?: PluginSearchResponse;
+  /** How certain the first match found was, which orders the list. */
+  rank?: number;
   /** Why the search failed, when it did. */
   searchError?: string;
   /** The result the user picked, else the best is used. */
@@ -105,6 +108,13 @@ const runNext = () => {
   }
 };
 
+/** The rank an entry keeps: its first match's, once one is found. */
+const rankOf = (entry: MatchEntry, response: PluginSearchResponse) => {
+  if (entry.rank !== undefined) return entry.rank;
+  const best = bestMatch(response.results);
+  return best ? (best.confidence ?? 0) : undefined;
+};
+
 const runSearch = (uploadId: number, fileId: number) => async () => {
   const entry = states.get(uploadId)?.entries.get(fileId);
   if (!entry) return;
@@ -112,7 +122,9 @@ const runSearch = (uploadId: number, fileId: number) => async () => {
   try {
     const response = await searchPlugins(params);
     updateEntry(uploadId, fileId, (e) =>
-      e.params === params ? { ...e, response, searchError: undefined } : e,
+      e.params === params
+        ? { ...e, response, rank: rankOf(e, response), searchError: undefined }
+        : e,
     );
   } catch (err) {
     updateEntry(uploadId, fileId, (e) =>
@@ -159,7 +171,7 @@ export const uploadMatches = {
     updateEntry(uploadId, fileId, (e) =>
       e.params === params && e.response === response
         ? e
-        : { params, response, error: e.error },
+        : { params, response, rank: rankOf(e, response), error: e.error },
     );
   },
 
