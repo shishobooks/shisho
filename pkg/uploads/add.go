@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/auth"
+	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
@@ -35,7 +38,7 @@ func (e *addError) Error() string { return e.reason }
 // in the background, while the rest keep arriving. Nothing is added while
 // a question is unanswered.
 func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error) {
-	return s.change(ctx, user, payload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+	return s.changeAs(ctx, user, payload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		r, err := s.loadReview(ctx, tx, upload)
 		if err != nil {
 			return err
@@ -140,6 +143,15 @@ type placement struct {
 	fileID *int
 }
 
+// audioPlan is one audiobook of a Book being added: its Tracks in play
+// order, and the library File they join, when they join one.
+type audioPlan struct {
+	audiobook *models.UploadAudiobook
+	tracks    []*models.UploadFile
+	join      *models.File
+	order     []string
+}
+
 // placements are the files f put, or puts, in a Library, the file a
 // Book's File is made of first.
 func (s *Service) placements(f *models.UploadFile) []placement {
@@ -223,6 +235,10 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 	}
 	if err := s.recheck(ctx, user, book, files); err != nil {
+		return err
+	}
+	plans, err := s.audioPlans(ctx, upload, book, files)
+	if err != nil {
 		return err
 	}
 
@@ -341,20 +357,84 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			claims = append(claims, s.importer.ClaimUploadFolder(path))
 		}
 	}
-	for _, f := range files {
+	addOne := func(f *models.UploadFile, opts ImportOptions) error {
 		if target != nil {
 			s.placing.Lock()
+			defer s.placing.Unlock()
 		}
-		err := s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim)
-		if target != nil {
-			s.placing.Unlock()
+		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
+	}
+	inAudio := map[int]bool{}
+	for _, p := range plans {
+		for _, f := range p.tracks {
+			inAudio[f.ID] = true
 		}
-		if err != nil {
+	}
+	// Ebooks and comics first, so the Book is named after one, then each
+	// audiobook's Tracks in the order they play, then supplements.
+	for _, f := range files {
+		if !f.Supplement && !inAudio[f.ID] {
+			if err := addOne(f, ImportOptions{}); err != nil {
+				return err
+			}
+		}
+	}
+	var recordings []int
+	if target != nil {
+		for _, lf := range target.Files {
+			if lf.FileRole == models.FileRoleMain && models.IsAudiobookFileType(lf.FileType) {
+				recordings = append(recordings, lf.ID)
+			}
+		}
+	}
+	var groups [][]int
+	for _, p := range plans {
+		if p.join != nil {
+			continue
+		}
+		// Never a Track of another recording of the Book, nor of an
+		// audiobook added before it.
+		var own, trackIDs []int
+		for _, f := range p.tracks {
+			keepFiles := slices.DeleteFunc(slices.Clone(recordings), func(id int) bool { return slices.Contains(own, id) })
+			if err := addOne(f, ImportOptions{KeepFileIDs: keepFiles, OneOfTracks: len(p.tracks) > 1}); err != nil {
+				return err
+			}
+			if f.FileID != nil && !slices.Contains(own, *f.FileID) {
+				own = append(own, *f.FileID)
+			}
+			if f.TrackID != nil {
+				trackIDs = append(trackIDs, *f.TrackID)
+			}
+		}
+		recordings = append(recordings, own...)
+		groups = append(groups, trackIDs)
+	}
+	if len(groups) > 0 {
+		if err := s.importer.ArrangeUploadedAudio(ctx, bookID, groups); err != nil {
 			return err
+		}
+		if err := s.recordTrackFiles(ctx, files); err != nil {
+			return err
+		}
+	}
+	for _, f := range files {
+		if f.Supplement {
+			if err := addOne(f, ImportOptions{}); err != nil {
+				return err
+			}
 		}
 	}
 	if err := s.importer.OrganizeUploadedBook(ctx, bookID, lib.OrganizeFileStructure); err != nil {
 		return err
+	}
+	for _, p := range plans {
+		if p.join == nil {
+			continue
+		}
+		if err := s.joinTracks(ctx, p, lib, taken, claim); err != nil {
+			return err
+		}
 	}
 
 	unlock := s.lock(upload.ID)
@@ -391,11 +471,16 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 // converted file whose original is kept, and imports them into the Book
 // bookID points at, which the first file makes when it's 0. claim protects
 // each path from Scans until the Book is added.
-func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string)) error {
+func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string), opts ImportOptions) error {
 	existing := target != nil
 	name := placedName(f)
 	if f.ConvertedStorageID != nil {
 		name = withExtension(name, *f.ConvertedStorageID)
+	}
+	if disc := discFolder(f); disc != "" && !existing {
+		// A new Book keeps its audiobook's disc folders, which a Scan
+		// reads as the Book's, so Tracks of the same name stay apart.
+		name = disc + "/" + name
 	}
 	final, err := s.freePath(ctx, folder, name, taken, existing)
 	if err != nil {
@@ -440,12 +525,21 @@ func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder stri
 	if s.beforeImport != nil {
 		s.beforeImport(final)
 	}
-	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, ImportOptions{IntoBookID: *bookID, Supplement: f.Supplement})
+	opts.IntoBookID, opts.Supplement = *bookID, f.Supplement
+	fileID, importedBook, err := s.importer.ImportUpload(ctx, lib.ID, final, opts)
 	if err != nil {
 		return err
 	}
 	f.FileID, f.UpdatedAt = &fileID, s.now()
-	if _, err := s.db.NewUpdate().Model(f).Column("file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+	if isAudio(f) {
+		// The Track it became, so it's found again once its File is
+		// combined, reordered, or organized.
+		f.TrackID, err = s.trackAt(ctx, final)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.NewUpdate().Model(f).Column("file_id", "track_id", "updated_at").WherePK().Exec(ctx); err != nil {
 		return errors.WithStack(err)
 	}
 	if *bookID != 0 && importedBook != *bookID {
@@ -486,6 +580,10 @@ func (s *Service) place(held, final string, claim bool) error {
 	if claim {
 		defer s.importer.ClaimUploadFolder(temp)()
 	}
+	// A disc folder of the Book's own folder, claimed with it.
+	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+		return errors.WithStack(err)
+	}
 	if err := fileutils.MoveFile(held, temp); err != nil {
 		return err
 	}
@@ -524,11 +622,17 @@ func (s *Service) freePath(ctx context.Context, folder, name string, taken map[s
 		}
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
 			if _, err := os.Lstat(tempPath(path)); os.IsNotExist(err) {
-				// Nor a File's, as one gone from disk that no Scan has
-				// removed yet.
+				// Nor a File's or a Track's, as one gone from disk that no
+				// Scan has removed yet.
 				known, err := s.db.NewSelect().Model((*models.File)(nil)).Where("filepath = ?", path).Exists(ctx)
 				if err != nil {
 					return "", errors.WithStack(err)
+				}
+				if !known {
+					known, err = s.db.NewSelect().Model((*models.FileTrack)(nil)).Where("filepath = ?", path).Exists(ctx)
+					if err != nil {
+						return "", errors.WithStack(err)
+					}
 				}
 				if !known {
 					return path, nil
@@ -570,22 +674,43 @@ func (s *Service) recheck(ctx context.Context, user *models.User, book *models.U
 		return err
 	}
 	copies := 0
+	// An audiobook is a copy only when every Track is a copy of a Track of
+	// one File.
+	newAudio := map[int]bool{}
 	for _, f := range files {
 		if (f.CopyOfFileID != nil && !lost[*f.CopyOfFileID]) || f.Sha256 == nil {
 			continue
 		}
-		copyOf, err := findCopy(ctx, s.db, user, f.Size, *f.Sha256, ownFiles)
+		found, err := findCopy(ctx, s.db, user, f.Size, *f.Sha256, ownFiles)
 		if err != nil {
 			return err
 		}
-		if copyOf == 0 {
+		if len(found) == 0 {
 			continue
 		}
-		f.CopyOfFileID, f.CopyAnswer, f.UpdatedAt = &copyOf, nil, s.now()
-		if _, err := s.db.NewUpdate().Model(f).Column("copy_of_file_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+		f.CopyOfFileID, f.CopyOfFileIDs, f.CopyAnswer, f.UpdatedAt = &found[0], found, nil, s.now()
+		if _, err := s.db.NewUpdate().Model(f).Column("copy_of_file_id", "copy_of_file_ids", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		if isAudio(f) && f.UploadAudiobookID != nil {
+			newAudio[*f.UploadAudiobookID] = true
+			continue
+		}
 		copies++
+	}
+	for id := range newAudio {
+		var tracks []*models.UploadFile
+		for _, f := range files {
+			if isAudio(f) && f.UploadAudiobookID != nil && *f.UploadAudiobookID == id {
+				tracks = append(tracks, f)
+			}
+		}
+		if err := s.settleCopy(ctx, s.db, user, tracks, lost); err != nil {
+			return err
+		}
+		if copyOfAll(tracks, lost) != 0 {
+			copies++
+		}
 	}
 	if copies > 0 {
 		return &addError{reason: "A library has a copy of a file of this book now. Choose whether to add it."}
@@ -633,6 +758,15 @@ func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
 			continue
 		}
 		book.Title, book.Authors = fileTitle(f), f.Authors
+		if isAudio(f) && f.UploadAudiobookID != nil {
+			var tracks []*models.UploadFile
+			for _, t := range files {
+				if isAudio(t) && t.UploadAudiobookID != nil && *t.UploadAudiobookID == *f.UploadAudiobookID {
+					tracks = append(tracks, t)
+				}
+			}
+			book.Title = audiobookTitle(tracks, false)
+		}
 		if book.Authors == nil {
 			book.Authors = models.StringList{}
 		}
@@ -702,6 +836,27 @@ func uniqueName(name string, taken map[string]bool) string {
 	return candidate
 }
 
+// removeEmptyFolder removes dir if it's an empty folder, and leaves it
+// otherwise: when it isn't there or holds anything, or something else, as a
+// file or a link, took its name.
+func removeEmptyFolder(dir string) error {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	err = os.Remove(dir)
+	if err == nil || os.IsNotExist(err) || errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		return nil
+	}
+	return errors.WithStack(err)
+}
+
 // tempPath is where a file is moved before it takes its name in a Library,
 // hidden so it's never taken for a Book's file while partly copied.
 func tempPath(final string) string {
@@ -760,18 +915,78 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 			}
 		}
 	}
+	tracked, err := s.takeBackTracks(ctx, files)
+	if err != nil {
+		failed = err
+	}
 	for _, f := range files {
+		if tracked[f.ID] {
+			if _, err := os.Stat(s.placements(f)[0].held); err != nil {
+				failed = errors.Errorf("%s wasn't taken back", f.Name)
+				back[f.ID] = false
+			}
+			continue
+		}
 		if !f.Supplement {
-			takeBack(f, s.placements(f)[0])
+			p := s.placements(f)[0]
+			if isAudio(f) {
+				// A Track taken back already, as when Shisho stopped after
+				// it left its File: the File the record still names isn't
+				// removed for it.
+				if _, err := os.Stat(p.held); err == nil {
+					continue
+				}
+				joined, err := s.joinedLibraryFile(ctx, f)
+				if err != nil {
+					failed = err
+					back[f.ID] = false
+					continue
+				}
+				if joined {
+					p.fileID = nil
+				}
+			}
+			takeBack(f, p)
+		}
+	}
+	// Disc folders, read before the placed paths are cleared: a new Book's,
+	// and one a disc that joined a library's File was put in, which may be
+	// the library's own.
+	var discDirs, joinedDirs []string
+	for _, f := range files {
+		if f.PlacedPath == nil || !isAudio(f) {
+			continue
+		}
+		dir := filepath.Dir(*f.PlacedPath)
+		ours := book.Folder != nil && discFolder(f) != "" && fileutils.PathInside(dir, *book.Folder) && dir != *book.Folder
+		joined := book.Folder == nil && models.IsDiscFolder(filepath.Base(dir), filepath.Base(filepath.Dir(dir)))
+		if ours && !slices.Contains(discDirs, dir) {
+			discDirs = append(discDirs, dir)
+		}
+		if joined && !slices.Contains(joinedDirs, dir) {
+			joinedDirs = append(joinedDirs, dir)
 		}
 	}
 	for _, f := range files {
 		if !back[f.ID] {
 			continue
 		}
-		f.PlacedPath, f.OriginalPlacedPath, f.FileID, f.OriginalFileID, f.UpdatedAt = nil, nil, nil, nil, s.now()
-		if _, err := s.db.NewUpdate().Model(f).Column("placed_path", "original_placed_path", "file_id", "original_file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+		f.PlacedPath, f.OriginalPlacedPath, f.FileID, f.OriginalFileID, f.TrackID, f.UpdatedAt = nil, nil, nil, nil, nil, s.now()
+		if _, err := s.db.NewUpdate().Model(f).Column("placed_path", "original_placed_path", "file_id", "original_file_id", "track_id", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
+		}
+	}
+	// Disc folders first, which keep the Book's folder from looking empty.
+	// Only empty ones go, so a library's own disc folder stays, with
+	// whatever it holds.
+	for _, dir := range discDirs {
+		if _, err := fileutils.CleanupEmptyDirectory(dir, fileutils.DirectoryCleanupPatterns()...); err != nil {
+			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
+		}
+	}
+	for _, dir := range joinedDirs {
+		if err := removeEmptyFolder(dir); err != nil {
+			logger.FromContext(ctx).Warn("failed to remove an uploaded disc folder", logger.Data{"folder": dir, "error": err.Error()})
 		}
 	}
 	if book.Folder != nil {
@@ -787,6 +1002,21 @@ func (s *Service) rollback(ctx context.Context, book *models.UploadBook, reason 
 		return errors.WithStack(err)
 	}
 	return failed
+}
+
+// joinedLibraryFile reports whether the File an audio file's record names
+// is the library's File its audiobook was answered to join as Tracks, which
+// taking the file back must never remove.
+func (s *Service) joinedLibraryFile(ctx context.Context, f *models.UploadFile) (bool, error) {
+	if f.FileID == nil || f.UploadAudiobookID == nil {
+		return false, nil
+	}
+	joined, err := s.db.NewSelect().Model((*models.UploadAudiobook)(nil)).
+		Where("id = ?", *f.UploadAudiobookID).
+		Where("join_file_id = ?", *f.FileID).
+		Where("answer = ?", models.UploadAudiobookAnswerTracks).
+		Exists(ctx)
+	return joined, errors.WithStack(err)
 }
 
 // takeBackTemp returns a placed file's temporary copy to upload_dir. While
@@ -902,4 +1132,280 @@ func (s *Service) takeBack(ctx context.Context, p placement) error {
 		return nil
 	}
 	return fileutils.MoveFile(*p.placed, p.held)
+}
+
+// discFolder is the disc folder an audio file was chosen in, made safe for
+// a name on disk, "" when it wasn't in one.
+func discFolder(f *models.UploadFile) string {
+	if !isAudio(f) || audioFolder(f.Folder) == f.Folder {
+		return ""
+	}
+	return fileutils.SanitizeFilename(filepath.Base(f.Folder))
+}
+
+// trackAt is the id of the Track at path, nil when no File has one there.
+func (s *Service) trackAt(ctx context.Context, path string) (*int, error) {
+	var id int
+	err := s.db.NewSelect().Model((*models.FileTrack)(nil)).Column("id").Where("filepath = ?", path).Limit(1).Scan(ctx, &id)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return &id, nil
+}
+
+// recordTrackFiles records the File each audio file's Track is in, which
+// combining Files changes.
+func (s *Service) recordTrackFiles(ctx context.Context, files []*models.UploadFile) error {
+	for _, f := range files {
+		if f.TrackID == nil {
+			continue
+		}
+		var fileID int
+		err := s.db.NewSelect().Model((*models.FileTrack)(nil)).Column("file_id").Where("id = ?", *f.TrackID).Scan(ctx, &fileID)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if f.FileID != nil && *f.FileID == fileID {
+			continue
+		}
+		f.FileID, f.UpdatedAt = &fileID, s.now()
+		if _, err := s.db.NewUpdate().Model(f).Column("file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
+}
+
+// audioPlans are the audiobooks of a Book being added, of its files.
+func (s *Service) audioPlans(ctx context.Context, upload *models.Upload, book *models.UploadBook, files []*models.UploadFile) ([]audioPlan, error) {
+	r, err := s.loadReview(ctx, s.db, upload)
+	if err != nil {
+		return nil, err
+	}
+	adding := map[int]*models.UploadFile{}
+	for _, f := range files {
+		adding[f.ID] = f
+	}
+	var plans []audioPlan
+	joined := map[int]bool{}
+	for _, a := range r.audiobooksOf(book.ID) {
+		if r.joinChanged(a) {
+			return nil, &addError{reason: "The audiobook this book has in the library changed. Choose again what to do with these Tracks."}
+		}
+		// One the library's Book has had since, as another Upload added
+		// it, is asked about before these Tracks go beside it.
+		if a.Answer == nil && r.joinFile(a) != nil && (book.Answer == nil || *book.Answer != models.UploadBookAnswerNew) {
+			return nil, &addError{reason: "The book in the library has an audiobook these Tracks could join now. Choose what to do with them."}
+		}
+		p := audioPlan{audiobook: a}
+		for _, t := range r.tracks(a) {
+			if f := adding[t.ID]; f != nil {
+				p.tracks = append(p.tracks, f)
+			}
+		}
+		if len(p.tracks) == 0 {
+			continue
+		}
+		if r.joinsAsTracks(a) {
+			p.join = r.joinFile(a)
+			p.order = r.joinOrder(a, p.join)
+			if joined[p.join.ID] {
+				return nil, &addError{reason: "Two audiobooks of this book are to be added as Tracks of one file. Combine them first."}
+			}
+			joined[p.join.ID] = true
+		}
+		plans = append(plans, p)
+	}
+	return plans, nil
+}
+
+// joinTracks places an audiobook's Tracks beside the library File they
+// join and adds them to it, where the user put them among its own.
+func (s *Service) joinTracks(ctx context.Context, p audioPlan, lib *models.Library, taken map[string]bool, claim func(string)) error {
+	// Where the File's first Track is now, after organizing.
+	var first string
+	err := s.db.NewSelect().Model((*models.FileTrack)(nil)).Column("filepath").
+		Where("file_id = ?", p.join.ID).Order("sort_order").Limit(1).Scan(ctx, &first)
+	if err != nil {
+		if isNoRows(err) {
+			return &addError{reason: "The audiobook these Tracks were to join is gone. Choose again where they go."}
+		}
+		return errors.WithStack(err)
+	}
+	var roots []string
+	for _, lp := range lib.LibraryPaths {
+		roots = append(roots, lp.Filepath)
+	}
+	dir := fileutils.AudioBookDir(first, roots)
+	byID := map[int]*models.UploadFile{}
+	for _, f := range p.tracks {
+		byID[f.ID] = f
+	}
+	listed := make([]int, 0, len(p.join.Tracks))
+	for _, t := range p.join.Tracks {
+		listed = append(listed, t.ID)
+	}
+	slots := make([]TrackSlot, 0, len(p.order))
+	var added []*models.UploadFile
+	s.placing.Lock()
+	defer s.placing.Unlock()
+	for _, key := range p.order {
+		slot, ok := keySlot(key)
+		if !ok {
+			return errors.Errorf("%q isn't a place among an audiobook's Tracks", key)
+		}
+		if slot.TrackID != nil {
+			slots = append(slots, TrackSlot{TrackID: *slot.TrackID})
+			continue
+		}
+		f := byID[*slot.FileID]
+		if f == nil {
+			return errors.Errorf("upload file %d isn't a Track of this audiobook", *slot.FileID)
+		}
+		// Never a converted file, which joinFile leaves out.
+		held := s.heldPath(f)
+		final, err := s.freePath(ctx, filepath.Join(dir, joinFolder(f, p.join.Tracks, dir)), placedName(f), taken, true)
+		if err != nil {
+			return err
+		}
+		claim(final)
+		f.PlacedPath, f.UpdatedAt = &final, s.now()
+		if _, err := s.db.NewUpdate().Model(f).Column("placed_path", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if err := s.place(held, final, true); err != nil {
+			s.unplaced(ctx, f, held, &f.PlacedPath, "placed_path")
+			return err
+		}
+		removeInfo(held)
+		slots = append(slots, TrackSlot{Path: final})
+		added = append(added, f)
+	}
+	// How the File was grouped, for taking the Tracks back to restore.
+	grouping := p.join.Grouping
+	p.audiobook.JoinGrouping, p.audiobook.UpdatedAt = &grouping, s.now()
+	if _, err := s.db.NewUpdate().Model(p.audiobook).Column("join_grouping", "updated_at").WherePK().Exec(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	// Each file names its Track once it's stored, before it's renamed.
+	record := func(ids []int) error {
+		for i, f := range added {
+			f.FileID, f.TrackID, f.UpdatedAt = &p.join.ID, &ids[i], s.now()
+			if _, err := s.db.NewUpdate().Model(f).Column("file_id", "track_id", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return nil
+	}
+	_, err = s.importer.JoinUploadedTracks(ctx, p.join.ID, listed, slots, record)
+	if errors.Is(err, books.ErrStaleAudioRegroup) {
+		return &addError{reason: "The audiobook these Tracks join changed since you placed them. Check where they go again."}
+	}
+	if errors.Is(err, books.ErrReorderUnknownLength) {
+		return &addError{reason: "Shisho can't tell how long a Track of this audiobook is, so it can't place new Tracks among them."}
+	}
+	return err
+}
+
+// joinFolder is the folder within the Book folder dir that an upload file
+// joining the File of tracks goes in, "" for dir itself: beside Tracks in
+// disc folders, a disc goes in one of its own, named for the folder it was
+// chosen in when that's a disc folder, as "CD2" chosen alone. Never one
+// that's a link, which could lead out of the library.
+func joinFolder(f *models.UploadFile, tracks []*models.FileTrack, dir string) string {
+	inDiscs := false
+	for _, t := range tracks {
+		inDiscs = inDiscs || filepath.Dir(t.Filepath) != dir
+	}
+	base := path.Base(f.Folder)
+	if !inDiscs || f.Folder == "" || !models.IsDiscFolder(base, filepath.Base(dir)) {
+		return ""
+	}
+	name := fileutils.SanitizeFilename(base)
+	if info, err := os.Lstat(filepath.Join(dir, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
+	return name
+}
+
+// takeBackTracks returns the audio files of a Book that couldn't be
+// finished that became Tracks to upload_dir, File by File, wherever
+// combining or organizing moved them, and drops them from their Files. A
+// File left with no Track is removed, and one they joined keeps the rest,
+// grouped as the join found it. It returns the files it took back.
+func (s *Service) takeBackTracks(ctx context.Context, files []*models.UploadFile) (map[int]bool, error) {
+	byFile := map[int]map[int]string{}
+	var order []int
+	done := map[int]bool{}
+	for _, f := range files {
+		if !isAudio(f) || f.PlacedPath == nil {
+			continue
+		}
+		trackID := f.TrackID
+		if trackID == nil {
+			// Imported before its Track was recorded.
+			var err error
+			if trackID, err = s.trackAt(ctx, *f.PlacedPath); err != nil {
+				return done, err
+			}
+		}
+		if trackID == nil {
+			continue
+		}
+		var fileID int
+		err := s.db.NewSelect().Model((*models.FileTrack)(nil)).Column("file_id").Where("id = ?", *trackID).Scan(ctx, &fileID)
+		if isNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return done, errors.WithStack(err)
+		}
+		if byFile[fileID] == nil {
+			byFile[fileID] = map[int]string{}
+			order = append(order, fileID)
+		}
+		byFile[fileID][*trackID] = s.placements(f)[0].held
+		done[f.ID] = true
+	}
+	var failed error
+	for _, fileID := range order {
+		grouping, err := s.joinGrouping(ctx, files, fileID)
+		if err != nil {
+			failed = err
+			continue
+		}
+		if err := s.importer.RemoveUploadedTracks(ctx, fileID, byFile[fileID], grouping); err != nil {
+			failed = err
+		}
+	}
+	return done, failed
+}
+
+// joinGrouping is the grouping the library File fileID had when an
+// audiobook of files joined it as Tracks, or "" when none joined it.
+func (s *Service) joinGrouping(ctx context.Context, files []*models.UploadFile, fileID int) (string, error) {
+	var ids []int
+	for _, f := range files {
+		if f.UploadAudiobookID != nil && !slices.Contains(ids, *f.UploadAudiobookID) {
+			ids = append(ids, *f.UploadAudiobookID)
+		}
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	var grouping string
+	err := s.db.NewSelect().Model((*models.UploadAudiobook)(nil)).Column("join_grouping").
+		Where("id IN (?)", bun.List(ids)).
+		Where("join_file_id = ?", fileID).
+		Where("answer = ?", models.UploadAudiobookAnswerTracks).
+		Where("join_grouping IS NOT NULL").
+		Limit(1).
+		Scan(ctx, &grouping)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return grouping, errors.WithStack(err)
 }

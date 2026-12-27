@@ -23,21 +23,37 @@ import {
   refreshCurrentUpload,
 } from "@/hooks/queries/uploads";
 import { useAuth } from "@/hooks/useAuth";
+import { API, ShishoAPIError } from "@/libraries/api";
 import { checkServerBuild } from "@/libraries/build";
 import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
-import type { DeviceConnected, JobScanProgress, ListBooksQuery } from "@/types";
+import type {
+  DeviceConnected,
+  JobScanProgress,
+  ListBooksQuery,
+  MeResponse,
+} from "@/types";
 
 // The least time between two gallery refetches for a library while a scan
 // imports into it. Progress events come about once a second; each refetch
 // reloads the page of Books on screen.
 const SCAN_REFETCH_INTERVAL_MS = 3000;
 
+// How long to wait before opening the stream again once the browser gives
+// up on it, doubling after each failed try up to the most.
+const STREAM_RETRY_MS = 1000;
+const STREAM_RETRY_MAX_MS = 30_000;
+
 export function useSSE() {
   const queryClient = useQueryClient();
-  const { demoMode, isAuthenticated, user } = useAuth();
+  const {
+    demoMode,
+    isAuthenticated,
+    refetch: refetchAuth,
+    setAuthUser,
+    user,
+  } = useAuth();
   // The server refuses the stream while a forced password reset is pending,
-  // and a browser EventSource never retries a refused stream, so it opens
-  // once the reset is done.
+  // so it opens once the reset is done.
   const passwordResetPending = user?.must_change_password ?? false;
   const bulkDownload = useContext(BulkDownloadContext);
 
@@ -45,8 +61,10 @@ export function useSSE() {
   // Synced via useLayoutEffect so it's always up-to-date before any async
   // callbacks fire.
   const bulkDownloadRef = useRef<BulkDownloadContextValue | null>(null);
+  const authRef = useRef({ refetchAuth, setAuthUser });
   useLayoutEffect(() => {
     bulkDownloadRef.current = bulkDownload;
+    authRef.current = { refetchAuth, setAuthUser };
   });
 
   useEffect(() => {
@@ -59,23 +77,10 @@ export function useSSE() {
       return;
     }
 
-    const es = new EventSource("/api/events");
-
-    // What changed before the stream opened was never sent: the Upload may
-    // have been fetched before it first opened, and the stream drops when
-    // the server restarts, as it does for an upgrade, until the browser
-    // reopens it. The Upload, whose Books are added and checked in the
-    // background, is asked for again each time it opens.
-    es.onopen = () => {
-      void checkServerBuild();
-      void invalidateCurrentUpload(queryClient);
-    };
-
-    es.onerror = () => {
-      // EventSource auto-reconnects on error. Log for debugging visibility
-      // but don't take action — reconnection is handled by the browser.
-      console.debug("[SSE] Connection error, will auto-reconnect");
-    };
+    let es: EventSource | undefined;
+    let reopenTimeout: ReturnType<typeof setTimeout> | undefined;
+    let retryMs = STREAM_RETRY_MS;
+    let stopped = false;
 
     const handleJobCreated = () => {
       queryClient.invalidateQueries({ queryKey: [JobsQueryKey.ListJobs] });
@@ -256,28 +261,90 @@ export function useSSE() {
       }, 500);
     };
 
-    es.addEventListener("job.created", handleJobCreated);
-    es.addEventListener("job.status_changed", handleJobStatusChanged);
-    es.addEventListener("bulk_download.progress", handleBulkDownloadProgress);
-    es.addEventListener("log.entry", handleLogEntry);
-    es.addEventListener("scan.progress", handleScanProgress);
-    es.addEventListener("device.connected", handleDeviceConnected);
-    es.addEventListener("upload.changed", handleUploadChanged);
+    const listeners: [string, (event: MessageEvent) => void][] = [
+      ["job.created", handleJobCreated],
+      ["job.status_changed", handleJobStatusChanged],
+      ["bulk_download.progress", handleBulkDownloadProgress],
+      ["log.entry", handleLogEntry],
+      ["scan.progress", handleScanProgress],
+      ["device.connected", handleDeviceConnected],
+      ["upload.changed", handleUploadChanged],
+    ];
+
+    const close = (stream: EventSource) => {
+      for (const [type, listener] of listeners) {
+        stream.removeEventListener(type, listener);
+      }
+      stream.close();
+    };
+
+    const open = () => {
+      const stream = new EventSource("/api/events");
+      es = stream;
+
+      // What changed before the stream opened was never sent: the Upload
+      // may have been fetched before it first opened, and the stream drops
+      // when the server restarts, as it does for an upgrade, until it's
+      // open again. The Upload, whose Books are added and checked in the
+      // background, is asked for again each time it opens.
+      stream.onopen = () => {
+        retryMs = STREAM_RETRY_MS;
+        void checkServerBuild();
+        void invalidateCurrentUpload(queryClient);
+      };
+
+      stream.onerror = () => {
+        // The browser retries a stream that drops, but gives up for good on
+        // one refused with an error status, as a proxy answers 502 while the
+        // server restarts. That one is opened again here.
+        if (stream.readyState !== EventSource.CLOSED) return;
+        close(stream);
+        retry();
+      };
+
+      for (const [type, listener] of listeners) {
+        stream.addEventListener(type, listener);
+      }
+    };
+
+    const retry = () => {
+      reopenTimeout = setTimeout(() => void reopen(), retryMs);
+      retryMs = Math.min(retryMs * 2, STREAM_RETRY_MAX_MS);
+    };
+
+    // The server also refuses the stream once the session has ended or a
+    // password reset is pending, which no retry fixes. Asking who's signed
+    // in tells those apart from a server that's away. A pending reset is
+    // applied as found, which asks for it and closes this until it's done.
+    // An ended session is asked again by the sign-in state, which signs the
+    // page out and closes this, unless another tab signed in meanwhile, when
+    // the next try opens it.
+    const reopen = async () => {
+      let me: MeResponse | undefined;
+      let ended = false;
+      try {
+        me = await API.request<MeResponse>("GET", "/auth/me");
+      } catch (err) {
+        ended = err instanceof ShishoAPIError && err.status === 401;
+      }
+      if (stopped) return;
+      if (me?.must_change_password) {
+        authRef.current.setAuthUser(me);
+      } else if (ended) {
+        await authRef.current.refetchAuth();
+        if (!stopped) retry();
+      } else {
+        open();
+      }
+    };
+    open();
 
     return () => {
+      stopped = true;
       clearTimeout(logInvalidateTimeout);
       pendingBooksRefetch.forEach((timeout) => clearTimeout(timeout));
-      es.removeEventListener("job.created", handleJobCreated);
-      es.removeEventListener("job.status_changed", handleJobStatusChanged);
-      es.removeEventListener(
-        "bulk_download.progress",
-        handleBulkDownloadProgress,
-      );
-      es.removeEventListener("log.entry", handleLogEntry);
-      es.removeEventListener("scan.progress", handleScanProgress);
-      es.removeEventListener("device.connected", handleDeviceConnected);
-      es.removeEventListener("upload.changed", handleUploadChanged);
-      es.close();
+      clearTimeout(reopenTimeout);
+      if (es) close(es);
     };
   }, [demoMode, isAuthenticated, passwordResetPending, queryClient]);
 }

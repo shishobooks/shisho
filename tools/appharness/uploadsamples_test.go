@@ -44,7 +44,6 @@ func TestUploadSamplesHoldEveryCaseToTry(t *testing.T) {
 		"Can't be added/Locked.epub",
 		"Can't be added/Damaged.epub",
 		"Can't be added/Old Book.lit",
-		"Can't be added/Chapter 1.mp3",
 		"Can't be added/.hidden.epub",
 		"With a map and notes/The Tide Atlas.epub",
 		"With a map and notes/Map.pdf",
@@ -52,6 +51,15 @@ func TestUploadSamplesHoldEveryCaseToTry(t *testing.T) {
 		"To convert/Harbor Lights.qaw",
 		"Already in a library/Orchard Ledger.epub",
 		"Already in a library/Paper Compass.epub",
+		"Audiobooks/Glass Harbor/Glass Harbor.epub",
+		"Audiobooks/Glass Harbor/08 Glass Harbor.mp3",
+		"Audiobooks/Two Rivers/Disc 1/Track 01.mp3",
+		"Audiobooks/Two Rivers/Disc 2/Track 01.mp3",
+		"Audiobooks/The Quiet Hours/Midnight.mp3",
+		"Audiobooks/One narrator/North Wind 1.mp3",
+		"Audiobooks/One narrator/South Wind 2.mp3",
+		"Audiobooks/Single M4B/Low Fog.m4b",
+		"Audiobooks/Missing disc/Ember Coast/CD2/01 The Crossing Fire.mp3",
 	} {
 		assert.Contains(t, files, want)
 	}

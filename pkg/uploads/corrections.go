@@ -2,6 +2,7 @@ package uploads
 
 import (
 	"context"
+	"slices"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -93,12 +94,31 @@ func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int,
 			return ErrNotInReview
 		}
 		book, err := reviewBook(ctx, tx, upload, *file.UploadBookID)
+		if errors.Is(err, ErrNotInReview) && payload.Answer == models.UploadCopyAnswerAdd && leftOut(file) {
+			return s.addLeftOutCopy(ctx, tx, upload, user, file)
+		}
 		if err != nil {
 			return err
 		}
-		file.CopyAnswer, file.UpdatedAt = &payload.Answer, s.now()
-		if _, err := tx.NewUpdate().Model(file).Column("copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
-			return errors.WithStack(err)
+		// An audiobook that's a copy is answered for every Track, from any
+		// of them. A Track chosen twice in the Upload is answered alone.
+		answering := []*models.UploadFile{file}
+		if isAudio(file) && file.UploadAudiobookID != nil && file.CopyOfUploadFileID == nil {
+			r, err := s.loadReview(ctx, tx, upload)
+			if err != nil {
+				return err
+			}
+			files := r.audiobookFiles(*file.UploadAudiobookID)
+			if r.audiobookCopyOf(files) == 0 {
+				return ErrNoQuestion
+			}
+			answering = slices.DeleteFunc(files, func(f *models.UploadFile) bool { return f.CopyOfUploadFileID != nil })
+		}
+		for _, f := range answering {
+			f.CopyAnswer, f.UpdatedAt = &payload.Answer, s.now()
+			if _, err := tx.NewUpdate().Model(f).Column("copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		if book.Error != nil {
 			book.Error = nil
@@ -108,6 +128,63 @@ func (s *Service) AnswerCopy(ctx context.Context, user *models.User, fileID int,
 		}
 		return s.rematch(ctx, tx, upload, user, map[int]bool{book.ID: true})
 	})
+}
+
+// addLeftOutCopy adds anyway a copy left out of a Book that was then added
+// without it: it goes to the library's Book that Book became, with the rest
+// of its audiobook's Tracks left out there.
+func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.Upload, user *models.User, file *models.UploadFile) error {
+	r, err := s.loadReview(ctx, tx, upload)
+	if err != nil {
+		return err
+	}
+	from := r.book(*file.UploadBookID)
+	if from == nil || from.Status != models.UploadBookStatusAdded {
+		return ErrNotInReview
+	}
+	if from.BookID == nil || r.unreachable[*from.BookID] {
+		// The Book it became was deleted since, or is in a library the
+		// user can no longer reach.
+		return ErrLibraryBookNotFound
+	}
+	to, err := s.bookGoingTo(ctx, tx, upload, r, *from.BookID)
+	if err != nil {
+		return err
+	}
+	moving := []*models.UploadFile{file}
+	// Files that leave the audiobook for one of their own: a Track chosen
+	// twice, added anyway out of an audiobook whose files stay, or the ones
+	// chosen twice that stay behind when the audiobook goes, which keeps its
+	// order.
+	var detached []*models.UploadFile
+	if isAudio(file) && file.UploadAudiobookID != nil {
+		files := r.audiobookFiles(*file.UploadAudiobookID)
+		if file.CopyOfUploadFileID == nil {
+			moving = nil
+			for _, f := range files {
+				if leftOut(f) && f.CopyOfUploadFileID == nil && *f.UploadBookID == from.ID {
+					moving = append(moving, f)
+				} else {
+					detached = append(detached, f)
+				}
+			}
+		} else if len(files) > 1 {
+			detached = moving
+		}
+	}
+	for _, f := range detached {
+		f.UploadAudiobookID, f.UpdatedAt = nil, s.now()
+		if _, err := tx.NewUpdate().Model(f).Column("upload_audiobook_id", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	for _, f := range moving {
+		f.UploadBookID, f.CopyAnswer, f.UpdatedAt = &to.ID, ptr(models.UploadCopyAnswerAdd), s.now()
+		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "copy_answer", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return s.regroup(ctx, tx, upload, user)
 }
 
 // Move moves a file to another Book: one of the Upload's, including one
@@ -189,11 +266,15 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 				return ErrCantBeMain
 			}
 			now := s.now()
+			title := fileTitle(file)
+			if isAudio(file) && file.UploadAudiobookID != nil {
+				title = audiobookTitle(r.audiobookFiles(*file.UploadAudiobookID), r.folderArriving(file.Folder))
+			}
 			to = &models.UploadBook{
 				CreatedAt:     now,
 				UpdatedAt:     now,
 				UploadID:      upload.ID,
-				Title:         fileTitle(file),
+				Title:         title,
 				Authors:       file.Authors,
 				Status:        models.UploadBookStatusReview,
 				LibraryID:     from.LibraryID,
@@ -213,33 +294,46 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 			return nil
 		}
 
-		file.UploadBookID, file.UpdatedAt = &to.ID, s.now()
-		file.Status, file.Problem = models.UploadFileStatusReady, nil
-		switch {
-		case !r.canBeMain(file):
-			file.Supplement = true
-		case payload.Separate:
-			file.Supplement = false
+		// An audiobook's Track moves with the rest of its Tracks, pinned so
+		// it stays where the user put it, and what was answered about
+		// joining a library's File was about its Book.
+		moving := []*models.UploadFile{file}
+		if isAudio(file) && file.UploadAudiobookID != nil && from != nil {
+			if a := r.audiobook(*file.UploadAudiobookID); a != nil {
+				moving = nil
+				for _, f := range r.inPlayOrder(a) {
+					if *f.UploadBookID == from.ID {
+						moving = append(moving, f)
+					}
+				}
+				if err := s.pin(ctx, tx, a, moving, a.OrderConfirmed); err != nil {
+					return err
+				}
+			}
 		}
-		if _, err := tx.NewUpdate().Model(file).Column("upload_book_id", "status", "problem", "supplement", "updated_at").WherePK().Exec(ctx); err != nil {
-			return errors.WithStack(err)
+		for _, f := range moving {
+			f.UploadBookID, f.UpdatedAt = &to.ID, s.now()
+			if f.ID == file.ID {
+				// The rest of an audiobook's Tracks keep their status, as
+				// one still converting.
+				f.Status, f.Problem = models.UploadFileStatusReady, nil
+			}
+			switch {
+			case !r.canBeMain(f):
+				f.Supplement = true
+			case payload.Separate:
+				f.Supplement = false
+			}
+			if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "status", "problem", "supplement", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		changed = append(changed, to.ID)
 		touched := map[int]bool{to.ID: true}
 		if from != nil {
 			touched[from.ID] = true
-			left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
-				Where("upload_book_id = ?", from.ID).
-				Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
-				Count(ctx)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			if left == 0 {
-				from.Status, from.UpdatedAt = models.UploadBookStatusRemoved, s.now()
-				if _, err := tx.NewUpdate().Model(from).Column("status", "updated_at").WherePK().Exec(ctx); err != nil {
-					return errors.WithStack(err)
-				}
+			if err := s.removeIfEmpty(ctx, tx, from.ID); err != nil {
+				return err
 			}
 		}
 		return s.rematch(ctx, tx, upload, user, touched)
@@ -269,7 +363,10 @@ func (s *Service) SetRole(ctx context.Context, user *models.User, fileID int, pa
 			return ErrCantBeMain
 		}
 		file.Supplement, file.UpdatedAt = payload.Supplement, s.now()
-		_, err = tx.NewUpdate().Model(file).Column("supplement", "updated_at").WherePK().Exec(ctx)
-		return errors.WithStack(err)
+		if _, err := tx.NewUpdate().Model(file).Column("supplement", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		// An audio file made a main file is a Track of an audiobook.
+		return s.assignAudiobooks(ctx, tx, upload)
 	})
 }

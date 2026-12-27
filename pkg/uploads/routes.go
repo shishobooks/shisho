@@ -27,6 +27,11 @@ func RegisterRoutes(g *echo.Group, service *Service) {
 	g.POST("/current/files/:fileId/move", h.moveFile)
 	g.POST("/current/files/:fileId/role", h.setRole)
 	g.POST("/current/files/:fileId/transfer", h.startTransfer)
+	g.POST("/current/audiobooks/:audiobookId/split", h.splitAudiobook)
+	g.POST("/current/audiobooks/:audiobookId/combine", h.combineAudiobooks)
+	g.POST("/current/audiobooks/:audiobookId/order", h.orderAudiobook)
+	g.POST("/current/audiobooks/:audiobookId/answer", h.answerAudiobook)
+	g.POST("/current/audiobooks/:audiobookId/remove", h.removeAudiobook)
 	g.HEAD("/transfers/:storageId", h.transfer)
 	g.PATCH("/transfers/:storageId", h.transfer)
 }

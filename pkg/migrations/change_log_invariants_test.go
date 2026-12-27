@@ -333,6 +333,7 @@ var tablesNotInFeed = map[string]string{
 	"uploads":                       "Uploads, which are only made and reviewed on the web; the Books they add reach the app through books and files",
 	"upload_books":                  "an Upload's proposed Books, which only the web reviews",
 	"upload_files":                  "an Upload's files and the record of what each became, which only the web reads",
+	"upload_audiobooks":             "an Upload's proposed audiobooks, which only the web reviews",
 	"job_logs":                      reasonServer,
 	"library_paths":                 reasonServer,
 	"file_fingerprints":             reasonServer,

@@ -129,11 +129,19 @@ const uploadOf = (files: { id: number; size: number }[]): UploadResponse => ({
     converted_name: null,
     converted_from: null,
     keeps_original: false,
+    upload_audiobook_id: null,
+    disc_number: null,
+    track_number: null,
+    duration_seconds: null,
+    track_title: null,
+    track_id: null,
   })),
+  audiobooks: [],
   book_id: null,
   library_books: [],
   questions_left: 0,
   pending: true,
+  complete: false,
 });
 
 // Reads a browser File as tus-js-client's browser build does.

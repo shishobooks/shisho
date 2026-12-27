@@ -12,6 +12,12 @@ import (
 // when it was made against an outdated copy, then saves it as a new
 // revision and answers with the Upload as it now is.
 func (s *Service) change(ctx context.Context, user *models.User, at ChangePayload, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
+	return s.changeAs(ctx, user, at, false, fn)
+}
+
+// changeAs is change, recording whether it's an Add, which an Upload needs
+// as its last change to be complete.
+func (s *Service) changeAs(ctx context.Context, user *models.User, at ChangePayload, add bool, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
@@ -31,7 +37,15 @@ func (s *Service) change(ctx context.Context, user *models.User, at ChangePayloa
 		if err := fn(ctx, tx, upload); err != nil {
 			return err
 		}
-		return s.touch(ctx, tx, upload, true)
+		if err := s.touch(ctx, tx, upload, true); err != nil {
+			return err
+		}
+		if !add {
+			return nil
+		}
+		upload.AddedLast = true
+		_, err := tx.NewUpdate().Model(upload).Column("added_last").WherePK().Exec(ctx)
+		return errors.WithStack(err)
 	})
 	if err != nil {
 		return UploadResponse{}, err
@@ -205,22 +219,8 @@ func (s *Service) RemoveFile(ctx context.Context, user *models.User, fileID int,
 			return errors.WithStack(err)
 		}
 		if file.UploadBookID != nil {
-			left, err := tx.NewSelect().Model((*models.UploadFile)(nil)).
-				Where("upload_book_id = ?", *file.UploadBookID).
-				Where("status IN (?)", bun.List([]string{models.UploadFileStatusReady, models.UploadFileStatusConverting})).
-				Count(ctx)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			if left == 0 {
-				_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
-					Set("status = ?", models.UploadBookStatusRemoved).
-					Set("updated_at = ?", s.now()).
-					Where("id = ?", *file.UploadBookID).
-					Exec(ctx)
-				if err != nil {
-					return errors.WithStack(err)
-				}
+			if err := s.removeIfEmpty(ctx, tx, *file.UploadBookID); err != nil {
+				return err
 			}
 		}
 		// Files waiting for the rest of their folder may not be anymore.
@@ -275,12 +275,13 @@ func (s *Service) RestoreFile(ctx context.Context, user *models.User, fileID int
 				}
 			case models.UploadBookStatusReview:
 			default:
-				// Added, or being added, since: the file is grouped again.
-				file.UploadBookID = nil
+				// Added, or being added, since: the file is grouped again,
+				// and joins an audiobook still in the review.
+				file.UploadBookID, file.UploadAudiobookID = nil, nil
 			}
 		}
 		file.UpdatedAt = s.now()
-		if _, err := tx.NewUpdate().Model(file).Column("status", "upload_book_id", "updated_at").WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(file).Column("status", "upload_book_id", "upload_audiobook_id", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		if file.Status == models.UploadFileStatusReady {

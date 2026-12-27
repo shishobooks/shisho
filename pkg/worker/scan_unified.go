@@ -3940,7 +3940,9 @@ func isUnparseableFile(err error) bool {
 // let it change: with refresh, every field it has; otherwise empty fields and
 // values from the file, but not ones a plugin or a person set.
 func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.ParsedMetadata, file *models.File, book *models.Book, libraryID int, jobLog *joblogs.JobLogger, only *pluginIdentity, refresh bool) *mediafile.ParsedMetadata {
-	if w.pluginManager == nil || metadata == nil {
+	// An Upload adds files with only their own metadata (ADR 0040), however
+	// the scan that reads them was reached.
+	if w.pluginManager == nil || metadata == nil || uploadImportFrom(ctx) != nil {
 		return metadata
 	}
 

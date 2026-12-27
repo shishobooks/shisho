@@ -37,7 +37,6 @@ import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import TopNav from "@/components/library/TopNav";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -54,20 +53,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  PickBookDialog,
-  type PickedBook,
-} from "@/components/uploads/PickBookDialog";
+import { AddedFileName } from "@/components/uploads/AddedFileName";
+import { PickBookDialog } from "@/components/uploads/PickBookDialog";
+import { TypeBadge } from "@/components/uploads/TypeBadge";
+import { AudiobookRows } from "@/components/uploads/UploadAudiobook";
 import { UploadDropTarget } from "@/components/uploads/uploadEntry";
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
+  audiobookOf,
+  audiobooksOf,
   describeAdding,
   includedFiles,
   isLeftOut,
   joinsLibraryBook,
   libraryBook,
   libraryBookId,
+  moveTo,
+  otherBooks,
   questionsOf,
 } from "@/components/uploads/uploadReview";
 import { useBook } from "@/hooks/queries/books";
@@ -112,19 +115,13 @@ import type {
   UploadResponse,
 } from "@/types";
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
-import {
-  fileTypeLabel,
-  formatCount,
-  formatFileSize,
-  formatList,
-} from "@/utils/format";
+import { formatCount, formatFileSize, formatList } from "@/utils/format";
 import { pathTails } from "@/utils/pathTails";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
 const PROBLEMS: Record<string, string> = {
   drm: "It's DRM-protected, so Shisho can't open it.",
   damaged: "Shisho can't read it. It may be damaged or not what its name says.",
-  audio: "Audiobooks can't be uploaded yet.",
 };
 
 const problemText = (file: UploadFileResponse) =>
@@ -140,13 +137,6 @@ const scrollToSection = (id: string) =>
       block: "start",
     }),
   );
-
-// A shared minimum width lines up the names beside the badges.
-const TypeBadge = ({ type }: { type: string | null }) => (
-  <Badge className="min-w-12 shrink-0 font-mono text-[10px]" variant="outline">
-    {type ? fileTypeLabel(type) : "?"}
-  </Badge>
-);
 
 const destinationKey = (libraryId: number | null, pathId: number | null) =>
   libraryId && pathId ? `${libraryId}:${pathId}` : "";
@@ -399,7 +389,7 @@ const Start = ({
       </h2>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">
         {bookId === undefined
-          ? "Upload ebooks and comics. You can review them before they're added to a library."
+          ? "Upload ebooks, comics, and audiobooks. You can review them before they're added to a library."
           : "Every file you choose is added to this book. Files Shisho can't open are kept as supplements."}
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -411,20 +401,6 @@ const Start = ({
     </div>
   );
 };
-
-/** The Books of the Upload a file can be moved to. */
-const otherBooks = (upload: UploadResponse, bookId?: number) =>
-  upload.books.filter(
-    (b) =>
-      b.id !== bookId &&
-      !b.left_out &&
-      (b.status === "review" || (b.status === "added" && b.book_id !== null)),
-  );
-
-const moveTo = (picked: PickedBook) =>
-  "uploadBookId" in picked
-    ? { upload_book_id: picked.uploadBookId }
-    : { book_id: picked.bookId };
 
 const FileMenu = ({
   upload,
@@ -554,19 +530,6 @@ const FileMenu = ({
   );
 };
 
-// What a converted file was made from, and what becomes of the original.
-const convertedText = (file: UploadFileResponse) => {
-  const from =
-    file.converted_from && file.converted_from !== file.file_type
-      ? `${file.name}, a ${fileTypeLabel(file.converted_from)} file`
-      : file.name;
-  return `Converted from ${from}. ${
-    file.keeps_original
-      ? "The original is kept as a supplement."
-      : "The original is deleted once it's added."
-  }`;
-};
-
 const FileRow = ({
   upload,
   book,
@@ -584,19 +547,7 @@ const FileRow = ({
   <div className="flex items-center gap-2 border-t bg-background/60 px-3 py-2 text-xs md:px-4 md:pl-14">
     <TypeBadge type={addedType(file)} />
     <span className="min-w-0 flex-1 wrap-anywhere">
-      <span className="font-medium">{file.converted_name ?? file.name}</span>
-      {file.status === "converting" ? (
-        <span className="flex items-center gap-1.5 text-muted-foreground">
-          <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-          Converting…
-        </span>
-      ) : (
-        file.converted_from && (
-          <span className="block text-muted-foreground">
-            {convertedText(file)}
-          </span>
-        )
-      )}
+      <AddedFileName file={file} />
     </span>
     {added && (
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
@@ -664,7 +615,12 @@ const BookRow = ({
     .sort((a, b) => Number(a.file.supplement) - Number(b.file.supplement));
   const files = rows.map((r) => r.file);
   const types = [...new Set(files.filter((f) => !f.supplement).map(addedType))];
-  const total = files.reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
+  // In review, the size of what's still to add, beside the files of Books
+  // already added to the same library Book.
+  const total = files
+    .filter((f) => !inReview || f.status !== "added")
+    .reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
+  const shared = members.some((m) => m.status === "added");
   return (
     <div className="scroll-mt-44" id={`upload-book-${book.id}`}>
       <div
@@ -782,7 +738,11 @@ const BookRow = ({
         <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
           {inReview && (
             <Button
-              aria-label={`Remove ${title} from the upload`}
+              aria-label={
+                shared
+                  ? `Remove the files of ${title} not added yet`
+                  : `Remove ${title} from the upload`
+              }
               onClick={() =>
                 removeBook.mutate(book.id, {
                   onError: (err) =>
@@ -826,16 +786,45 @@ const BookRow = ({
       </div>
       {open && (
         <div>
-          {rows.map(({ file: f, m }) => (
-            <FileRow
-              added={m.status === "added" && !added}
-              book={m}
-              editable={m.status === "review"}
-              file={f}
-              key={f.id}
-              upload={upload}
-            />
-          ))}
+          {/* An audiobook's files show under it, after the other main files. */}
+          {rows
+            .filter(
+              ({ file: f }) => !f.supplement && !audiobookOf(upload, f.id),
+            )
+            .map(({ file: f, m }) => (
+              <FileRow
+                added={m.status === "added" && !added}
+                book={m}
+                editable={m.status === "review"}
+                file={f}
+                key={f.id}
+                upload={upload}
+              />
+            ))}
+          {members.flatMap((m) =>
+            audiobooksOf(upload, m.id).map((a) => (
+              <AudiobookRows
+                added={m.status === "added" && !added}
+                audiobook={a}
+                book={m}
+                editable={m.status === "review"}
+                key={`audiobook-${a.id}`}
+                upload={upload}
+              />
+            )),
+          )}
+          {rows
+            .filter(({ file: f }) => f.supplement)
+            .map(({ file: f, m }) => (
+              <FileRow
+                added={m.status === "added" && !added}
+                book={m}
+                editable={m.status === "review"}
+                file={f}
+                key={f.id}
+                upload={upload}
+              />
+            ))}
         </div>
       )}
     </div>
@@ -865,10 +854,10 @@ const BookRowsBody = ({
   const common =
     books.length === 0 ? upload : keys.size === 1 ? shown[0] : undefined;
   const allAdded = books.every((b) => b.status === "added");
-  // Once none can change, where they went, when some joined a library's
-  // Book rather than starting in the Library set for them.
+  // Once none can change, where they went, as text: a Library some
+  // joined a library's Book in, or the one set for them.
   const went =
-    review.length === 0 && books.some(joinsLibraryBook)
+    review.length === 0 && books.length > 0
       ? formatList([
           ...new Set(
             books.flatMap((b) => {
@@ -1125,27 +1114,36 @@ const NameListBody = ({
   </section>
 );
 
-// Files taken out of the Upload, which Shisho keeps until it ends.
-const RemovedBody = ({ items }: { items: ListedFile[] }) => {
+// Files taken out of the Upload, which Shisho keeps until it ends. Once an
+// Add has completed the Upload, they stay out.
+const RemovedBody = ({
+  items,
+  canPutBack,
+}: {
+  items: ListedFile[];
+  canPutBack: boolean;
+}) => {
   const restore = useRestoreUploadFile();
   return (
     <NameList
-      action={(item) => (
-        <Button
-          aria-label={`Put ${item.name} back`}
-          onClick={() =>
-            restore.mutate(item.id, {
-              onError: (err) =>
-                toastRequestError(err, "Failed to put the file back"),
-            })
-          }
-          size="sm"
-          variant="ghost"
-        >
-          <Undo2 aria-hidden="true" />
-          Put back
-        </Button>
-      )}
+      action={(item) =>
+        canPutBack && (
+          <Button
+            aria-label={`Put ${item.name} back`}
+            onClick={() =>
+              restore.mutate(item.id, {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to put the file back"),
+              })
+            }
+            size="sm"
+            variant="ghost"
+          >
+            <Undo2 aria-hidden="true" />
+            Put back
+          </Button>
+        )
+      }
       id="upload-removed"
       items={items}
       title="Removed"
@@ -1224,6 +1222,35 @@ const ProblemsBody = ({
   />
 );
 
+// Files left out, one row for an audiobook that's a copy: adding it adds
+// every Track. The row is its file that names what it's a copy of.
+const leftOutRows = (files: UploadFileResponse[]) => {
+  const rows: { file: UploadFileResponse; tracks: number }[] = [];
+  const byAudiobook = new Map<
+    number,
+    { file: UploadFileResponse; tracks: number }
+  >();
+  for (const f of files) {
+    const id = f.copy_of_upload_file_id === null ? f.upload_audiobook_id : null;
+    if (id === null) {
+      rows.push({ file: f, tracks: 1 });
+      continue;
+    }
+    const row = byAudiobook.get(id);
+    if (!row) {
+      const added = { file: f, tracks: 1 };
+      byAudiobook.set(id, added);
+      rows.push(added);
+      continue;
+    }
+    row.tracks++;
+    if (row.file.copy_of_book_id === null && f.copy_of_book_id !== null) {
+      row.file = f;
+    }
+  }
+  return rows;
+};
+
 // Copies left out, which can still be added.
 const LeftOutBody = ({ items }: { items: ListedFile[] }) => {
   const answer = useAnswerUploadCopy();
@@ -1291,8 +1318,10 @@ const Review = ({
     questions,
   } = useMemo(() => {
     const titles = new Map(upload.books.map((b) => [b.id, b.title]));
-    const inReview = new Set(
-      upload.books.filter((b) => b.status === "review").map((b) => b.id),
+    // A copy left out of a Book added without it can still go to the
+    // library's Book that Book became.
+    const leftOutOf = new Set(
+      upload.books.filter((b) => b.takes_copies).map((b) => b.id),
     );
     return {
       // Files still arriving, being checked, or waiting for the rest of
@@ -1312,28 +1341,31 @@ const Review = ({
           detail: problemText(f),
           attachable: f.problem === "unsupported",
         })),
-      leftOut: upload.files
-        .filter(
+      leftOut: leftOutRows(
+        upload.files.filter(
           (f) =>
             f.status === "ready" &&
             isLeftOut(f) &&
             f.upload_book_id !== null &&
-            inReview.has(f.upload_book_id),
-        )
-        .map((f) => {
-          const copyOf = libraryBook(upload, f.copy_of_book_id);
-          return {
-            id: f.id,
-            name: f.name,
-            type: f.file_type,
-            detail:
-              f.copy_of_upload_file_id !== null
-                ? "Chosen more than once in this upload"
-                : copyOf
-                  ? `Already in ${copyOf.library_name}, in ${copyOf.title}`
-                  : "Already in one of your libraries",
-          };
-        }),
+            leftOutOf.has(f.upload_book_id),
+        ),
+      ).map(({ file: f, tracks }) => {
+        const copyOf = libraryBook(upload, f.copy_of_book_id);
+        return {
+          id: f.id,
+          name:
+            tracks > 1
+              ? `${f.name} and ${formatCount(tracks - 1, "more Track")}`
+              : f.name,
+          type: f.file_type,
+          detail:
+            f.copy_of_upload_file_id !== null
+              ? "Chosen more than once in this upload"
+              : copyOf
+                ? `Already in ${copyOf.library_name}, in ${copyOf.title}`
+                : "Already in one of your libraries",
+        };
+      }),
       // Files taken out, alone or with their Book, each with the Book it
       // was part of.
       removed: upload.files
@@ -1363,6 +1395,9 @@ const Review = ({
   const ready = pending.filter((b) => b.addable);
   const adding = pending.filter((b) => b.status !== "review").length;
   const done = uploadIsDone(upload);
+  // Nothing to arrive or add, though what was taken out can still be put
+  // back until the user finishes it.
+  const idle = !upload.pending;
   const firstQuestion = questions.find((q) => q.asking);
   const libraryName = (id: number | null) =>
     destinations.find((d) => d.library_id === id)?.library_name;
@@ -1457,13 +1492,26 @@ const Review = ({
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
                   Checking {formatCount(arriving.length, "file")}
                 </>
-              ) : done ? (
+              ) : idle ? (
                 <>
-                  <Check
-                    aria-hidden="true"
-                    className="size-4 text-green-700 dark:text-green-400"
-                  />
+                  {/* Not a success when nothing was added. */}
+                  {added.length > 0 && (
+                    <Check
+                      aria-hidden="true"
+                      className="size-4 text-green-700 dark:text-green-400"
+                    />
+                  )}
                   {describeAdding(upload, added) || "Nothing"} added
+                  {leftOut.length > 0 && (
+                    <Button
+                      className="font-normal"
+                      onClick={() => scrollToSection("upload-left-out")}
+                      variant="link"
+                    >
+                      {formatCount(leftOut.length, "copy", "copies")} left out,
+                      which you can still add
+                    </Button>
+                  )}
                   {problems.length > 0 && (
                     <Button
                       className="font-normal"
@@ -1486,7 +1534,7 @@ const Review = ({
             </div>
           )}
         </div>
-        {done && (
+        {idle && (
           <Button
             className="shrink-0"
             disabled={finish.isPending}
@@ -1518,7 +1566,7 @@ const Review = ({
               navigate(to ? `/libraries/${to}` : "/");
             }}
           >
-            Done
+            {done ? "Done" : "Finish upload"}
           </Button>
         )}
         {firstQuestion ? (
@@ -1557,6 +1605,13 @@ const Review = ({
         <section className="@container space-y-3" id="upload-books">
           <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
             {describeAdding(upload, books) || "Books"}
+            {/* Beside what's still to add, so the count isn't mistaken
+                for what the Add button adds. */}
+            {added.length > 0 && pending.length > 0 && (
+              <span className="text-sm font-normal text-muted-foreground">
+                {describeAdding(upload, added)} added
+              </span>
+            )}
             {arriving.length > 0 && (
               <span className="text-sm font-normal text-muted-foreground">
                 {formatCount(arriving.length, "file")} still arriving
@@ -1577,7 +1632,7 @@ const Review = ({
       )}
       {leftOut.length > 0 && <LeftOut items={leftOut} />}
       {problems.length > 0 && <Problems items={problems} upload={upload} />}
-      {removed.length > 0 && <Removed items={removed} />}
+      {removed.length > 0 && <Removed canPutBack={!done} items={removed} />}
 
       <ConfirmDialog
         confirmLabel="Discard upload"

@@ -11,6 +11,8 @@ export interface TrackOrderRow {
   /** The title tag, shown beneath the path. */
   title?: string | null;
   durationSeconds?: number | null;
+  /** A word beside the path, such as "New" for a file still to be added. */
+  tag?: string;
 }
 
 interface TrackOrderListProps<T extends TrackOrderRow> {
@@ -18,6 +20,8 @@ interface TrackOrderListProps<T extends TrackOrderRow> {
   rows: T[];
   onReorder: (rows: T[]) => void;
   disabled?: boolean;
+  /** Marks a row that stays where it is while the others move. */
+  isLocked?: (row: T) => boolean;
 }
 
 /**
@@ -28,12 +32,14 @@ export function TrackOrderList<T extends TrackOrderRow>({
   rows,
   onReorder,
   disabled,
+  isLocked,
 }: TrackOrderListProps<T>) {
   return (
     <ReorderableList<T>
       disabled={disabled}
       getItemId={(row) => row.key}
       getLabel={(row) => row.path}
+      isLocked={isLocked}
       items={rows}
       onReorder={onReorder}
       renderContent={(row, index) => (
@@ -42,6 +48,7 @@ export function TrackOrderList<T extends TrackOrderRow>({
           index={index}
           primary={row.path}
           secondary={row.title}
+          tag={row.tag}
         />
       )}
     />

@@ -66,12 +66,21 @@ const file = (
   converted_name: null,
   converted_from: null,
   keeps_original: false,
+  upload_audiobook_id: null,
+  disc_number: null,
+  track_number: null,
+  duration_seconds: null,
+  track_title: null,
+  track_id: null,
   ...overrides,
 });
 
-// A Book as the test sets it; uploadOf works out whether it's addable, as
-// the server does, unless the test says.
-type BookFixture = Omit<UploadBookResponse, "addable"> & { addable?: boolean };
+// A Book as the test sets it; uploadOf works out whether it's addable and
+// takes copies, as the server does, unless the test says.
+type BookFixture = Omit<UploadBookResponse, "addable" | "takes_copies"> & {
+  addable?: boolean;
+  takes_copies?: boolean;
+};
 
 const book = (
   id: number,
@@ -113,31 +122,8 @@ const included = (
 const uploadOf = (
   books: BookFixture[],
   files: UploadFileResponse[],
-): UploadResponse => ({
-  id: 3,
-  created_at: "",
-  updated_at: "",
-  revision: 5,
-  finished_at: null,
-  library_id: 1,
-  library_path_id: 11,
-  book_id: null,
-  books: books.map((b) => ({
-    ...b,
-    addable:
-      b.addable ??
-      (b.status === "review" &&
-        (b.library_path_id !== null || b.target_book_id !== null) &&
-        !b.left_out &&
-        !b.converting &&
-        b.blocked === null &&
-        !b.asking &&
-        included(b, files, ["ready"])),
-  })),
-  files,
-  library_books: [],
-  questions_left: 0,
-  pending:
+): UploadResponse => {
+  const pending =
     files.some(
       (f) =>
         ["waiting", "checking", "converting"].includes(f.status) ||
@@ -150,8 +136,55 @@ const uploadOf = (
         (b.status === "review" &&
           !b.left_out &&
           included(b, files, ["ready", "converting"])),
-    ),
-});
+    );
+  return {
+    id: 3,
+    created_at: "",
+    updated_at: "",
+    revision: 5,
+    finished_at: null,
+    library_id: 1,
+    library_path_id: 11,
+    book_id: null,
+    books: books.map((b) => ({
+      ...b,
+      addable:
+        b.addable ??
+        (b.status === "review" &&
+          (b.library_path_id !== null || b.target_book_id !== null) &&
+          !b.left_out &&
+          !b.converting &&
+          b.blocked === null &&
+          !b.asking &&
+          included(b, files, ["ready"])),
+      takes_copies:
+        b.takes_copies ??
+        (b.status === "review" || (b.status === "added" && b.book_id !== null)),
+    })),
+    files,
+    audiobooks: [],
+    library_books: [],
+    questions_left: 0,
+    pending,
+    // As when an Add left it nothing to do, not even a copy left out that
+    // can still be added.
+    complete:
+      !pending &&
+      books.some((b) => b.status === "added") &&
+      !files.some(
+        (f) =>
+          f.status === "ready" &&
+          f.copy_answer === "leave_out" &&
+          books.some(
+            (b) =>
+              b.id === f.upload_book_id &&
+              (b.takes_copies ??
+                (b.status === "review" ||
+                  (b.status === "added" && b.book_id !== null))),
+          ),
+      ),
+  };
+};
 
 const flush = () =>
   act(async () => {
@@ -293,7 +326,6 @@ describe("UploadPage", () => {
         file(2, { upload_book_id: 2 }),
         file(3, { name: "big.cbz", status: "waiting", file_type: "cbz" }),
         file(4, { name: "locked.epub", status: "problem", problem: "drm" }),
-        file(5, { name: "talk.m4b", status: "problem", problem: "audio" }),
         file(6, {
           name: "old.lit",
           status: "problem",
@@ -322,9 +354,6 @@ describe("UploadPage", () => {
       within(problems).getByText(
         "It's DRM-protected, so Shisho can't open it.",
       ),
-    ).toBeInTheDocument();
-    expect(
-      within(problems).getByText("Audiobooks can't be uploaded yet."),
     ).toBeInTheDocument();
     expect(
       within(problems).getByText("Shisho can't open .lit files."),
@@ -427,6 +456,88 @@ describe("UploadPage", () => {
         { upload_id: 3, revision: 5 },
       ],
     ]);
+  });
+
+  it("keeps a file taken out until the user finishes, even with nothing left", async () => {
+    const upload = uploadOf(
+      [{ ...book(1), status: "removed" }],
+      [file(1, { name: "map.pdf", upload_book_id: 1, status: "removed" })],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.queryByRole("heading", { name: "Upload complete" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Put map.pdf back" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Discard upload" }),
+    ).toBeInTheDocument();
+    // Nothing added isn't marked as a success.
+    const status = screen.getByText("Nothing added").closest("div")!;
+    expect(status.querySelector("svg")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Finish upload" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/finish", { upload_id: 3, revision: 5 }],
+    ]);
+  });
+
+  it("waits for the user after the rest is taken out, even with a Book added", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, { status: "added", book_id: 42 }),
+          { ...book(2, { title: "Map" }), status: "removed" as const },
+        ],
+        [
+          file(1, { upload_book_id: 1, status: "added" }),
+          file(2, { name: "map.pdf", upload_book_id: 2, status: "removed" }),
+        ],
+      ),
+      complete: false,
+    };
+    renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.queryByRole("heading", { name: "Upload complete" }),
+    ).toBeNull();
+    // Something was added, which the status marks.
+    expect(
+      screen.getByText("1 book added").closest("div")!.querySelector("svg"),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Put map.pdf back" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Finish upload" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists removed files without putting them back once the Upload is done", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "added", book_id: 42 })],
+      [
+        file(1, { upload_book_id: 1, status: "added" }),
+        file(2, { name: "map.pdf", upload_book_id: 1, status: "removed" }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Upload complete" }),
+    ).toBeInTheDocument();
+    const removed = within(
+      screen.getByRole("heading", { name: "Removed" }).closest("section")!,
+    );
+    expect(removed.getByText("map.pdf")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Put map.pdf back" }),
+    ).toBeNull();
   });
 
   it("keeps each Book in its row as it's added, so the page doesn't move", async () => {
@@ -665,6 +776,7 @@ describe("UploadPage", () => {
         books: [{ ...upload.books[0], status: "added", book_id: 42 }],
         files: [{ ...upload.files[0], status: "added" }],
         pending: false,
+        complete: true,
       });
     });
     await flush();
@@ -1173,6 +1285,74 @@ describe("UploadPage questions and corrections", () => {
     );
   });
 
+  it("doesn't count a copy still asked about among the files a Book question adds", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            question: "in_library",
+          }),
+        ],
+        [
+          file(1, {
+            name: "Dune.epub",
+            upload_book_id: 1,
+            copy_of_file_id: 9,
+            copy_of_book_id: 41,
+            asking_copy: true,
+          }),
+          file(2, { name: "01 Dune.mp3", upload_book_id: 1, file_type: "mp3" }),
+        ],
+      ),
+      library_books: [dune],
+      questions_left: 2,
+    };
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByText(/to that book\?/).closest("li") as HTMLElement,
+    ).toHaveTextContent(/Add this file to that book\?/);
+  });
+
+  it("counts only what's still to add in a row shared with an added Book", async () => {
+    const upload = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            status: "added",
+            book_id: 41,
+            target_book_id: 41,
+          }),
+          book(2, { title: "Dune", target_book_id: 41, answer: "existing" }),
+        ],
+        [
+          file(1, { name: "01.mp3", upload_book_id: 1, status: "added" }),
+          file(2, { name: "02.mp3", upload_book_id: 1, status: "added" }),
+          file(3, { name: "Dune.epub", upload_book_id: 2, size: 500 }),
+        ],
+      ),
+      library_books: [dune],
+    };
+    renderPage({ upload });
+    await flush();
+
+    const section = screen
+      .getByRole("heading", { name: /^3 files/ })
+      .closest("section") as HTMLElement;
+    expect(
+      within(section).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("3 files2 files added");
+    expect(within(section).getByText("500 B")).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", {
+        name: "Remove the files of Dune not added yet",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("says which other book an answer chose", async () => {
     const upload = {
       ...uploadOf(
@@ -1453,5 +1633,697 @@ describe("UploadPage questions and corrections", () => {
     expect(
       screen.getByText(/Every file you choose is added to this book/),
     ).toBeInTheDocument();
+  });
+  describe("audiobooks", () => {
+    const track = (id: number, name: string, title: string) =>
+      file(id, {
+        upload_book_id: 1,
+        name,
+        file_type: "mp3",
+        upload_audiobook_id: 7,
+        track_title: title,
+        duration_seconds: 65,
+      });
+    const audiobook = (
+      overrides: Partial<UploadResponse["audiobooks"][number]> = {},
+    ): UploadResponse["audiobooks"][number] => ({
+      id: 7,
+      pinned: false,
+      order_confirmed: false,
+      answer: null,
+      join_file_id: null,
+      upload_book_id: 1,
+      file_ids: [2, 1],
+      file_type: "mp3",
+      asks_order: false,
+      asking_order: false,
+      arriving: false,
+      join: null,
+      asking_join: false,
+      join_order: [],
+      join_paths: [],
+      joined: null,
+      ...overrides,
+    });
+
+    it("lists an audiobook's Tracks in the order they play, and splits it", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune" })],
+          [
+            track(1, "02 Dune.mp3", "Chapter 2"),
+            track(2, "01 Dune.mp3", "Chapter 1"),
+          ],
+        ),
+        audiobooks: [audiobook()],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Audiobook, 2 Tracks")).toBeInTheDocument();
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      const names = within(tracks)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(names[0]).toContain("01 Dune.mp3");
+      expect(names[0]).toContain("Chapter 1");
+      expect(names[1]).toContain("02 Dune.mp3");
+
+      await user.click(
+        screen.getByRole("button", {
+          name: "More for the audiobook of 01 Dune.mp3 and 1 more Track",
+        }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Split into separate Files" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/split",
+          { upload_id: 3, revision: 5 },
+        ],
+      ]);
+    });
+
+    it("shows an audiobook of one file as that file, not as one Track", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.m4b",
+              file_type: "m4b",
+              upload_audiobook_id: 7,
+              track_title: "Dune",
+              duration_seconds: 65,
+            }),
+            file(2, { upload_book_id: 1, name: "Dune.epub" }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.queryByText(/1 Track/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("list", { name: "Tracks" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("Dune.m4b")).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", { name: "More for Dune.m4b" }),
+      );
+      // In the order a file's menu has them.
+      expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(
+        [
+          "Make supplement",
+          "Make a separate book",
+          "Move to another book",
+          "Remove from upload",
+        ],
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Make supplement" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/files/1/role",
+          { upload_id: 3, revision: 5, supplement: true },
+        ],
+      ]);
+    });
+
+    it("names a converted audiobook file as it's added, as any file", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.flac",
+              file_type: "flac",
+              size: 900,
+              convertible: true,
+              converted_file_type: "m4b",
+              converted_name: "Dune.m4b",
+              converted_from: "flac",
+              converted_size: 300,
+              upload_audiobook_id: 7,
+            }),
+            file(2, { upload_book_id: 1, name: "Dune.epub" }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Dune.m4b")).toBeInTheDocument();
+      expect(screen.queryByText("Dune.flac")).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Converted from Dune.flac. The original is deleted once it's added.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText("300 B")).toBeInTheDocument();
+    });
+
+    it("names a converted Track as it's added", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.flac",
+              file_type: "flac",
+              size: 900,
+              convertible: true,
+              converted_file_type: "m4b",
+              converted_name: "Dune.m4b",
+              converted_from: "flac",
+              converted_size: 300,
+              upload_audiobook_id: 7,
+            }),
+          ],
+        ),
+        audiobooks: [
+          audiobook({ file_ids: [1], file_type: "m4b", arriving: true }),
+        ],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      expect(within(tracks).getByText("Dune.m4b")).toBeInTheDocument();
+      expect(within(tracks).getByText("300 B")).toBeInTheDocument();
+      expect(screen.queryByText("Dune.flac")).not.toBeInTheDocument();
+      expect(screen.queryByText("900 B")).not.toBeInTheDocument();
+    });
+
+    it("shows a file whose folder is still arriving as the audiobook it's starting", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [track(1, "01 Dune.mp3", "Chapter 1")],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], arriving: true })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(screen.getByText("Audiobook, 1 Track")).toBeInTheDocument();
+    });
+
+    it("asks about an audiobook of one file that's a copy as about that file", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune" })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.m4b",
+              file_type: "m4b",
+              upload_audiobook_id: 7,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              asking_copy: true,
+            }),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1], file_type: "m4b" })],
+        library_books: [dune],
+        questions_left: 1,
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByText(/This exact file is already in Books, in/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/This Track is/)).not.toBeInTheDocument();
+    });
+
+    it("lists an audiobook left out as a copy once, and adds every Track", async () => {
+      const copy = { copy_of_file_id: 9, copy_answer: "leave_out" as const };
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            { ...track(1, "02 Dune.mp3", "Chapter 2"), ...copy },
+            {
+              ...track(2, "01 Dune.mp3", "Chapter 1"),
+              ...copy,
+              copy_of_book_id: 41,
+            },
+          ],
+        ),
+        audiobooks: [audiobook()],
+        library_books: [dune],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      const leftOut = screen
+        .getByRole("heading", { name: "Left out" })
+        .closest("section")!;
+      const add = within(leftOut).getAllByRole("button", { name: /anyway/ });
+      expect(add.map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Add 01 Dune.mp3 and 1 more Track anyway",
+      ]);
+      await user.click(add[0]);
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/files/2/copy",
+          { upload_id: 3, revision: 5, answer: "add" },
+        ],
+      ]);
+    });
+
+    it("combines an audiobook with the one the user picks", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "01 Dune.mp3", "Chapter 1"),
+            track(2, "02 Dune.mp3", "Chapter 2"),
+            track(3, "03 Dune.mp3", "Chapter 3"),
+          ],
+        ),
+        audiobooks: [
+          audiobook({ id: 7, pinned: true, file_ids: [1] }),
+          audiobook({ id: 8, pinned: true, file_ids: [2] }),
+          audiobook({ id: 9, pinned: true, file_ids: [3] }),
+        ],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      await user.click(
+        screen.getByRole("button", {
+          name: "More for 01 Dune.mp3",
+        }),
+      );
+      // As a file's menu starts, before what only an audiobook can do.
+      expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent(
+        "Make supplement",
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Combine with 03 Dune.mp3" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/combine",
+          { upload_id: 3, revision: 5, audiobook_ids: [9] },
+        ],
+      ]);
+    });
+
+    it("asks nothing about the order while Tracks are still arriving", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "Prologue.mp3", "Prologue"),
+            track(2, "Arrakis.mp3", "Arrakis"),
+          ],
+        ),
+        audiobooks: [audiobook({ asks_order: true, arriving: true })],
+      };
+      renderPage({ upload });
+      await flush();
+      expect(screen.queryByText("Order checked")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "This order is right" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("asks to check the order of Tracks nothing numbers", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            track(1, "Prologue.mp3", "Prologue"),
+            track(2, "Arrakis.mp3", "Arrakis"),
+          ],
+        ),
+        audiobooks: [audiobook({ asks_order: true, asking_order: true })],
+        questions_left: 1,
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByRole("heading", { name: "1 question for you" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Neither the tags nor the names of these 2 files/),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "This order is right" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/order",
+          { upload_id: 3, revision: 5, file_ids: [2, 1] },
+        ],
+      ]);
+    });
+
+    it("asks whether Tracks join the library Book's audiobook, showing where they go", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", match_book_id: 41 })],
+          [track(1, "Disc 2.mp3", "Disc 2")],
+        ),
+        audiobooks: [
+          audiobook({
+            file_ids: [1],
+            asking_join: true,
+            join: {
+              id: 90,
+              book_id: 41,
+              file_type: "mp3",
+              narrators: ["Scott Brick"],
+              tracks: [
+                {
+                  id: 501,
+                  relative_path: "Disc 1/01.mp3",
+                  title: "Disc 1",
+                  duration_seconds: 60,
+                },
+                {
+                  id: 503,
+                  relative_path: "Disc 3/01.mp3",
+                  title: "Disc 3",
+                  duration_seconds: 60,
+                },
+              ],
+            },
+            join_order: [
+              { track_id: 501, file_id: null },
+              { track_id: null, file_id: 1 },
+              { track_id: 503, file_id: null },
+            ],
+            join_paths: ["Disc 2/Disc 2.mp3"],
+          }),
+        ],
+        library_books: [
+          {
+            id: 41,
+            title: "Dune",
+            authors: ["Frank Herbert"],
+            library_id: 1,
+            library_name: "Books",
+            file_types: ["mp3"],
+          },
+        ],
+        questions_left: 1,
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByText(/audiobook of 2 Tracks, narrated by Scott Brick/),
+      ).toBeInTheDocument();
+      const rows = screen
+        .getAllByText(/^Disc \d\/(01|Disc 2)\.mp3$/)
+        .map((el) => el.textContent);
+      // Shown where it would go, beside the File's own.
+      expect(rows).toEqual([
+        "Disc 1/01.mp3",
+        "Disc 2/Disc 2.mp3",
+        "Disc 3/01.mp3",
+      ]);
+      expect(screen.getByText("New")).toBeInTheDocument();
+      // Only the new Track moves.
+      for (const name of ["Disc 1/01.mp3", "Disc 3/01.mp3"]) {
+        for (const control of [
+          `Drag ${name}`,
+          `Move ${name} up`,
+          `Move ${name} down`,
+        ]) {
+          expect(screen.getByRole("button", { name: control })).toBeDisabled();
+        }
+      }
+      expect(
+        screen.getByRole("button", { name: "Drag Disc 2/Disc 2.mp3" }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Move Disc 2/Disc 2.mp3 up" }),
+      ).toBeEnabled();
+      expect(
+        screen.getByText(
+          /Add this file to it as a Track, where you put it below/,
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Add as Tracks" }));
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/audiobooks/7/answer",
+          {
+            upload_id: 3,
+            revision: 5,
+            answer: "tracks",
+            join_file_id: 90,
+            order: [
+              { track_id: 501, file_id: null },
+              { track_id: null, file_id: 1 },
+              { track_id: 503, file_id: null },
+            ],
+          },
+        ],
+      ]);
+    });
+    it("tells Tracks of one name apart by their disc folders", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            { ...track(1, "Track 01.mp3", "One"), folder: "Dune/Disc 1" },
+            { ...track(2, "Track 01.mp3", "Two"), folder: "Dune/Disc 2" },
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [1, 2] })],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      const names = within(tracks)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(names[0]).toContain("Disc 1/Track 01.mp3");
+      expect(names[1]).toContain("Disc 2/Track 01.mp3");
+    });
+
+    it("numbers Tracks that joined a library's audiobook by their places there", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              status: "added",
+              book_id: 41,
+              asking: false,
+            }),
+          ],
+          [{ ...track(1, "Disc 2.mp3", "Disc 2"), status: "added" as const }],
+        ),
+        audiobooks: [
+          audiobook({
+            file_ids: [1],
+            answer: "tracks",
+            join_file_id: 90,
+            joined: { places: [2], paths: ["CD2/Disc 2.mp3"], of: 3 },
+          }),
+        ],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(
+        screen.getByText(
+          "1 Track added to the audiobook in the library, of 3 Tracks",
+        ),
+      ).toBeInTheDocument();
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      expect(within(tracks).getByRole("listitem").textContent).toMatch(
+        /^2CD2\/Disc 2\.mp3/,
+      );
+    });
+
+    it("doesn't offer a copy left out of a Book in a library the user lost", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              status: "added",
+              book_id: 41,
+              asking: false,
+              takes_copies: false,
+            }),
+          ],
+          [
+            file(1, {
+              name: "Dune.epub",
+              upload_book_id: 1,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              copy_answer: "leave_out",
+            }),
+            { ...track(2, "01 Dune.mp3", "One"), status: "added" as const },
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [2] })],
+        pending: false,
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.getByRole("heading", { name: "Upload complete" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Add Dune.epub anyway" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("still offers a copy left out of a Book added without it", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              status: "added",
+              book_id: 41,
+              asking: false,
+            }),
+          ],
+          [
+            file(1, {
+              name: "Dune.epub",
+              upload_book_id: 1,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              copy_answer: "leave_out",
+            }),
+            { ...track(2, "01 Dune.mp3", "One"), status: "added" as const },
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [2] })],
+        pending: false,
+        library_books: [dune],
+      };
+      const { request, user } = renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.queryByRole("heading", { name: "Upload complete" }),
+      ).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "Add Dune.epub anyway" }),
+      );
+      await flush();
+      expect(writes(request)).toEqual([
+        [
+          "POST",
+          "/uploads/current/files/1/copy",
+          { upload_id: 3, revision: 5, answer: "add" },
+        ],
+      ]);
+    });
+
+    it("doesn't count an audiobook still asked about as a copy in a Book question", async () => {
+      const upload = {
+        ...uploadOf(
+          [
+            book(1, {
+              title: "Dune",
+              match_book_id: 41,
+              question: "in_library",
+            }),
+          ],
+          [
+            file(1, { name: "Dune.epub", upload_book_id: 1 }),
+            {
+              ...track(2, "01 Dune.mp3", "One"),
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              asking_copy: true,
+            },
+            track(3, "02 Dune.mp3", "Two"),
+            track(4, "03 Dune.mp3", "Three"),
+          ],
+        ),
+        audiobooks: [audiobook({ file_ids: [2, 3, 4] })],
+        library_books: [dune],
+        questions_left: 2,
+      };
+      renderPage({ upload });
+      await flush();
+      const question = screen
+        .getByText(/to that book\?/)
+        .closest("li") as HTMLElement;
+      expect(question).toHaveTextContent(/Add this file to that book\?/);
+      expect(within(question).queryByText("MP3")).toBeNull();
+    });
+
+    it("isn't complete while a copy left out can still be added", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false, left_out: true })],
+          [
+            file(1, {
+              name: "Dune.epub",
+              upload_book_id: 1,
+              copy_of_file_id: 9,
+              copy_of_book_id: 41,
+              copy_answer: "leave_out",
+            }),
+          ],
+        ),
+        pending: false,
+        library_books: [dune],
+      };
+      renderPage({ upload });
+      await flush();
+
+      expect(
+        screen.queryByRole("heading", { name: "Upload complete" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: "1 copy left out, which you can still add",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Add Dune.epub anyway" }),
+      ).toBeInTheDocument();
+    });
   });
 });

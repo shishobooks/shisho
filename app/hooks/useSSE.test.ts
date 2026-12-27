@@ -8,13 +8,18 @@ import { QueryKey as BooksQueryKey } from "@/hooks/queries/books";
 import { QueryKey as JobsQueryKey } from "@/hooks/queries/jobs";
 import { QueryKey as ReadingQueryKey } from "@/hooks/queries/reading";
 import { QueryKey as UploadsQueryKey } from "@/hooks/queries/uploads";
-import { authValue, setAuth } from "@/testing/auth";
+import { API, ShishoAPIError } from "@/libraries/api";
+import { auth, authValue, setAuth } from "@/testing/auth";
 
 import { useSSE } from "./useSSE";
 
 // Mock EventSource
 class MockEventSource {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
   static instances: MockEventSource[] = [];
+  readyState = MockEventSource.CONNECTING;
   url: string;
   onerror: (() => void) | null = null;
   onopen: (() => void) | null = null;
@@ -59,6 +64,14 @@ function createWrapper(
       createElement(QueryClientProvider, { client: queryClient }, children),
     );
 }
+
+/** How many times the spy was asked to refetch the current Upload. */
+const uploadRefetches = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.filter(
+    ([filters]) =>
+      (filters as { queryKey?: unknown[] } | undefined)?.queryKey?.[0] ===
+      UploadsQueryKey.CurrentUpload,
+  ).length;
 
 describe("useSSE", () => {
   let queryClient: QueryClient;
@@ -289,14 +302,153 @@ describe("useSSE", () => {
       wrapper: createWrapper(true, queryClient),
     });
     const es = MockEventSource.instances[0];
-    const uploadRefetches = () =>
-      invalidateSpy.mock.calls.filter(
-        ([filters]) => filters?.queryKey?.[0] === UploadsQueryKey.CurrentUpload,
-      ).length;
 
     act(() => es.onopen?.());
-    expect(uploadRefetches()).toBe(1);
+    expect(uploadRefetches(invalidateSpy)).toBe(1);
     act(() => es.onopen?.());
-    expect(uploadRefetches()).toBe(2);
+    expect(uploadRefetches(invalidateSpy)).toBe(2);
+  });
+
+  describe("when the stream drops", () => {
+    // Who's signed in, asked before opening the stream again.
+    let me: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      me = vi.spyOn(API, "request").mockResolvedValue({ username: "test" });
+    });
+    afterEach(() => {
+      me.mockRestore();
+    });
+
+    // The browser gives up on a stream refused with an error status, as a
+    // proxy answers 502 while the server restarts.
+    const giveUp = (es: MockEventSource) => {
+      es.readyState = MockEventSource.CLOSED;
+      act(() => es.onerror?.());
+    };
+    const wait = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    it("leaves retrying to the browser while it's still retrying", async () => {
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      const es = MockEventSource.instances[0];
+      act(() => es.onerror?.());
+      await wait(60_000);
+
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(es.close).not.toHaveBeenCalled();
+    });
+
+    it("opens it again once the browser gives up, and catches the Upload up", async () => {
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      const first = MockEventSource.instances[0];
+      giveUp(first);
+      expect(first.close).toHaveBeenCalled();
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      await wait(1_000);
+      expect(MockEventSource.instances).toHaveLength(2);
+      const second = MockEventSource.instances[1];
+      expect(second.url).toBe("/api/events");
+      expect(second.listeners["upload.changed"]).toHaveLength(1);
+
+      const before = uploadRefetches(invalidateSpy);
+      act(() => second.onopen?.());
+      expect(uploadRefetches(invalidateSpy)).toBe(before + 1);
+    });
+
+    it("waits longer after each failed try, and starts over once it opens", async () => {
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(1_000);
+      expect(MockEventSource.instances).toHaveLength(2);
+
+      giveUp(MockEventSource.instances[1]);
+      await wait(1_000);
+      expect(MockEventSource.instances).toHaveLength(2);
+      await wait(1_000);
+      expect(MockEventSource.instances).toHaveLength(3);
+
+      act(() => MockEventSource.instances[2].onopen?.());
+      giveUp(MockEventSource.instances[2]);
+      await wait(1_000);
+      expect(MockEventSource.instances).toHaveLength(4);
+    });
+
+    it("stays shut once the session has ended, and signs the page out", async () => {
+      me.mockRejectedValue(new ShishoAPIError("Unauthorized", undefined, 401));
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(60_000);
+
+      expect(me).toHaveBeenCalledWith("GET", "/auth/me");
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(auth.refetch).toHaveBeenCalled();
+    });
+
+    it("opens it again if the session was renewed meanwhile", async () => {
+      me.mockRejectedValueOnce(
+        new ShishoAPIError("Unauthorized", undefined, 401),
+      );
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(1_000);
+      expect(auth.refetch).toHaveBeenCalled();
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      await wait(2_000);
+      expect(MockEventSource.instances).toHaveLength(2);
+    });
+
+    it("stays shut while a password reset is pending, and says so", async () => {
+      const user = { username: "test", must_change_password: true };
+      me.mockResolvedValue(user);
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(60_000);
+
+      expect(MockEventSource.instances).toHaveLength(1);
+      // Given what it found, rather than asked again, which a server that's
+      // away would answer by signing the page out.
+      expect(auth.setAuthUser).toHaveBeenCalledWith(user);
+      expect(auth.refetch).not.toHaveBeenCalled();
+    });
+
+    it("opens it again when it can't tell who's signed in", async () => {
+      me.mockRejectedValue(new ShishoAPIError("Bad Gateway", undefined, 502));
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(1_000);
+
+      expect(MockEventSource.instances).toHaveLength(2);
+      expect(auth.refetch).not.toHaveBeenCalled();
+    });
+
+    it("never opens it again after unmounting", async () => {
+      const { unmount } = renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      unmount();
+      await wait(60_000);
+
+      expect(MockEventSource.instances).toHaveLength(1);
+    });
   });
 });

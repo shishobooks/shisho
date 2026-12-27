@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -8,6 +9,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
+	"github.com/shishobooks/shisho/pkg/models"
 )
 
 type handler struct {
@@ -60,6 +62,14 @@ func refused(err error) error {
 		return errcodes.InvalidState("Shisho can't open this file, so it can only be a supplement.")
 	case errors.Is(err, ErrCantMove):
 		return errcodes.ValidationError("This file can't be moved there.")
+	case errors.Is(err, ErrAudiobookNotFound):
+		return errcodes.NotFound("Upload audiobook")
+	case errors.Is(err, ErrCantCombine):
+		return errcodes.ValidationError("Only audiobooks of one book and file type can be combined.")
+	case errors.Is(err, ErrStillArriving):
+		return errcodes.InvalidState("Some files that could be Tracks of this audiobook are still arriving. Try again once they're in.")
+	case errors.Is(err, ErrTracksTaken):
+		return errcodes.InvalidState("Another audiobook in this upload is already being added as Tracks of that file. Combine the two first.")
 	}
 	return err
 }
@@ -344,4 +354,44 @@ func (h *handler) setRole(c echo.Context) error {
 	return h.respond(c, func() (UploadResponse, error) {
 		return h.service.SetRole(c.Request().Context(), user, fileID, params)
 	})
+}
+
+// audiobookChange binds payload P and runs a change to the audiobook the
+// route names.
+func audiobookChange[P any](h *handler, c echo.Context, run func(ctx context.Context, user *models.User, audiobookID int, params P) (UploadResponse, error)) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	audiobookID, err := httputil.ParamID(c, "audiobookId", "Upload audiobook")
+	if err != nil {
+		return err
+	}
+	var params P
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return run(c.Request().Context(), user, audiobookID, params)
+	})
+}
+
+func (h *handler) splitAudiobook(c echo.Context) error {
+	return audiobookChange(h, c, h.service.SplitAudiobook)
+}
+
+func (h *handler) combineAudiobooks(c echo.Context) error {
+	return audiobookChange(h, c, h.service.CombineAudiobooks)
+}
+
+func (h *handler) orderAudiobook(c echo.Context) error {
+	return audiobookChange(h, c, h.service.OrderAudiobook)
+}
+
+func (h *handler) answerAudiobook(c echo.Context) error {
+	return audiobookChange(h, c, h.service.AnswerAudiobook)
+}
+
+func (h *handler) removeAudiobook(c echo.Context) error {
+	return audiobookChange(h, c, h.service.RemoveAudiobook)
 }

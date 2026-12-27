@@ -62,6 +62,10 @@ var (
 	ErrLibraryBookNotFound = errors.New("no such book in the user's libraries")
 	ErrCantBeMain          = errors.New("the file can only be a supplement")
 	ErrCantMove            = errors.New("the file can't be moved there")
+	ErrAudiobookNotFound   = errors.New("no such audiobook in the upload")
+	ErrCantCombine         = errors.New("the audiobooks can't be combined")
+	ErrTracksTaken         = errors.New("another audiobook is already being added to the file")
+	ErrStillArriving       = errors.New("files that could join the audiobook are still arriving")
 	// ErrMislabeled is a file whose contents aren't the type its name
 	// says, such as a .cbz that is really a RAR, which only an input
 	// converter makes a Book's file of.
@@ -76,8 +80,10 @@ func (e *DisabledError) Error() string { return e.Reason }
 // Importer is what an Upload needs of the worker, which reads files as a
 // Scan does and imports them through the Scan's own path.
 type Importer interface {
+	Converter
 	// ParseUpload reads a held file's metadata, with the title a Book of it
-	// would get, from name when the metadata has none. A DRM-protected file
+	// would get, from name when the metadata has none, and an audio file's
+	// narrators from name when its tags have none. A DRM-protected file
 	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
 	// and any other error means Shisho can't read it.
 	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
@@ -85,8 +91,39 @@ type Importer interface {
 	// fileType as a Book's file.
 	UploadFileTypeSupported(fileType string) bool
 	// ImportUpload imports a file placed in a Library, without enrichers,
-	// into the Book opts names or else the one a Scan would put it in.
+	// into the Book opts names or else the one a Scan would put it in. An
+	// audio file joins a File of its folder as a Track, as a Scan groups
+	// them, except the Files opts keeps.
 	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
+	// ArrangeUploadedAudio makes the audiobook Files of a Book hold the
+	// Tracks in groups, by id, each group one File in the order given, and
+	// pins each File a Scan would group or order otherwise.
+	ArrangeUploadedAudio(ctx context.Context, bookID int, groups [][]int) error
+	// JoinUploadedTracks adds the audio files placed at order's paths to an
+	// audiobook File as Tracks, in order with its own, which listed names
+	// as the user saw them. stored is given the new Tracks' ids in order as
+	// soon as they're stored, before they're renamed on disk, so taking
+	// them back can find them.
+	JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []TrackSlot, stored func(trackIDs []int) error) ([]int, error)
+	// OrganizeUploadedBook finishes a Book once its files are imported,
+	// organizing it when organize is set.
+	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
+	// RemoveUploadedFile moves an imported file to heldPath and removes
+	// its File, as when its Book can't be finished.
+	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
+	// RemoveUploadedTracks moves Tracks of a File, by id, to their held
+	// paths and drops them from it, removing the File when none is left.
+	// A File that keeps Tracks gets grouping, when it's set, in the same
+	// change.
+	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error
+	// ClaimUploadFolder keeps Scans and the monitor out of dir until
+	// release is called.
+	ClaimUploadFolder(dir string) (release func())
+}
+
+// Converter is what an Upload needs of the worker to convert files with a
+// Library's input converters before the review, as a Scan converts them.
+type Converter interface {
 	// UploadConverters names the input converters of a Library that a held
 	// file named name, at path, is offered to, in their order there, empty
 	// when there are none. A file of a built-in type is offered only to
@@ -105,15 +142,6 @@ type Importer interface {
 	// DeletesConvertedOriginals reports whether converter's originals are
 	// deleted once converted.
 	DeletesConvertedOriginals(ctx context.Context, converter string) (bool, error)
-	// OrganizeUploadedBook finishes a Book once its files are imported,
-	// organizing it when organize is set.
-	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
-	// RemoveUploadedFile moves an imported file to heldPath and removes
-	// its File, as when its Book can't be finished.
-	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
-	// ClaimUploadFolder keeps Scans and the monitor out of dir until
-	// release is called.
-	ClaimUploadFolder(dir string) (release func())
 }
 
 // ImportOptions say which Book an imported file joins and as what.
@@ -123,6 +151,20 @@ type ImportOptions struct {
 	IntoBookID int
 	// Supplement imports the file as a supplement of IntoBookID.
 	Supplement bool
+	// KeepFileIDs are audiobook Files an audio file never joins as a
+	// Track, as the other recordings of its Book.
+	KeepFileIDs []int
+	// OneOfTracks marks an audio file that's one of several Tracks of its
+	// audiobook, so the Book it makes isn't titled by its own title tag, as
+	// a File of one Track is, but as a Scan titles the whole.
+	OneOfTracks bool
+}
+
+// TrackSlot is one Track of an audiobook File an Upload adds Tracks to:
+// one it has, by TrackID, or a file placed at Path.
+type TrackSlot struct {
+	TrackID int
+	Path    string
 }
 
 // Service runs Uploads. One is shared by the routes and the worker, since
@@ -286,9 +328,11 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		Upload:        *upload,
 		Books:         make([]UploadBookResponse, 0, len(r.books)),
 		Files:         make([]UploadFileResponse, 0, len(r.files)),
+		Audiobooks:    []UploadAudiobookResponse{},
 		LibraryBooks:  []UploadLibraryBook{},
 		QuestionsLeft: r.questionsLeft(),
 		Pending:       r.pending(),
+		Complete:      r.complete(),
 	}
 	ids := map[int]bool{}
 	if upload.BookID != nil {
@@ -297,14 +341,15 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	for _, b := range r.books {
 		question, asking := r.question(b)
 		resp.Books = append(resp.Books, UploadBookResponse{
-			UploadBook: *b,
-			Question:   question,
-			Asking:     asking,
-			LeftOut:    r.bookLeftOut(b),
-			Converting: r.converting(b),
-			Blocked:    r.blocked(b),
-			Addable:    r.addable(b),
-			TargetLost: b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			UploadBook:  *b,
+			Question:    question,
+			Asking:      asking,
+			LeftOut:     r.bookLeftOut(b),
+			Converting:  r.converting(b),
+			Blocked:     r.blocked(b),
+			Addable:     r.addable(b),
+			TargetLost:  b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			TakesCopies: r.takesCopies(b),
 		})
 		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {
@@ -350,7 +395,9 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			}
 			item.KeepsOriginal = !gone
 		}
-		if f.CopyOfFileID != nil {
+		// An audiobook's Tracks name what they're a copy of only when the
+		// whole audiobook is one, on its first file.
+		if f.CopyOfFileID != nil && r.copyAsker(f) != nil {
 			if bookID, ok := copyBooks[*f.CopyOfFileID]; ok {
 				item.CopyOfBookID = &bookID
 			}
@@ -365,6 +412,11 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			}
 		}
 		resp.Files = append(resp.Files, item)
+	}
+	for _, a := range r.audiobooks {
+		if item, ok := r.audiobookResponse(a); ok {
+			resp.Audiobooks = append(resp.Audiobooks, item)
+		}
 	}
 	list := make([]int, 0, len(ids))
 	for id := range ids {
@@ -427,8 +479,10 @@ func (s *Service) touch(ctx context.Context, db bun.IDB, upload *models.Upload, 
 	upload.UpdatedAt = now
 	columns := []string{"active_at", "updated_at"}
 	if userChange {
+		// An Add sets it again after this.
 		upload.Revision++
-		columns = append(columns, "revision")
+		upload.AddedLast = false
+		columns = append(columns, "revision", "added_last")
 	}
 	_, err := db.NewUpdate().Model(upload).Column(columns...).WherePK().Exec(ctx)
 	return errors.WithStack(err)

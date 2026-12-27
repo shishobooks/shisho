@@ -32,6 +32,11 @@ type review struct {
 	user         *models.User
 	libraryNames map[int]string
 	supported    func(fileType string) bool
+	// audiobooks are the audiobook Files the Upload proposes, and
+	// libraryAudio the audiobook Files of the Books in libraries its Books
+	// are or join, by Book.
+	audiobooks   []*models.UploadAudiobook
+	libraryAudio map[int][]*models.File
 }
 
 func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upload) (*review, error) {
@@ -60,7 +65,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 	}
 	var matches []int
 	for _, b := range books {
-		for _, id := range []*int{b.MatchBookID, b.TargetBookID} {
+		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {
 				matches = append(matches, *id)
 			}
@@ -89,6 +94,12 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		}
 	}
 	if r.lostCopies, err = unreachableCopies(ctx, db, user, files); err != nil {
+		return nil, err
+	}
+	if err := db.NewSelect().Model(&r.audiobooks).Where("ua.upload_id = ?", upload.ID).Order("ua.id").Scan(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if r.libraryAudio, err = libraryAudioFiles(ctx, db, matches); err != nil {
 		return nil, err
 	}
 	var libs []*models.Library
@@ -190,12 +201,29 @@ func (r *review) bookLeftOut(b *models.UploadBook) bool {
 // askingCopy reports whether f is an exact copy of a library's File the
 // user hasn't said whether to add.
 func (r *review) askingCopy(f *models.UploadFile) bool {
+	// An audiobook is asked about once, and only when every Track is a
+	// copy.
+	return r.copyOpen(f) && r.copyAsker(f) != nil
+}
+
+// copyOpen reports whether the question a copy asks, for itself or its
+// audiobook, is unanswered.
+func (r *review) copyOpen(f *models.UploadFile) bool {
 	// Still asked while it converts again for another Library.
 	if f.CopyOfFileID == nil || r.lostCopies[*f.CopyOfFileID] || f.CopyAnswer != nil || (f.Status != models.UploadFileStatusReady && f.Status != models.UploadFileStatusConverting) || f.UploadBookID == nil {
 		return false
 	}
 	b := r.book(*f.UploadBookID)
 	return b != nil && b.Status == models.UploadBookStatusReview
+}
+
+// waitingOnCopy reports whether f waits on a question about a copy: its
+// own, or its audiobook's, which is asked of one Track for all of them.
+func (r *review) waitingOnCopy(f *models.UploadFile) bool {
+	if r.askingCopy(f) {
+		return true
+	}
+	return f.UploadAudiobookID != nil && isAudio(f) && r.askingAudiobookCopy(*f.UploadAudiobookID)
 }
 
 // answered reports whether the user has said where a Book's files go: to
@@ -210,15 +238,26 @@ func answered(b *models.UploadBook) bool {
 // question is what Shisho asks about a Book, answered or not, and whether
 // it's still asking. It asks only once the Book has a file that isn't
 // itself waiting on a question about a copy.
+//
+// A Book with an audiobook that could join the library Book's audiobook
+// File is asked about that instead, which says whether it's that Book too.
 func (r *review) question(b *models.UploadBook) (*string, bool) {
-	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) {
+	if b.Status != models.UploadBookStatusReview || b.MatchBookID == nil || r.unreachable[*b.MatchBookID] || r.bookLeftOut(b) || r.joinsAudio(b) {
 		return nil, false
+	}
+	// Nothing is asked about a Book while files of its audiobook arrive,
+	// since one could make it a copy, or one to join the library's.
+	for _, a := range r.audiobooksOf(b.ID) {
+		if r.audiobookArriving(a) {
+			return nil, false
+		}
 	}
 	if b.Answer == nil {
 		ready := false
 		for _, f := range r.included(b.ID) {
-			if !r.askingCopy(f) {
+			if !r.waitingOnCopy(f) {
 				ready = true
+				break
 			}
 		}
 		if !ready {
@@ -300,6 +339,14 @@ func (r *review) questionsLeft() int {
 			n++
 		}
 	}
+	for _, a := range r.audiobooks {
+		if r.askingJoin(a) {
+			n++
+		}
+		if r.askingOrder(a) {
+			n++
+		}
+	}
 	return n
 }
 
@@ -313,12 +360,45 @@ func (r *review) addable(b *models.UploadBook) bool {
 	if _, asking := r.question(b); asking {
 		return false
 	}
+	for _, a := range r.audiobooksOf(b.ID) {
+		// One still arriving can't take Tracks once its Book is added.
+		if r.askingJoin(a) || r.askingOrder(a) || r.audiobookArriving(a) {
+			return false
+		}
+	}
 	for _, f := range r.included(b.ID) {
 		if f.Status == models.UploadFileStatusReady {
 			return true
 		}
 	}
 	return false
+}
+
+// complete reports whether an Add, the user's last change, has left the
+// Upload nothing to do. Taking out what's left never completes it, so what
+// was taken out can be put back until the user finishes it.
+func (r *review) complete() bool {
+	return r.upload.AddedLast && !r.pending() && !r.copiesToAdd()
+}
+
+// copiesToAdd reports whether a copy left out can still be added.
+func (r *review) copiesToAdd() bool {
+	for _, f := range r.files {
+		if f.Status != models.UploadFileStatusReady || !leftOut(f) || f.UploadBookID == nil {
+			continue
+		}
+		if b := r.book(*f.UploadBookID); b != nil && r.takesCopies(b) {
+			return true
+		}
+	}
+	return false
+}
+
+// takesCopies reports whether a copy left out of b can still be added: to
+// b while it's in review, or once it's added, to the library's Book it
+// became, while the user can reach that Book.
+func (r *review) takesCopies(b *models.UploadBook) bool {
+	return b.Status == models.UploadBookStatusReview || (b.Status == models.UploadBookStatusAdded && b.BookID != nil && !r.unreachable[*b.BookID])
 }
 
 // pending reports whether the Upload has a file to arrive, be checked, or

@@ -8,6 +8,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { API, ShishoAPIError } from "@/libraries/api";
 import type {
+  AudiobookAnswer,
   ChangePayload,
   CreateUploadPayload,
   MovePayload,
@@ -16,6 +17,7 @@ import type {
   UploadCopyAnswer,
   UploadOptionsResponse,
   UploadResponse,
+  UploadTrackSlot,
 } from "@/types";
 
 import { QueryKey as BooksQueryKey } from "./books";
@@ -251,6 +253,68 @@ export const useSetUploadFileRole = () =>
         ...at,
         supplement,
       }),
+  );
+
+/** Makes each Track of an audiobook a File of its own. */
+export const useSplitUploadAudiobook = () =>
+  useUploadChange<number>((audiobookId, at) =>
+    API.request("POST", `/uploads/current/audiobooks/${audiobookId}/split`, at),
+  );
+
+/**
+ * Makes other audiobooks of the same Book and file type Tracks of one,
+ * after its own.
+ */
+export const useCombineUploadAudiobooks = () =>
+  useUploadChange<{ audiobookId: number; others: number[] }>(
+    ({ audiobookId, others }, at) =>
+      API.request(
+        "POST",
+        `/uploads/current/audiobooks/${audiobookId}/combine`,
+        { ...at, audiobook_ids: others },
+      ),
+  );
+
+/**
+ * Puts an audiobook's Tracks in the order given, which also confirms an
+ * order Shisho asked the user to check.
+ */
+export const useOrderUploadAudiobook = () =>
+  useUploadChange<{ audiobookId: number; fileIds: number[] }>(
+    ({ audiobookId, fileIds }, at) =>
+      API.request("POST", `/uploads/current/audiobooks/${audiobookId}/order`, {
+        ...at,
+        file_ids: fileIds,
+      }),
+  );
+
+/**
+ * Answers whether an audiobook's Tracks join the library File Shisho
+ * found, go beside it as another recording, or make a new Book.
+ */
+export const useAnswerUploadAudiobook = () =>
+  useUploadChange<{
+    audiobookId: number;
+    answer: AudiobookAnswer;
+    joinFileId: number;
+    /** Where its Tracks go among the File's, with the answer "tracks". */
+    order?: UploadTrackSlot[];
+  }>(({ audiobookId, answer, joinFileId, order }, at) =>
+    API.request("POST", `/uploads/current/audiobooks/${audiobookId}/answer`, {
+      ...at,
+      answer,
+      join_file_id: joinFileId,
+      ...(order === undefined ? {} : { order }),
+    }),
+  );
+
+export const useRemoveUploadAudiobook = () =>
+  useUploadChange<number>((audiobookId, at) =>
+    API.request(
+      "POST",
+      `/uploads/current/audiobooks/${audiobookId}/remove`,
+      at,
+    ),
   );
 
 export const useAddUploadBooks = () =>

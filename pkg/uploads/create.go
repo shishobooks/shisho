@@ -15,18 +15,13 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// otherAudioExtensions are audio files Shisho doesn't open, which are
-// still audiobooks to the user, so they're told those can't be uploaded
-// yet rather than that the type isn't supported.
-var otherAudioExtensions = []string{"aac", "flac", "ogg", "opus", "wav"}
-
 // Create starts an Upload of the files the browser is about to send. A user
-// has one Upload open at a time: one with nothing left to add is finished
-// first, and otherwise ErrUploadOpen is returned. Hidden files, Shisho's
+// has one Upload open at a time: one an Add completed is finished first,
+// and otherwise ErrUploadOpen is returned. Hidden files, Shisho's
 // own sidecars and covers, and files the supplement exclusion patterns
-// match are left out. Audiobooks and empty files are listed with why and
-// never sent. A file of a type Shisho can't open is sent, since a converter
-// may make a Book's file of it, or it may be a supplement.
+// match are left out. Empty files are listed as damaged and never sent. A
+// file of a type Shisho can't open is sent, since a converter may make a
+// Book's file of it, or it may be a supplement.
 //
 // From "Add files", payload.BookID names the library's Book every file
 // goes to.
@@ -64,13 +59,11 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 			Status:      models.UploadFileStatusWaiting,
 			Authors:     models.StringList{},
 			Identifiers: models.StringList{},
+			Narrators:   models.StringList{},
 		}
 		fileType := models.FileTypeForPath(name)
 		file.FileType = &fileType
-		switch {
-		case models.IsAudiobookFileType(fileType) || slices.Contains(otherAudioExtensions, fileType):
-			file.Status, file.Problem = models.UploadFileStatusProblem, ptr(models.UploadFileProblemAudio)
-		case in.Size == 0:
+		if in.Size == 0 {
 			file.Status, file.Problem = models.UploadFileStatusProblem, ptr(models.UploadFileProblemDamaged)
 		}
 		files = append(files, file)
@@ -185,8 +178,9 @@ func newStorageID(name string) (string, error) {
 	return hex.EncodeToString(b) + strings.ToLower(models.FileExtensionForPath(name)), nil
 }
 
-// endIfDone ends the user's open Upload when it has nothing left to arrive
-// or add, and returns ErrUploadOpen when it has.
+// endIfDone ends the user's open Upload when an Add completed it, and
+// returns ErrUploadOpen when none has. One whose files were all taken out
+// waits for the user, who can still put them back.
 func (s *Service) endIfDone(ctx context.Context, user *models.User) error {
 	for {
 		existing, err := s.openUpload(ctx, s.db, user.ID)
@@ -223,11 +217,11 @@ func (s *Service) endLockedIfDone(ctx context.Context, user *models.User, upload
 	if _, adding := s.adding.Load(existing.ID); adding {
 		return false, ErrUploadOpen
 	}
-	pending, err := s.hasPending(ctx, existing)
+	r, err := s.loadReview(ctx, s.db, existing)
 	if err != nil {
 		return false, err
 	}
-	if pending {
+	if !r.complete() {
 		return false, ErrUploadOpen
 	}
 	return true, s.end(ctx, existing)

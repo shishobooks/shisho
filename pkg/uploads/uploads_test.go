@@ -254,6 +254,12 @@ func (f *fixture) sendAll(resp uploads.UploadResponse, sources ...source) upload
 	f.t.Helper()
 	for _, s := range sources {
 		fr := file(f.t, resp, filepath.Base(s.path))
+		// Files of one name are told apart by their folders.
+		for _, other := range resp.Files {
+			if other.Name == fr.Name && other.Folder == s.folder {
+				fr = other
+			}
+		}
 		if fr.Status == models.UploadFileStatusWaiting {
 			f.send(fr, s.path, 4096)
 		}
@@ -349,7 +355,6 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 		{path: testgen.GenerateEPUB(t, src, "Locked.epub", testgen.EPUBOptions{Title: "Locked", ExtraEntries: map[string]string{"META-INF/encryption.xml": drmEncryption}})},
 		{path: writeFile(t, src, "Broken.epub", "this is not a zip")},
 		{path: writeFile(t, src, "Old.lit", "a LIT file")},
-		{path: writeFile(t, src, "Chapter 1.mp3", "audio")},
 		{path: writeFile(t, src, ".DS_Store", "hidden")},
 		{path: writeFile(t, src, "Dune.epub.metadata.json", "{}")},
 	}
@@ -362,7 +367,6 @@ func TestUpload_AddsEbooksAndComicsGroupedByBook(t *testing.T) {
 	assert.NotContains(t, names, "Dune.epub.metadata.json")
 	// Sent, since it could be a supplement or a converter's.
 	assert.Equal(t, models.UploadFileStatusWaiting, file(t, resp, "Old.lit").Status)
-	assert.Equal(t, models.UploadFileProblemAudio, *file(t, resp, "Chapter 1.mp3").Problem)
 
 	resp = f.sendAll(resp, sources[:7]...)
 	// Alone, with no Book's folder to join and no converter.
@@ -731,6 +735,11 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", fileID), uploads.MovePayload{ChangePayload: at(resp), Separate: true}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/role", fileID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true}},
 		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/split", at(resp)},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/combine", uploads.CombineAudiobooksPayload{ChangePayload: at(resp), AudiobookIDs: []int{2}}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{fileID}}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerSeparate, JoinFileID: 1}},
+		{http.MethodPost, "/api/uploads/current/audiobooks/1/remove", at(resp)},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)
@@ -828,11 +837,11 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 18)
+	require.Len(t, routes, 23)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
-			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":storageId", fr.StorageID).Replace(route.Path)
+			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID).Replace(route.Path)
 			assert.Equal(t, http.StatusForbidden, f.do(user, route.Method, path, nil).Code, "%s %s %s", role, route.Method, route.Path)
 		}
 	}
@@ -1197,4 +1206,102 @@ func TestUpload_PutsBackWhatWasTakenOut(t *testing.T) {
 	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Empty(t, f.heldFiles())
+}
+
+// Taking out what's left doesn't finish an Upload, so what was taken out
+// can still be put back; only an Add that leaves nothing to do completes it.
+func TestUpload_OnlyAnAddCompletesAnUpload(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	resp := f.sendAll(f.create(dune, neuromancer), dune, neuromancer)
+	assert.False(t, resp.Complete)
+
+	// Taking out one Book and adding the other completes it.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/remove", book(t, resp, "Neuromancer").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+	resp = f.add()
+	assert.False(t, resp.Pending)
+	assert.True(t, resp.Complete)
+}
+
+func TestUpload_TakingOutTheLastFileLeavesTheUploadOpen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	resp := f.sendAll(f.create(dune), dune)
+	id := file(t, resp, "Dune.epub").ID
+
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
+	// Starting another doesn't end it either, so the file isn't lost.
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{LibraryID: &f.lib.ID, Files: []uploads.CreateUploadFile{{Name: "Other.epub", Size: 10}}})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+
+	// It can still be put back, and finishing is the user's to do.
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.True(t, resp.Pending)
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", id), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+}
+
+// A Book added while another is still arriving doesn't complete the
+// Upload, nor does taking out the other afterwards.
+func TestUpload_TakingOutTheLastBookAfterAnAddLeavesTheUploadOpen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	f.sendAll(f.create(dune, neuromancer), dune)
+	resp := f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Neuromancer.epub").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
+}
+
+// What settles after an Add, as a file found damaged once it arrives,
+// doesn't keep the Upload from completing.
+func TestUpload_AnAddCompletesAnUploadOnceTheRestSettles(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	broken := source{path: writeFile(t, src, "Broken.epub", "this is not a zip")}
+	f.sendAll(f.create(dune, broken), dune)
+	resp := f.add()
+	assert.True(t, resp.Pending)
+	assert.False(t, resp.Complete)
+
+	resp = f.sendAll(f.current(), broken)
+	require.NotNil(t, file(t, resp, "Broken.epub").Problem)
+	assert.False(t, resp.Pending)
+	assert.True(t, resp.Complete)
+
+	// Taking out the damaged file is a change of the user's, which leaves
+	// finishing to them.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Broken.epub").ID), at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	assert.False(t, resp.Pending)
+	assert.False(t, resp.Complete)
 }

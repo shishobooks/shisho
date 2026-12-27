@@ -134,6 +134,12 @@ var qaFixtures = []Fixture{
 		{Path: "CD2/01 Night Market.mp3", Title: "Night Market", Disc: "2/2", Track: "1/2", Duration: 10},
 		{Path: "CD2/02 Homecoming.mp3", Title: "Homecoming", Disc: "2/2", Track: "2/2", Duration: 10},
 	}},
+	// An MP3 CD rip missing its middle disc, which the upload samples
+	// (uploadsamples.go) have, to add as Tracks between the others.
+	{Title: "Ember Coast", Author: "Ann Author", FileType: "mp3", Parts: []audioPart{
+		{Path: "CD1/01 Landfall.mp3", Title: "Landfall", Disc: "1/3", Track: "1/1", Duration: 10, HasCover: true},
+		{Path: "CD3/01 The Last Fire.mp3", Title: "The Last Fire", Disc: "3/3", Track: "1/1", Duration: 10},
+	}},
 	// One MP3 with chapters, which downloads retagged with them.
 	{Title: "Saltmarsh", Author: "Ann Author", FileType: "mp3", Duration: 12,
 		Chapters: []testgen.M4BChapter{{Title: "Reeds", Start: 0}, {Title: "The Heron", Start: 6}}},

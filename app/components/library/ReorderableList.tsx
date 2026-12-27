@@ -26,6 +26,9 @@ interface ReorderableListProps<T> {
   renderLeading?: (item: T) => ReactNode;
   /** Holds the order still, as while it's being saved. */
   disabled?: boolean;
+  /** Marks an item that stays in its place: it has no handle and no
+   *  buttons, and only the others move past it. */
+  isLocked?: (item: T) => boolean;
 }
 
 type Direction = "up" | "down";
@@ -46,6 +49,7 @@ export function ReorderableList<T>({
   renderLeading,
   describePlace,
   disabled = false,
+  isLocked,
 }: ReorderableListProps<T>) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   // The button pressed, so focus stays with the row it moved rather than
@@ -92,16 +96,17 @@ export function ReorderableList<T>({
       renderItem={(item, index, drag: DragHandleProps, order) => {
         const id = getItemId(item);
         const label = getLabel(item);
+        const still = disabled || (isLocked?.(item) ?? false);
         return (
           <div className="flex items-center gap-2 rounded-md border px-2 py-1">
             <Button
               aria-label={`Drag ${label}`}
               className="cursor-grab touch-none text-muted-foreground hover:text-foreground disabled:cursor-default"
-              disabled={disabled}
+              disabled={still}
               size="icon-sm-touch"
               variant="ghost"
-              {...(disabled ? {} : drag.attributes)}
-              {...(disabled ? {} : drag.listeners)}
+              {...(still ? {} : drag.attributes)}
+              {...(still ? {} : drag.listeners)}
             >
               <GripVertical className="h-4 w-4" />
             </Button>
@@ -111,7 +116,7 @@ export function ReorderableList<T>({
             </div>
             <Button
               aria-label={`Move ${label} up`}
-              disabled={disabled || index === 0}
+              disabled={still || index === 0}
               onClick={() => move(index, "up")}
               ref={buttonRef(id, "up")}
               size="icon-sm-touch"
@@ -121,7 +126,7 @@ export function ReorderableList<T>({
             </Button>
             <Button
               aria-label={`Move ${label} down`}
-              disabled={disabled || index === items.length - 1}
+              disabled={still || index === items.length - 1}
               onClick={() => move(index, "down")}
               ref={buttonRef(id, "down")}
               size="icon-sm-touch"

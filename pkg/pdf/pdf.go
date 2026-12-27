@@ -3,6 +3,7 @@ package pdf
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +89,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	xrt := ctx.XRefTable
 
 	// Extract title
-	title := strings.TrimSpace(xrt.Title)
+	title := bookTitle(xrt.Title)
 
 	// Extract authors (split on comma, ampersand, or semicolon)
 	var authors []mediafile.ParsedAuthor
@@ -293,4 +294,28 @@ func parsePDFDate(s string) (time.Time, bool) {
 	}
 
 	return time.Time{}, false
+}
+
+// sourceDocumentExts are extensions of the documents PDFs are exported
+// from: layout programs, word processors, and the like. Endings that are
+// also words or web addresses, such as .ai, .fm, and .key, aren't among
+// them, so a title like "A Guide to fast.ai" is kept.
+var sourceDocumentExts = map[string]bool{
+	".doc": true, ".docx": true, ".dot": true, ".dotx": true, ".htm": true,
+	".html": true, ".idml": true, ".indd": true, ".odp": true, ".odt": true,
+	".p65": true, ".pages": true, ".pdf": true, ".pm6": true, ".ppt": true,
+	".pptx": true, ".psd": true, ".qxd": true, ".qxp": true, ".rtf": true,
+	".txt": true, ".wpd": true,
+}
+
+// bookTitle is the book's title from a PDF's Title, "" when it's the name
+// of the document the PDF was exported from, as InDesign and Word leave
+// ("TempFilePDF.indd", "Microsoft Word - Dune.docx"), so the file's name is
+// used instead.
+func bookTitle(raw string) string {
+	title := strings.TrimSpace(raw)
+	if sourceDocumentExts[strings.ToLower(filepath.Ext(title))] {
+		return ""
+	}
+	return title
 }

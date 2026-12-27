@@ -47,10 +47,11 @@ export const useCanUpload = () => {
 };
 
 /**
- * Whether an Upload has nothing left to arrive or to add, so starting
- * another finishes it.
+ * Whether an Add left the Upload nothing to do, so starting another
+ * finishes it. One whose files were all taken out isn't, so they can still
+ * be put back until the user finishes it.
  */
-export const uploadIsDone = (upload: UploadResponse) => !upload.pending;
+export const uploadIsDone = (upload: UploadResponse) => upload.complete;
 
 /** The user's Upload still going, if any: one that's done doesn't count. */
 export const useOpenUpload = (enabled = true) => {

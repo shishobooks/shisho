@@ -81,6 +81,10 @@ type AudioTrackList struct {
 	// The File's reading record moves with them (reading.MoveAudioTracks),
 	// in place of rescaling its percentages to the new duration.
 	Moves []reading.AudioTrackMove
+	// Removed are the File's Tracks taken out of it, as when an Upload's
+	// added Tracks are taken back. Their rows go with FreedPaths, and with
+	// Moves the File must hold exactly Tracks and these.
+	Removed []int
 }
 
 // TrackMoves returns where each of before's Tracks plays in after, the
@@ -213,7 +217,7 @@ func checkTrackListCurrent(ctx context.Context, tx bun.Tx, list AudioTrackList) 
 			Scan(ctx, &stored); err != nil {
 			return errors.WithStack(err)
 		}
-		var listed []int
+		listed := slices.Clone(list.Removed)
 		for _, t := range list.Tracks {
 			if t.ID != 0 {
 				listed = append(listed, t.ID)

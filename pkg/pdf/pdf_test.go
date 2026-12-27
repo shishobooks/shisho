@@ -442,3 +442,42 @@ func TestParse_ReadingDirection(t *testing.T) {
 		})
 	}
 }
+
+// A title a layout or word processor left behind, the name of the document
+// the PDF was exported from, isn't the book's, so the file's name is used.
+func TestParse_TitleThatIsASourceDocumentName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		title string
+		want  string
+	}{
+		{title: "TempFilePDF.indd", want: ""},
+		{title: "Microsoft Word - Dune.docx", want: ""},
+		{title: "chapter1.DOC", want: ""},
+		{title: "Layout.qxd", want: ""},
+		{title: "Manuscript.pages", want: ""},
+		{title: "Dune", want: "Dune"},
+		{title: "Mr. Smith Goes to Washington", want: "Mr. Smith Goes to Washington"},
+		{title: "Node.js in Action", want: "Node.js in Action"},
+		{title: "Vol. 2", want: "Vol. 2"},
+		// Endings that are also words or web addresses, and an Office name
+		// with no document after it, are kept.
+		{title: "A Guide to fast.ai", want: "A Guide to fast.ai"},
+		{title: "Building Character.ai", want: "Building Character.ai"},
+		{title: "The Skeleton.Key", want: "The Skeleton.Key"},
+		{title: "Last.fm", want: "Last.fm"},
+		{title: "Microsoft Excel - A Beginner's Guide", want: "Microsoft Excel - A Beginner's Guide"},
+	}
+	dir := t.TempDir()
+	for i, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(dir, fmt.Sprintf("%d.pdf", i))
+			require.NoError(t, writeRawPDF(path, 1, map[string]string{"Title": tt.title}))
+			meta, err := Parse(path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, meta.Title)
+		})
+	}
+}
