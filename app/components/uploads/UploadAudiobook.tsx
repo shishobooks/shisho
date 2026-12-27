@@ -7,7 +7,6 @@ import {
   Combine,
   FilePlus2,
   FolderInput,
-  Headphones,
   ListOrdered,
   Loader2,
   MoreHorizontal,
@@ -312,6 +311,19 @@ const AudiobookMenu = ({
                 : `Combine with ${audiobookName(upload, other)}`}
             </DropdownMenuItem>
           ))}
+          {canBeSupplement && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRole.mutate(
+                  { fileId: first.id, supplement: true },
+                  { onError: failed("change what the file is") },
+                )
+              }
+            >
+              <Paperclip />
+              Make supplement
+            </DropdownMenuItem>
+          )}
           {first && (anotherMain || book.target_book_id !== null) && (
             <DropdownMenuItem
               onSelect={() =>
@@ -331,19 +343,6 @@ const AudiobookMenu = ({
             >
               <FolderInput />
               Move to another book
-            </DropdownMenuItem>
-          )}
-          {canBeSupplement && (
-            <DropdownMenuItem
-              onSelect={() =>
-                setRole.mutate(
-                  { fileId: first.id, supplement: true },
-                  { onError: failed("change what the file is") },
-                )
-              }
-            >
-              <Paperclip />
-              Make supplement
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
@@ -501,12 +500,8 @@ export const AudiobookRows = ({
     <div className="border-t bg-background/60 text-xs">
       <div className="flex items-center gap-2 px-3 py-2 md:px-4 md:pl-14">
         <TypeBadge type={audiobook.file_type} />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
-          <Headphones
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground"
-          />
-          <span className="wrap-anywhere">
+        <span className="min-w-0 flex-1 wrap-anywhere">
+          <span className="font-medium">
             {single
               ? files[0].name
               : joined

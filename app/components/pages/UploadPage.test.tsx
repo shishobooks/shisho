@@ -1739,6 +1739,15 @@ describe("UploadPage questions and corrections", () => {
       await user.click(
         screen.getByRole("button", { name: "More for Dune.m4b" }),
       );
+      // In the order a file's menu has them.
+      expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(
+        [
+          "Make supplement",
+          "Make a separate book",
+          "Move to another book",
+          "Remove from upload",
+        ],
+      );
       await user.click(
         screen.getByRole("menuitem", { name: "Make supplement" }),
       );
