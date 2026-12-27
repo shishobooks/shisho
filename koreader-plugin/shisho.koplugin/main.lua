@@ -355,13 +355,17 @@ function Shisho:signedIn(url, answer, username, credential, status, headers)
     History.signIn(server, History.setting(self.state:get("settings")), first)
     self.state:flush()
     self:scheduleDaily()
-    self:writeCatalog(server)
-    self:notify(T(_("Signed in to %1 as %2."), Urls.label(server.url), server.device_name or username), 3)
+    local signed_in = T(_("Signed in to %1 as %2."), Urls.label(server.url), server.device_name or username)
+    if self:writeCatalog(server) then
+        signed_in = signed_in .. " " .. _("Its catalog is in KOReader's OPDS catalog list, under Search in the file browser.")
+    end
     if server.asking_history then
-        self:askHistory(server)
-    elseif first then
+        -- The question would cover a message shown before it.
+        self:askHistory(server, signed_in)
+    else
+        self:notify(signed_in, 4)
         -- The setting answered, as the person would have.
-        self:historyDecided()
+        if first then self:historyDecided() end
     end
     return server
 end
@@ -411,16 +415,18 @@ end
 
 -- askHistory asks whether to send server the reading history KOReader
 -- recorded before signing in to it (shisho/history). Saying no sends only
--- reading from sign-in on (historyDecided follows).
-function Shisho:askHistory(server)
+-- reading from sign-in on (historyDecided follows). lead, if given, comes
+-- before the question.
+function Shisho:askHistory(server, lead)
     local function answer(send)
         if not self.state:find(server.url) then return end
         History.answer(server, send)
         self.state:flush()
         self:historyDecided()
     end
+    local question = T(_("Send your existing KOReader reading history to %1?\n\nShisho then shows the reading time KOReader recorded, on the days it happened, and your books' statuses and stars from KOReader. Otherwise only what you read from now on is sent."), Urls.label(server.url))
     UIManager:show(ConfirmBox:new{
-        text = T(_("Send your existing KOReader reading history to %1?\n\nShisho then shows the reading time KOReader recorded, on the days it happened, and your books' statuses and stars from KOReader. Otherwise only what you read from now on is sent."), Urls.label(server.url)),
+        text = lead and (lead .. "\n\n" .. question) or question,
         ok_text = _("Send history"),
         cancel_text = _("Don't send"),
         -- Tapping outside it isn't an answer.
@@ -556,8 +562,11 @@ end
 -- The OPDS catalog list -----------------------------------------------------
 
 -- writeCatalog adds the server's catalog to KOReader's OPDS list, or updates
--- the entry already there for its URL. The list is the OPDS plugin's own, so
--- it goes through that plugin when it's loaded, and its file otherwise.
+-- the entry already there for its URL. Returns "added", "updated", or nil when
+-- there's no list to add it to. The list is the OPDS plugin's own: while that
+-- plugin is loaded it holds the list in memory and saves that copy over the
+-- file, so the entry goes into its copy. Before KOReader v2026.07 it read the
+-- list as it started and had no loadSettings.
 function Shisho:writeCatalog(server)
     local entry = {
         title = T(_("Shisho (%1)"), Urls.label(server.url)),
@@ -566,12 +575,12 @@ function Shisho:writeCatalog(server)
         password = server.credential,
     }
     local opds = self.ui and self.ui.opds
-    if opds and opds.loadSettings then
-        opds:loadSettings()
-        Opds.upsert(opds.servers, entry)
+    if opds and opds.loadSettings then opds:loadSettings() end
+    if opds and type(opds.servers) == "table" and opds.onFlushSettings then
+        local __, added = Opds.upsert(opds.servers, entry)
         opds.updated = true
         opds:onFlushSettings()
-        return
+        return added and "added" or "updated"
     end
     -- With the OPDS plugin off, its list is changed only once it exists:
     -- writing one now would replace the catalogs KOReader starts it with.
@@ -579,11 +588,34 @@ function Shisho:writeCatalog(server)
     local servers = settings:readSetting("servers")
     if type(servers) ~= "table" then
         logger.info("Shisho: KOReader's OPDS catalog list doesn't exist yet; not adding", entry.url)
-        return
+        return nil
     end
-    Opds.upsert(servers, entry)
+    local __, added = Opds.upsert(servers, entry)
     settings:saveSetting("servers", servers)
     settings:flush()
+    return added and "added" or "updated"
+end
+
+-- addCatalog adds server's catalog to KOReader's OPDS list from the menu, and
+-- says what it did.
+function Shisho:addCatalog(server)
+    -- The menu may have been built before the server was removed.
+    server = self.state:find(server.url)
+    if not server then return end
+    local label = Urls.label(server.url)
+    -- A catalog entry with the rejected password would fail to sign in too.
+    if server.needs_login then
+        self:notify(T(_("%1 no longer accepts this Device's sign-in, so its catalog couldn't sign in either. Use Sign in again, which also adds the catalog."), label))
+        return
+    end
+    local written = self:writeCatalog(server)
+    if written == "added" then
+        self:notify(T(_("Added %1 to KOReader's OPDS catalog list, signed in as this Device."), label), 3)
+    elseif written == "updated" then
+        self:notify(T(_("%1 is already in KOReader's OPDS catalog list. Its entry now signs in as this Device."), label), 3)
+    else
+        self:notify(_("KOReader's OPDS catalog list isn't there to add to. Turn on OPDS under Tools > More tools > Plugin management, in Built-in plugins if it has that, restart KOReader, and try again."))
+    end
 end
 
 -- Checking in and updating --------------------------------------------------
@@ -2629,6 +2661,12 @@ function Shisho:serverMenu(server)
         help_text = _("Sign in to this server again with a new pairing code from the Device's page in Shisho, or with the Device's password. Use it after regenerating the Device's password. Everything waiting to sync is kept and sent once you're signed in."),
         keep_menu_open = true,
         callback = function() self:showSignIn(server.url) end,
+    })
+    table.insert(items, {
+        text = _("Add to OPDS catalog"),
+        help_text = _("Add this server's catalog to KOReader's OPDS catalog list, signed in as this Device, so you can browse and download its books under Search > OPDS catalog. Signing in adds it already; use this if the entry went missing or you removed it. An entry already there for the server keeps its name and gets this Device's sign-in."),
+        keep_menu_open = true,
+        callback = function() self:addCatalog(server) end,
     })
     -- A disabled server isn't synced, so it couldn't go at once.
     if not server.disabled and History.sendable(server) then

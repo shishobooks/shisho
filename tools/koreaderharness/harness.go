@@ -365,14 +365,24 @@ type Args struct {
 	WindowEnds      bool
 	Back            bool
 	KOReaderRestore bool
-	// Tap is what plugin-tap taps: "Sync now", "Check for plugin update",
-	// "Sign in" (with Code), or "Sign in with password" (with Username and
-	// Password). Gesture runs Sync now as KOReader's gesture action, in
-	// plugin-tap and plugin-open. Twice taps it again at once, before Wi-Fi
-	// is up. Confirm answers a question the tap asks.
+	// OldOPDS makes KOReader's OPDS plugin work as it did from v2025.04 until
+	// v2026.07 (checked against v2026.03's source): it reads its catalog list
+	// when the file manager opens, and saves that copy when the run ends, as
+	// it does after a catalog is added by hand.
+	OldOPDS bool
+	// Tap is what plugin-tap taps: an item in the Shisho menu or a server's
+	// submenu, such as "Sync now" or "Add to OPDS catalog"; "Sign in", with
+	// Code; or "Sign in with password", with Username and Password. Gesture
+	// runs Sync now as KOReader's gesture action, in plugin-tap and
+	// plugin-open. Twice taps it again at once, before Wi-Fi is up. Confirm
+	// answers a question the tap asks.
 	Tap     string
 	Gesture bool
 	Twice   bool
+	// RemoveFirst removes every server from the plugin after plugin-tap
+	// builds the menu and before it taps, as a menu left open outlives a
+	// server.
+	RemoveFirst bool
 	// ToggleEnabled taps Enabled under the first server in plugin-menu.
 	ToggleEnabled bool
 	// SendHistory taps Send reading history under the first server in
@@ -553,8 +563,14 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	if a.KOReaderRestore {
 		payload["koreader_restore"] = true
 	}
+	if a.OldOPDS {
+		payload["old_opds"] = true
+	}
 	if a.Tap != "" {
 		payload["tap"] = a.Tap
+	}
+	if a.RemoveFirst {
+		payload["remove_first"] = true
 	}
 	if a.Gesture {
 		payload["gesture"] = true

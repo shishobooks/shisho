@@ -1548,11 +1548,15 @@ const Review = ({
                 );
               if (!canReadBooks) return;
               // Left before the answer, or the page shows the start of a new
-              // Upload first. Back to the Book files were added to, else
-              // the library it was opened from, else the one most Books
-              // went to, else the default.
+              // Upload first. flushSync commits the move at once: as a
+              // transition, the default, a slow render of the next page can
+              // let the answer land first. Back to the Book files were added
+              // to, else the library it was opened from, else the one most
+              // Books went to, else the default.
               if (into) {
-                navigate(`/libraries/${into.library_id}/books/${into.id}`);
+                navigate(`/libraries/${into.library_id}/books/${into.id}`, {
+                  flushSync: true,
+                });
                 return;
               }
               const to =
@@ -1563,7 +1567,7 @@ const Review = ({
                     destinations.some((d) => d.library_id === b.library_id),
                   ),
                 );
-              navigate(to ? `/libraries/${to}` : "/");
+              navigate(to ? `/libraries/${to}` : "/", { flushSync: true });
             }}
           >
             {done ? "Done" : "Finish upload"}

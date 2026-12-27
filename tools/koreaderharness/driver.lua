@@ -709,6 +709,14 @@ local function withPlugin(fn, network_after)
     local fm = FileManager.instance
     local plugin = fm and fm.shisho
     if not plugin then fail("the KOReader plugin didn't load") end
+    -- Before v2026.07, KOReader's OPDS plugin read its list as it started and
+    -- had no loadSettings.
+    local old_opds = args.old_opds and fm.opds
+    if args.old_opds and not old_opds then fail("KOReader's OPDS plugin didn't load") end
+    if old_opds then
+        old_opds:loadSettings()
+        old_opds.loadSettings = false
+    end
     if online and not network_after then
         plugin:onNetworkConnected()
         stepUI()
@@ -723,6 +731,10 @@ local function withPlugin(fn, network_after)
     net.listening = not network_after
     local extra = fn and fn(plugin) or {}
     stepUI()
+    if old_opds then
+        old_opds.updated = true
+        old_opds:onFlushSettings()
+    end
     extra.checked_for_update = plugin.checked_at ~= checked_at
     if online and network_after then
         plugin:onNetworkConnected()
@@ -1095,6 +1107,12 @@ commands["plugin-tap"] = function()
             plugin:addToMainMenu(entries)
             local item = menuItem(entries.shisho.sub_item_table_func(), args.tap)
             if not item then error("the Shisho menu has no item named " .. tostring(args.tap)) end
+            -- With remove_first, every server is removed after the menu was
+            -- built, as when a menu left open outlives a server.
+            if args.remove_first then
+                for __, server in ipairs(plugin.state:servers()) do plugin.state:remove(server.url) end
+                plugin.state:flush()
+            end
             item.callback()
             -- Send reading history asks first.
             if args.confirm and confirm_box then
