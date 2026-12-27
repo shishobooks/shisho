@@ -451,6 +451,8 @@ local function pluginReport(plugin, extra)
         end
     end
     report.sidecars = next(sidecars) and sidecars or nil
+    -- Before v2025.04, KOReader kept the list in its own settings.
+    if args.legacy_opds then return report, G_reader_settings:readSetting("opds_servers") or {} end
     local opds = LuaSettings:open(DataStorage:getSettingsDir() .. "/opds.lua").data
     return report, opds.servers or {}
 end
@@ -709,6 +711,23 @@ local function withPlugin(fn, network_after)
     local fm = FileManager.instance
     local plugin = fm and fm.shisho
     if not plugin then fail("the KOReader plugin didn't load") end
+    -- Before v2026.07, KOReader's OPDS plugin read its list as it started and
+    -- had no loadSettings.
+    local old_opds = args.old_opds and fm.opds
+    if old_opds then
+        old_opds:loadSettings()
+        old_opds.loadSettings = false
+    end
+    -- Before v2025.04, the list was KOReader's opds_servers setting, which
+    -- the OPDS plugin read with its default catalogs as it loaded.
+    if args.legacy_opds and fm.opds then
+        fm.opds.loadSettings = false
+        fm.opds.servers = false
+        G_reader_settings:readSetting("opds_servers", {
+            { title = "Project Gutenberg", url = "https://m.gutenberg.org/ebooks.opds/?format=opds" },
+            { title = "Standard Ebooks", url = "https://standardebooks.org/feeds/opds" },
+        })
+    end
     if online and not network_after then
         plugin:onNetworkConnected()
         stepUI()
@@ -723,6 +742,10 @@ local function withPlugin(fn, network_after)
     net.listening = not network_after
     local extra = fn and fn(plugin) or {}
     stepUI()
+    if old_opds then
+        old_opds.updated = true
+        old_opds:onFlushSettings()
+    end
     extra.checked_for_update = plugin.checked_at ~= checked_at
     if online and network_after then
         plugin:onNetworkConnected()

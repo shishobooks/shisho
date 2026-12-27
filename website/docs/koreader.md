@@ -55,7 +55,7 @@ A pairing code is only for signing in later than that, for the plugin from the G
 
 The plugin's menu is **Shisho** in the top menu's tools tab, in the file browser and in an open book. Hold any item in it to see what it does. It lists each server you're signed in to. **Add a server** signs in to another Shisho server, each as a Device of its own on that server; [Several Servers](#several-servers) covers how they sync.
 
-Signing in adds the server's catalog to KOReader's OPDS catalogs as **Shisho**, signed in with the Device's password, so you can browse and download without typing a password. If the catalog list already has an entry for the server's OPDS URL, such as one you added by hand, the plugin updates that entry instead of adding another.
+Signing in adds the server's catalog to KOReader's OPDS catalogs as **Shisho**, signed in with the Device's password, so you can browse and download without typing a password. If the catalog list already has an entry for the server's OPDS URL, such as one you added by hand, the plugin updates that entry instead of adding another. If the entry goes missing, **Add to OPDS catalog** under the server adds it again, with no pairing code or password to enter.
 
 ## Update the Plugin
 
@@ -213,7 +213,7 @@ With [several servers](#several-servers):
 
 ## Browse Over OPDS
 
-The KOReader plugin adds the catalog for you when it signs in. To add it by hand instead, open **OPDS catalog** from the top menu's search tab, add a catalog with the plus button, and enter the **OPDS URL**, **Username**, and **Password** from the Device's page. The [OPDS Catalog](./opds.md) page covers what the catalog offers.
+The KOReader plugin adds the catalog for you when it signs in, and **Add to OPDS catalog** under the server adds it again. To add it by hand instead, open **OPDS catalog** from the top menu's search tab, add a catalog with the plus button, and enter the **OPDS URL**, **Username**, and **Password** from the Device's page. The [OPDS Catalog](./opds.md) page covers what the catalog offers.
 
 ## Turn On Progress Sync
 
