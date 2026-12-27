@@ -213,7 +213,7 @@ With [several servers](#several-servers):
 
 ## Browse Over OPDS
 
-The KOReader plugin adds the catalog for you when it signs in, and **Add to OPDS catalog** under the server adds it again. To add it by hand instead, open **OPDS catalog** from the top menu's search tab, add a catalog with the plus button, and enter the **OPDS URL**, **Username**, and **Password** from the Device's page. The [OPDS Catalog](./opds.md) page covers what the catalog offers.
+The KOReader plugin adds the catalog for you when it signs in. To add it by hand instead, open **OPDS catalog** from the top menu's search tab, add a catalog with the plus button, and enter the **OPDS URL**, **Username**, and **Password** from the Device's page. The [OPDS Catalog](./opds.md) page covers what the catalog offers.
 
 ## Turn On Progress Sync
 

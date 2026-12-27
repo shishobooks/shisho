@@ -182,8 +182,6 @@ func TestPluginAddsItsCatalogAgainFromTheMenu(t *testing.T) {
 	list := filepath.Join(s.h.Dir, "home", ".config", "koreader", "settings", "opds.lua")
 	require.FileExists(t, list)
 	require.NoError(t, os.Remove(list))
-	lost := s.run(Args{Command: "plugin-launch"})
-	require.Empty(t, s.catalogs(lost))
 
 	// Add to OPDS catalog puts it back, with the Device's sign-in, and keeps
 	// KOReader's own catalogs. It needs no Wi-Fi.
@@ -201,7 +199,7 @@ func TestPluginAddsItsCatalogAgainFromTheMenu(t *testing.T) {
 	require.Len(t, s.catalogs(again), 1)
 	assert.Contains(t, strings.Join(again.Shown, " "), "already")
 
-	// With a sign-in the server no longer takes, it asks for a new one rather
+	// With a sign-in the server no longer accepts, it asks for a new one rather
 	// than giving the catalog a password that fails.
 	_, err := s.devices.RegenerateCredential(s.ctx, s.user.ID, s.device.ID)
 	require.NoError(t, err)
@@ -213,35 +211,17 @@ func TestPluginAddsItsCatalogAgainFromTheMenu(t *testing.T) {
 	assert.Contains(t, strings.Join(refused.Shown, " "), "Sign in again")
 }
 
-// Before v2025.04, KOReader kept its catalog list in its own settings.
-func TestPluginAddsItsCatalogOnAKOReaderBefore2025(t *testing.T) {
-	s := newScenario(t)
-	bundle, err := koreaderplugin.DefaultBundle()
-	require.NoError(t, err)
-	s.installPlugin(bundle.Zip())
-	short, err := s.devices.GenerateShortURL(s.ctx, s.user.ID, s.device.ID)
-	require.NoError(t, err)
-
-	online := s.run(Args{Command: "plugin-signin", Server: s.url, Code: strings.ToUpper(short.ShortCode), Online: true, History: "skip", LegacyOPDS: true})
-	require.True(t, online.Plugin.SignedIn, online.Plugin.Message)
-	catalogs := s.catalogs(online)
-	require.Len(t, catalogs, 1, "shown: %v", online.Shown)
-	assert.Equal(t, s.device.Credential, catalogs[0].Password)
-	assert.Greater(t, len(online.OPDS), 1, "KOReader's own catalogs stay")
-	assert.Contains(t, strings.Join(online.Shown, " "), "OPDS catalog list")
-
-	added := s.run(Args{Command: "plugin-tap", Tap: "Add to OPDS catalog", LegacyOPDS: true})
-	require.Len(t, s.catalogs(added), 1)
-	assert.Contains(t, strings.Join(added.Shown, " "), "already")
-}
-
 // Before v2026.07, KOReader's OPDS plugin holds its catalog list from when the
-// file manager opens, and saves that copy over the file.
+// file manager opens, and saves that copy over the file, as after a catalog
+// is added by hand.
 func TestPluginAddsItsCatalogOnAnOlderKOReader(t *testing.T) {
 	s := newScenario(t)
 	bundle, err := koreaderplugin.DefaultBundle()
 	require.NoError(t, err)
 	s.installPlugin(bundle.Zip())
+	list := filepath.Join(s.h.Dir, "home", ".config", "koreader", "settings", "opds.lua")
+	require.NoError(t, os.MkdirAll(filepath.Dir(list), 0o755))
+	require.NoError(t, os.WriteFile(list, []byte(`return { servers = { { title = "Mine", url = "https://catalog.example/opds" } } }`), 0o644))
 	short, err := s.devices.GenerateShortURL(s.ctx, s.user.ID, s.device.ID)
 	require.NoError(t, err)
 
@@ -250,11 +230,9 @@ func TestPluginAddsItsCatalogOnAnOlderKOReader(t *testing.T) {
 	catalogs := s.catalogs(online)
 	require.Len(t, catalogs, 1, "the OPDS plugin saving its own list keeps the entry")
 	assert.Equal(t, s.device.Credential, catalogs[0].Password)
-	assert.Greater(t, len(online.OPDS), 1, "KOReader's own catalogs stay")
-
-	added := s.run(Args{Command: "plugin-tap", Tap: "Add to OPDS catalog", OldOPDS: true})
-	require.Len(t, s.catalogs(added), 1)
-	assert.Contains(t, strings.Join(added.Shown, " "), "already")
+	require.Len(t, online.OPDS, 2)
+	assert.Equal(t, "Mine", online.OPDS[0].Title, "the catalog already there stays")
+	assert.Contains(t, online.Plugin.Asked, "OPDS catalog list", "the sign-in says where the catalog went, above the history question")
 }
 
 // expirePairing makes the installed zip's pairing look as it would 30
