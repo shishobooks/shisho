@@ -542,6 +542,15 @@ func (h *handler) deleteAllEReaderData(c echo.Context) error {
 	_, _ = h.db.Exec("PRAGMA foreign_keys = OFF")
 	defer h.db.Exec("PRAGMA foreign_keys = ON") //nolint:errcheck
 
+	// Drop jobs still waiting, such as the scan of every library that
+	// creating one through the API queues: run after this wipe, it would scan
+	// the next test's libraries, which have no paths, and delete their Books
+	// as orphaned. A running job is the worker's.
+	_, _ = h.db.NewDelete().
+		Model((*models.Job)(nil)).
+		Where("status = ?", models.JobStatusPending).
+		Exec(ctx)
+
 	// Remove files written by POST /test/books with withFileOnDisk.
 	if h.fileRoot != "" {
 		_ = os.RemoveAll(h.fileRoot)

@@ -101,6 +101,38 @@ func TestCreateBookWithFileOnDiskUsesTheServersOwnDirectory(t *testing.T) {
 	assert.NoError(t, err, "the wipe leaves another server's files alone")
 }
 
+// Creating a library through the API queues a scan of every library. One
+// still waiting when the next spec wipes and seeds would scan that spec's
+// libraries, which have no paths, and delete their Books as orphaned.
+func TestDeleteAllEReaderDataDropsPendingJobs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := testdb.New(t)
+
+	e := echo.New()
+	RegisterRoutes(e.Group("/api"), db, nil, nil, t.TempDir())
+
+	now := time.Now()
+	pending := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusPending, Data: "{}", CreatedAt: now, UpdatedAt: now}
+	running := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, Data: "{}", CreatedAt: now, UpdatedAt: now}
+	_, err := db.NewInsert().Model(pending).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(running).Exec(ctx)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/test/ereader", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	pendingLeft, err := db.NewSelect().Model((*models.Job)(nil)).Where("id = ?", pending.ID).Count(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, pendingLeft, "the pending job is dropped")
+	runningLeft, err := db.NewSelect().Model((*models.Job)(nil)).Where("id = ?", running.ID).Count(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, runningLeft, "a running job is left to the worker")
+}
+
 // The MOBI reader e2e test needs a real MOBI behind the seeded file.
 func TestCreateBookWithFileOnDiskWritesAMOBI(t *testing.T) {
 	t.Parallel()
