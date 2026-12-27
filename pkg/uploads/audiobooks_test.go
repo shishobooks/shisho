@@ -1445,3 +1445,60 @@ func TestUpload_OneM4BIsTitledByItsTitle(t *testing.T) {
 	require.Len(t, books, 1)
 	assert.Equal(t, "Dune Messiah", books[0].Title)
 }
+
+// One M4B chosen twice adds one file, so it's titled as one M4B is.
+func TestUpload_OneM4BChosenTwiceIsTitledByItsTitle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	p := testgen.GenerateM4B(t, src, "Dune.m4b", testgen.M4BOptions{Title: "Dune Messiah", Album: "Dune Chronicles", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1})
+	sources := []source{{path: p}, {path: p, folder: "Backup"}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1, "%+v", resp.Books)
+	assert.Equal(t, "Dune Messiah", resp.Books[0].Title)
+}
+
+// The first part of an M4B in several parts, arriving alone, is titled by
+// the album the rest will share, not its own title, so it doesn't join an
+// ebook named like that part before the rest arrive.
+func TestUpload_AnM4BPartArrivingAloneIsTitledByItsAlbum(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	dir := filepath.Join(src, "Dune Chronicles")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	part := func(name, title string) source {
+		return source{path: testgen.GenerateM4B(t, dir, name, testgen.M4BOptions{Title: title, Album: "Dune Chronicles", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1}), folder: "Dune Chronicles"}
+	}
+	epub := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	sources := []source{epub, part("01 Dune.m4b", "Dune"), part("02 Dune Messiah.m4b", "Dune Messiah")}
+	resp := f.sendAll(f.create(sources...), sources[:2]...)
+	resp = f.sendAll(resp, sources[2])
+
+	require.Len(t, resp.Books, 2, "%+v", resp.Books)
+	ab := audiobookOf(t, resp, "01 Dune.m4b")
+	assert.Len(t, ab.FileIDs, 2)
+	assert.NotEqual(t, *file(t, resp, "Dune.epub").UploadBookID, ab.UploadBookID)
+	for _, b := range resp.Books {
+		if b.ID == ab.UploadBookID {
+			assert.Equal(t, "Dune Chronicles", b.Title)
+		}
+	}
+}
+
+// An audiobook is titled by its first Track's album, in the order the
+// Tracks play, as a Scan titles it, whatever order the files were chosen
+// in: here the first has none, so its folder names it.
+func TestUpload_AnAudiobookIsTitledByItsFirstTracksAlbum(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		mp3(t, src, "Collected Stories", "02.mp3", testgen.MP3Options{Title: "Two", Album: "Dune (Disc 02)", Composer: "Scott Brick", Track: "2", Duration: 1}),
+		mp3(t, src, "Collected Stories", "01.mp3", testgen.MP3Options{Title: "One", Composer: "Scott Brick", Track: "1", Duration: 1}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1, "%+v", resp.Books)
+	require.Len(t, resp.Audiobooks, 1)
+	assert.Equal(t, "Collected Stories", resp.Books[0].Title)
+}

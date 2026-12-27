@@ -1797,6 +1797,40 @@ describe("UploadPage questions and corrections", () => {
       expect(screen.getByText("300 B")).toBeInTheDocument();
     });
 
+    it("names a converted Track as it's added", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            file(1, {
+              upload_book_id: 1,
+              name: "Dune.flac",
+              file_type: "flac",
+              size: 900,
+              convertible: true,
+              converted_file_type: "m4b",
+              converted_name: "Dune.m4b",
+              converted_from: "flac",
+              converted_size: 300,
+              upload_audiobook_id: 7,
+            }),
+          ],
+        ),
+        audiobooks: [
+          audiobook({ file_ids: [1], file_type: "m4b", arriving: true }),
+        ],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      expect(within(tracks).getByText("Dune.m4b")).toBeInTheDocument();
+      expect(within(tracks).getByText("300 B")).toBeInTheDocument();
+      expect(screen.queryByText("Dune.flac")).not.toBeInTheDocument();
+      expect(screen.queryByText("900 B")).not.toBeInTheDocument();
+    });
+
     it("shows a file whose folder is still arriving as the audiobook it's starting", async () => {
       const upload = {
         ...uploadOf(

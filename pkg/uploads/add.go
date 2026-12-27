@@ -765,7 +765,7 @@ func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
 					tracks = append(tracks, t)
 				}
 			}
-			book.Title = audiobookTitle(tracks)
+			book.Title = audiobookTitle(tracks, false)
 		}
 		if book.Authors == nil {
 			book.Authors = models.StringList{}

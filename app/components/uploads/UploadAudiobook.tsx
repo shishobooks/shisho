@@ -567,7 +567,7 @@ export const AudiobookRows = ({
                 </span>
               )}
               <span className="text-muted-foreground tabular-nums">
-                {formatFileSize(f.size)}
+                {formatFileSize(f.converted_size ?? f.size)}
               </span>
               {editable && <TrackMenu book={book} file={f} upload={upload} />}
             </li>

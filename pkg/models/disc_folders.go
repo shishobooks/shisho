@@ -72,10 +72,15 @@ func BookAlbum(albums []string) string {
 		return ""
 	}
 	for _, a := range albums[1:] {
-		a = strings.TrimSpace(a)
-		if a != "" && !strings.EqualFold(a, first) && strings.EqualFold(TrimDiscMarker(a), trimmed) {
+		if a = strings.TrimSpace(a); a != "" && !sameAlbum(a, first) && sameAlbum(TrimDiscMarker(a), trimmed) {
 			return trimmed
 		}
 	}
 	return first
+}
+
+// sameAlbum reports whether two album tags say the same, ignoring case and
+// spacing.
+func sameAlbum(a, b string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
 }

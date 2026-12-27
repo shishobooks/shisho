@@ -146,8 +146,9 @@ export const shownAsFile = (
 ) => count === 1 && !audiobook.arriving && !joinsLibraryFile(audiobook);
 
 /**
- * Each file's name with the folders the others don't share, as "Disc 1/01
- * Dune.mp3", so Tracks of one name in two discs can be told apart.
+ * Each file's name as it's added with the folders the others don't share,
+ * as "Disc 1/01 Dune.mp3", so Tracks of one name in two discs can be told
+ * apart.
  */
 export const trackPaths = (files: UploadFileResponse[]): string[] => {
   const parts = files.map((f) => (f.folder ? f.folder.split("/") : []));
@@ -159,17 +160,21 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
     shared++;
   }
   // One file alone keeps no folder.
-  if (parts.length === 1) return [files[0].name];
-  return files.map((f, i) => [...parts[i].slice(shared), f.name].join("/"));
+  const name = (f: UploadFileResponse) => f.converted_name ?? f.name;
+  if (parts.length === 1) return [name(files[0])];
+  return files.map((f, i) => [...parts[i].slice(shared), name(f)].join("/"));
 };
 
 /** An Upload's file as a row of a Track order list. */
-export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => ({
-  key: `file:${f.id}`,
-  path: f.folder ? `${f.folder}/${f.name}` : f.name,
-  title: f.track_title,
-  durationSeconds: f.duration_seconds,
-});
+export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => {
+  const name = f.converted_name ?? f.name;
+  return {
+    key: `file:${f.id}`,
+    path: f.folder ? `${f.folder}/${name}` : name,
+    title: f.track_title,
+    durationSeconds: f.duration_seconds,
+  };
+};
 
 /**
  * Where an audiobook's Tracks go among the library File's it could join,

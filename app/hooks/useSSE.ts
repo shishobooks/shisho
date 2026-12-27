@@ -45,7 +45,13 @@ const STREAM_RETRY_MAX_MS = 30_000;
 
 export function useSSE() {
   const queryClient = useQueryClient();
-  const { demoMode, isAuthenticated, refetch: refetchAuth, user } = useAuth();
+  const {
+    demoMode,
+    isAuthenticated,
+    refetch: refetchAuth,
+    setAuthUser,
+    user,
+  } = useAuth();
   // The server refuses the stream while a forced password reset is pending,
   // so it opens once the reset is done.
   const passwordResetPending = user?.must_change_password ?? false;
@@ -55,10 +61,10 @@ export function useSSE() {
   // Synced via useLayoutEffect so it's always up-to-date before any async
   // callbacks fire.
   const bulkDownloadRef = useRef<BulkDownloadContextValue | null>(null);
-  const refetchAuthRef = useRef(refetchAuth);
+  const authRef = useRef({ refetchAuth, setAuthUser });
   useLayoutEffect(() => {
     bulkDownloadRef.current = bulkDownload;
-    refetchAuthRef.current = refetchAuth;
+    authRef.current = { refetchAuth, setAuthUser };
   });
 
   useEffect(() => {
@@ -293,8 +299,7 @@ export function useSSE() {
         // server restarts. That one is opened again here.
         if (stream.readyState !== EventSource.CLOSED) return;
         close(stream);
-        reopenTimeout = setTimeout(() => void reopen(), retryMs);
-        retryMs = Math.min(retryMs * 2, STREAM_RETRY_MAX_MS);
+        retry();
       };
 
       for (const [type, listener] of listeners) {
@@ -302,24 +307,35 @@ export function useSSE() {
       }
     };
 
+    const retry = () => {
+      reopenTimeout = setTimeout(() => void reopen(), retryMs);
+      retryMs = Math.min(retryMs * 2, STREAM_RETRY_MAX_MS);
+    };
+
     // The server also refuses the stream once the session has ended or a
     // password reset is pending, which no retry fixes. Asking who's signed
-    // in tells those apart from a server that's away: refetching it then
-    // signs the page out or asks for the reset, which closes this for good.
+    // in tells those apart from a server that's away. A pending reset is
+    // applied as found, which asks for it and closes this until it's done.
+    // An ended session is asked again by the sign-in state, which signs the
+    // page out and closes this, unless another tab signed in meanwhile, when
+    // the next try opens it.
     const reopen = async () => {
-      let shut = false;
+      let me: MeResponse | undefined;
+      let ended = false;
       try {
-        const me = await API.request<MeResponse>("GET", "/auth/me");
-        shut = me.must_change_password;
+        me = await API.request<MeResponse>("GET", "/auth/me");
       } catch (err) {
-        shut = err instanceof ShishoAPIError && err.status === 401;
+        ended = err instanceof ShishoAPIError && err.status === 401;
       }
       if (stopped) return;
-      if (shut) {
-        void refetchAuthRef.current();
-        return;
+      if (me?.must_change_password) {
+        authRef.current.setAuthUser(me);
+      } else if (ended) {
+        await authRef.current.refetchAuth();
+        if (!stopped) retry();
+      } else {
+        open();
       }
-      open();
     };
     open();
 

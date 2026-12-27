@@ -396,8 +396,25 @@ describe("useSSE", () => {
       expect(auth.refetch).toHaveBeenCalled();
     });
 
+    it("opens it again if the session was renewed meanwhile", async () => {
+      me.mockRejectedValueOnce(
+        new ShishoAPIError("Unauthorized", undefined, 401),
+      );
+      renderHook(() => useSSE(), {
+        wrapper: createWrapper(true, queryClient),
+      });
+      giveUp(MockEventSource.instances[0]);
+      await wait(1_000);
+      expect(auth.refetch).toHaveBeenCalled();
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      await wait(2_000);
+      expect(MockEventSource.instances).toHaveLength(2);
+    });
+
     it("stays shut while a password reset is pending, and says so", async () => {
-      me.mockResolvedValue({ username: "test", must_change_password: true });
+      const user = { username: "test", must_change_password: true };
+      me.mockResolvedValue(user);
       renderHook(() => useSSE(), {
         wrapper: createWrapper(true, queryClient),
       });
@@ -405,7 +422,10 @@ describe("useSSE", () => {
       await wait(60_000);
 
       expect(MockEventSource.instances).toHaveLength(1);
-      expect(auth.refetch).toHaveBeenCalled();
+      // Given what it found, rather than asked again, which a server that's
+      // away would answer by signing the page out.
+      expect(auth.setAuthUser).toHaveBeenCalledWith(user);
+      expect(auth.refetch).not.toHaveBeenCalled();
     });
 
     it("opens it again when it can't tell who's signed in", async () => {

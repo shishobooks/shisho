@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
-import { keepOwnOrder } from "@/components/uploads/uploadReview";
+import { fileTrackRow, keepOwnOrder } from "@/components/uploads/uploadReview";
+import type { UploadFileResponse } from "@/types";
 
 const row = (key: string): TrackOrderRow => ({
   key,
@@ -30,5 +31,19 @@ describe("keepOwnOrder", () => {
       "file:9",
       "track:2",
     ]);
+  });
+});
+
+describe("fileTrackRow", () => {
+  it("names a converted file as it's added", () => {
+    const f = {
+      id: 1,
+      folder: "Dune",
+      name: "01 Dune.flac",
+      converted_name: "01 Dune.m4b",
+      track_title: "Chapter 1",
+      duration_seconds: 5,
+    } as UploadFileResponse;
+    expect(fileTrackRow(f).path).toBe("Dune/01 Dune.m4b");
   });
 });

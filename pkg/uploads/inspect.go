@@ -427,6 +427,13 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 		}
 		units = append(units, &unit{files: []*models.UploadFile{f}, bookID: f.UploadBookID})
 	}
+	arriving := arrivingTops(files)
+	for _, u := range units {
+		for _, f := range u.files {
+			top, _, _ := strings.Cut(f.Folder, "/")
+			u.arriving = u.arriving || (u.audiobook && arriving[top])
+		}
+	}
 	groups := groupUnits(units)
 	for i, u := range units {
 		if u.bookID == nil {
@@ -562,16 +569,18 @@ func (s *Service) retitleAudiobookBooks(ctx context.Context, db bun.IDB, books [
 }
 
 // unit is what joins a Book whole: one file, or an audiobook's files.
+// arriving is whether more of an audiobook's folder may still arrive.
 type unit struct {
 	files     []*models.UploadFile
 	bookID    *int
 	audiobook bool
+	arriving  bool
 }
 
 // title is the title the unit gives a Book.
 func (u *unit) title() string {
 	if u.audiobook {
-		return audiobookTitle(u.files)
+		return audiobookTitle(u.files, u.arriving)
 	}
 	return fileTitle(u.files[0])
 }
@@ -666,8 +675,14 @@ func (r *review) folderArriving(folder string) bool {
 // checked, found in one pass, so checking an audiobook of many Tracks
 // doesn't read every file once for each Track.
 func (r *review) arrivingTops() map[string]bool {
+	return arrivingTops(r.files)
+}
+
+// arrivingTops are the top folders of the files still arriving or being
+// checked.
+func arrivingTops(files []*models.UploadFile) map[string]bool {
 	tops := map[string]bool{}
-	for _, f := range r.files {
+	for _, f := range files {
 		if f.Status == models.UploadFileStatusWaiting || f.Status == models.UploadFileStatusChecking {
 			top, _, _ := strings.Cut(f.Folder, "/")
 			tops[top] = true

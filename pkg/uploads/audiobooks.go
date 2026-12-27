@@ -517,24 +517,38 @@ func (r *review) audiobookAsker(a *models.UploadAudiobook) *models.UploadFile {
 }
 
 // audiobookTitle is the title an audiobook gives its Book, as a Scan titles
-// it (combineAudioMetadata): one file that isn't an MP3 by its own title,
-// else its album (models.BookAlbum), else the name of the folder its Tracks
-// share, else its first file's title.
-func audiobookTitle(files []*models.UploadFile) string {
-	if len(files) == 1 && (files[0].FileType == nil || *files[0].FileType != models.FileTypeMP3) {
-		return fileTitle(files[0])
+// it (combineAudioMetadata, deriveInitialTitle), from the files it adds in
+// the order they play: one file that isn't an MP3 by its own title, else
+// its first Track's album (models.BookAlbum), else an M4B's first title,
+// else the name of the folder its Tracks share, else its first file's
+// title. While more of its folder may arrive (arriving), one file is
+// titled as the first of several, so it doesn't name, and join, a Book
+// that the rest won't.
+func audiobookTitle(files []*models.UploadFile, arriving bool) string {
+	// A file chosen twice is added once.
+	if added := slices.DeleteFunc(slices.Clone(files), leftOut); len(added) > 0 {
+		files = added
 	}
-	var albums []string
-	for _, f := range files {
-		if f.Album != nil && models.TrimDiscMarker(*f.Album) != "" {
-			albums = append(albums, *f.Album)
+	files = orderedTracks(&models.UploadAudiobook{Pinned: slices.ContainsFunc(files, func(f *models.UploadFile) bool { return f.TrackPosition != nil })}, files)
+	first := files[0]
+	mp3 := first.FileType != nil && *first.FileType == models.FileTypeMP3
+	if len(files) == 1 && !arriving && !mp3 {
+		return fileTitle(first)
+	}
+	albums := make([]string, len(files))
+	for i, f := range files {
+		if f.Album != nil {
+			albums[i] = *f.Album
 		}
 	}
 	if album := models.BookAlbum(albums); album != "" {
 		return album
 	}
+	if !mp3 && first.Title != nil && strings.TrimSpace(*first.Title) != "" {
+		return strings.TrimSpace(*first.Title)
+	}
 	if len(files) > 1 {
-		folder := audioFolder(files[0].Folder)
+		folder := audioFolder(first.Folder)
 		same := folder != ""
 		for _, f := range files {
 			same = same && audioFolder(f.Folder) == folder
@@ -543,7 +557,7 @@ func audiobookTitle(files []*models.UploadFile) string {
 			return path.Base(folder)
 		}
 	}
-	return fileTitle(files[0])
+	return fileTitle(first)
 }
 
 // assignAudiobooks gives each ready audio file an audiobook. Audiobooks the

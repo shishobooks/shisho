@@ -77,6 +77,8 @@ func TestBookAlbum(t *testing.T) {
 		{"an album that's only a marker names none", []string{"Disc 1", "Disc 2"}, ""},
 		{"albums that differ otherwise keep the first", []string{"Dune (Disc 1)", "Foundation (Disc 2)"}, "Dune (Disc 1)"},
 		{"blank albums say nothing", []string{" Dune (Disc 1) ", "", "Dune (Disc 2)"}, "Dune"},
+		{"albums that differ by spacing are one", []string{"Skeleton Key (Disc 01)", "Skeleton  Key (Disc 02)"}, "Skeleton Key"},
+		{"one disc's album spaced differently keeps its marker", []string{"Skeleton Key (Disc 01)", "Skeleton  Key  (Disc 01)"}, "Skeleton Key (Disc 01)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

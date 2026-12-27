@@ -268,7 +268,7 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 			now := s.now()
 			title := fileTitle(file)
 			if isAudio(file) && file.UploadAudiobookID != nil {
-				title = audiobookTitle(r.audiobookFiles(*file.UploadAudiobookID))
+				title = audiobookTitle(r.audiobookFiles(*file.UploadAudiobookID), r.folderArriving(file.Folder))
 			}
 			to = &models.UploadBook{
 				CreatedAt:     now,
