@@ -454,6 +454,9 @@ describe("UploadPage", () => {
     expect(
       screen.getByRole("button", { name: "Discard upload" }),
     ).toBeInTheDocument();
+    // Nothing added isn't marked as a success.
+    const status = screen.getByText("Nothing added").closest("div")!;
+    expect(status.querySelector("svg")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Finish upload" }));
     await flush();
     expect(writes(request)).toEqual([

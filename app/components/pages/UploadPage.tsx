@@ -1530,10 +1530,13 @@ const Review = ({
                 </>
               ) : idle ? (
                 <>
-                  <Check
-                    aria-hidden="true"
-                    className="size-4 text-green-700 dark:text-green-400"
-                  />
+                  {/* Not a success when nothing was added. */}
+                  {added.length > 0 && (
+                    <Check
+                      aria-hidden="true"
+                      className="size-4 text-green-700 dark:text-green-400"
+                    />
+                  )}
                   {describeAdding(upload, added) || "Nothing"} added
                   {leftOut.length > 0 && (
                     <Button
