@@ -174,19 +174,21 @@ const renderMatches = ({
     defaultOptions: { queries: { retry: false } },
   });
   client.setQueryData([UploadsQueryKey.CurrentUpload], upload);
-  const view = (
+  const viewOf = (u: UploadResponse) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <UploadMatches upload={upload} />
+        <UploadMatches upload={u} />
       </MemoryRouter>
     </QueryClientProvider>
   );
-  const rendered = render(view);
+  const rendered = render(viewOf(upload));
   return {
     request,
-    rerender: () => rendered.rerender(view),
+    /** Renders again, with next as the Upload when it changed. */
+    rerender: (next: UploadResponse = upload) =>
+      rendered.rerender(viewOf(next)),
     unmount: rendered.unmount,
-    remount: () => render(view),
+    remount: () => render(viewOf(upload)),
     user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
   };
 };
@@ -370,6 +372,38 @@ describe("UploadMatches", () => {
     await flush();
     expect(writes(request)).toEqual([]);
     const dialog = screen.getByRole("dialog", { name: "Skip every match?" });
+    await user.click(within(dialog).getByRole("button", { name: "Skip all" }));
+    await flush();
+
+    expect(writes(request)).toEqual([
+      [
+        "/uploads/current/matches/skip",
+        { upload_id: 3, file_ids: [11, 21, 31] },
+      ],
+    ]);
+  });
+
+  it("skips only the Files listed when Skip all was chosen", async () => {
+    const fixture = twoBooks();
+    const { request, rerender, user } = renderMatches({
+      ...fixture,
+      books: [...fixture.books, bookOf(4, "Arrakis", [41])],
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Skip all" }));
+    // Another Book is added while the user reads the dialog.
+    rerender(
+      uploadWith([
+        matchOf(11, 1),
+        matchOf(21, 2),
+        matchOf(31, 3),
+        matchOf(41, 4),
+      ]),
+    );
+    await flush();
+    const dialog = screen.getByRole("dialog", { name: "Skip every match?" });
+    expect(dialog).toHaveTextContent("3 files in all");
     await user.click(within(dialog).getByRole("button", { name: "Skip all" }));
     await flush();
 

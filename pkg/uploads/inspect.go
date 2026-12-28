@@ -354,12 +354,24 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 			touched[b.ID] = true
 		}
 	}
+	// Top folders with a book's file waiting for a Book being added, which
+	// says what Book the rest of the folder joins once it has one.
+	waitingTops := map[string]bool{}
+	for _, f := range r.files {
+		if f.Status == models.UploadFileStatusReady && f.UploadBookID == nil && !candidate(f) && f.Folder != "" {
+			top, _, _ := strings.Cut(f.Folder, "/")
+			waitingTops[top] = true
+		}
+	}
 	asBooks := map[int]bool{}
 	for _, f := range r.files {
 		if f.Status != models.UploadFileStatusReady || f.UploadBookID != nil || !candidate(f) {
 			continue
 		}
 		if f.Folder != "" && r.folderArriving(f.Folder) {
+			continue
+		}
+		if top, _, _ := strings.Cut(f.Folder, "/"); f.Folder != "" && waitingTops[top] {
 			continue
 		}
 		pdf := r.canBeMain(f)
@@ -369,7 +381,7 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 				// Placed once it's added, or back in the review.
 				continue
 			case models.UploadBookStatusAdded:
-				book, err = s.bookGoingTo(ctx, db, upload, r, *book.BookID)
+				book, err = s.bookGoingTo(ctx, db, upload, r, *book.BookID, book)
 				if err != nil {
 					return err
 				}
@@ -455,7 +467,9 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 			// A file of a Book being added waits for it, and one of a Book
 			// added joins the library's Book it became, as it would have
 			// joined it before.
-			if b := sameBookOut(units, groups, i, byID); b != nil {
+			// An audiobook still arriving is titled by its album only for
+			// now, so it joins nothing on that.
+			if b := sameBookOut(units, groups, i, byID); b != nil && !u.arriving {
 				if b.Status != models.UploadBookStatusAdded {
 					continue
 				}
@@ -465,7 +479,7 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 					}
 				}
 				if b.BookID != nil && !r.unreachable[*b.BookID] {
-					to, err := s.bookGoingTo(ctx, db, upload, r, *b.BookID)
+					to, err := s.bookGoingTo(ctx, db, upload, r, *b.BookID, b)
 					if err != nil {
 						return err
 					}
@@ -649,7 +663,7 @@ func (s *Service) groupIntoBook(ctx context.Context, db bun.IDB, upload *models.
 			continue
 		}
 		if target == nil {
-			target, err = s.bookGoingTo(ctx, db, upload, r, bookID)
+			target, err = s.bookGoingTo(ctx, db, upload, r, bookID, nil)
 			if err != nil {
 				return err
 			}
@@ -664,8 +678,9 @@ func (s *Service) groupIntoBook(ctx context.Context, db bun.IDB, upload *models.
 }
 
 // bookGoingTo is the Book in the review whose files go to the library's
-// Book bookID, made when there's none.
-func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Upload, r *review, bookID int) (*models.UploadBook, error) {
+// Book bookID, made when there's none, with the metadata choice of from,
+// the Book of the Upload it continues, when there's one.
+func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Upload, r *review, bookID int, from *models.UploadBook) (*models.UploadBook, error) {
 	for _, b := range r.books {
 		if b.Status == models.UploadBookStatusReview && b.TargetBookID != nil && *b.TargetBookID == bookID {
 			return b, nil
@@ -694,6 +709,10 @@ func (s *Service) bookGoingTo(ctx context.Context, db bun.IDB, upload *models.Up
 		// says a Book deleted since is gone.
 		Answer:   ptr(models.UploadBookAnswerExisting),
 		Metadata: upload.Metadata,
+	}
+	if from != nil {
+		// As the Book of the Upload it continues was to get its metadata.
+		book.Metadata = from.Metadata
 	}
 	if _, err := db.NewInsert().Model(book).Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)
@@ -736,18 +755,16 @@ func arrivingTops(files []*models.UploadFile) map[string]bool {
 // For a PDF, one of them must be something other than a PDF, as a Scan
 // requires.
 func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
-	// A Book of the review going to the library Book that another became
-	// is that one.
+	// Books going to the library Book that another became are that one.
 	same := func(id int) [2]int {
 		if b := r.book(id); b != nil {
-			if b.Status == models.UploadBookStatusAdded && b.BookID != nil {
-				return [2]int{1, *b.BookID}
-			}
-			if b.Status == models.UploadBookStatusReview && b.TargetBookID != nil {
-				return [2]int{1, *b.TargetBookID}
-			}
+			return destination(b)
 		}
 		return [2]int{0, id}
+	}
+	beingAdded := func(id int) bool {
+		b := r.book(id)
+		return b != nil && (b.Status == models.UploadBookStatusQueued || b.Status == models.UploadBookStatusAdding)
 	}
 	for dir := folder; dir != ""; dir = parentFolder(dir) {
 		var bookID *int
@@ -763,7 +780,11 @@ func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 			if found && same(*bookID) != same(*f.UploadBookID) {
 				return nil
 			}
-			found, bookID = true, f.UploadBookID
+			// One of them being added is waited for.
+			if !found || beingAdded(*f.UploadBookID) {
+				bookID = f.UploadBookID
+			}
+			found = true
 			if t := mainType(f); t != models.FileTypePDF {
 				nonPDF = true
 			}
@@ -890,7 +911,9 @@ func (s *Service) bookFor(ctx context.Context, db bun.IDB, upload *models.Upload
 
 // sameBookOut is the Book of the Upload that a unit of unit i's group is in
 // and that has left the review to be added, when none of the group is in a
-// Book still in the review.
+// Book still in the review. When the group's Books go to more than one
+// Book, as editions the user made separate Books, it's nil, and the user
+// is asked which, if any, the unit is.
 func sameBookOut(units []*unit, groups []int, i int, byID map[int]*models.UploadBook) *models.UploadBook {
 	var out *models.UploadBook
 	for j, other := range units {
@@ -907,10 +930,24 @@ func sameBookOut(units []*unit, groups []int, i int, byID map[int]*models.Upload
 		case models.UploadBookStatusQueued, models.UploadBookStatusAdding, models.UploadBookStatusAdded:
 			if out == nil {
 				out = b
+			} else if destination(out) != destination(b) {
+				return nil
 			}
 		}
 	}
 	return out
+}
+
+// destination is the Book in a library that a Book of the Upload became,
+// or goes to, or the Book itself when it's still to be made one.
+func destination(b *models.UploadBook) [2]int {
+	if b.Status == models.UploadBookStatusAdded && b.BookID != nil {
+		return [2]int{1, *b.BookID}
+	}
+	if b.Status != models.UploadBookStatusRemoved && b.Status != models.UploadBookStatusAdded && b.TargetBookID != nil {
+		return [2]int{1, *b.TargetBookID}
+	}
+	return [2]int{0, b.ID}
 }
 
 // fileTitle is the title a file gives its Book: its metadata's, else its

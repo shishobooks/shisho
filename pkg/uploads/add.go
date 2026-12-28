@@ -128,7 +128,8 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 			}
 		}
 		unlock = s.lock(uploadID)
-		if err := s.placeWaiting(ctx, upload); err != nil {
+		convert, err := s.placeWaiting(ctx, upload)
+		if err != nil {
 			logger.FromContext(ctx).Err(err).Error("failed to place uploaded files that waited for their book", logger.Data{"upload_book_id": book.ID})
 		}
 		if err := s.touch(ctx, s.db, upload, false); err != nil {
@@ -136,30 +137,48 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 		}
 		unlock()
 		s.publish(upload)
+		if err := s.reconvert(ctx, upload, convert); err != nil && ctx.Err() == nil {
+			logger.FromContext(ctx).Err(err).Error("failed to convert uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+		}
 	}
 }
 
-// placeWaiting gives a Book to the files that waited while their folder's
-// Book was being added. The caller holds the Upload's lock.
-func (s *Service) placeWaiting(ctx context.Context, upload *models.Upload) error {
-	waiting, err := s.db.NewSelect().Model((*models.UploadFile)(nil)).
+// placeWaiting gives a Book to the files that waited while their Book, or
+// their folder's, was being added. It returns the Books that convertible
+// ones joined, which the caller converts them for once it lets go of the
+// Upload's lock, since they were checked for the Upload's own Library. The
+// caller holds the lock.
+func (s *Service) placeWaiting(ctx context.Context, upload *models.Upload) ([]int, error) {
+	var waiting []int
+	err := s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("id").
 		Where("uf.upload_id = ?", upload.ID).
 		Where("uf.status = ?", models.UploadFileStatusReady).
 		Where("uf.upload_book_id IS NULL").
-		Exists(ctx)
-	if err != nil || !waiting {
-		return errors.WithStack(err)
+		Scan(ctx, &waiting)
+	if err != nil || len(waiting) == 0 {
+		return nil, errors.WithStack(err)
 	}
 	if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
-	user, err := auth.LoadUser(ctx, s.db, auth.LoadUserOptions{ID: &upload.UserID})
+	// Nil for an owner since deactivated, whose files are still placed.
+	user, err := s.uploadUser(ctx, upload)
 	if err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
-	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		return s.regroup(ctx, tx, upload, user)
-	})
+	}); err != nil {
+		return nil, err
+	}
+	var convert []int
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).
+		Distinct().Column("uf.upload_book_id").
+		Where("uf.id IN (?)", bun.List(waiting)).
+		Where("uf.convertible").
+		Where("uf.upload_book_id IS NOT NULL").
+		Scan(ctx, &convert)
+	return convert, errors.WithStack(err)
 }
 
 // placement is one file a Book's file puts in its Library: the file
@@ -864,8 +883,8 @@ func (s *Service) makeFolder(ctx context.Context, root string, book *models.Uplo
 	return "", "", nil, errors.Errorf("no free folder name for %q in %s", base, root)
 }
 
-// numberedFolder is a folder name makeFolder numbered.
-var numberedFolder = regexp.MustCompile(`^(.+) \((\d+)\)$`)
+// numberedFolder is a folder name makeFolder numbered, from (2) to (999).
+var numberedFolder = regexp.MustCompile(`^(.+) \(([2-9]|[1-9][0-9]{1,2})\)$`)
 
 // numberedAs is the name a Book's folder would have had when it's numbered
 // as makeFolder numbers one, named for the Book, so the files added to it

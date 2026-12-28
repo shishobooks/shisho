@@ -272,7 +272,7 @@ const AudiobookMenu = ({
   const paths = audiobookPaths(upload, book.id);
   const name =
     single && first
-      ? first.name
+      ? (paths.get(first.id) ?? first.name)
       : `the audiobook of ${audiobookName(upload, audiobook, paths)}`;
   const what = single ? "file" : "audiobook";
   // A Book keeps a main file, unless its files join a library's Book.

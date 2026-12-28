@@ -2206,7 +2206,14 @@ describe("UploadPage questions and corrections", () => {
       expect(screen.getByText("Disc 3/Track 01.mp3")).toBeInTheDocument();
       expect(screen.getByText("Converting…")).toBeInTheDocument();
 
-      // Its menu tells the others apart by their folders too.
+      // The others' menus are told apart by their folders, as is its own,
+      // which tells them apart too.
+      expect(
+        screen.getByRole("button", { name: "More for Disc 2/Track 01.mp3" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "More for Disc 3/Track 01.mp3" }),
+      ).toBeInTheDocument();
       await user.click(
         screen.getByRole("button", {
           name: "More for the audiobook of Disc 1/Track 01.mp3 and 1 more Track",

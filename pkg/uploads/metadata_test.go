@@ -596,3 +596,29 @@ func TestUpload_IdentifySaysWhichPermissionIsMissing(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), "permission to read books")
 }
+
+// A file that joins a Book the Upload added gets its metadata as that Book
+// was to, not as the Upload's last choice.
+func TestUpload_AFileJoiningAnAddedBookKeepsItsMetadataChoice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	ace := source{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})}
+	resp := f.sendAll(f.create(dune, neuromancer, ace), dune, neuromancer)
+	resp = f.change(fmt.Sprintf("/books/%d/metadata", book(t, resp, "Dune").ID),
+		uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
+	resp = f.change(fmt.Sprintf("/books/%d/metadata", book(t, resp, "Neuromancer").ID),
+		uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataAutomatic})
+	require.Equal(t, models.UploadMetadataAutomatic, resp.Metadata)
+	f.add()
+
+	resp = f.sendAll(f.current(), ace)
+	fr := file(t, resp, "Dune (Ace).epub")
+	require.NotNil(t, fr.UploadBookID)
+	joining := bookByID(t, resp, *fr.UploadBookID)
+	require.NotNil(t, joining.TargetBookID)
+	assert.Equal(t, models.UploadMetadataIdentify, joining.Metadata)
+}

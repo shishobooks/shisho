@@ -147,7 +147,7 @@ func (s *Service) addLeftOutCopy(ctx context.Context, tx bun.Tx, upload *models.
 		// user can no longer reach.
 		return ErrLibraryBookNotFound
 	}
-	to, err := s.bookGoingTo(ctx, tx, upload, r, *from.BookID)
+	to, err := s.bookGoingTo(ctx, tx, upload, r, *from.BookID, from)
 	if err != nil {
 		return err
 	}
@@ -251,14 +251,14 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 					return ErrLibraryBookNotFound
 				}
 				// Added already: the file goes to the Book it became.
-				if to, err = s.bookGoingTo(ctx, tx, upload, r, *to.BookID); err != nil {
+				if to, err = s.bookGoingTo(ctx, tx, upload, r, *to.BookID, to); err != nil {
 					return err
 				}
 			default:
 				return ErrNotInReview
 			}
 		case payload.BookID != nil:
-			if to, err = s.bookGoingTo(ctx, tx, upload, r, *payload.BookID); err != nil {
+			if to, err = s.bookGoingTo(ctx, tx, upload, r, *payload.BookID, nil); err != nil {
 				return err
 			}
 		default:

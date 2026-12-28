@@ -567,24 +567,13 @@ func TestUpload_AnotherFileOfABookArrivingWhileItIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	importing := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	f.service().SetBeforeImport(func(string) {
-		once.Do(func() {
-			close(importing)
-			<-release
-		})
-	})
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	<-importing
+	release := f.addHeld()
 	// The other edition arrives and is checked while the Book is being
 	// added, and waits for it.
 	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
 	ace := f.readyWhileAdding("Dune (Ace).epub")
 	assert.Nil(t, ace.UploadBookID)
-	close(release)
+	release()
 	f.service().Wait()
 
 	books := f.libraryBooks()
@@ -593,6 +582,165 @@ func TestUpload_AnotherFileOfABookArrivingWhileItIsAddedJoinsIt(t *testing.T) {
 	ace = file(t, resp, "Dune (Ace).epub")
 	require.NotNil(t, ace.UploadBookID)
 	assert.Equal(t, &books[0].ID, bookByID(t, resp, *ace.UploadBookID).TargetBookID)
+}
+
+func TestUpload_SupplementsOfAFileWaitingForItsBookWaitWithIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Books"},
+		{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Other"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Other"},
+	}
+	resp := f.create(sources...)
+	f.sendAll(resp, sources[0])
+	release := f.addHeld()
+	// Another edition and its folder's map arrive while the first is
+	// being added: the edition waits for it, and the map for the edition.
+	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
+	f.send(file(t, f.current(), "Map.pdf"), sources[2].path, 1<<20)
+	f.readyWhileAdding("Dune (Ace).epub")
+	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	release()
+	f.service().Wait()
+
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	resp = f.current()
+	ace, m := file(t, resp, "Dune (Ace).epub"), file(t, resp, "Map.pdf")
+	require.NotNil(t, m.UploadBookID)
+	assert.True(t, m.Supplement)
+	assert.Equal(t, ace.UploadBookID, m.UploadBookID)
+	assert.Equal(t, &books[0].ID, bookByID(t, resp, *m.UploadBookID).TargetBookID)
+}
+
+func TestUpload_AFolderFileWaitsForAnotherOfItsBooksFilesBeingAdded(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.sendAll(resp, sources[0])
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	// The other edition joins the Book added, and is being added to it
+	// when the map arrives.
+	f.sendAll(f.current(), sources[1])
+	release := f.addHeld()
+	f.send(file(t, f.current(), "Map.pdf"), sources[2].path, 1<<20)
+	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	release()
+	f.service().Wait()
+
+	resp = f.current()
+	m := file(t, resp, "Map.pdf")
+	require.NotNil(t, m.UploadBookID)
+	assert.True(t, m.Supplement)
+	assert.Equal(t, &books[0].ID, bookByID(t, resp, *m.UploadBookID).TargetBookID)
+}
+
+func TestUpload_AFileOfABookAddedTwiceAsSeparateBooksIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src)},
+		{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})},
+		{path: testgen.GenerateEPUB(t, src, "Dune (Gollancz).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "A third edition"})},
+	}
+	resp := f.sendAll(f.create(sources...), sources[:2]...)
+	// The user made the two editions separate Books.
+	f.move(resp, file(t, resp, "Dune (Ace).epub").ID, uploads.MovePayload{Separate: true})
+	f.add()
+	require.Len(t, f.libraryBooks(), 2)
+
+	resp = f.sendAll(f.current(), sources[2])
+	third := file(t, resp, "Dune (Gollancz).epub")
+	require.NotNil(t, third.UploadBookID)
+	assert.Nil(t, bookByID(t, resp, *third.UploadBookID).TargetBookID, "which of the two isn't chosen for the user")
+}
+
+func TestUpload_AnAudiobookStillArrivingJoinsNoBookAddedByItsAlbum(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "Audio"), 0o755))
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Chronicles.epub", testgen.EPUBOptions{Title: "Dune Chronicles", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateM4B(t, filepath.Join(src, "Audio"), "Messiah.m4b", testgen.M4BOptions{Title: "Dune Messiah", Album: "Dune Chronicles", Artist: "Frank Herbert", Composer: "Scott Brick", Duration: 1}), folder: "Audio"},
+		{path: writeFile(t, filepath.Join(src, "Audio"), "Notes.txt", "notes"), folder: "Audio"},
+	}
+	f.sendAll(f.create(sources...), sources[0])
+	f.add()
+	// Titled by its album only until the rest of its folder arrives.
+	resp := f.sendAll(f.current(), sources[1])
+	m := file(t, resp, "Messiah.m4b")
+	require.NotNil(t, m.UploadBookID)
+	assert.Nil(t, bookByID(t, resp, *m.UploadBookID).TargetBookID)
+}
+
+// addHeld adds the Upload's Books and holds the first one's import until
+// release is called, which cleanup also does so a failed test can't leave
+// the adder waiting.
+func (f *fixture) addHeld() (release func()) {
+	f.t.Helper()
+	importing := make(chan struct{})
+	held := make(chan struct{})
+	var holding, releasing sync.Once
+	release = func() { releasing.Do(func() { close(held) }) }
+	f.t.Cleanup(release)
+	f.service().SetBeforeImport(func(string) {
+		holding.Do(func() {
+			close(importing)
+			<-held
+		})
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	select {
+	case <-importing:
+	case <-time.After(10 * time.Second):
+		f.t.Fatal("no Book's import started")
+	}
+	return release
+}
+
+func TestUpload_AFileArrivingWhileItsBookIsAddedIsConvertedForItsLibrary(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installConverter("qa-wrap", false, false)
+	f.noConverters(f.lib)
+	other := f.addLibrary("Converts", true)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Story.epub", testgen.EPUBOptions{Title: "Story"}), folder: "Story"},
+		{path: writeFile(t, src, "Story.qaw", "Once upon a time"), folder: "Story"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Story.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	resp = f.current()
+	f.patch(fmt.Sprintf("/books/%d", book(t, resp, "Story").ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	release := f.addHeld()
+	// It arrives in the Upload's library, which can't convert it, while
+	// its Book is being added to one that can.
+	f.send(file(t, f.current(), "Story.qaw"), sources[1].path, 1<<20)
+	f.readyWhileAdding("Story.qaw")
+	release()
+	f.service().Wait()
+
+	resp = f.current()
+	q := file(t, resp, "Story.qaw")
+	require.NotNil(t, q.UploadBookID)
+	assert.NotNil(t, q.ConvertedFileType)
+	assert.Nil(t, bookByID(t, resp, *q.UploadBookID).Blocked)
+	assert.Equal(t, 1, f.conversions("qa-wrap"))
 }
 
 // readyWhileAdding waits for the file named name to be checked while a Book
@@ -643,6 +791,36 @@ func TestUpload_FolderFilesLeftWaitingWhenShishoStoppedJoinTheirBook(t *testing.
 	}
 }
 
+func TestUpload_FolderFilesLeftWaitingForADeactivatedUserArePlacedOnRestart(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	f.add()
+	f.sendAll(f.current(), sources[1])
+	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_files SET upload_book_id = NULL, supplement = false WHERE name = 'Map.pdf'`)
+	require.NoError(t, err)
+	// Its owner is deactivated before Shisho starts again.
+	_, err = f.db.ExecContext(f.ctx, `UPDATE users SET is_active = false WHERE id = ?`, f.user.ID)
+	require.NoError(t, err)
+	f.service().Close()
+	f.start()
+	f.service().Recover(f.ctx)
+	f.service().Wait()
+
+	// Placed, as though the folder had no Book, since an owner who can't
+	// sign in reaches no library's Books.
+	m := &models.UploadFile{}
+	require.NoError(t, f.db.NewSelect().Model(m).Where("name = ?", "Map.pdf").Scan(f.ctx))
+	assert.NotNil(t, m.UploadBookID)
+}
+
 func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -654,23 +832,12 @@ func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	importing := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	f.service().SetBeforeImport(func(string) {
-		once.Do(func() {
-			close(importing)
-			<-release
-		})
-	})
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	<-importing
+	release := f.addHeld()
 	// The map arrives and is checked while the Book is being added, and
 	// waits for it.
 	f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
 	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
-	close(release)
+	release()
 	f.service().Wait()
 	books := f.libraryBooks()
 	require.Len(t, books, 1)

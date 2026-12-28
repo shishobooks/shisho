@@ -231,14 +231,25 @@ func (s *Service) recover(ctx context.Context) error {
 		return errors.WithStack(err)
 	}
 	for _, uploadID := range waiting {
+		// Read under the lock, so the event names its owner even when a
+		// file checked meanwhile placed the rest.
 		upload := &models.Upload{ID: uploadID}
 		unlock := s.lock(uploadID)
-		err := s.placeWaiting(ctx, upload)
+		err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx)
+		var convert []int
+		if err == nil {
+			convert, err = s.placeWaiting(ctx, upload)
+		}
 		unlock()
 		if err != nil {
-			return err
+			// The rest are still recovered.
+			logger.FromContext(ctx).Err(err).Error("failed to place uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+			continue
 		}
 		s.publish(upload)
+		if err := s.reconvert(ctx, upload, convert); err != nil {
+			logger.FromContext(ctx).Err(err).Error("failed to convert uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+		}
 	}
 	return s.recoverFilling(ctx)
 }

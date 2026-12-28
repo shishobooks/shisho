@@ -584,7 +584,9 @@ const MatchRow = ({
 export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
   const state = useUploadMatches(upload.id);
   const skipAll = useSkipUploadMatches();
-  const [confirmingSkip, setConfirmingSkip] = useState(false);
+  // The files Skip all was asked for, as listed when it was: one listed
+  // since, as another Book is added, isn't skipped unseen.
+  const [skipping, setSkipping] = useState<number[] | null>(null);
   const [accepting, setAccepting] = useState(false);
   const acceptors = useRef(new Map<number, () => Promise<void>>());
   const register = useCallback(
@@ -706,7 +708,7 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
         <div className="flex gap-2">
           <Button
             disabled={skipAll.isPending || accepting || applying}
-            onClick={() => setConfirmingSkip(true)}
+            onClick={() => setSkipping(waiting.map((m) => m.file_id))}
             size="sm"
             variant="outline"
           >
@@ -731,24 +733,23 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
       <ConfirmDialog
         confirmLabel="Skip all"
         description={
-          `Each file listed keeps its own metadata, ${formatCount(waiting.length, "file")} in all.` +
+          `Each file listed keeps its own metadata, ${formatCount(skipping?.length ?? 0, "file")} in all.` +
           (changed > 0
             ? ` What you picked or changed for ${formatCount(changed, "file")} is lost.`
             : "")
         }
         isPending={skipAll.isPending}
         onConfirm={() =>
-          skipAll.mutate(
-            waiting.map((m) => m.file_id),
-            {
-              onError: (err) =>
-                toastRequestError(err, "Failed to skip the files"),
-              onSuccess: () => setConfirmingSkip(false),
-            },
-          )
+          skipAll.mutate(skipping ?? [], {
+            onError: (err) =>
+              toastRequestError(err, "Failed to skip the files"),
+            onSuccess: () => setSkipping(null),
+          })
         }
-        onOpenChange={setConfirmingSkip}
-        open={confirmingSkip}
+        onOpenChange={(open) => {
+          if (!open) setSkipping(null);
+        }}
+        open={skipping !== null}
         title="Skip every match?"
         variant="default"
       />
