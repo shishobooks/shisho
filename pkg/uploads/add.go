@@ -35,17 +35,26 @@ type addError struct {
 
 func (e *addError) Error() string { return e.reason }
 
-// Add adds every Book in the review that can be added now, one at a time
-// in the background, while the rest keep arriving. Nothing is added while
-// a question is unanswered.
-func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error) {
-	return s.changeAs(ctx, user, payload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+// Add adds every Book in the review, one at a time in the background,
+// once every file has arrived and been checked and every question is
+// answered. The matches the user takes are kept, to be applied as each
+// Book is added; a File whose match isn't taken keeps its own metadata.
+func (s *Service) Add(ctx context.Context, user *models.User, payload AddPayload) (UploadResponse, error) {
+	if len(payload.Matches) > 0 {
+		if err := identifyDenied(user); err != nil {
+			return UploadResponse{}, err
+		}
+	}
+	return s.changeAs(ctx, user, payload.ChangePayload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		r, err := s.loadReview(ctx, tx, upload)
 		if err != nil {
 			return err
 		}
 		if r.questionsLeft() > 0 {
 			return ErrQuestionsOpen
+		}
+		if !r.reviewReady() {
+			return ErrNotReady
 		}
 		var ids []int
 		for _, b := range r.books {
@@ -56,6 +65,9 @@ func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayl
 		if len(ids) == 0 {
 			return ErrNothingReady
 		}
+		if err := s.takeMatches(ctx, tx, upload, payload.Matches); err != nil {
+			return err
+		}
 		_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
 			Set("status = ?", models.UploadBookStatusQueued).
 			Set("error = NULL").
@@ -63,6 +75,10 @@ func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayl
 			Where("id IN (?)", bun.List(ids)).
 			Exec(ctx)
 		if err != nil {
+			return errors.WithStack(err)
+		}
+		upload.Reviewing = false
+		if _, err := tx.NewUpdate().Model(upload).Column("reviewing").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		if _, running := s.adding.LoadOrStore(upload.ID, true); !running {
@@ -489,6 +505,12 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 	}
 
+	// The matches the user took, once the Book's files are in it and
+	// organized, so a match that renames it organizes it again.
+	outcomes, err := s.applyMatches(ctx, user, files, bookID)
+	if err != nil {
+		return err
+	}
 	// Asked before the transaction, which holds the one connection.
 	identifies, err := s.importer.IdentifiesInLibrary(ctx, lib.ID)
 	if err != nil {
@@ -518,7 +540,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			// Nothing to choose, so nothing is listed.
 			return nil
 		}
-		return s.queueMetadata(ctx, tx, user, book, target == nil, files, joined)
+		return s.queueMetadata(ctx, tx, user, book, target == nil, files, joined, outcomes)
 	})
 	if err != nil {
 		return err

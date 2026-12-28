@@ -46,7 +46,7 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	// Select the target file. resolveTargetFile prefers an explicitly pinned
-	// FileID, otherwise falls back to the first FileRoleMain — supplements
+	// FileID, otherwise falls back to the first FileRoleMain. Supplements
 	// never represent the book, so feeding their hints to enrichers (or
 	// scoping the read-only sandbox to a supplement's path) would mislead
 	// enrichment for books like an M4B + supplement-PDF where the supplement

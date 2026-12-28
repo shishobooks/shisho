@@ -51,6 +51,9 @@ var plugin = (function () {
 // every new file and finds results by query.
 func (f *fixture) installEnricher(id string, results map[string]enricherResult, fail bool) {
 	f.t.Helper()
+	if results == nil {
+		results = map[string]enricherResult{}
+	}
 	encoded, err := json.Marshal(results)
 	require.NoError(f.t, err)
 	manifest := fmt.Sprintf(`{
@@ -95,18 +98,51 @@ func (f *fixture) options() uploads.UploadOptionsResponse {
 	return decode[uploads.UploadOptionsResponse](f.t, rec)
 }
 
-// settle says what the user did with a File waiting to be identified.
-func (f *fixture) settle(resp uploads.UploadResponse, fileID int, outcome string) int {
+// review goes to the review step and waits for the searches.
+func (f *fixture) review(resp uploads.UploadResponse) uploads.UploadResponse {
 	f.t.Helper()
-	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/matches/%d", fileID), uploads.SettlePayload{UploadID: resp.ID, Outcome: outcome})
+	return f.change("/review", at(resp))
+}
+
+// matches are the open Upload's matches.
+func (f *fixture) matches() []uploads.UploadMatchResponse {
+	f.t.Helper()
+	rec := f.do(f.user, http.MethodGet, "/api/uploads/current/matches", nil)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	return decode[uploads.UploadMatchesResponse](f.t, rec).Matches
+}
+
+// matchFor is the open Upload's match for the upload file named name.
+func (f *fixture) matchFor(resp uploads.UploadResponse, name string) uploads.UploadMatchResponse {
+	f.t.Helper()
+	id := file(f.t, resp, name).ID
+	for _, m := range f.matches() {
+		if m.UploadFileID == id {
+			return m
+		}
+	}
+	f.t.Fatalf("%s has no match", name)
+	return uploads.UploadMatchResponse{}
+}
+
+// addTaking adds the Upload's Books, taking matches.
+func (f *fixture) addTaking(matches ...uploads.TakenMatch) uploads.UploadResponse {
+	f.t.Helper()
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.AddPayload{ChangePayload: at(f.current()), Matches: matches})
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
 	f.service().Wait()
-	return rec.Code
+	return f.current()
+}
+
+// alphaMatch is a match the user takes from the test enricher alpha.
+func alphaMatch(fileID int, fields map[string]any) uploads.TakenMatch {
+	return uploads.TakenMatch{FileID: fileID, Fields: fields, PluginScope: "local", PluginID: "alpha"}
 }
 
 // metadataOf is the Upload's listed File of the library File fileID.
 func metadataOf(t *testing.T, resp uploads.UploadResponse, fileID int) uploads.UploadMetadataResponse {
 	t.Helper()
-	for _, m := range resp.Matches {
+	for _, m := range resp.Outcomes {
 		if m.FileID == fileID {
 			return m
 		}
@@ -198,7 +234,33 @@ func TestUpload_AutomaticAppliesTheResultAScanWouldPick(t *testing.T) {
 	assert.Equal(t, scanned.Files[0].Publisher.Name, duneBook.Files[0].Publisher.Name)
 }
 
-func TestUpload_IdentifyKeepsTheUploadOpenUntilEachFileIsSettled(t *testing.T) {
+func TestUpload_ReviewWaitsForEveryFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
+	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
+	resp := f.sendAll(f.create(dune, neuromancer), dune)
+	assert.False(t, resp.ReviewReady)
+	assert.False(t, resp.NeedsReview)
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/review", at(resp))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Empty(t, f.searches())
+
+	resp = f.sendAll(f.current(), neuromancer)
+	assert.True(t, resp.ReviewReady)
+	assert.True(t, resp.NeedsReview)
+	assert.False(t, resp.Reviewing)
+	resp = f.review(resp)
+	assert.True(t, resp.Reviewing)
+	resp = f.change("/arrange", at(resp))
+	assert.False(t, resp.Reviewing)
+}
+
+func TestUpload_ReviewSearchesEachFileOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{plugins: true})
 	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
@@ -208,41 +270,245 @@ func TestUpload_IdentifyKeepsTheUploadOpenUntilEachFileIsSettled(t *testing.T) {
 		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
 	}
 	resp := f.sendAll(f.create(sources...), sources...)
-	for _, b := range resp.Books {
-		assert.Equal(t, models.UploadMetadataIdentify, b.Metadata)
+	assert.Empty(t, f.searches(), "nothing is searched before the review")
+	resp = f.review(resp)
+	assert.ElementsMatch(t, []string{"Dune|epub", "Neuromancer|epub"}, f.searches())
+
+	matches := f.matches()
+	require.Len(t, matches, 2)
+	for i, b := range resp.Books {
+		assert.Equal(t, b.ID, matches[i].UploadBookID, "in the Books' order")
 	}
-	resp = f.add()
-	dune := libraryFile(t, resp, "Dune.epub")
-	neuromancer := libraryFile(t, resp, "Neuromancer.epub")
-	for _, id := range []int{dune, neuromancer} {
-		m := metadataOf(t, resp, id)
-		assert.Equal(t, models.UploadMetadataStateIdentify, m.State)
+	for _, m := range matches {
+		assert.Equal(t, models.UploadMatchStatusFound, m.Status)
 		assert.True(t, m.SetsBook)
+		assert.False(t, m.Joins)
+		assert.Equal(t, -m.UploadFileID, m.PreviewFileID)
+		require.NotNil(t, m.Results)
 	}
-	// Nothing is searched for them: the page does that.
-	assert.Empty(t, f.searches())
-	assert.True(t, resp.Pending)
-	assert.False(t, resp.Complete)
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(resp))
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	dune := f.matchFor(resp, "Dune.epub")
+	assert.Equal(t, "Dune", dune.Search.Query)
+	assert.Equal(t, "Frank Herbert", dune.Search.Author)
+	require.Len(t, dune.Results.Results, 1)
+	assert.Equal(t, "Alpha's Dune", dune.Results.Results[0].Description)
+	assert.Empty(t, f.matchFor(resp, "Neuromancer.epub").Results.Results)
 
-	assert.Equal(t, http.StatusOK, f.settle(resp, dune, "accepted"))
-	resp = f.current()
-	assert.Equal(t, models.UploadMetadataStateAccepted, metadataOf(t, resp, dune).State)
-	assert.True(t, resp.Pending)
-	// Settled once only.
-	assert.Equal(t, http.StatusUnprocessableEntity, f.settle(resp, dune, "skipped"))
-
-	assert.Equal(t, http.StatusOK, f.settle(resp, neuromancer, "edited"))
-	resp = f.current()
-	assert.Equal(t, models.UploadMetadataStateEdited, metadataOf(t, resp, neuromancer).State)
-	assert.False(t, resp.Pending)
-	assert.True(t, resp.Complete, "the Add was the last change, and nothing is left")
-	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(resp))
-	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	// Going back and forth, reloading, and restarting search nothing again.
+	resp = f.change("/arrange", at(resp))
+	resp = f.review(resp)
+	f.service().Close()
+	f.start()
+	f.service().Recover(f.ctx)
+	f.service().Wait()
+	assert.Len(t, f.matches(), 2)
+	assert.Len(t, f.searches(), 2)
+	assert.True(t, f.current().Reviewing)
 }
 
-func TestUpload_AutomaticFilesWaitForTheOthersOfTheirBook(t *testing.T) {
+func TestUpload_RestartWhileSearchingSearchesAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	f.review(f.sendAll(f.create(sources...), sources...))
+	// As if Shisho stopped while searching.
+	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_matches SET status = ?, results = NULL`, models.UploadMatchStatusSearching)
+	require.NoError(t, err)
+	f.service().Close()
+	f.start()
+	f.service().Recover(f.ctx)
+	f.service().Wait()
+	m := f.matches()[0]
+	assert.Equal(t, models.UploadMatchStatusFound, m.Status)
+	require.NotNil(t, m.Results)
+	assert.Len(t, m.Results.Results, 1)
+	assert.Len(t, f.searches(), 2)
+}
+
+func TestUpload_AddAppliesTheMatchesTaken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Publisher: "Alpha Press", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	dune := f.matchFor(resp, "Dune.epub")
+
+	// What the user chose is kept until they add.
+	draft := json.RawMessage(`{"fields":{"description":true}}`)
+	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", dune.UploadFileID), uploads.SaveMatchPayload{
+		UploadID: resp.ID, Picked: mustJSON(t, dune.Results.Results[0]), Draft: draft, Reviewed: true,
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	dune = f.matchFor(resp, "Dune.epub")
+	assert.True(t, dune.Reviewed)
+	assert.JSONEq(t, string(draft), string(dune.Draft))
+	require.NotNil(t, dune.Picked)
+	assert.Empty(t, f.current().Outcomes, "nothing is applied before adding")
+
+	resp = f.addTaking(alphaMatch(dune.UploadFileID, map[string]any{"description": "Alpha's Dune"}))
+	assert.False(t, resp.Reviewing)
+	assert.True(t, resp.Complete)
+	got := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	assert.Equal(t, models.UploadMetadataStateAccepted, got.State)
+	assert.True(t, got.SetsBook)
+	require.NotNil(t, got.PluginName)
+	assert.Equal(t, "Plugin alpha", *got.PluginName)
+	require.NotNil(t, got.Confidence)
+	assert.InDelta(t, 0.95, *got.Confidence, 0.001)
+	duneBook := f.libraryBook(got.BookID)
+	require.NotNil(t, duneBook.Description)
+	assert.Equal(t, "Alpha's Dune", *duneBook.Description)
+	require.Len(t, duneBook.Files, 1)
+	assert.Nil(t, duneBook.Files[0].Publisher, "only the fields taken")
+
+	assert.Equal(t, models.UploadMetadataStateNoMatch, metadataOf(t, resp, libraryFile(t, resp, "Neuromancer.epub")).State)
+	assert.Len(t, f.searches(), 2, "adding searches nothing")
+
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(resp))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	left, err := f.db.NewSelect().Model((*models.UploadMatch)(nil)).Count(f.ctx)
+	require.NoError(t, err)
+	assert.Zero(t, left, "an Upload's matches go when it ends")
+}
+
+func TestUpload_AddRefusesAMatchForNoFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", uploads.AddPayload{
+		ChangePayload: at(resp),
+		Matches:       []uploads.TakenMatch{alphaMatch(file(t, resp, "Dune.epub").ID+100, map[string]any{"description": "x"})},
+	})
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	assert.Equal(t, models.UploadBookStatusReview, book(t, f.current(), "Dune").Status)
+}
+
+func TestUpload_SkippedMatchesKeepTheFilesMetadata(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{UploadID: resp.ID, Skipped: true})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, f.matchFor(resp, "Dune.epub").Skipped)
+
+	resp = f.addTaking(alphaMatch(file(t, resp, "Dune.epub").ID, map[string]any{"description": "Alpha's Dune"}))
+	got := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	assert.Equal(t, models.UploadMetadataStateSkipped, got.State)
+	assert.Nil(t, f.libraryBook(got.BookID).Description)
+}
+
+func TestUpload_SearchingAgainReplacesWhatWasFound(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune 1.epub", testgen.EPUBOptions{Title: "Dune 1", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	m := f.matchFor(resp, "Dune 1.epub")
+	require.Empty(t, m.Results.Results)
+
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/matches/%d/search", m.UploadFileID), uploads.SearchMatchPayload{
+		UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	m = decode[uploads.UploadMatchResponse](t, rec)
+	assert.Equal(t, "Dune", m.Search.Query)
+	assert.Empty(t, m.Search.Author)
+	require.Len(t, m.Results.Results, 1)
+	assert.Equal(t, []string{"Dune 1|epub", "Dune|epub"}, f.searches())
+	assert.Equal(t, "Dune", f.matchFor(resp, "Dune 1.epub").Search.Query, "kept for a reload")
+}
+
+// A match no longer applies once what it rested on changes.
+func TestUpload_MatchesFollowChangesToTheirBooks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{})},
+	}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	require.Len(t, resp.Books, 1)
+	matches := f.matches()
+	require.Len(t, matches, 2)
+	epub, pdf := f.matchFor(resp, "Dune.epub"), f.matchFor(resp, "Dune.pdf")
+	assert.True(t, epub.SetsBook, "the first main file sets the Book's fields")
+	assert.False(t, pdf.SetsBook)
+	for _, m := range []uploads.UploadMatchResponse{epub, pdf} {
+		rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", m.UploadFileID), uploads.SaveMatchPayload{UploadID: resp.ID, Reviewed: true})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	// A supplement has no match, and the next main file takes over setting
+	// the Book's fields, so its review starts over.
+	resp = f.change(fmt.Sprintf("/files/%d/role", file(t, resp, "Dune.epub").ID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true})
+	require.Len(t, f.matches(), 1)
+	pdf = f.matchFor(resp, "Dune.pdf")
+	assert.True(t, pdf.SetsBook)
+	assert.False(t, pdf.Reviewed)
+	assert.Len(t, f.searches(), 2, "not searched again")
+
+	// Another Library searches again.
+	other := f.addLibrary("Other", true)
+	resp = f.patch(fmt.Sprintf("/books/%d", book(t, resp, "Dune").ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	f.service().Wait()
+	pdf = f.matchFor(resp, "Dune.pdf")
+	assert.Equal(t, other.ID, pdf.LibraryID)
+	assert.Equal(t, models.UploadMatchStatusFound, pdf.Status)
+	assert.Len(t, f.searches(), 3)
+
+	// Changes while arranging wait for the review.
+	resp = f.change("/arrange", at(resp))
+	resp = f.change(fmt.Sprintf("/files/%d/role", file(t, resp, "Dune.epub").ID), uploads.RolePayload{ChangePayload: at(resp), Supplement: false})
+	assert.Len(t, f.matches(), 1)
+	f.review(resp)
+	assert.Len(t, f.matches(), 2)
+	assert.Len(t, f.searches(), 4)
+}
+
+// A File that joins a Book in a library doesn't set that Book's fields.
+func TestUpload_AFileJoiningALibraryBookDoesntSetItsFields(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	existing := f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Publisher: "Alpha Press", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	resp = f.answer(resp, book(t, resp, "Dune").ID, models.UploadBookAnswerExisting)
+	resp = f.review(resp)
+	m := f.matchFor(resp, "Dune (Ace).epub")
+	assert.True(t, m.Joins)
+	assert.False(t, m.SetsBook)
+
+	resp = f.addTaking(alphaMatch(m.UploadFileID, map[string]any{"publisher": "Alpha Press"}))
+	got := metadataOf(t, resp, libraryFile(t, resp, "Dune (Ace).epub"))
+	assert.Equal(t, models.UploadMetadataStateAccepted, got.State)
+	assert.Equal(t, existing.ID, got.BookID)
+	for _, file := range f.libraryBook(existing.ID).Files {
+		if file.ID == got.FileID {
+			require.NotNil(t, file.Publisher)
+			assert.Equal(t, "Alpha Press", file.Publisher.Name)
+		}
+	}
+}
+
+// The ebook's match is applied before the audiobook of its Book is filled
+// in automatically, which searches with the title it gave.
+func TestUpload_AutomaticFilesSearchWithTheMatchesTaken(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{plugins: true})
 	f.installEnricher("alpha", map[string]enricherResult{
@@ -257,31 +523,34 @@ func TestUpload_AutomaticFilesWaitForTheOthersOfTheirBook(t *testing.T) {
 	resp = f.setAllAutomatic(resp)
 	resp = f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "Dune.epub").ID),
 		uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataIdentify)})
-	assert.Equal(t, models.UploadMetadataIdentify, *file(t, resp, "Dune.epub").Metadata)
 	assert.Nil(t, file(t, resp, "01 Dune.mp3").Metadata, "the same as its Book's follows the Book")
-	resp = f.add()
+	resp = f.review(resp)
+	require.Len(t, f.matches(), 1)
+	assert.Equal(t, []string{"Dune|epub"}, f.searches())
 
-	ebook := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	resp = f.addTaking(alphaMatch(file(t, resp, "Dune.epub").ID, map[string]any{"title": "Dune Messiah"}))
+	assert.Equal(t, []string{"Dune|epub", "Dune Messiah|mp3"}, f.searches())
+	assert.Equal(t, models.UploadMetadataStateAccepted, metadataOf(t, resp, libraryFile(t, resp, "Dune.epub")).State)
 	audio := metadataOf(t, resp, libraryFile(t, resp, "01 Dune.mp3"))
 	assert.Equal(t, libraryFile(t, resp, "01 Dune.mp3"), libraryFile(t, resp, "02 Dune.mp3"), "one File of two Tracks")
-	assert.Len(t, resp.Matches, 2)
-	assert.Equal(t, models.UploadMetadataStateIdentify, ebook.State)
-	assert.True(t, ebook.SetsBook)
-	assert.Equal(t, models.UploadMetadataStateWaiting, audio.State)
-	assert.False(t, audio.SetsBook)
-	assert.Less(t, ebook.Position, audio.Position)
-	assert.Empty(t, f.searches(), "the audiobook waits for the ebook")
-
-	// The user corrects the title by hand, and the audiobook then searches
-	// with it.
-	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/books/%d", ebook.BookID), map[string]any{"title": "Dune Messiah"})
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.Equal(t, http.StatusOK, f.settle(resp, ebook.FileID, "edited"))
-	resp = f.current()
-	assert.Equal(t, []string{"Dune Messiah|mp3"}, f.searches())
-	audio = metadataOf(t, resp, audio.FileID)
 	assert.Equal(t, models.UploadMetadataStateFilled, audio.State)
+	assert.False(t, audio.SetsBook)
 	assert.False(t, resp.Pending)
+}
+
+// An audiobook's match is searched for with its Tracks in play order.
+func TestUpload_AnAudiobooksMatchIsForAllItsTracks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	tracks := audiobook(t, src, "", 2)
+	resp := f.review(f.sendAll(f.create(tracks...), tracks...))
+	matches := f.matches()
+	require.Len(t, matches, 1)
+	assert.Equal(t, file(t, resp, "01 Dune.mp3").ID, matches[0].UploadFileID)
+	assert.True(t, matches[0].SetsBook)
+	assert.Equal(t, []string{"Dune|mp3"}, f.searches())
 }
 
 func TestUpload_AutomaticFillsInEbooksBeforeAudiobooks(t *testing.T) {
@@ -296,70 +565,9 @@ func TestUpload_AutomaticFillsInEbooksBeforeAudiobooks(t *testing.T) {
 	f.setAllAutomatic(resp)
 	resp = f.add()
 	assert.Equal(t, []string{"Dune|epub", "Dune|mp3"}, f.searches())
-	for _, m := range resp.Matches {
+	for _, m := range resp.Outcomes {
 		assert.Equal(t, models.UploadMetadataStateNoMatch, m.State)
 	}
-}
-
-func TestUpload_SkipAllEndsTheListAndLetsAutomaticFilesRun(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{plugins: true})
-	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
-	src := t.TempDir()
-	tracks := audiobook(t, src, "", 1)
-	sources := append([]source{
-		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
-		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
-	}, tracks...)
-	resp := f.sendAll(f.create(sources...), sources...)
-	f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "01 Dune.mp3").ID),
-		uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataAutomatic)})
-	resp = f.add()
-	require.Len(t, resp.Matches, 3)
-	assert.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, libraryFile(t, resp, "01 Dune.mp3")).State)
-
-	// Only the files the user was shown are skipped, so one listed since
-	// waits for them.
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID, FileIDs: []int{libraryFile(t, resp, "Dune.epub")}})
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	resp = f.current()
-	assert.Equal(t, models.UploadMetadataStateSkipped, metadataOf(t, resp, libraryFile(t, resp, "Dune.epub")).State)
-	assert.Equal(t, models.UploadMetadataStateIdentify, metadataOf(t, resp, libraryFile(t, resp, "Neuromancer.epub")).State)
-
-	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID, FileIDs: []int{libraryFile(t, resp, "Neuromancer.epub")}})
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	f.service().Wait()
-	resp = f.current()
-	assert.Equal(t, models.UploadMetadataStateSkipped, metadataOf(t, resp, libraryFile(t, resp, "Dune.epub")).State)
-	assert.Equal(t, models.UploadMetadataStateSkipped, metadataOf(t, resp, libraryFile(t, resp, "Neuromancer.epub")).State)
-	assert.Equal(t, models.UploadMetadataStateFilled, metadataOf(t, resp, libraryFile(t, resp, "01 Dune.mp3")).State)
-	assert.Nil(t, f.libraryBook(metadataOf(t, resp, libraryFile(t, resp, "Neuromancer.epub")).BookID).Description, "a skipped File keeps its metadata")
-	assert.False(t, resp.Pending)
-}
-
-func TestUpload_DiscardingLetsWaitingFilesRun(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{plugins: true})
-	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
-	src := t.TempDir()
-	tracks := audiobook(t, src, "", 1)
-	sources := append([]source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}, tracks...)
-	resp := f.sendAll(f.create(sources...), sources...)
-	f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "01 Dune.mp3").ID),
-		uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataAutomatic)})
-	resp = f.add()
-	audioID := libraryFile(t, resp, "01 Dune.mp3")
-
-	rec := f.do(f.user, http.MethodDelete, "/api/uploads/current", at(resp))
-	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-	f.service().Wait()
-	var rows []*models.UploadMetadata
-	require.NoError(t, f.db.NewSelect().Model(&rows).Order("um.position").Scan(f.ctx))
-	require.Len(t, rows, 2)
-	assert.Equal(t, models.UploadMetadataStateSkipped, rows[0].State)
-	assert.Equal(t, audioID, rows[1].FileID)
-	assert.Equal(t, models.UploadMetadataStateFilled, rows[1].State)
-	assert.Equal(t, []string{"Dune|mp3"}, f.searches())
 }
 
 func TestUpload_AutomaticShowsAFailedPlugin(t *testing.T) {
@@ -395,6 +603,7 @@ func TestUpload_UsersWhoCantEditBooksGetAutomatic(t *testing.T) {
 	resp := f.sendAll(f.create(sources...), sources...)
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.False(t, f.current().NeedsReview, "nothing to go through")
 	resp = f.add()
 	m := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
 	assert.Equal(t, models.UploadMetadataAutomatic, m.Mode)
@@ -408,9 +617,12 @@ func TestUpload_LibraryWithoutMetadataPluginsListsNothing(t *testing.T) {
 	assert.False(t, f.options().Destinations[0].Identifies)
 	src := t.TempDir()
 	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
-	f.sendAll(f.create(sources...), sources...)
-	resp := f.add()
-	assert.Empty(t, resp.Matches)
+	resp := f.sendAll(f.create(sources...), sources...)
+	assert.True(t, resp.ReviewReady)
+	assert.False(t, resp.NeedsReview)
+	resp = f.add()
+	assert.Empty(t, f.matches())
+	assert.Empty(t, resp.Outcomes)
 	assert.False(t, resp.Pending)
 	assert.True(t, resp.Complete)
 }
@@ -507,74 +719,11 @@ func TestUpload_RestartWhileFillingInFillsItInAgain(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// A File moved to a Book the Upload has already added waits for that Book's
-// Identify Files like any other, though it joins through another of the
-// Upload's Books.
-func TestUpload_AutomaticWaitsForIdentifyInTheBookItJoinsLater(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{plugins: true})
-	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Publisher: "Alpha Press", Confidence: 0.95}}, false)
-	src := t.TempDir()
-	dunePath := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
-	laterPath := testgen.GenerateEPUB(t, src, "Arrakis.epub", testgen.EPUBOptions{Title: "Arrakis", Authors: []string{"Frank Herbert"}})
-	resp := f.create(source{path: dunePath}, source{path: laterPath})
-	f.sendAll(resp, source{path: dunePath})
-	resp = f.add()
-	added := book(t, resp, "Dune")
-	require.Equal(t, models.UploadBookStatusAdded, added.Status)
-	duneFile := libraryFile(t, resp, "Dune.epub")
-	require.Equal(t, models.UploadMetadataStateIdentify, metadataOf(t, resp, duneFile).State)
-
-	resp = f.sendAll(resp, source{path: laterPath})
-	later := file(t, resp, "Arrakis.epub")
-	resp = f.move(resp, later.ID, uploads.MovePayload{UploadBookID: &added.ID})
-	automatic := models.UploadMetadataAutomatic
-	f.change(fmt.Sprintf("/files/%d/metadata", later.ID), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: &automatic})
-	resp = f.add()
-	laterFile := libraryFile(t, resp, "Arrakis.epub")
-	assert.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, laterFile).State, "waits for Dune.epub")
-
-	require.Equal(t, http.StatusOK, f.settle(resp, duneFile, models.UploadMetadataStateSkipped))
-	assert.Equal(t, models.UploadMetadataStateFilled, metadataOf(t, f.current(), laterFile).State)
-}
-
-// An ebook goes before an audiobook of its Book, though it joined the Book
-// through a later Upload Book.
-func TestUpload_AutomaticFillsAnEbookBeforeAnAudiobookOfItsBook(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{plugins: true})
-	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Confidence: 0.95}}, false)
-	src := t.TempDir()
-	dunePath := testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
-	// In a folder of its own, so the audiobook needn't wait for it.
-	later := source{path: testgen.GenerateEPUB(t, t.TempDir(), "Arrakis.epub", testgen.EPUBOptions{Title: "Arrakis", Authors: []string{"Frank Herbert"}}), folder: "Later"}
-	tracks := audiobook(t, src, "", 2)
-	first := append([]source{{path: dunePath}}, tracks...)
-	resp := f.create(append(first, later)...)
-	resp = f.sendAll(resp, first...)
-	// The audiobook automatic, the ebook to identify.
-	resp = f.setAllAutomatic(resp)
-	f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "Dune.epub").ID),
-		uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataIdentify)})
-	resp = f.add()
-	added := book(t, resp, "Dune")
-	duneFile := libraryFile(t, resp, "Dune.epub")
-	audioFile := libraryFile(t, resp, "01 Dune.mp3")
-
-	resp = f.sendAll(resp, later)
-	f.move(resp, file(t, resp, "Arrakis.epub").ID, uploads.MovePayload{UploadBookID: &added.ID})
-	resp = f.add()
-	laterFile := libraryFile(t, resp, "Arrakis.epub")
-	require.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, audioFile).State)
-	require.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, laterFile).State)
-
-	// As once the ebook to identify is settled, before the runner looks.
-	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_metadata SET state = ? WHERE file_id = ?`, models.UploadMetadataStateSkipped, duneFile)
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(v)
 	require.NoError(t, err)
-	next, err := f.service().NextToFill(f.ctx, resp.ID)
-	require.NoError(t, err)
-	require.NotNil(t, next)
-	assert.Equal(t, laterFile, next.FileID)
+	return encoded
 }
 
 // A role that can edit Books but not read them is told it can't read them.
@@ -595,30 +744,4 @@ func TestUpload_IdentifySaysWhichPermissionIsMissing(t *testing.T) {
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), "permission to read books")
-}
-
-// A file that joins a Book the Upload added gets its metadata as that Book
-// was to, not as the Upload's last choice.
-func TestUpload_AFileJoiningAnAddedBookKeepsItsMetadataChoice(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{plugins: true})
-	f.installEnricher("alpha", nil, false)
-	src := t.TempDir()
-	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
-	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
-	ace := source{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})}
-	resp := f.sendAll(f.create(dune, neuromancer, ace), dune, neuromancer)
-	resp = f.change(fmt.Sprintf("/books/%d/metadata", book(t, resp, "Dune").ID),
-		uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
-	resp = f.change(fmt.Sprintf("/books/%d/metadata", book(t, resp, "Neuromancer").ID),
-		uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataAutomatic})
-	require.Equal(t, models.UploadMetadataAutomatic, resp.Metadata)
-	f.add()
-
-	resp = f.sendAll(f.current(), ace)
-	fr := file(t, resp, "Dune (Ace).epub")
-	require.NotNil(t, fr.UploadBookID)
-	joining := bookByID(t, resp, *fr.UploadBookID)
-	require.NotNil(t, joining.TargetBookID)
-	assert.Equal(t, models.UploadMetadataIdentify, joining.Metadata)
 }

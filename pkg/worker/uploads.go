@@ -878,3 +878,30 @@ func (w *Worker) EnrichUploadedFile(ctx context.Context, fileID int) (uploads.En
 	}
 	return *outcome, nil
 }
+
+// SearchUpload searches a Library's metadata plugins as Identify does, for
+// a File of a Book an Upload hasn't added yet.
+func (w *Worker) SearchUpload(ctx context.Context, libraryID int, params plugins.IdentifySearch, file *models.File) (*plugins.PluginSearchResponse, error) {
+	if w.identify == nil {
+		return &plugins.PluginSearchResponse{Results: []plugins.EnrichSearchResult{}}, nil
+	}
+	return w.identify.Search(ctx, libraryID, params, file)
+}
+
+// ValidateUploadMatch checks a match the user took in an Upload as
+// Identify's apply does.
+func (w *Worker) ValidateUploadMatch(payload *plugins.PluginApplyPayload) error {
+	if w.identify == nil {
+		return errors.New("identify isn't available")
+	}
+	return w.identify.Validate(payload)
+}
+
+// ApplyUploadMatch applies a match the user took in an Upload once its
+// Book is added, as Identify's apply does.
+func (w *Worker) ApplyUploadMatch(ctx context.Context, payload plugins.PluginApplyPayload) ([]string, error) {
+	if w.identify == nil {
+		return nil, errors.New("identify isn't available")
+	}
+	return w.identify.Apply(ctx, payload)
+}

@@ -8,22 +8,19 @@ import (
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/uptrace/bun"
 )
 
-// How an Upload's Books get their metadata once they're added (ADR 0040).
-// The user chooses Identify or Automatic for each Book, and for a File when
-// needed. When a Book is added, each File it made is listed: one to
-// identify waits in the page's list of matches until the user accepts,
-// skips, or edits it, and an automatic one is filled in with the result a
-// Scan would pick. Within a Book, Files to identify go first and ebooks
-// before audiobooks, and an automatic File waits for those before it, or
-// for the Upload to end, so it searches with the corrected title and
+// How an Upload's Books get their metadata (ADR 0040). The user chooses
+// Identify or Automatic for each Book, and for a File when needed. The
+// matches of the Files to identify are gone through before the Books are
+// added (matches.go). When a Book is added, each File it made is listed:
+// the match the user took is applied to one to identify, and an automatic
+// one is filled in with the result a Scan would pick. Within a Book, Files
+// to identify go first and ebooks before audiobooks, and an automatic File
+// waits for those before it, so it searches with the corrected title and
 // authors.
-
-// ErrMetadataSettled is a File whose metadata is no longer waiting for the
-// user.
-var ErrMetadataSettled = errors.New("the file's metadata is already settled")
 
 // ErrCantIdentify is a user who can't read or edit Books choosing
 // Identify. CantIdentifyError says which permission is missing.
@@ -37,10 +34,6 @@ func (e CantIdentifyError) Error() string {
 }
 
 func (e CantIdentifyError) Is(target error) bool { return target == ErrCantIdentify }
-
-// ErrNotListed is a library File that isn't in the Upload's list of
-// matches.
-var ErrNotListed = errors.New("the file isn't in the upload's matches")
 
 // EnrichOutcome is what filling in a File automatically came to: the
 // plugin whose result was applied, with its score, or none, and the
@@ -66,6 +59,16 @@ type MetadataImporter interface {
 	// new File, from the one plugin result it would pick, searching with
 	// its Book's title and authors as they are now.
 	EnrichUploadedFile(ctx context.Context, fileID int) (EnrichOutcome, error)
+	// SearchUpload searches a Library's metadata plugins as Identify does,
+	// with file's hints. The file need not be in the Library yet.
+	SearchUpload(ctx context.Context, libraryID int, params plugins.IdentifySearch, file *models.File) (*plugins.PluginSearchResponse, error)
+	// ValidateUploadMatch checks a match the user took as Identify's apply
+	// does, so it's known to apply once its Book is added.
+	ValidateUploadMatch(payload *plugins.PluginApplyPayload) error
+	// ApplyUploadMatch applies a match the user took, once its Book is
+	// added, as Identify's apply does, and returns the warnings the user
+	// would have seen.
+	ApplyUploadMatch(ctx context.Context, payload plugins.PluginApplyPayload) ([]string, error)
 }
 
 // effectiveChoice is how a file of book gets its metadata as the user
@@ -191,11 +194,13 @@ func (s *Service) SetFileMetadata(ctx context.Context, user *models.User, fileID
 	})
 }
 
-// queueMetadata lists the Files a Book just added made, for Identify or to
-// be filled in automatically, in their turn within the Book. A user who
-// can't edit Books gets Automatic. Tracks that joined a
-// File already in the library aren't listed: that File's metadata is set.
-func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, joined map[int]bool) error {
+// queueMetadata lists the Files a Book just added made, with what came of
+// the match taken for one to identify, by its library File's id in
+// outcomes, or waiting to be filled in automatically in its turn within
+// the Book. A user who can't edit Books gets Automatic. Tracks that joined
+// a File already in the library aren't listed: that File's metadata is
+// set.
+func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, joined map[int]bool, outcomes map[int]matchOutcome) error {
 	type entry struct {
 		fileID   int
 		mode     string
@@ -234,11 +239,7 @@ func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.Use
 	now := s.now()
 	rows := make([]*models.UploadMetadata, 0, len(entries))
 	for i, e := range entries {
-		state := models.UploadMetadataStateWaiting
-		if e.mode == models.UploadMetadataIdentify {
-			state = models.UploadMetadataStateIdentify
-		}
-		rows = append(rows, &models.UploadMetadata{
+		row := &models.UploadMetadata{
 			CreatedAt:    now,
 			UpdatedAt:    now,
 			UploadID:     book.UploadID,
@@ -246,9 +247,19 @@ func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.Use
 			FileID:       e.fileID,
 			Position:     i + 1,
 			Mode:         e.mode,
-			State:        state,
+			State:        models.UploadMetadataStateWaiting,
 			SetsBook:     newBook && i == 0,
-		})
+		}
+		if e.mode == models.UploadMetadataIdentify {
+			// None is kept for a File whose Library had nothing to search.
+			o, ok := outcomes[e.fileID]
+			if !ok {
+				o = matchOutcome{state: models.UploadMetadataStateSkipped}
+			}
+			row.State, row.Error = o.state, o.err
+			row.PluginScope, row.PluginID, row.PluginName, row.Confidence = o.pluginScope, o.pluginID, o.pluginName, o.confidence
+		}
+		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -267,91 +278,6 @@ func (s *Service) uploadMetadata(ctx context.Context, db bun.IDB, uploadID int) 
 	return rows, errors.WithStack(err)
 }
 
-// Settle records what the user did with a File waiting to be identified:
-// accepted a match, skipped it, or edited it by hand. The automatic Files
-// of its Book waiting on it then take their turn.
-func (s *Service) Settle(ctx context.Context, user *models.User, fileID int, payload SettlePayload) (UploadResponse, error) {
-	if err := identifyDenied(user); err != nil {
-		return UploadResponse{}, err
-	}
-	return s.settle(ctx, user, payload.UploadID, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
-		row := &models.UploadMetadata{}
-		err := tx.NewSelect().Model(row).
-			Where("um.upload_id = ?", upload.ID).
-			Where("um.file_id = ?", fileID).
-			Scan(ctx)
-		if isNoRows(err) {
-			return ErrNotListed
-		}
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if row.State != models.UploadMetadataStateIdentify {
-			return ErrMetadataSettled
-		}
-		row.State, row.UpdatedAt = payload.Outcome, s.now()
-		_, err = tx.NewUpdate().Model(row).Column("state", "updated_at").WherePK().Exec(ctx)
-		return errors.WithStack(err)
-	})
-}
-
-// SkipAll ends the list of matches: every File still in it that the user
-// was shown keeps the metadata it came with. One listed since, as when
-// another Book was added meanwhile, stays for the user to see.
-func (s *Service) SkipAll(ctx context.Context, user *models.User, payload SkipAllPayload) (UploadResponse, error) {
-	if err := identifyDenied(user); err != nil {
-		return UploadResponse{}, err
-	}
-	return s.settle(ctx, user, payload.UploadID, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
-		return s.skipIdentify(ctx, tx, upload.ID, payload.FileIDs)
-	})
-}
-
-// skipIdentify settles as skipped the Files of an Upload still waiting to
-// be identified, or only those fileIDs names when it names any.
-func (s *Service) skipIdentify(ctx context.Context, db bun.IDB, uploadID int, fileIDs []int) error {
-	q := db.NewUpdate().Model((*models.UploadMetadata)(nil)).
-		Set("state = ?", models.UploadMetadataStateSkipped).
-		Set("updated_at = ?", s.now()).
-		Where("upload_id = ?", uploadID).
-		Where("state = ?", models.UploadMetadataStateIdentify)
-	if len(fileIDs) > 0 {
-		q = q.Where("file_id IN (?)", bun.List(fileIDs))
-	}
-	_, err := q.Exec(ctx)
-	return errors.WithStack(err)
-}
-
-// settle runs a change to an open Upload's list of matches, which isn't a
-// review change: it's recorded as activity, and the automatic Files it
-// frees take their turn.
-func (s *Service) settle(ctx context.Context, user *models.User, uploadID int, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
-	s.ensureRecovered(ctx)
-	upload, err := s.openUpload(ctx, s.db, user.ID)
-	if err != nil {
-		return UploadResponse{}, err
-	}
-	if upload.ID != uploadID {
-		return UploadResponse{}, ErrStale
-	}
-	unlock := s.lock(upload.ID)
-	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := fn(ctx, tx, upload); err != nil {
-			return err
-		}
-		return s.touch(ctx, tx, upload, false)
-	})
-	if err == nil {
-		s.startFilling(upload.ID)
-	}
-	unlock()
-	if err != nil {
-		return UploadResponse{}, err
-	}
-	s.publish(upload)
-	return s.buildUploadResponse(ctx, upload)
-}
-
 // startFilling fills in the Upload's automatic Files in their turn, in
 // the background, unless that's running already. Callers hold the
 // Upload's lock, which the runner takes to stop.
@@ -362,18 +288,13 @@ func (s *Service) startFilling(uploadID int) {
 	s.background(func(ctx context.Context) { s.runFiller(ctx, uploadID) })
 }
 
-// nextToFill is the automatic File of an Upload whose turn it is: one
-// waiting in a Book where no File before it is still waiting, being filled
-// in, or, while the Upload is open, waiting to be identified. Files are
+// nextToFill is the automatic File of an Upload whose turn it is: the
+// first waiting, ebooks before audiobooks within a Book. Files are
 // grouped by the Book in the library they joined, since two of the
 // Upload's Books can join the same one. Only the runner calls it, between
 // Files, so a File it finds being filled in was left so by a write that
 // failed, and it's filled in again.
 func (s *Service) nextToFill(ctx context.Context, uploadID int) (*models.UploadMetadata, error) {
-	upload := &models.Upload{ID: uploadID}
-	if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
-		return nil, errors.WithStack(err)
-	}
 	rows, err := s.uploadMetadata(ctx, s.db, uploadID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -392,18 +313,11 @@ func (s *Service) nextToFill(ctx context.Context, uploadID int) (*models.UploadM
 		bookOf[f.ID] = f.BookID
 		audio[f.ID] = models.IsAudiobookFileType(f.FileType)
 	}
-	blocked := map[int]bool{}
-	for _, row := range rows {
-		if row.State == models.UploadMetadataStateIdentify && upload.Status == models.UploadStatusOpen {
-			blocked[bookOf[row.FileID]] = true
-		}
-	}
 	// The first Book with a File whose turn it is, and in it an ebook before
 	// an audiobook, though they joined through different Upload Books.
 	var next *models.UploadMetadata
 	for _, row := range rows {
-		if blocked[bookOf[row.FileID]] ||
-			(row.State != models.UploadMetadataStateWaiting && row.State != models.UploadMetadataStateFilling) {
+		if row.State != models.UploadMetadataStateWaiting && row.State != models.UploadMetadataStateFilling {
 			continue
 		}
 		if next == nil {

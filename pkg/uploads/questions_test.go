@@ -436,7 +436,7 @@ func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
 	// The Book is added while the rest of its folder is still arriving.
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	f.add()
+	f.addArriving("Map.pdf", "Notes.lit")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	duneID := books[0].ID
@@ -469,7 +469,7 @@ func TestUpload_FolderFilesArrivingAfterTheirBookIsDeletedAreOnTheirOwn(t *testi
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	f.add()
+	f.addArriving("Map.pdf", "Notes.lit")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	// The Book is deleted from the library before the rest arrives.
@@ -510,7 +510,7 @@ func TestUpload_FolderFilesArrivingAfterTheUserLostTheirBooksLibraryAreOnTheirOw
 	resp = f.current()
 	b := book(t, resp, "Dune")
 	f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: annex.ID, LibraryPathID: annex.LibraryPaths[0].ID})
-	resp = f.add()
+	resp = f.addArriving("Map.pdf")
 	b = bookByID(t, resp, b.ID)
 	require.NotNil(t, b.BookID)
 	added := *b.BookID
@@ -541,7 +541,7 @@ func TestUpload_AnotherFileOfABookArrivingAfterItIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	f.add()
+	f.addArriving("Dune (Ace).epub", "Map.pdf")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 
@@ -567,7 +567,7 @@ func TestUpload_AnotherFileOfABookArrivingWhileItIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	release := f.addHeld()
+	release := f.addHeldArriving("Dune (Ace).epub")
 	// The other edition arrives and is checked while the Book is being
 	// added, and waits for it.
 	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
@@ -595,7 +595,7 @@ func TestUpload_SupplementsOfAFileWaitingForItsBookWaitWithIt(t *testing.T) {
 	}
 	resp := f.create(sources...)
 	f.sendAll(resp, sources[0])
-	release := f.addHeld()
+	release := f.addHeldArriving("Dune (Ace).epub", "Map.pdf")
 	// Another edition and its folder's map arrive while the first is
 	// being added: the edition waits for it, and the map for the edition.
 	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
@@ -626,13 +626,13 @@ func TestUpload_AFolderFileWaitsForAnotherOfItsBooksFilesBeingAdded(t *testing.T
 	}
 	resp := f.create(sources...)
 	f.sendAll(resp, sources[0])
-	f.add()
+	f.addArriving("Dune (Ace).epub", "Map.pdf")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	// The other edition joins the Book added, and is being added to it
 	// when the map arrives.
 	f.sendAll(f.current(), sources[1])
-	release := f.addHeld()
+	release := f.addHeldArriving("Map.pdf")
 	f.send(file(t, f.current(), "Map.pdf"), sources[2].path, 1<<20)
 	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
 	release()
@@ -657,7 +657,7 @@ func TestUpload_AFileOfABookAddedTwiceAsSeparateBooksIsAskedAbout(t *testing.T) 
 	resp := f.sendAll(f.create(sources...), sources[:2]...)
 	// The user made the two editions separate Books.
 	f.move(resp, file(t, resp, "Dune (Ace).epub").ID, uploads.MovePayload{Separate: true})
-	f.add()
+	f.addArriving("Dune (Gollancz).epub")
 	require.Len(t, f.libraryBooks(), 2)
 
 	resp = f.sendAll(f.current(), sources[2])
@@ -677,7 +677,7 @@ func TestUpload_AnAudiobookStillArrivingJoinsNoBookAddedByItsAlbum(t *testing.T)
 		{path: writeFile(t, filepath.Join(src, "Audio"), "Notes.txt", "notes"), folder: "Audio"},
 	}
 	f.sendAll(f.create(sources...), sources[0])
-	f.add()
+	f.addArriving("Messiah.m4b", "Notes.txt")
 	// Titled by its album only until the rest of its folder arrives.
 	resp := f.sendAll(f.current(), sources[1])
 	m := file(t, resp, "Messiah.m4b")
@@ -727,7 +727,7 @@ func TestUpload_AFileArrivingWhileItsBookIsAddedIsConvertedForItsLibrary(t *test
 	f.service().Wait()
 	resp = f.current()
 	f.patch(fmt.Sprintf("/books/%d", book(t, resp, "Story").ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
-	release := f.addHeld()
+	release := f.addHeldArriving("Story.qaw")
 	// It arrives in the Upload's library, which can't convert it, while
 	// its Book is being added to one that can.
 	f.send(file(t, f.current(), "Story.qaw"), sources[1].path, 1<<20)
@@ -741,6 +741,41 @@ func TestUpload_AFileArrivingWhileItsBookIsAddedIsConvertedForItsLibrary(t *test
 	assert.NotNil(t, q.ConvertedFileType)
 	assert.Nil(t, bookByID(t, resp, *q.UploadBookID).Blocked)
 	assert.Equal(t, 1, f.conversions("qa-wrap"))
+}
+
+// addArriving adds the Upload's Books while the files named are still to
+// arrive: they're taken out for the Add, which waits for every file, and
+// put back after it, as a user can.
+func (f *fixture) addArriving(names ...string) uploads.UploadResponse {
+	f.t.Helper()
+	f.takeOut(names...)
+	f.add()
+	return f.putBack(names...)
+}
+
+// addHeldArriving is addHeld while the files named are still to arrive.
+func (f *fixture) addHeldArriving(names ...string) (release func()) {
+	f.t.Helper()
+	f.takeOut(names...)
+	release = f.addHeld()
+	f.putBack(names...)
+	return release
+}
+
+func (f *fixture) takeOut(names ...string) {
+	f.t.Helper()
+	for _, name := range names {
+		f.change(fmt.Sprintf("/files/%d/remove", file(f.t, f.current(), name).ID), at(f.current()))
+	}
+}
+
+func (f *fixture) putBack(names ...string) uploads.UploadResponse {
+	f.t.Helper()
+	for _, name := range names {
+		rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", file(f.t, f.current(), name).ID), at(f.current()))
+		require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	return f.current()
 }
 
 // readyWhileAdding waits for the file named name to be checked while a Book
@@ -768,7 +803,7 @@ func TestUpload_FolderFilesLeftWaitingWhenShishoStoppedJoinTheirBook(t *testing.
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	f.add()
+	f.addArriving("Map.pdf")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	f.sendAll(f.current(), sources[1])
@@ -802,7 +837,7 @@ func TestUpload_FolderFilesLeftWaitingForADeactivatedUserArePlacedOnRestart(t *t
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	f.add()
+	f.addArriving("Map.pdf")
 	f.sendAll(f.current(), sources[1])
 	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_files SET upload_book_id = NULL, supplement = false WHERE name = 'Map.pdf'`)
 	require.NoError(t, err)
@@ -832,7 +867,7 @@ func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	release := f.addHeld()
+	release := f.addHeldArriving("Map.pdf")
 	// The map arrives and is checked while the Book is being added, and
 	// waits for it.
 	f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
@@ -1052,15 +1087,15 @@ func TestUpload_ConvertsAgainOnlyForOtherConverters(t *testing.T) {
 	assert.Equal(t, 1, f.conversions("qa-wrap"))
 	assert.Nil(t, book(t, resp, "Story").Blocked)
 
-	// None there: it can't be added there, and Dune doesn't wait for it.
+	// None there: it can't be added there, and Dune waits for it.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: none.ID, LibraryPathID: none.LibraryPaths[0].ID})
 	blocked := book(t, resp, "Story").Blocked
 	require.NotNil(t, blocked)
 	assert.Equal(t, "No converters can't convert .qaw files. Choose a library that can.", *blocked)
 	assert.Nil(t, file(t, resp, "Story.qaw").ConvertedFileType)
-	resp = f.add()
-	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
-	assert.Equal(t, models.UploadBookStatusReview, book(t, resp, "Story").Status)
+	assert.False(t, resp.ReviewReady)
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 
 	// Back to a Library that converts it.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID})

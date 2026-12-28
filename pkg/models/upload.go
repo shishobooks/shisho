@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -83,14 +84,13 @@ const (
 	UploadMetadataAutomatic = "automatic"
 )
 
-// What happened to the metadata of a File an Upload added: listed for the
-// user to identify, waiting its turn to be filled in automatically or being
-// filled in, filled in from a plugin's result, left as it came because no
-// result passed or a plugin failed, or settled by the user: a match
-// accepted, skipped, or edited by hand.
+// What happened to the metadata of a File an Upload added: waiting its turn
+// to be filled in automatically or being filled in, filled in from a
+// plugin's result, left as it came because no result passed or was found
+// or a plugin failed, or as the user settled it in Identify: a match taken
+// and applied, or skipped.
 const (
-	//tygo:emit export type UploadMetadataState = typeof UploadMetadataStateIdentify | typeof UploadMetadataStateWaiting | typeof UploadMetadataStateFilling | typeof UploadMetadataStateFilled | typeof UploadMetadataStateNoMatch | typeof UploadMetadataStateFailed | typeof UploadMetadataStateAccepted | typeof UploadMetadataStateSkipped | typeof UploadMetadataStateEdited;
-	UploadMetadataStateIdentify = "identify"
+	//tygo:emit export type UploadMetadataState = typeof UploadMetadataStateWaiting | typeof UploadMetadataStateFilling | typeof UploadMetadataStateFilled | typeof UploadMetadataStateNoMatch | typeof UploadMetadataStateFailed | typeof UploadMetadataStateAccepted | typeof UploadMetadataStateSkipped;
 	UploadMetadataStateWaiting  = "waiting"
 	UploadMetadataStateFilling  = "filling"
 	UploadMetadataStateFilled   = "filled"
@@ -98,7 +98,6 @@ const (
 	UploadMetadataStateFailed   = "failed"
 	UploadMetadataStateAccepted = "accepted"
 	UploadMetadataStateSkipped  = "skipped"
-	UploadMetadataStateEdited   = "edited"
 )
 
 // Upload is one user's batch of files sent from their browser (ADR 0040).
@@ -130,6 +129,9 @@ type Upload struct {
 	// Metadata is the user's last choice of how Books get their metadata,
 	// which new Books, and the user's next Upload, start on.
 	Metadata string `bun:",nullzero,notnull,default:'identify'" json:"metadata" tstype:"UploadMetadataMode"`
+	// Reviewing is whether the user is going through the matches, the step
+	// after arranging the Upload and before adding its Books.
+	Reviewing bool `bun:",notnull" json:"reviewing"`
 }
 
 // UploadBook is a Book an Upload proposes, and where it goes.
@@ -264,6 +266,49 @@ type UploadAudiobook struct {
 	JoinGrouping *string `json:"-"`
 }
 
+// Upload match statuses: being searched for, searched, or the search
+// failed.
+const (
+	//tygo:emit export type UploadMatchStatus = typeof UploadMatchStatusSearching | typeof UploadMatchStatusFound | typeof UploadMatchStatusFailed;
+	UploadMatchStatusSearching = "searching"
+	UploadMatchStatusFound     = "found"
+	UploadMatchStatusFailed    = "failed"
+)
+
+// UploadMatch is a File of a Book waiting to be added that the user goes
+// through Identify for, by the upload file it's made of: an audiobook's
+// first Track in play order. It holds what was searched for in which
+// Library and found, and what the user chose, which is applied once the
+// Book is added (ADR 0040). The JSON columns hold the plugins' and the
+// browser's own shapes, which the uploads package reads.
+type UploadMatch struct {
+	bun.BaseModel `bun:"table:upload_matches,alias:uma" tstype:"-"`
+
+	ID           int       `bun:",pk,nullzero" json:"id"`
+	CreatedAt    time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"-"`
+	UpdatedAt    time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"-"`
+	UploadID     int       `bun:",nullzero" json:"-"`
+	UploadFileID int       `bun:",nullzero" json:"upload_file_id"`
+	LibraryID    int       `bun:",nullzero" json:"library_id"`
+	// SetsBook and Joins are what the choice was made for: whether the File
+	// sets its Book's fields, and whether the Book joins one in a library.
+	SetsBook    bool            `bun:",notnull" json:"sets_book"`
+	Joins       bool            `bun:",notnull" json:"joins"`
+	Query       string          `bun:",notnull" json:"-"`
+	Author      *string         `json:"-"`
+	Identifiers json.RawMessage `bun:",notnull,type:json" json:"-"`
+	Status      string          `bun:",nullzero" json:"status" tstype:"UploadMatchStatus"`
+	Results     json.RawMessage `bun:",type:json" json:"-"`
+	Error       *string         `json:"error" tstype:"string | null,required"`
+	Picked      json.RawMessage `bun:",type:json" json:"-"`
+	Draft       json.RawMessage `bun:",type:json" json:"-"`
+	Reviewed    bool            `bun:",notnull" json:"reviewed"`
+	Skipped     bool            `bun:",notnull" json:"skipped"`
+	// Payload is the match as the user took it, applied once the Book is
+	// added.
+	Payload json.RawMessage `bun:",type:json" json:"-"`
+}
+
 // UploadMetadata is a File an Upload added, and how it gets its metadata:
 // listed for the user to identify, or filled in automatically in its turn.
 type UploadMetadata struct {
@@ -296,7 +341,7 @@ type UploadMetadata struct {
 // from the user or Shisho.
 func UploadMetadataSettled(state string) bool {
 	switch state {
-	case UploadMetadataStateIdentify, UploadMetadataStateWaiting, UploadMetadataStateFilling:
+	case UploadMetadataStateWaiting, UploadMetadataStateFilling:
 		return false
 	}
 	return true

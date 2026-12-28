@@ -72,10 +72,10 @@ func refused(err error) error {
 		denied := CantIdentifyError{Operation: models.OperationWrite}
 		errors.As(err, &denied)
 		return errcodes.PermissionDenied(models.ResourceBooks, denied.Operation)
-	case errors.Is(err, ErrNotListed):
-		return errcodes.NotFound("File")
-	case errors.Is(err, ErrMetadataSettled):
-		return errcodes.InvalidState("This file's metadata is already settled.")
+	case errors.Is(err, ErrMatchNotFound):
+		return errcodes.NotFound("Match")
+	case errors.Is(err, ErrNotReady):
+		return errcodes.InvalidState("Wait until every file has arrived, answer every question, and fix or take out each book that can't be added.")
 	case errors.Is(err, ErrTracksTaken):
 		return errcodes.InvalidState("Another audiobook in this upload is already being added as Tracks of that file. Combine the two first.")
 	}
@@ -248,7 +248,7 @@ func (h *handler) add(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	params := ChangePayload{}
+	params := AddPayload{}
 	if err := c.Bind(&params); err != nil {
 		return errors.WithStack(err)
 	}
@@ -454,36 +454,99 @@ func (h *handler) setFileMetadata(c echo.Context) error {
 	})
 }
 
-// settle records what the user did with a File waiting to be identified,
-// by the library File's id.
-func (h *handler) settle(c echo.Context) error {
+// startReview goes to the step where the user goes through the matches.
+func (h *handler) startReview(c echo.Context) error {
+	return h.changeWith(c, h.service.StartReview)
+}
+
+// endReview goes back to arranging the Upload.
+func (h *handler) endReview(c echo.Context) error {
+	return h.changeWith(c, h.service.EndReview)
+}
+
+func (h *handler) changeWith(c echo.Context, run func(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error)) error {
 	user, err := auth.RequireUser(c)
 	if err != nil {
 		return err
 	}
-	fileID, err := httputil.ParamID(c, "libraryFileId", "File")
-	if err != nil {
-		return err
-	}
-	params := SettlePayload{}
+	params := ChangePayload{}
 	if err := c.Bind(&params); err != nil {
 		return errors.WithStack(err)
 	}
 	return h.respond(c, func() (UploadResponse, error) {
-		return h.service.Settle(c.Request().Context(), user, fileID, params)
+		return run(c.Request().Context(), user, params)
 	})
 }
 
-func (h *handler) skipAll(c echo.Context) error {
+// matches returns the caller's open Upload's matches.
+func (h *handler) matches(c echo.Context) error {
 	user, err := auth.RequireUser(c)
 	if err != nil {
 		return err
 	}
-	params := SkipAllPayload{}
+	resp, err := h.service.Matches(c.Request().Context(), user)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// saveMatch keeps what the user chose for a File's match, by the upload
+// file's id.
+func (h *handler) saveMatch(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SaveMatchPayload{}
 	if err := c.Bind(&params); err != nil {
 		return errors.WithStack(err)
 	}
-	return h.respond(c, func() (UploadResponse, error) {
-		return h.service.SkipAll(c.Request().Context(), user, params)
-	})
+	resp, err := h.service.SaveMatch(c.Request().Context(), user, fileID, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// searchMatch searches again for a File's match, by the upload file's id.
+func (h *handler) searchMatch(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SearchMatchPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	resp, err := h.service.SearchMatch(c.Request().Context(), user, fileID, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// skipMatches skips, or takes again, every match of the Upload.
+func (h *handler) skipMatches(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SkipMatchesPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	resp, err := h.service.SkipMatches(c.Request().Context(), user, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }

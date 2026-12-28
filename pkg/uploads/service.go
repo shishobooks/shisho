@@ -208,6 +208,8 @@ type Service struct {
 	// those whose Files are being filled in automatically.
 	adding  sync.Map
 	filling sync.Map
+	// searching holds the Uploads whose matches are being searched for.
+	searching sync.Map
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -344,8 +346,9 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		Files:         make([]UploadFileResponse, 0, len(r.files)),
 		Audiobooks:    []UploadAudiobookResponse{},
 		LibraryBooks:  []UploadLibraryBook{},
-		Matches:       []UploadMetadataResponse{},
+		Outcomes:      []UploadMetadataResponse{},
 		QuestionsLeft: r.questionsLeft(),
+		ReviewReady:   r.reviewReady(),
 		Pending:       r.pending(),
 		Complete:      r.complete(),
 	}
@@ -451,8 +454,15 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 			bookOf[row.ID] = row.BookID
 		}
 		for _, m := range r.metadata {
-			resp.Matches = append(resp.Matches, UploadMetadataResponse{UploadMetadata: *m, BookID: bookOf[m.FileID]})
+			resp.Outcomes = append(resp.Outcomes, UploadMetadataResponse{UploadMetadata: *m, BookID: bookOf[m.FileID]})
 		}
+	}
+	if resp.ReviewReady {
+		identifies, err := s.identifyingLibraries(ctx, r)
+		if err != nil {
+			return UploadResponse{}, err
+		}
+		resp.NeedsReview = len(r.matchUnits(identifies)) > 0
 	}
 	list := make([]int, 0, len(ids))
 	for id := range ids {

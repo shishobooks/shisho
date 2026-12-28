@@ -39,8 +39,3 @@ func (s *Service) HoldChecks() (release func()) {
 
 // HeldPath is where f is kept while the Upload is open.
 func (s *Service) HeldPath(f *models.UploadFile) string { return s.heldPath(f) }
-
-// NextToFill is the automatic File of an Upload whose turn it is.
-func (s *Service) NextToFill(ctx context.Context, uploadID int) (*models.UploadMetadata, error) {
-	return s.nextToFill(ctx, uploadID)
-}

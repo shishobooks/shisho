@@ -1,9 +1,12 @@
 package uploads
 
 import (
+	"encoding/json"
 	"time"
 
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 )
 
 // CreateUploadPayload lists the files the browser is about to send, so the
@@ -142,9 +145,15 @@ type UploadResponse struct {
 	// LibraryBooks are the Books in libraries that the Upload's questions
 	// are about and its files are going to.
 	LibraryBooks []UploadLibraryBook `json:"library_books"`
-	// Matches are the Files its Books made once added, listed for
-	// Identify or to be filled in automatically, and what happened to each.
-	Matches []UploadMetadataResponse `json:"matches"`
+	// Outcomes are the Files its Books made once added, and how each got
+	// its metadata: the match the user took, or filled in automatically.
+	Outcomes []UploadMetadataResponse `json:"outcomes"`
+	// ReviewReady is true when every file has arrived and been checked and
+	// every question is answered, so the user can go through the matches.
+	ReviewReady bool `json:"review_ready"`
+	// NeedsReview is true when a Book to add has a File to identify, so
+	// the user goes through the matches before adding.
+	NeedsReview bool `json:"needs_review"`
 	// QuestionsLeft counts the questions to answer before Books can be
 	// added.
 	QuestionsLeft int `json:"questions_left"`
@@ -329,20 +338,79 @@ type SetFileMetadataPayload struct {
 	Metadata      *string `json:"metadata" validate:"omitempty,oneof=identify automatic" tstype:"UploadMetadataMode | null"`
 }
 
-// SettlePayload says what the user did with a File waiting to be
-// identified. It carries no revision, since matches are accepted many at a
-// time: only that it's this Upload's.
-type SettlePayload struct {
-	UploadID int `json:"upload_id" validate:"required,min=1"`
-	// Outcome is accepted after a match was applied, skipped to keep the
-	// File's metadata as it came, or edited after the user edited it by
-	// hand.
-	Outcome string `json:"outcome" validate:"required,oneof=accepted skipped edited" tstype:"\"accepted\" | \"skipped\" | \"edited\""`
+// UploadMatchResponse is a File of a Book waiting to be added that the
+// user goes through Identify for: what was searched for and found, and
+// what the user chose, which is applied once the Book is added.
+type UploadMatchResponse struct {
+	models.UploadMatch `tstype:",extends"`
+	UploadBookID       int `json:"upload_book_id"`
+	// PreviewFileID is the File's ID in its Book's preview.
+	PreviewFileID int `json:"preview_file_id"`
+	// Search is what was searched for.
+	Search MatchSearch `json:"search"`
+	// Results are what the search found, null until it's done.
+	Results *plugins.PluginSearchResponse `json:"results" tstype:"PluginSearchResponse | null,required"`
+	// Picked is the result the user picked, null for the best one.
+	Picked *plugins.EnrichSearchResult `json:"picked" tstype:"EnrichSearchResult | null,required"`
+	// Draft is the review as the user left it, in the browser's own shape,
+	// null before they opened it.
+	Draft json.RawMessage `json:"draft" tstype:"unknown"`
 }
 
-// SkipAllPayload ends the list of matches, keeping the metadata of every
-// File still in it that the user was shown. One listed since stays.
-type SkipAllPayload struct {
-	UploadID int   `json:"upload_id" validate:"required,min=1"`
-	FileIDs  []int `json:"file_ids" validate:"required,min=1"`
+// MatchSearch is what a File's match is searched for with.
+type MatchSearch struct {
+	Query       string                       `json:"query" validate:"required,max=1024"`
+	Author      string                       `json:"author,omitempty" validate:"max=1024"`
+	Identifiers []mediafile.ParsedIdentifier `json:"identifiers,omitempty" validate:"max=100" tstype:"ParsedIdentifier[]"`
+}
+
+// UploadMatchesResponse is every match of an Upload, in its Books' order.
+type UploadMatchesResponse struct {
+	Matches []UploadMatchResponse `json:"matches"`
+}
+
+// SearchMatchPayload searches again for a File's match. It carries no
+// revision: only that it's this Upload's.
+type SearchMatchPayload struct {
+	UploadID    int `json:"upload_id" validate:"required,min=1"`
+	MatchSearch `tstype:",extends"`
+}
+
+// SaveMatchPayload keeps what the user chose for a File's match.
+type SaveMatchPayload struct {
+	UploadID int `json:"upload_id" validate:"required,min=1"`
+	// Picked is the result the user picked, null for the best one, as the
+	// search gave it.
+	Picked json.RawMessage `json:"picked" tstype:"EnrichSearchResult | null"`
+	// Draft is the review as the user left it, in the browser's own shape.
+	Draft json.RawMessage `json:"draft" tstype:"unknown"`
+	// Reviewed is true once the user went through the match and took it.
+	Reviewed bool `json:"reviewed"`
+	// Skipped keeps the File's metadata as it came.
+	Skipped bool `json:"skipped"`
+}
+
+// SkipMatchesPayload skips, or takes again, every match of an Upload.
+type SkipMatchesPayload struct {
+	UploadID int  `json:"upload_id" validate:"required,min=1"`
+	Skipped  bool `json:"skipped"`
+}
+
+// AddPayload adds the Upload's Books, applying the matches the user takes
+// once each is added.
+type AddPayload struct {
+	ChangePayload `tstype:",extends"`
+	Matches       []TakenMatch `json:"matches" validate:"max=10000,dive"`
+}
+
+// TakenMatch is a File's match as the user takes it: the fields Identify's
+// review applies, as the apply endpoint takes them.
+type TakenMatch struct {
+	// FileID is the upload file the match is for.
+	FileID      int               `json:"file_id" validate:"required,min=1"`
+	Fields      map[string]any    `json:"fields" validate:"required"`
+	FileName    *string           `json:"file_name,omitempty"`
+	Sources     map[string]string `json:"sources,omitempty" validate:"omitempty,dive,oneof=plugin user" tstype:"SourceIntents"`
+	PluginScope string            `json:"plugin_scope" validate:"required"`
+	PluginID    string            `json:"plugin_id" validate:"required"`
 }

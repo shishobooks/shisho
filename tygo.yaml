@@ -18,6 +18,7 @@ type_mappings:
   models.UploadBook: "UploadBook"
   models.UploadAudiobook: "UploadAudiobook"
   models.UploadMetadata: "UploadMetadata"
+  models.UploadMatch: "UploadMatch"
   # A model returned by name (not embedded, not field-level `tstype`-overridden)
   # also needs a mapping so tygo emits the bare interface name instead of `any`.
   # books.ts's MoveFilesResponse / MergeBooksResponse return a *models.Book.
@@ -215,7 +216,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/uploads"
     output_path: "app/types/generated/uploads.ts"
     frontmatter: |
-      import { FileType, Upload, UploadAudiobook, UploadAudiobookAnswer, UploadBook, UploadBookAnswer, UploadCopyAnswer, UploadFile, UploadMetadata, UploadMetadataMode } from "@/types";
+      import { EnrichSearchResult, FileType, ParsedIdentifier, PluginSearchResponse, SourceIntents, Upload, UploadAudiobook, UploadAudiobookAnswer, UploadBook, UploadBookAnswer, UploadCopyAnswer, UploadFile, UploadMatch, UploadMetadata, UploadMetadataMode } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

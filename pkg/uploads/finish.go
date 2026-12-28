@@ -78,10 +78,11 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 			Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
-		// Files still to identify keep the metadata they came with, and
-		// the automatic Files waiting on them take their turn.
-		if err := s.skipIdentify(ctx, tx, upload.ID, nil); err != nil {
-			return err
+		// What was found for Books never added isn't part of the record.
+		if _, err := tx.NewDelete().Model((*models.UploadMatch)(nil)).
+			Where("upload_id = ?", upload.ID).
+			Exec(ctx); err != nil {
+			return errors.WithStack(err)
 		}
 		added, err := tx.NewSelect().Model((*models.UploadBook)(nil)).Where("upload_id = ?", upload.ID).Count(ctx)
 		if err != nil {
@@ -251,7 +252,31 @@ func (s *Service) recover(ctx context.Context) error {
 			logger.FromContext(ctx).Err(err).Error("failed to convert uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
 		}
 	}
+	if err := s.recoverSearches(ctx); err != nil {
+		return err
+	}
 	return s.recoverFilling(ctx)
+}
+
+// recoverSearches searches again for the matches Shisho was searching for
+// when it stopped.
+func (s *Service) recoverSearches(ctx context.Context) error {
+	var searching []int
+	err := s.db.NewSelect().Model((*models.UploadMatch)(nil)).
+		Join("JOIN uploads AS u ON u.id = uma.upload_id").
+		Where("u.status = ?", models.UploadStatusOpen).
+		Where("uma.status = ?", models.UploadMatchStatusSearching).
+		Distinct().Column("uma.upload_id").
+		Scan(ctx, &searching)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, uploadID := range searching {
+		unlock := s.lock(uploadID)
+		s.startSearching(uploadID)
+		unlock()
+	}
+	return nil
 }
 
 // clearUnheld deletes files Shisho made in upload_dir for files no Upload
