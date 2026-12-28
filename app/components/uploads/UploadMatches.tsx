@@ -68,6 +68,7 @@ import {
   formatList,
 } from "@/utils/format";
 import { pageThumbnailSize } from "@/utils/pageUrl";
+import { pathTails } from "@/utils/pathTails";
 
 import { uploadMatches, useUploadMatches, type MatchEntry } from "./matchStore";
 
@@ -375,9 +376,29 @@ const MatchRow = ({
       </li>
     );
   }
-  // Named as its Book, and the File too where the Book has several.
-  const several =
-    (book?.files ?? []).filter((f) => f.file_role === "main").length > 1;
+  // Named as its Book, and the File too where the Book has several, with
+  // where it is when others of its type are named alike, as an audiobook
+  // split in two. The type badge already tells an EPUB from its MP3.
+  const mains = (book?.files ?? []).filter((f) => f.file_role === "main");
+  const several = mains.length > 1;
+  const alike = file
+    ? mains.filter(
+        (f) =>
+          f.file_type === file.file_type && fileLabel(f) === fileLabel(file),
+      )
+    : [];
+  const where =
+    file && alike.length > 1
+      ? pathTails(alike.map((f) => f.filepath)).get(file.filepath)
+      : undefined;
+  // Three buttons share a line on a phone; four make two rows of two.
+  const actions = [
+    entry?.searchError,
+    !searching,
+    result && !open,
+    book,
+    true,
+  ].filter(Boolean).length;
   const failures = entry?.response?.errors ?? [];
 
   return (
@@ -390,7 +411,10 @@ const MatchRow = ({
               {file && <TypeBadge type={file.file_type} />}
             </h3>
             {file && several && (
-              <p className="text-xs text-muted-foreground">{fileLabel(file)}</p>
+              <p className="text-xs text-muted-foreground">
+                {fileLabel(file)}
+                {where && ` · ${where}`}
+              </p>
             )}
           </div>
           {searching ? (
@@ -448,7 +472,12 @@ const MatchRow = ({
           )}
         </div>
         {result && <ConfidenceBadge className="shrink-0" result={result} />}
-        <div className="grid basis-full grid-cols-2 gap-2 @min-[28rem]:flex @min-[28rem]:flex-wrap @min-[28rem]:items-center @min-[28rem]:justify-end @min-[40rem]:basis-auto">
+        <div
+          className={cn(
+            "grid basis-full gap-2 @min-[28rem]:flex @min-[28rem]:flex-wrap @min-[28rem]:items-center @min-[28rem]:justify-end @min-[40rem]:basis-auto",
+            actions === 3 ? "grid-cols-[auto_auto_auto]" : "grid-cols-2",
+          )}
+        >
           {entry?.searchError && (
             <Button
               onClick={() => uploadMatches.retry(upload.id, match.file_id)}

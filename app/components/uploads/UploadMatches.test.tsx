@@ -404,6 +404,57 @@ describe("UploadMatches", () => {
     expect(screen.queryByText("No match found")).toBeNull();
   });
 
+  it("says where Files named alike are, as an audiobook split in two", async () => {
+    const split = bookOf(1, "Two Rivers", [11, 12]);
+    split.files = split.files!.map((f, i) => ({
+      ...f,
+      file_type: "mp3",
+      name: "Two Rivers",
+      display_name: "Two Rivers",
+      filepath: `/books/Two Rivers/Disc ${i + 1}/Track 01.mp3`,
+    }));
+    renderMatches({
+      upload: uploadWith([
+        matchOf(11, 1),
+        matchOf(12, 1, { sets_book: false }),
+      ]),
+      books: [split],
+      searches: {},
+    });
+    await flush();
+    await flush();
+
+    expect(
+      screen.getByText("Two Rivers · …/Disc 1/Track 01.mp3"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Two Rivers · …/Disc 2/Track 01.mp3"),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the path off Files named alike in different formats", async () => {
+    const both = bookOf(1, "Glass Harbor", [11, 12]);
+    both.files = both.files!.map((f, i) => ({
+      ...f,
+      file_type: i === 0 ? "epub" : "mp3",
+      name: "Glass Harbor",
+      display_name: "Glass Harbor",
+      filepath: `/books/Glass Harbor/Glass Harbor.${i === 0 ? "epub" : "mp3"}`,
+    }));
+    renderMatches({
+      upload: uploadWith([
+        matchOf(11, 1),
+        matchOf(12, 1, { sets_book: false }),
+      ]),
+      books: [both],
+      searches: {},
+    });
+    await flush();
+    await flush();
+
+    expect(screen.queryByText(/…\//)).toBeNull();
+  });
+
   it("names the plugin alone for a match with no title of its own", async () => {
     renderMatches({
       upload: uploadWith([matchOf(11, 1)]),

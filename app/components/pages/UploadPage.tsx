@@ -143,6 +143,9 @@ const problemText = (file: UploadFileResponse) =>
   (file.problem && PROBLEMS[file.problem]) ??
   `Shisho can't open ${file.file_type ? `.${file.file_type} files` : "this file"}.`;
 
+const lowerFirst = (text: string) =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
 /** A Track's name with its folder, which tells apart Tracks of one name
  *  in different disc folders. */
 const trackName = (f: UploadFileResponse) => {
@@ -744,7 +747,9 @@ const BookRow = ({
         ),
       ),
     ),
-  ];
+  ]
+    // One sentence: only the first starts with a capital.
+    .map((label, i) => (i === 0 ? label : lowerFirst(label)));
   const metadataFor = (
     m: UploadBookResponse,
     f: UploadFileResponse,
@@ -1806,8 +1811,8 @@ const Review = ({
                   {formatCount(toCheck, "file")} to review
                   {filling > 0 && (
                     <span className="font-normal text-muted-foreground">
-                      {formatCount(filling, "more file")} to fill in once
-                      they're done
+                      {formatCount(filling, "more file")} to fill in
+                      automatically
                     </span>
                   )}
                 </>

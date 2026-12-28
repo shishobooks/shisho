@@ -2146,6 +2146,39 @@ describe("UploadPage questions and corrections", () => {
       expect(names[1]).toContain("Disc 2/Track 01.mp3");
     });
 
+    it("keeps the disc folders of an audiobook split into one per disc", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", asking: false })],
+          [
+            { ...track(1, "Track 01.mp3", "One"), folder: "Dune/Disc 1" },
+            { ...track(2, "Track 02.mp3", "Two"), folder: "Dune/Disc 1" },
+            {
+              ...track(3, "Track 01.mp3", "Three"),
+              folder: "Dune/Disc 2",
+              upload_audiobook_id: 8,
+            },
+          ],
+        ),
+        audiobooks: [
+          audiobook({ file_ids: [1, 2] }),
+          audiobook({ id: 8, file_ids: [3] }),
+        ],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      const tracks = screen.getByRole("list", { name: "Tracks" });
+      const names = within(tracks)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(names[0]).toContain("Disc 1/Track 01.mp3");
+      expect(names[1]).toContain("Disc 1/Track 02.mp3");
+      // The other audiobook, one file, shows as a file with its folder.
+      expect(screen.getByText("Disc 2/Track 01.mp3")).toBeInTheDocument();
+    });
+
     it("numbers Tracks that joined a library's audiobook by their places there", async () => {
       const upload = {
         ...uploadOf(
@@ -2567,7 +2600,7 @@ describe("UploadPage metadata", () => {
 
     expect(
       screen.getByText(
-        "Identified, Filled in automatically, and No match found",
+        "Identified, filled in automatically, and no match found",
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Files of Book 1" }));

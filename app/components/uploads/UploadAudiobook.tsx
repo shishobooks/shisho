@@ -501,8 +501,15 @@ export const AudiobookRows = ({
     !audiobook.asking_join;
   const { joined } = audiobook;
   // Where they are, or go, in the library Book's folder once they join its
-  // File, else their own folders where names repeat.
-  const own = trackPaths(files);
+  // File, else their own folders where names repeat, among all the Book's
+  // audiobooks, so those split from one apart keep their disc folders.
+  const siblings = audiobooksOf(upload, book.id).flatMap((a) =>
+    audiobookFiles(upload, a).filter((f) => included.has(f.id)),
+  );
+  const paths = trackPaths(siblings);
+  const own = files.map(
+    (f) => paths[siblings.findIndex((s) => s.id === f.id)] ?? f.name,
+  );
   const pathOf = (f: UploadFileResponse, i: number) => {
     const at = audiobook.file_ids.indexOf(f.id);
     return (
@@ -525,7 +532,9 @@ export const AudiobookRows = ({
       >
         <TypeBadge type={audiobook.file_type} />
         <span className="min-w-0 flex-1 wrap-anywhere">
-          {single ? (
+          {single && own[0].includes("/") ? (
+            <span className="font-medium">{own[0]}</span>
+          ) : single ? (
             <AddedFileName file={files[0]} />
           ) : (
             <span className="font-medium">
