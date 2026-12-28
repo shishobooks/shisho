@@ -37,10 +37,14 @@ func (svc *Service) StatsHeatmap(ctx context.Context, user *models.User, year *i
 	if err != nil {
 		return nil, err
 	}
+	split, err := loadDaySplit(ctx, svc.db, loc, rng, sessions)
+	if err != nil {
+		return nil, err
+	}
 	type dayTime struct{ reading, listening float64 }
 	days := map[string]*dayTime{}
 	for _, s := range sessions {
-		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
+		for _, part := range split.parts(s.span()) {
 			if !rng.contains(&part.Day) {
 				continue
 			}
@@ -139,6 +143,10 @@ func (svc *Service) StatsCalendar(ctx context.Context, user *models.User, year, 
 	if err != nil {
 		return nil, err
 	}
+	split, err := loadDaySplit(ctx, svc.db, loc, rng, sessions)
+	if err != nil {
+		return nil, err
+	}
 	finished, err := svc.finishedOn(ctx, user.ID, rng)
 	if err != nil {
 		return nil, err
@@ -161,7 +169,7 @@ func (svc *Service) StatsCalendar(ctx context.Context, user *models.User, year, 
 	refs := newBookRefs()
 	for _, s := range sessions {
 		key := refs.addSession(s)
-		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
+		for _, part := range split.parts(s.span()) {
 			if rng.contains(&part.Day) {
 				at(part.Day, key).seconds += part.Seconds
 			}
@@ -221,6 +229,10 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 	if err != nil {
 		return nil, err
 	}
+	split, err := loadDaySplit(ctx, svc.db, loc, rng, sessions)
+	if err != nil {
+		return nil, err
+	}
 	finished, err := svc.finishedOn(ctx, user.ID, rng)
 	if err != nil {
 		return nil, err
@@ -234,7 +246,7 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 	}
 	var touched []onDay
 	for _, s := range sessions {
-		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
+		for _, part := range split.parts(s.span()) {
 			if part.Day == day {
 				touched = append(touched, onDay{session: s, key: refs.addSession(s), seconds: part.Seconds})
 				break
@@ -325,6 +337,10 @@ type calendarSession struct {
 	CopyReadThroughID    *int    `bun:"copy_rt_id"`
 	CopyReadThroughTitle *string `bun:"copy_rt_title"`
 	CopyTitle            *string `bun:"copy_title"`
+}
+
+func (s calendarSession) span() sessionSpan {
+	return sessionSpan{id: s.ID, start: s.StartedAt, end: s.EndedAt, duration: s.Duration, day: s.Day, measured: s.Measured}
 }
 
 // calendarSessions loads userID's Sessions that may touch rng in any time
