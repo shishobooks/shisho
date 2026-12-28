@@ -735,6 +735,8 @@ func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 		if book == nil || book.Status == models.UploadBookStatusRemoved || (pdf && !nonPDF) {
 			return nil
 		}
+		// Deleting the library's Book it became clears book_id, and the
+		// folder then has no Book to join.
 		if book.Status == models.UploadBookStatusAdded && book.BookID == nil {
 			return nil
 		}

@@ -456,6 +456,41 @@ func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
 	assert.Equal(t, []string{"Dune.epub:main", "Dune.lit:supplement", "Dune.pdf:supplement"}, fileNames(f.libraryBook(duneID).Files))
 }
 
+func TestUpload_FolderFilesArrivingAfterTheirBookIsDeletedAreOnTheirOwn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+		{path: writeFile(t, src, "Notes.lit", "a LIT file"), folder: "Dune/Extras"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	// The Book is deleted from the library before the rest arrives.
+	_, err := f.db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", books[0].ID).Exec(f.ctx)
+	require.NoError(t, err)
+
+	resp = f.sendAll(f.current(), sources[1:]...)
+	// As though the folder had no Book: the map is a Book of its own, and
+	// the notes can't be added.
+	m := file(t, resp, "Map.pdf")
+	assert.Equal(t, models.UploadFileStatusReady, m.Status)
+	require.NotNil(t, m.UploadBookID)
+	assert.False(t, m.Supplement)
+	for _, b := range resp.Books {
+		if b.ID == *m.UploadBookID {
+			assert.Nil(t, b.TargetBookID)
+		}
+	}
+	notes := file(t, resp, "Notes.lit")
+	assert.Equal(t, models.UploadFileStatusProblem, notes.Status)
+}
+
 func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
