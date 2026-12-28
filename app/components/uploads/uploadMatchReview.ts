@@ -37,9 +37,13 @@ export const isWeak = (result: PluginSearchResult) =>
   result.confidence_threshold != null &&
   result.confidence < result.confidence_threshold;
 
+/** Whether a File keeps its own metadata: its match skipped, or every match. */
+export const skips = (match: UploadMatchResponse, allSkipped: boolean) =>
+  allSkipped || match.skipped;
+
 /** Whether adding takes a File's match: not skipped, and with a result. */
-export const takesMatch = (match: UploadMatchResponse) =>
-  !match.skipped && match.status === "found" && !!resultOf(match);
+export const takesMatch = (match: UploadMatchResponse, allSkipped = false) =>
+  !skips(match, allSkipped) && match.status === "found" && !!resultOf(match);
 
 /** What applying a match would send, or why it can't be applied. */
 export const matchPayload = (
@@ -72,9 +76,10 @@ export const takenMatches = async (
   matches: UploadMatchResponse[],
   pageUrl: (file: File, page: number) => string,
   nameOf: (match: UploadMatchResponse) => string,
+  allSkipped = false,
 ): Promise<{ taken: TakenMatch[] } | { error: string }> => {
   const taken: TakenMatch[] = [];
-  for (const match of matches.filter(takesMatch)) {
+  for (const match of matches.filter((m) => takesMatch(m, allSkipped))) {
     const preview = await fetchUploadBookPreview(
       queryClient,
       match.upload_book_id,
@@ -120,10 +125,51 @@ const seriesText = (list: unknown) =>
         .join(", ")
     : "";
 
+// The other fields a match can change, named when a Book has none of the
+// ones that matter most, as one joining a library's Book changes only its
+// file's.
+const OTHER_LABELS: Record<string, string> = {
+  description: "Description",
+  publisher: "Publisher",
+  imprint: "Imprint",
+  identifiers: "Identifiers",
+  genres: "Genres",
+  tags: "Tags",
+  narrators: "Narrators",
+  release_date: "Release date",
+  language: "Language",
+  url: "URL",
+};
+
+// A short form of what a field becomes, for a line of the list.
+const shortValue = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return value
+      .map((v) =>
+        typeof v === "string"
+          ? v
+          : String(
+              (v as { name?: string; value?: string }).name ??
+                (v as { value?: string }).value,
+            ),
+      )
+      .join(", ");
+  }
+  const text = `${value ?? ""}`;
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+};
+
+/** A field's name, as a label: "page_count" is "Page count". */
+const labelOf = (key: string) => {
+  const words = key.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /**
  * What a Book's matches change that matters most, in the order shown: its
- * title, subtitle, authors, series, and cover, the rest only counted. A
- * colon in a title is part of it, never a subtitle.
+ * title, subtitle, authors, series, and cover, the rest only counted, or
+ * the first two of the rest when it has none of those. A colon in a title
+ * is part of it, never a subtitle.
  */
 export const summarizeChanges = (
   book: Book,
@@ -131,6 +177,7 @@ export const summarizeChanges = (
   coverUrl: (match: UploadMatchResponse, payload: PluginApplyPayload) => string,
 ) => {
   const shown: MatchChange[] = [];
+  const rest: MatchChange[] = [];
   const seen = new Set<string>();
   let more = 0;
   // The File that sets the Book's details first, so its value is the one
@@ -189,10 +236,18 @@ export const summarizeChanges = (
           });
           break;
         default:
-          more++;
+          rest.push({
+            key,
+            label: OTHER_LABELS[key] ?? labelOf(key),
+            to: shortValue(value),
+          });
       }
     }
     if (payload.file_name !== undefined) more++;
   }
-  return { shown, more };
+  const named = shown.length === 0 ? rest.slice(0, 2) : [];
+  return {
+    shown: [...shown, ...named],
+    more: more + rest.length - named.length,
+  };
 };

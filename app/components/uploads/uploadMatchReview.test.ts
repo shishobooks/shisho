@@ -18,6 +18,7 @@ import {
   resultOf,
   summarizeChanges,
   takenMatches,
+  takesMatch,
 } from "./uploadMatchReview";
 
 const file = (overrides: Partial<File> = {}): File =>
@@ -237,5 +238,46 @@ describe("upload matches", () => {
       { key: "series", label: "Series", from: undefined, to: "Dune #1" },
     ]);
     expect(summary.more).toBe(1);
+  });
+
+  it("names the first changes when none of the main fields change", () => {
+    const summary = summarizeChanges(
+      preview(),
+      [
+        {
+          match: match(),
+          payload: {
+            book_id: 0,
+            fields: {
+              publisher: "Ace",
+              description: "A desert planet",
+              page_count: 412,
+            },
+            plugin_scope: "local",
+            plugin_id: "alpha",
+          },
+        },
+      ],
+      () => "",
+    );
+    expect(summary.shown).toEqual([
+      { key: "publisher", label: "Publisher", to: "Ace" },
+      { key: "description", label: "Description", to: "A desert planet" },
+    ]);
+    expect(summary.more).toBe(1);
+  });
+
+  it("takes no match while every match is skipped", async () => {
+    expect(takesMatch(match())).toBe(true);
+    expect(takesMatch(match(), true)).toBe(false);
+    vi.spyOn(API, "request").mockResolvedValue({ book: preview() });
+    const out = await takenMatches(
+      new QueryClient(),
+      [match()],
+      pageUrl,
+      () => "Dune.epub",
+      true,
+    );
+    expect(out).toEqual({ taken: [] });
   });
 });

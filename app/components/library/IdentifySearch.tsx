@@ -645,7 +645,9 @@ export const ConfidenceBadge = ({
     <Badge
       className={cn(
         "text-xs",
-        result.confidence >= 0.9
+        // Green when a scan would apply it: at or past its plugin's
+        // threshold, else from 90%.
+        result.confidence >= (result.confidence_threshold ?? 0.9)
           ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
           : result.confidence >= 0.7
             ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"

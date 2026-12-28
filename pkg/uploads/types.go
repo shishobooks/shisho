@@ -369,8 +369,9 @@ type UploadMatchesResponse struct {
 	Matches []UploadMatchResponse `json:"matches"`
 }
 
-// SearchMatchPayload searches again for a File's match. It carries no
-// revision: only that it's this Upload's.
+// SearchMatchPayload searches again for a File's match, which answers with
+// what it found and keeps nothing. It carries no revision: only that it's
+// this Upload's.
 type SearchMatchPayload struct {
 	UploadID    int `json:"upload_id" validate:"required,min=1"`
 	MatchSearch `tstype:",extends"`
@@ -384,16 +385,21 @@ type SaveMatchPayload struct {
 	Picked json.RawMessage `json:"picked" tstype:"PluginSearchResult | null"`
 	// Draft is the review as the user left it, in the browser's own shape.
 	Draft json.RawMessage `json:"draft" tstype:"unknown"`
+	// Search and Results are the search the picked result came from, when
+	// the user searched again, which the match keeps in place of what was
+	// found before. Searching again keeps nothing until then.
+	Search  *MatchSearch    `json:"search,omitempty"`
+	Results json.RawMessage `json:"results,omitempty" tstype:"PluginSearchResponse"`
 	// Reviewed is true once the user went through the match and took it.
 	Reviewed bool `json:"reviewed"`
 	// Skipped keeps the File's metadata as it came.
 	Skipped bool `json:"skipped"`
 }
 
-// SkipMatchesPayload skips, or takes again, every match of an Upload.
+// SkipMatchesPayload skips every match of an Upload, or takes them again.
 type SkipMatchesPayload struct {
-	UploadID int  `json:"upload_id" validate:"required,min=1"`
-	Skipped  bool `json:"skipped"`
+	ChangePayload `tstype:",extends"`
+	Skipped       bool `json:"skipped"`
 }
 
 // AddPayload adds the Upload's Books, applying the matches the user takes

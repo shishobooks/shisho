@@ -80,7 +80,7 @@ import {
   matchOfFile,
   moveTo,
   otherBooks,
-  outcomeLabel,
+  outcomesSummary,
   questionsOf,
 } from "@/components/uploads/uploadReview";
 import { ReviewBar, ReviewList } from "@/components/uploads/UploadReviewStep";
@@ -144,9 +144,6 @@ const problemText = (file: UploadFileResponse) =>
   (file.problem && PROBLEMS[file.problem]) ??
   `Shisho can't open ${file.file_type ? `.${file.file_type} files` : "this file"}.`;
 
-const lowerFirst = (text: string) =>
-  text.charAt(0).toLowerCase() + text.slice(1);
-
 const scrollToSection = (id: string) =>
   requestAnimationFrame(() =>
     document.getElementById(id)?.scrollIntoView({
@@ -169,6 +166,7 @@ const DestinationSelect = ({
   label,
   className,
   disabled,
+  several = "Several",
 }: {
   destinations: UploadDestination[];
   libraryId: number | null;
@@ -177,6 +175,8 @@ const DestinationSelect = ({
   label: string;
   className?: string;
   disabled?: boolean;
+  /** What it says with no library chosen. */
+  several?: string;
 }) => {
   // A library's folders are told apart by the end of their paths.
   const tails = useMemo(() => {
@@ -196,6 +196,10 @@ const DestinationSelect = ({
     }
     return out;
   }, [destinations]);
+  // A library the user can no longer add to isn't among them.
+  const known = destinations.some(
+    (d) => d.library_id === libraryId && d.library_path_id === libraryPathId,
+  );
   return (
     <Select
       disabled={disabled}
@@ -205,13 +209,15 @@ const DestinationSelect = ({
         );
         if (d) onChange(d);
       }}
-      value={destinationKey(libraryId, libraryPathId)}
+      value={known ? destinationKey(libraryId, libraryPathId) : ""}
     >
       <SelectTrigger
         aria-label={label}
         className={cn("h-8 gap-2 text-xs", className)}
       >
-        <SelectValue placeholder="Several" />
+        <SelectValue
+          placeholder={libraryId === null ? several : "Choose a library"}
+        />
       </SelectTrigger>
       <SelectContent className="max-w-[calc(100vw-2rem)]">
         {destinations.map((d) => (
@@ -722,6 +728,9 @@ const BookRow = ({
   // Linked only while the user can still reach its library.
   const addedTo = target?.library_id ?? book.library_id;
   const reachable = destinations.some((d) => d.library_id === addedTo);
+  // A new Book in a library the user can no longer add to has nothing to
+  // choose about its metadata until it has another, which the row says.
+  const noLibrary = inReview && !target && book.library_id !== null && !library;
   // Main files first, as on the Book.
   const rows = members
     .flatMap((m) => includedFiles(upload, m.id).map((file) => ({ file, m })))
@@ -734,24 +743,13 @@ const BookRow = ({
     .filter((f) => !inReview || f.status !== "added")
     .reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
   const shared = members.some((m) => m.status === "added");
-  // What came of the metadata of the row's added Files, said of several
-  // where it's the same for several.
-  const matches = files.flatMap((f) => {
-    const match = matchOfFile(upload, f);
-    return match ? [match] : [];
-  });
-  const outcomes = [
-    ...new Set(
-      matches.map((match) =>
-        outcomeLabel(
-          match,
-          matches.filter((m) => m.state === match.state).length,
-        ),
-      ),
-    ),
-  ]
-    // One sentence: only the first starts with a capital.
-    .map((label, i) => (i === 0 ? label : lowerFirst(label)));
+  // What came of the metadata of the row's added Files.
+  const outcome = outcomesSummary(
+    files.flatMap((f) => {
+      const match = matchOfFile(upload, f);
+      return match ? [match] : [];
+    }),
+  );
   const metadataFor = (
     m: UploadBookResponse,
     f: UploadFileResponse,
@@ -875,19 +873,19 @@ const BookRow = ({
                   },
                 )
               }
+              several="Choose a library"
             />
           )}
         </div>
         {column && (
           <div className="col-span-2 flex min-w-0 items-center gap-1 pl-6 text-xs @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-            {outcomes.length > 0 ? (
-              <span
-                className="truncate text-muted-foreground"
-                title={formatList(outcomes)}
-              >
-                {formatList(outcomes)}
+            {outcome ? (
+              <span className="truncate text-muted-foreground" title={outcome}>
+                {outcome}
               </span>
-            ) : !column.identifies(target?.library_id ?? book.library_id) ? (
+            ) : noLibrary ? null : !column.identifies(
+                target?.library_id ?? book.library_id,
+              ) ? (
               added && book.book_id && canReadBooks && reachable ? (
                 <Link
                   className="truncate text-primary hover:underline"
@@ -1774,7 +1772,13 @@ const Review = ({
         </Alert>
       )}
 
-      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+      <div
+        className={cn(
+          "sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4",
+          // On phones the review's summary sits over its buttons.
+          reviewing && "flex-wrap sm:flex-nowrap",
+        )}
+      >
         {reviewing && <ReviewBar upload={upload} />}
         {/* As tall as the button beside it, so the card keeps its height
             when the button goes. */}

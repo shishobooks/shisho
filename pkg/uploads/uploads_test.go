@@ -782,8 +782,9 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodGet, "/api/uploads/current/matches", nil},
 		{http.MethodPut, "/api/uploads/current/matches/1", uploads.SaveMatchPayload{UploadID: resp.ID}},
 		{http.MethodPost, "/api/uploads/current/matches/1/search", uploads.SearchMatchPayload{UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"}}},
-		{http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{UploadID: resp.ID, Skipped: true}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
+		// Last: it writes only the Upload, so it changes the revision.
+		{http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true}},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s %s: %s", req.method, req.path, rec.Body.String())

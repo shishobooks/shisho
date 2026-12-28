@@ -2,14 +2,16 @@ package uploads
 
 import (
 	"github.com/labstack/echo/v4"
+	"github.com/shishobooks/shisho/pkg/covers"
 )
 
 // RegisterRoutes registers the Upload routes on a group the server has
 // configured with authentication and Uploads Write. Every route acts only
 // on the signed-in user's own Upload, so another user's is not found, for
 // admins too. Demo Mode doesn't register them.
-func RegisterRoutes(g *echo.Group, service *Service) {
-	h := &handler{service: service}
+// thumbnails resizes the covers of held files a request asks a size of.
+func RegisterRoutes(g *echo.Group, service *Service, thumbnails *covers.ThumbnailCache) {
+	h := &handler{service: service, thumbnails: thumbnails}
 
 	g.GET("/options", h.options)
 	g.GET("/current", h.current)

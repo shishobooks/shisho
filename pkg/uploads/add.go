@@ -463,7 +463,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 
 	// The matches the user took, once the Book's files are in it and
 	// organized, so a match that renames it organizes it again.
-	outcomes, err := s.applyMatches(ctx, user, files, bookID)
+	outcomes, err := s.applyMatches(ctx, user, files, bookID, upload.MatchesSkipped)
 	if err != nil {
 		return err
 	}

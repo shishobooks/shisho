@@ -14,6 +14,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/people"
+	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -417,9 +418,9 @@ func TestUpload_SkippedMatchesKeepTheFilesMetadata(t *testing.T) {
 	src := t.TempDir()
 	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
 	resp := f.review(f.sendAll(f.create(sources...), sources...))
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{UploadID: resp.ID, Skipped: true})
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.True(t, f.matchFor(resp, "Dune.epub").Skipped)
+	resp = f.change("/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
+	assert.True(t, resp.MatchesSkipped)
+	assert.False(t, f.matchFor(resp, "Dune.epub").Skipped, "each match keeps its own choice")
 
 	resp = f.addTaking(alphaMatch(file(t, resp, "Dune.epub").ID, map[string]any{"description": "Alpha's Dune"}))
 	got := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
@@ -427,7 +428,56 @@ func TestUpload_SkippedMatchesKeepTheFilesMetadata(t *testing.T) {
 	assert.Nil(t, f.libraryBook(got.BookID).Description)
 }
 
-func TestUpload_SearchingAgainReplacesWhatWasFound(t *testing.T) {
+// Skipping every match and taking them again leaves the ones the user
+// skipped on their own skipped.
+func TestUpload_TakingTheMatchesAgainKeepsTheOnesSkippedAlone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	dune := f.matchFor(resp, "Dune.epub")
+	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", dune.UploadFileID), uploads.SaveMatchPayload{UploadID: resp.ID, Skipped: true})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	resp = f.change("/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
+	resp = f.change("/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: false})
+	assert.False(t, resp.MatchesSkipped)
+	assert.True(t, f.matchFor(resp, "Dune.epub").Skipped)
+	assert.False(t, f.matchFor(resp, "Neuromancer.epub").Skipped)
+}
+
+// Applying a match after skipping every match takes only that one: the
+// rest still keep their own metadata.
+func TestUpload_ApplyingAMatchAfterSkippingAllTakesOnlyThatOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	resp = f.change("/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
+
+	dune := f.matchFor(resp, "Dune.epub")
+	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", dune.UploadFileID), uploads.SaveMatchPayload{UploadID: resp.ID, Reviewed: true})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	after := f.current()
+	assert.False(t, after.MatchesSkipped)
+	assert.Greater(t, after.Revision, resp.Revision, "a change the user made")
+	assert.False(t, f.matchFor(after, "Dune.epub").Skipped)
+	assert.True(t, f.matchFor(after, "Neuromancer.epub").Skipped)
+}
+
+// Searching again only shows what's found: the match changes when the user
+// applies one of its results.
+func TestUpload_SearchingAgainChangesNothingUntilApplied(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{plugins: true})
 	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
@@ -437,16 +487,34 @@ func TestUpload_SearchingAgainReplacesWhatWasFound(t *testing.T) {
 	m := f.matchFor(resp, "Dune 1.epub")
 	require.Empty(t, m.Results.Results)
 
+	search := uploads.MatchSearch{Query: "Dune"}
 	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/matches/%d/search", m.UploadFileID), uploads.SearchMatchPayload{
-		UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"},
+		UploadID: resp.ID, MatchSearch: search,
 	})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	m = decode[uploads.UploadMatchResponse](t, rec)
-	assert.Equal(t, "Dune", m.Search.Query)
-	assert.Empty(t, m.Search.Author)
-	require.Len(t, m.Results.Results, 1)
+	found := decode[plugins.PluginSearchResponse](t, rec)
+	require.Len(t, found.Results, 1)
 	assert.Equal(t, []string{"Dune 1|epub", "Dune|epub"}, f.searches())
-	assert.Equal(t, "Dune", f.matchFor(resp, "Dune 1.epub").Search.Query, "kept for a reload")
+	kept := f.matchFor(resp, "Dune 1.epub")
+	assert.Equal(t, "Dune 1", kept.Search.Query, "a search alone changes nothing")
+	assert.Empty(t, kept.Results.Results)
+
+	// Applying one of its results keeps it, and the search it came from.
+	picked, err := json.Marshal(found.Results[0])
+	require.NoError(t, err)
+	results, err := json.Marshal(found)
+	require.NoError(t, err)
+	rec = f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", m.UploadFileID), uploads.SaveMatchPayload{
+		UploadID: resp.ID, Picked: picked, Reviewed: true, Search: &search, Results: results,
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	kept = f.matchFor(resp, "Dune 1.epub")
+	assert.Equal(t, "Dune", kept.Search.Query, "kept for a reload")
+	assert.Empty(t, kept.Search.Author)
+	require.Len(t, kept.Results.Results, 1)
+	require.NotNil(t, kept.Picked)
+	assert.Equal(t, "Alpha's Dune", kept.Picked.Description)
+	assert.Equal(t, models.UploadMatchStatusFound, kept.Status)
 }
 
 // A match no longer applies once what it rested on changes.

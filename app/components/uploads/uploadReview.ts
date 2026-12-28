@@ -346,6 +346,31 @@ export const outcomeLabel = (match: UploadMetadataResponse, files = 1) =>
     ? "Kept the files' metadata"
     : OUTCOMES[match.state];
 
+// The same outcomes, said of a number of Files: one, then several.
+const COUNTED: Record<UploadMetadataResponse["state"], [string, string]> = {
+  waiting: ["not filled in yet", "not filled in yet"],
+  filling: ["filling in", "filling in"],
+  filled: ["filled in automatically", "filled in automatically"],
+  no_match: ["with no match found", "with no match found"],
+  failed: ["couldn't be filled in", "couldn't be filled in"],
+  accepted: ["identified", "identified"],
+  skipped: ["kept its own metadata", "kept their own metadata"],
+};
+
+/**
+ * What came of filling in several Files' metadata, in one phrase: the
+ * outcome when they share one, else how many had each.
+ */
+export const outcomesSummary = (matches: UploadMetadataResponse[]) => {
+  const counts = new Map<UploadMetadataResponse["state"], number>();
+  for (const m of matches) counts.set(m.state, (counts.get(m.state) ?? 0) + 1);
+  if (counts.size === 0) return undefined;
+  if (counts.size === 1) return outcomeLabel(matches[0], matches.length);
+  return [...counts]
+    .map(([state, n]) => `${n} ${COUNTED[state][n === 1 ? 0 : 1]}`)
+    .join(", ");
+};
+
 /**
  * How a Book in the review gets its metadata: its choice, or undefined when
  * one of its Files was set otherwise.

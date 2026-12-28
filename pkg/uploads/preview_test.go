@@ -1,7 +1,10 @@
 package uploads_test
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	_ "image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -361,6 +364,22 @@ func TestPreview_CoverIsTheOneAddingGives(t *testing.T) {
 	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
 	assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
 	cover := rec.Body.Bytes()
+
+	// Each preview File is keyed on its held file, so its cover and pages
+	// are fetched again when the file is.
+	for _, pf := range f.preview(book(t, resp, "Dune").ID).Files {
+		assert.False(t, pf.UpdatedAt.IsZero(), "File %d", pf.ID)
+	}
+
+	// A size asks for a thumbnail, as the library's cover route gives.
+	rec = f.get(fmt.Sprintf("/files/%d/cover?size=256&aspect=book", duneID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "image/jpeg", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+	thumb, _, err := image.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
+	require.NoError(t, err)
+	assert.Equal(t, []int{67, 100}, []int{thumb.Width, thumb.Height}, "cropped to a book's shape")
+	assert.Equal(t, http.StatusUnprocessableEntity, f.get(fmt.Sprintf("/files/%d/cover?size=7", duneID)).Code)
 
 	assert.Equal(t, http.StatusNotFound, f.get(fmt.Sprintf("/files/%d/cover", file(t, resp, "Emma.epub").ID)).Code, "a File with no cover")
 	assert.Equal(t, http.StatusNotFound, f.get(fmt.Sprintf("/files/%d/cover", file(t, resp, "Map.lit").ID)).Code, "a supplement")

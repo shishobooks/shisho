@@ -21,6 +21,9 @@ func init() {
 		// Whether the user is going through the matches, the step after
 		// arranging the Upload and before adding its Books.
 		`ALTER TABLE uploads ADD COLUMN reviewing BOOLEAN NOT NULL DEFAULT FALSE`,
+		// Whether the user skipped every match, apart from each match's own
+		// choice, which taking the matches again goes back to.
+		`ALTER TABLE uploads ADD COLUMN matches_skipped BOOLEAN NOT NULL DEFAULT FALSE`,
 		// Each File of a Book waiting to be added that the user goes through
 		// Identify for, by the upload file it's made of: what was searched
 		// for in which Library and found, and what the user chose, which is

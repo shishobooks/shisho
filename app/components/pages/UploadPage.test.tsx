@@ -2729,6 +2729,65 @@ describe("UploadPage metadata", () => {
     ]);
   });
 
+  it("says every file keeps its own metadata once the matches are skipped", async () => {
+    const upload = {
+      ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      reviewing: true,
+      needs_review: true,
+      matches_skipped: true,
+    };
+    const match: UploadMatchResponse = {
+      id: 1,
+      updated_at: "",
+      upload_file_id: 1,
+      library_id: 1,
+      sets_book: true,
+      joins: false,
+      status: "found",
+      error: null,
+      reviewed: false,
+      skipped: false,
+      upload_book_id: 1,
+      preview_file_id: -1,
+      search: { query: "Book 1" },
+      results: { results: [], total_plugins: 1 },
+      picked: null,
+      draft: null,
+    };
+    const { request, user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? { matches: [match] }
+          : path === "/uploads/current/books/1/preview"
+            ? { book: { id: 0, title: "Book 1", files: [] } }
+            : undefined,
+    });
+    await flush();
+
+    expect(
+      screen.getByText("Every file keeps its own metadata"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Applied as each book is added")).toBeNull();
+    // Said once, by the row, not again by its file.
+    expect(screen.getAllByText("Keeps its own metadata")).toHaveLength(1);
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+    expect(screen.queryByText("Sets the book's details")).toBeNull();
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Use the matches" })[0],
+    );
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/matches/skip",
+        { upload_id: 3, revision: 5, skipped: false },
+      ],
+    ]);
+  });
+
   it("says what came of each file once added", async () => {
     const upload = {
       ...uploadOf(
@@ -2763,7 +2822,7 @@ describe("UploadPage metadata", () => {
 
     expect(
       screen.getByText(
-        "Identified, filled in automatically, and no match found",
+        "1 identified, 1 filled in automatically, 1 with no match found",
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Files of Book 1" }));

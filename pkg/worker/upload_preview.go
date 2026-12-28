@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/aliases"
@@ -244,7 +245,9 @@ func (p *uploadPreview) mainFile(ctx context.Context, book *models.Book, pf uplo
 		FileType:  fileType,
 		FileRole:  models.FileRoleMain,
 		Tracks:    tracks,
+		UpdatedAt: lastChanged(pf),
 	}
+	file.CreatedAt = file.UpdatedAt
 	if tracks != nil {
 		file.FilesizeBytes = tracksSize(tracks)
 	} else if info, err := os.Stat(pf.Tracks[0].Held); err == nil {
@@ -308,6 +311,8 @@ func (p *uploadPreview) supplement(book *models.Book, pf uploads.PreviewFile) er
 		Filepath:  t.Path,
 		FileType:  models.FileTypeForPath(t.Path),
 		FileRole:  models.FileRoleSupplement,
+		UpdatedAt: t.UpdatedAt,
+		CreatedAt: t.UpdatedAt,
 	}
 	info, err := os.Stat(t.Held)
 	if err != nil {
@@ -725,4 +730,16 @@ func asciiLower(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// lastChanged is when the latest of a preview File's held files changed,
+// which the web keys its cover and pages on.
+func lastChanged(pf uploads.PreviewFile) time.Time {
+	var last time.Time
+	for _, t := range pf.Tracks {
+		if t.UpdatedAt.After(last) {
+			last = t.UpdatedAt
+		}
+	}
+	return last
 }

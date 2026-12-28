@@ -132,6 +132,10 @@ type Upload struct {
 	// Reviewing is whether the user is going through the matches, the step
 	// after arranging the Upload and before adding its Books.
 	Reviewing bool `bun:",notnull" json:"reviewing"`
+	// MatchesSkipped is whether the user skipped every match, so each File
+	// keeps its own metadata. Each match keeps its own choice for when they
+	// take the matches again.
+	MatchesSkipped bool `bun:",notnull" json:"matches_skipped"`
 }
 
 // UploadBook is a Book an Upload proposes, and where it goes.

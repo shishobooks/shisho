@@ -445,7 +445,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 		uploadsGroup := e.Group("/uploads")
 		uploadsGroup.Use(authMiddleware.Authenticate)
 		uploadsGroup.Use(authMiddleware.RequirePermission(models.ResourceUploads, models.OperationWrite))
-		uploads.RegisterRoutes(uploadsGroup, w.Uploads())
+		uploads.RegisterRoutes(uploadsGroup, w.Uploads(), svcs.coverCache)
 	}
 
 	// Jobs routes

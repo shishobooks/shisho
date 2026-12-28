@@ -64,7 +64,7 @@ With a role that can't edit books, your books are filled in automatically. A lib
 
 ### Review the Metadata
 
-Once every file has arrived and every question is answered, choose **Review metadata** to see what each book's matches change, or **Add books** when no book is on **Identify**. Choose **Review** on a book to check or change its matches in Identify; what you apply there is kept, not yet written. **Skip all** keeps each file's own metadata, and **Back** returns to the books with your choices kept.
+Once every file has arrived and every question is answered, choose **Review metadata** to see what each book's matches change, or **Add books** when no book is on **Identify**. Choose **Review** on a book to check or change its matches in Identify; what you apply there is kept, not yet written. **Skip all** keeps each file's own metadata, and **Use the matches** undoes it, leaving skipped the files you skipped one by one. **Back** returns to the books with your choices kept.
 
 The first file of a new book fills in the book's title, authors, and series. Its other files, and files added to a book you already have, change only their own details unless you tick the book's.
 

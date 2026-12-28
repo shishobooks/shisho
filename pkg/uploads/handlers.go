@@ -18,7 +18,8 @@ import (
 )
 
 type handler struct {
-	service *Service
+	service    *Service
+	thumbnails *covers.ThumbnailCache
 }
 
 // refused maps the service's refusals to what the handlers answer.
@@ -556,11 +557,9 @@ func (h *handler) skipMatches(c echo.Context) error {
 	if err := c.Bind(&params); err != nil {
 		return errors.WithStack(err)
 	}
-	resp, err := h.service.SkipMatches(c.Request().Context(), user, params)
-	if err != nil {
-		return refused(err)
-	}
-	return errors.WithStack(c.JSON(http.StatusOK, resp))
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SkipMatches(c.Request().Context(), user, params)
+	})
 }
 
 // preview returns the Book adding a Book in the review would make.
@@ -592,6 +591,18 @@ func (h *handler) fileCover(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	// A size asks for a thumbnail, as the library's cover route takes one.
+	size := 0
+	if value := c.QueryParam("size"); value != "" {
+		size, err = strconv.Atoi(value)
+		if err != nil || !covers.ValidThumbnailSize(size) {
+			return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
+		}
+	}
+	aspect := c.QueryParam("aspect")
+	if aspect != "" && aspect != "book" && aspect != "square" {
+		return errcodes.ValidationError(covers.ErrInvalidThumbnailAspect.Error())
+	}
 	data, mimeType, err := h.service.FileCover(c.Request().Context(), user, fileID)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -601,6 +612,15 @@ func (h *handler) fileCover(c echo.Context) error {
 	}
 	if data == nil {
 		return errcodes.NotFound("Cover")
+	}
+	if size > 0 && h.thumbnails != nil {
+		thumb, err := h.thumbnails.Resize(c.Request().Context(), data, size, aspect)
+		switch {
+		case err == nil:
+			data, mimeType = thumb, "image/jpeg"
+		case !errors.Is(err, covers.ErrUnsupportedThumbnail):
+			return err
+		}
 	}
 	c.Response().Header().Set("Cache-Control", "private, no-store")
 	return errors.WithStack(c.Blob(http.StatusOK, mimeType, data))

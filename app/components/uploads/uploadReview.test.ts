@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
-import { fileTrackRow, keepOwnOrder } from "@/components/uploads/uploadReview";
-import type { UploadFileResponse } from "@/types";
+import {
+  fileTrackRow,
+  keepOwnOrder,
+  outcomesSummary,
+} from "@/components/uploads/uploadReview";
+import type { UploadFileResponse, UploadMetadataResponse } from "@/types";
 
 const row = (key: string): TrackOrderRow => ({
   key,
@@ -45,5 +49,28 @@ describe("fileTrackRow", () => {
       duration_seconds: 5,
     } as UploadFileResponse;
     expect(fileTrackRow(f).path).toBe("Dune/01 Dune.m4b");
+  });
+});
+
+describe("outcomesSummary", () => {
+  const outcome = (state: UploadMetadataResponse["state"]) =>
+    ({ state }) as UploadMetadataResponse;
+
+  it("says a shared outcome once, of every file", () => {
+    expect(outcomesSummary([])).toBeUndefined();
+    expect(outcomesSummary([outcome("accepted")])).toBe("Identified");
+    expect(outcomesSummary([outcome("skipped"), outcome("skipped")])).toBe(
+      "Kept the files' metadata",
+    );
+  });
+
+  it("counts the files of each outcome when they differ", () => {
+    expect(
+      outcomesSummary([
+        outcome("skipped"),
+        outcome("accepted"),
+        outcome("accepted"),
+      ]),
+    ).toBe("1 kept its own metadata, 2 identified");
   });
 });

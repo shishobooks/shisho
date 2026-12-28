@@ -537,7 +537,8 @@ func (s *Service) matchOf(ctx context.Context, upload *models.Upload, row *model
 // picked, their review as they left it, whether they took it, and whether
 // they skipped it.
 func (s *Service) SaveMatch(ctx context.Context, user *models.User, fileID int, payload SaveMatchPayload) (UploadMatchResponse, error) {
-	upload, row, err := s.withMatch(ctx, user, payload.UploadID, fileID, func(ctx context.Context, _ *models.Upload, row *models.UploadMatch) error {
+	unskipped := false
+	upload, row, err := s.withMatch(ctx, user, payload.UploadID, fileID, func(ctx context.Context, current *models.Upload, row *models.UploadMatch) error {
 		row.Picked = nil
 		if len(payload.Picked) > 0 && string(payload.Picked) != "null" {
 			var picked plugins.EnrichSearchResult
@@ -550,47 +551,78 @@ func (s *Service) SaveMatch(ctx context.Context, user *models.User, fileID int, 
 		if len(payload.Draft) > 0 && string(payload.Draft) != "null" {
 			row.Draft = payload.Draft
 		}
+		columns := []string{"picked", "draft", "reviewed", "skipped", "updated_at"}
+		if payload.Search != nil {
+			var results plugins.PluginSearchResponse
+			if err := json.Unmarshal(payload.Results, &results); err != nil {
+				return errcodes.ValidationError("The results aren't ones a search gives.")
+			}
+			identifiers, err := json.Marshal(nonNil(payload.Search.Identifiers))
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			row.Query, row.Author, row.Identifiers = payload.Search.Query, nilIfEmpty(payload.Search.Author), identifiers
+			row.Status, row.Results, row.Error = models.UploadMatchStatusFound, payload.Results, nil
+			columns = append(columns, "query", "author", "identifiers", "status", "results", "error")
+		}
 		row.Reviewed, row.Skipped, row.UpdatedAt = payload.Reviewed, payload.Skipped, s.now()
-		_, err := s.db.NewUpdate().Model(row).Column("picked", "draft", "reviewed", "skipped", "updated_at").WherePK().Exec(ctx)
-		return errors.WithStack(err)
+		if !current.MatchesSkipped || payload.Skipped {
+			_, err := s.db.NewUpdate().Model(row).Column(columns...).WherePK().Exec(ctx)
+			return errors.WithStack(err)
+		}
+		// Taking one match while every match is skipped takes only that one:
+		// the others are skipped on their own instead.
+		unskipped = true
+		return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if _, err := tx.NewUpdate().Model(row).Column(columns...).WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+			_, err := tx.NewUpdate().Model((*models.UploadMatch)(nil)).
+				Set("skipped = ?", true).
+				Set("updated_at = ?", row.UpdatedAt).
+				Where("upload_id = ?", current.ID).
+				Where("upload_file_id != ?", row.UploadFileID).
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			current.MatchesSkipped = false
+			if _, err := tx.NewUpdate().Model(current).Column("matches_skipped").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+			return s.touch(ctx, tx, current, true)
+		})
 	})
 	if err != nil {
 		return UploadMatchResponse{}, err
+	}
+	if unskipped {
+		s.publish(upload)
 	}
 	return s.matchOf(ctx, upload, row)
 }
 
 // SkipMatches skips every match of an Upload, so each File keeps its own
-// metadata, or with skipped false, takes them again.
-func (s *Service) SkipMatches(ctx context.Context, user *models.User, payload SkipMatchesPayload) (UploadMatchesResponse, error) {
+// metadata, or with skipped false, takes them again, each as the user left
+// it.
+func (s *Service) SkipMatches(ctx context.Context, user *models.User, payload SkipMatchesPayload) (UploadResponse, error) {
 	if err := identifyDenied(user); err != nil {
-		return UploadMatchesResponse{}, err
+		return UploadResponse{}, err
 	}
-	s.ensureRecovered(ctx)
-	upload, err := s.openUpload(ctx, s.db, user.ID)
-	if err != nil {
-		return UploadMatchesResponse{}, err
-	}
-	if upload.ID != payload.UploadID {
-		return UploadMatchesResponse{}, ErrStale
-	}
-	unlock := s.lock(upload.ID)
-	_, err = s.db.NewUpdate().Model((*models.UploadMatch)(nil)).
-		Set("skipped = ?", payload.Skipped).
-		Set("updated_at = ?", s.now()).
-		Where("upload_id = ?", upload.ID).
-		Exec(ctx)
-	unlock()
-	if err != nil {
-		return UploadMatchesResponse{}, errors.WithStack(err)
-	}
-	s.publish(upload)
-	return s.buildMatches(ctx, upload)
+	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		if upload.MatchesSkipped == payload.Skipped {
+			return errUnchanged
+		}
+		upload.MatchesSkipped = payload.Skipped
+		_, err := tx.NewUpdate().Model(upload).Column("matches_skipped").WherePK().Exec(ctx)
+		return errors.WithStack(err)
+	})
 }
 
 // SearchMatch searches again for a File's match, as the user asked, and
-// keeps what it found in place of what was found before.
-func (s *Service) SearchMatch(ctx context.Context, user *models.User, fileID int, payload SearchMatchPayload) (UploadMatchResponse, error) {
+// answers with what it found. The match keeps what it had until the user
+// applies one of the results (SaveMatch).
+func (s *Service) SearchMatch(ctx context.Context, user *models.User, fileID int, payload SearchMatchPayload) (*plugins.PluginSearchResponse, error) {
 	var (
 		library int
 		file    *models.File
@@ -602,41 +634,18 @@ func (s *Service) SearchMatch(ctx context.Context, user *models.User, fileID int
 		return err
 	})
 	if err != nil {
-		return UploadMatchResponse{}, err
+		return nil, err
 	}
 	// Searched without the lock, which a slow plugin would hold up.
-	results, searchErr := s.importer.SearchUpload(ctx, library, plugins.IdentifySearch{
+	results, err := s.importer.SearchUpload(ctx, library, plugins.IdentifySearch{
 		Query:       payload.Query,
 		Author:      payload.Author,
 		Identifiers: payload.Identifiers,
 	}, file)
-	if ctx.Err() != nil {
-		return UploadMatchResponse{}, errors.WithStack(ctx.Err())
-	}
-	upload, row, err := s.withMatch(ctx, user, payload.UploadID, fileID, func(ctx context.Context, _ *models.Upload, row *models.UploadMatch) error {
-		if row.LibraryID != library {
-			// Its Book went to another Library meanwhile, which searched
-			// again.
-			return nil
-		}
-		identifiers, err := json.Marshal(nonNil(payload.Identifiers))
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		row.Query, row.Author, row.Identifiers = payload.Query, nilIfEmpty(payload.Author), identifiers
-		if err := setResults(row, results, searchErr); err != nil {
-			return err
-		}
-		row.Picked, row.Draft, row.Reviewed, row.UpdatedAt = nil, nil, false, s.now()
-		_, err = s.db.NewUpdate().Model(row).
-			Column("query", "author", "identifiers", "status", "results", "error", "picked", "draft", "reviewed", "updated_at").
-			WherePK().Exec(ctx)
-		return errors.WithStack(err)
-	})
 	if err != nil {
-		return UploadMatchResponse{}, err
+		return nil, err
 	}
-	return s.matchOf(ctx, upload, row)
+	return results, nil
 }
 
 // startSearching searches for an Upload's matches waiting to be searched
@@ -838,7 +847,7 @@ func (s *Service) takeMatches(ctx context.Context, tx bun.Tx, upload *models.Upl
 		if row == nil {
 			return ErrMatchNotFound
 		}
-		if row.Skipped {
+		if row.Skipped || upload.MatchesSkipped {
 			continue
 		}
 		if err := s.importer.ValidateUploadMatch(applyPayload(m, 0, 0)); err != nil {
@@ -886,8 +895,9 @@ type matchOutcome struct {
 // applyMatches applies the matches the user took for the Files of a Book
 // just added, the one that sets the Book's fields first, and returns what
 // came of each File's match by the library File's id. One that fails to
-// apply leaves the File as it came, and the Book stays added.
-func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*models.UploadFile, bookID int) (map[int]matchOutcome, error) {
+// apply leaves the File as it came, and the Book stays added. allSkipped
+// is whether the user skipped every match.
+func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*models.UploadFile, bookID int, allSkipped bool) (map[int]matchOutcome, error) {
 	ids := make([]int, 0, len(files))
 	byID := map[int]*models.UploadFile{}
 	for _, f := range files {
@@ -920,10 +930,11 @@ func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*
 				return nil, errors.WithStack(err)
 			}
 		}
-		if !row.Skipped && row.Status == models.UploadMatchStatusFound && len(results.Results) == 0 {
+		skipped := row.Skipped || allSkipped
+		if !skipped && row.Status == models.UploadMatchStatusFound && len(results.Results) == 0 {
 			o.state = models.UploadMetadataStateNoMatch
 		}
-		if len(row.Payload) > 0 && !row.Skipped && canIdentify(user) {
+		if len(row.Payload) > 0 && !skipped && canIdentify(user) {
 			var taken TakenMatch
 			if err := json.Unmarshal(row.Payload, &taken); err != nil {
 				return nil, errors.WithStack(err)

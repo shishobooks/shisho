@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/cbzpages"
@@ -56,6 +57,9 @@ type PreviewTrack struct {
 	Held string
 	// Path is where adding the Book would place it.
 	Path string
+	// UpdatedAt is when the held file last changed, as when it was
+	// converted again, which keys the preview File's cover and pages.
+	UpdatedAt time.Time
 }
 
 // pendingFile reports whether a file is still arriving, being checked, or
@@ -176,7 +180,7 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		if err != nil {
 			return PreviewTrack{}, err
 		}
-		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final}, nil
+		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final, UpdatedAt: f.UpdatedAt}, nil
 	}
 	ebooks, audio, supplements := importOrder(files, plans)
 	for _, f := range ebooks {
@@ -213,9 +217,10 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		pf := PreviewFile{ID: -p.tracks[0].ID, JoinFileID: p.join.ID}
 		for _, f := range p.tracks {
 			pf.Tracks = append(pf.Tracks, PreviewTrack{
-				ID:   -f.ID,
-				Held: s.placements(f)[0].held,
-				Path: filepath.Join(filepath.Dir(p.join.Filepath), placedName(f)),
+				ID:        -f.ID,
+				Held:      s.placements(f)[0].held,
+				Path:      filepath.Join(filepath.Dir(p.join.Filepath), placedName(f)),
+				UpdatedAt: f.UpdatedAt,
 			})
 		}
 		req.Files = append(req.Files, pf)
