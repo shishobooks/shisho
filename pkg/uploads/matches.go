@@ -502,6 +502,15 @@ func (s *Service) withMatch(ctx context.Context, user *models.User, uploadID, fi
 	}
 	unlock := s.lock(upload.ID)
 	defer unlock()
+	// Read again under the lock, which a change may have held: SaveMatch
+	// acts on whether every match is skipped and counts a revision.
+	upload, err = s.openUpload(ctx, s.db, user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if upload.ID != uploadID {
+		return nil, nil, ErrStale
+	}
 	row := &models.UploadMatch{}
 	err = s.db.NewSelect().Model(row).
 		Where("uma.upload_id = ?", upload.ID).
