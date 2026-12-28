@@ -1163,6 +1163,12 @@ func TestUpload_AnAudiobookAddedAnywayKeepsItsOrder(t *testing.T) {
 	ab := resp.Audiobooks[0]
 	require.Len(t, ab.FileIDs, 2)
 	one, two := ab.FileIDs[0], ab.FileIDs[1]
+	// Either copy of the first Track can be the one in the audiobook: it's
+	// the one checked first.
+	twiceID := file(t, resp, "Again.mp3").ID
+	if twiceID == one {
+		twiceID = file(t, resp, filepath.Base(sources[1].path)).ID
+	}
 	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{two, one}})
 	resp = f.answerCopy(resp, two, models.UploadCopyAnswerLeaveOut)
 	resp = f.answer(resp, book(t, resp, "Dune").ID, models.UploadBookAnswerExisting)
@@ -1178,7 +1184,7 @@ func TestUpload_AnAudiobookAddedAnywayKeepsItsOrder(t *testing.T) {
 			assert.Equal(t, []int{two, one}, a.FileIDs)
 		}
 	}
-	twice := uploadFileResp(t, resp, file(t, resp, "Again.mp3").ID)
+	twice := uploadFileResp(t, resp, twiceID)
 	assert.NotEqual(t, moved.UploadAudiobookID, twice.UploadAudiobookID)
 }
 
