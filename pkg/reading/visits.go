@@ -72,19 +72,12 @@ func (d daySplit) parts(s sessionSpan) []daySeconds {
 		var out []daySeconds
 		for _, v := range visits {
 			for _, part := range splitByDay(v.StartedAt, v.EndedAt(), v.Duration, d.loc) {
-				// A visit begins on a day no earlier than the one before
-				// it, though one that overlaps a long visit can end earlier.
 				if part.Seconds == 0 {
 					// A visit KOReader timed at nothing reads nothing that
 					// day.
 					continue
 				}
-				i := slices.IndexFunc(out, func(p daySeconds) bool { return p.Day == part.Day })
-				if i < 0 {
-					out = append(out, part)
-				} else {
-					out[i].Seconds += part.Seconds
-				}
+				out = addDaySeconds(out, part)
 			}
 		}
 		return out

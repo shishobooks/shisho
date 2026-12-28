@@ -60,3 +60,20 @@ func TestSplitByDay_PartsAreWholeSecondsThatAddUp(t *testing.T) {
 	parts := splitByDay(at(t, "UTC", "2026-04-30 23:59"), at(t, "UTC", "2026-05-01 00:01"), 61, time.UTC)
 	assert.Equal(t, []daySeconds{{Day: "2026-04-30", Seconds: 31}, {Day: "2026-05-01", Seconds: 30}}, parts)
 }
+
+// St. John's clocks went back from 00:01 to 23:01 the day before on
+// 2010-11-07, so November 6 came back for an hour: a visit across that
+// splits its time by the date at each instant.
+func TestSplitByDay_ADateThatComesBackCountsAgain(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []daySeconds{{Day: "2010-11-06", Seconds: 60}, {Day: "2010-11-07", Seconds: 60}},
+		splitByDay(utcInstant(t, "2010-11-07T02:29:30Z"), utcInstant(t, "2010-11-07T02:31:30Z"), 120, zone(t, "America/St_Johns")))
+}
+
+// A Session with no time lands on the day it started, not on every day
+// its span touched.
+func TestSplitByDay_NoTimeLandsOnTheDayItStarted(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []daySeconds{{Day: "2026-04-30", Seconds: 0}},
+		splitByDay(at(t, "UTC", "2026-04-30 23:59"), at(t, "UTC", "2026-05-01 00:01"), 0, time.UTC))
+}
