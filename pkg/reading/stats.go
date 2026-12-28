@@ -77,12 +77,16 @@ func (svc *Service) statsOf(ctx context.Context, user *models.User, year *int, s
 		Places:      []ReadingStatsPlace{},
 	}
 
+	split, err := loadDaySplit(ctx, svc.db, loc, rng, sessions)
+	if err != nil {
+		return nil, err
+	}
 	periods := newPeriodTable(year, years)
-	if err := svc.addSessionTime(ctx, resp, user.ID, periods, sessions, rng, loc); err != nil {
+	if err := svc.addSessionTime(ctx, resp, user.ID, periods, sessions, rng, split); err != nil {
 		return nil, err
 	}
 
-	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, norms, rng, loc)
+	resp.Pace, resp.Totals.WordsRead = paceOf(sessions, norms, rng, split)
 
 	rereads := rereadIDs(readThroughs)
 	var finished []*models.ReadThrough
@@ -144,6 +148,10 @@ type statsSession struct {
 	WordCount       *int     `bun:"word_count"`
 	PageCount       *int     `bun:"page_count"`
 	AudioSeconds    *float64 `bun:"audiobook_duration_seconds"`
+}
+
+func (s statsSession) span() sessionSpan {
+	return sessionSpan{id: s.ID, start: s.StartedAt, end: s.EndedAt, duration: s.Duration, day: s.Day, measured: s.Measured}
 }
 
 // statsSessions loads userID's Sessions that may touch rng in any time zone.
@@ -317,7 +325,7 @@ func (t *periodTable) rows() []ReadingStatsPeriod {
 // periods, and to Places, which splits it by where
 // it was read: the Shisho reader, each of the user's Devices, or, for a
 // Device since deleted, the kind of reader it was.
-func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsResponse, userID int, periods *periodTable, sessions []statsSession, rng dayRange, loc *time.Location) error {
+func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsResponse, userID int, periods *periodTable, sessions []statsSession, rng dayRange, split daySplit) error {
 	type place struct {
 		source             string
 		deviceID           string
@@ -334,7 +342,7 @@ func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsRespon
 			key[1] = *s.SourceDeviceID
 		}
 		listening := s.Kind == models.ReadingKindListening
-		for _, part := range sessionParts(s.StartedAt, s.EndedAt, s.Duration, s.Day, loc) {
+		for _, part := range split.parts(s.span()) {
 			if !rng.contains(&part.Day) {
 				continue
 			}
