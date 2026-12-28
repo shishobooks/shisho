@@ -45,36 +45,6 @@ func (h *handler) searchMetadata(c echo.Context) error {
 		return err
 	}
 
-	// Get enricher runtimes available for manual invocation using the book's library
-	runtimes, err := h.manager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, book.LibraryID)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	if len(runtimes) == 0 {
-		return c.JSON(http.StatusOK, PluginSearchResponse{
-			Results:      []EnrichSearchResult{},
-			TotalPlugins: 0,
-		})
-	}
-
-	// Build flat search context from payload
-	searchCtx := map[string]interface{}{
-		"query": payload.Query,
-	}
-	if payload.Author != "" {
-		searchCtx["author"] = payload.Author
-	}
-	if len(payload.Identifiers) > 0 {
-		ids := make([]map[string]interface{}, len(payload.Identifiers))
-		for i, id := range payload.Identifiers {
-			ids[i] = map[string]interface{}{
-				"type":  id.Type,
-				"value": id.Value,
-			}
-		}
-		searchCtx["identifiers"] = ids
-	}
-
 	// Select the target file. resolveTargetFile prefers an explicitly pinned
 	// FileID, otherwise falls back to the first FileRoleMain — supplements
 	// never represent the book, so feeding their hints to enrichers (or
@@ -82,6 +52,55 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	// enrichment for books like an M4B + supplement-PDF where the supplement
 	// could land first in book.Files.
 	targetFile := resolveTargetFile(book.Files, payload.FileID)
+
+	response, err := h.search(ctx, book.LibraryID, IdentifySearch{
+		Query:       payload.Query,
+		Author:      payload.Author,
+		Identifiers: payload.Identifiers,
+	}, targetFile)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
+// IdentifySearch is what Identify searches the metadata plugins for.
+type IdentifySearch struct {
+	Query       string
+	Author      string
+	Identifiers []mediafile.ParsedIdentifier
+}
+
+// search runs search() across the enricher plugins a Library has for
+// manual invocation, with targetFile's hints when there is one, and
+// aggregates the results.
+func (h *handler) search(ctx context.Context, libraryID int, params IdentifySearch, targetFile *models.File) (*PluginSearchResponse, error) {
+	runtimes, err := h.manager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if len(runtimes) == 0 {
+		return &PluginSearchResponse{Results: []EnrichSearchResult{}}, nil
+	}
+
+	// Build flat search context from payload
+	searchCtx := map[string]interface{}{
+		"query": params.Query,
+	}
+	if params.Author != "" {
+		searchCtx["author"] = params.Author
+	}
+	if len(params.Identifiers) > 0 {
+		ids := make([]map[string]interface{}, len(params.Identifiers))
+		for i, id := range params.Identifiers {
+			ids[i] = map[string]interface{}{
+				"type":  id.Type,
+				"value": id.Value,
+			}
+		}
+		searchCtx["identifiers"] = ids
+	}
 
 	// Add file hints from the target file (non-modifiable context)
 	var fileType string
@@ -103,7 +122,7 @@ func (h *handler) searchMetadata(c echo.Context) error {
 			return nil
 		}
 		declaredFields := manifest.Capabilities.MetadataEnricher.Fields
-		effectiveSettings, fErr := h.service.GetEffectiveFieldSettings(ctx, book.LibraryID, rt.Scope(), rt.PluginID(), declaredFields)
+		effectiveSettings, fErr := h.service.GetEffectiveFieldSettings(ctx, libraryID, rt.Scope(), rt.PluginID(), declaredFields)
 		if fErr != nil {
 			return nil
 		}
@@ -118,12 +137,11 @@ func (h *handler) searchMetadata(c echo.Context) error {
 
 	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
 	canonicalizeSearchResultIdentifiers(response.Results)
-	h.setScanThresholds(ctx, book.LibraryID, response.Results, log)
-	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
-		return err
+	h.setScanThresholds(ctx, libraryID, response.Results, log)
+	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, libraryID, response.Results); err != nil {
+		return nil, err
 	}
-
-	return c.JSON(http.StatusOK, response)
+	return &response, nil
 }
 
 // setScanThresholds gives each result the confidence threshold scans apply to

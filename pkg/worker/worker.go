@@ -133,6 +133,29 @@ type Worker struct {
 	// from observing shutdown until the query returned.
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// identify searches and applies an Upload's matches as Identify does.
+	identify *plugins.Identify
+}
+
+// IdentifyDeps are what Identify needs to apply a match, for the identify
+// routes and for the Books an Upload adds.
+func IdentifyDeps(cfg *config.Config, db *bun.DB, bookService *books.Service, cbzCache *cbzpages.Cache, pdfCache *pdfpages.Cache) *plugins.EnrichDeps {
+	bookAdapter := books.NewPluginMetadataStore(bookService)
+	return &plugins.EnrichDeps{
+		BookStore:       bookAdapter,
+		RelStore:        bookAdapter,
+		IdentStore:      bookAdapter,
+		PersonFinder:    people.NewService(db),
+		GenreFinder:     genres.NewService(db),
+		TagFinder:       tags.NewService(db),
+		PublisherFinder: publishers.NewService(db),
+		SearchIndexer:   search.NewService(db),
+		PageExtractor:   books.NewPluginPageExtractor(cbzCache, pdfCache),
+		NameResolver:    aliases.NewService(db),
+
+		DefaultConfidenceThreshold: cfg.EnrichmentConfidenceThreshold,
+	}
 }
 
 // New builds the worker. pluginService is the one cmd/api/main.go shares with
@@ -224,6 +247,9 @@ func New(cfg *config.Config, db *bun.DB, pluginService *plugins.Service, pm *plu
 		}
 	}
 
+	if pm != nil {
+		w.identify = plugins.NewIdentify(pluginService, pm, db, IdentifyDeps(cfg, db, bookService, cbzCache, pdfCache))
+	}
 	w.uploads = uploads.NewService(db, cfg, broker, w)
 
 	return w

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -33,21 +34,6 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	log := logger.FromContext(ctx)
-	// A cleanup running meanwhile, as after a Scan or a delete, would
-	// otherwise delete what the apply just created before it's linked.
-	ctx, end := orphanguard.Begin(ctx, h.db)
-	defer end()
-
-	if title, ok := payload.Fields["title"].(string); ok && strings.TrimSpace(title) == "" {
-		return errcodes.ValidationError("Title cannot be blank")
-	}
-
-	// Look up plugin runtime (for httpAccess domain validation on cover download)
-	rt := h.manager.GetRuntime(payload.PluginScope, payload.PluginID)
-	if rt == nil {
-		return errcodes.NotFound("Plugin")
-	}
 
 	// Look up book with all relations
 	book, err := h.enrich.bookStore.RetrieveBook(ctx, payload.BookID)
@@ -60,13 +46,40 @@ func (h *handler) applyMetadata(c echo.Context) error {
 		return err
 	}
 
+	updatedBook, warnings, err := h.apply(ctx, book, payload)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, PluginApplyResponse{Book: *updatedBook, Warnings: warnings})
+}
+
+// apply applies payload's chosen fields to book, which the caller loaded
+// with its relations, and returns it as it is now with the warnings the
+// user should see.
+func (h *handler) apply(ctx context.Context, book *models.Book, payload PluginApplyPayload) (*models.Book, []string, error) {
+	log := logger.FromContext(ctx)
+	// A cleanup running meanwhile, as after a Scan or a delete, would
+	// otherwise delete what the apply just created before it's linked.
+	ctx, end := orphanguard.Begin(ctx, h.db)
+	defer end()
+
+	if title, ok := payload.Fields["title"].(string); ok && strings.TrimSpace(title) == "" {
+		return nil, nil, errcodes.ValidationError("Title cannot be blank")
+	}
+
+	// Look up plugin runtime (for httpAccess domain validation on cover download)
+	rt := h.manager.GetRuntime(payload.PluginScope, payload.PluginID)
+	if rt == nil {
+		return nil, nil, errcodes.NotFound("Plugin")
+	}
+
 	// Resolve target file. When the caller doesn't pin a specific FileID,
 	// resolveTargetFile falls back to the first FileRoleMain — supplements
 	// never represent the book, so applying enriched book-level metadata
 	// to a supplement (whose Name is e.g. "Supplement.pdf") would be wrong.
 	targetFile := resolveTargetFile(book.Files, payload.FileID)
 	if payload.FileID != nil && targetFile == nil {
-		return errcodes.NotFound("File")
+		return nil, nil, errcodes.NotFound("File")
 	}
 
 	// Convert fields map to ParsedMetadata
@@ -96,7 +109,7 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	// any field is persisted.
 	seriesEntries, err := extractSeriesEntries(payload.Fields)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if seriesEntries != nil {
 		if overrides == nil {
@@ -133,7 +146,7 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	// Persist metadata (no field filtering — user already selected fields)
 	persistWarnings, err := h.persistMetadata(ctx, book, targetFile, md, payload.PluginScope, payload.PluginID, overrides, log)
 	if err != nil {
-		return errors.Wrap(err, "failed to apply metadata")
+		return nil, nil, errors.Wrap(err, "failed to apply metadata")
 	}
 	warnings = append(warnings, persistWarnings...)
 
@@ -159,7 +172,7 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	// cover URL.
 	updatedBook, err := h.enrich.bookStore.RetrieveBook(ctx, payload.BookID)
 	if err != nil {
-		return errors.Wrap(err, "failed to reload book")
+		return nil, nil, errors.Wrap(err, "failed to reload book")
 	}
 	aspectRatio := ""
 	if updatedBook.Library != nil {
@@ -167,5 +180,5 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	}
 	updatedBook.CoverCacheKey = covers.CacheKey(updatedBook.Files, aspectRatio)
 
-	return c.JSON(http.StatusOK, PluginApplyResponse{Book: *updatedBook, Warnings: warnings})
+	return updatedBook, warnings, nil
 }
