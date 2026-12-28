@@ -777,6 +777,12 @@ describe("BookDetailBody without Share Link context", () => {
     );
   });
 
+  it("asks for no cover when the book has none", () => {
+    renderBody({ book: { ...book, cover_cache_key: "" } });
+
+    expect(screen.queryByAltText("Test Book Cover")).toBeNull();
+  });
+
   it("links resource names into the library", () => {
     renderBody();
 

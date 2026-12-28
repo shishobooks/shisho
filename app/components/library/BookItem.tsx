@@ -118,6 +118,8 @@ const BookItem = ({
 
   const aspectClass = getAspectRatioClass(coverAspectRatio, book.files);
   const coverUrl = bookCoverUrl(book);
+  // An empty key means the book has no cover file, so there's none to fetch.
+  const hasCover = !!book.cover_cache_key;
   const [coverLoaded, setCoverLoaded] = useState(() => isCoverLoaded(coverUrl));
   const [coverError, setCoverError] = useState(false);
   const [showRescanDialog, setShowRescanDialog] = useState(false);
@@ -270,7 +272,7 @@ const BookItem = ({
       >
         <div className={cn("relative", aspectClass)}>
           {/* Placeholder shown until image loads or on error */}
-          {(!coverLoaded || coverError) && (
+          {(!hasCover || !coverLoaded || coverError) && (
             <CoverPlaceholder
               className={cn(
                 "absolute inset-0 rounded-sm border border-border",
@@ -280,7 +282,7 @@ const BookItem = ({
             />
           )}
           {/* Image hidden until loaded, removed on error */}
-          {!coverError && (
+          {hasCover && !coverError && (
             <CoverImage
               alt={`${book.title} Cover`}
               className={cn(

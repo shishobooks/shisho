@@ -233,9 +233,12 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // with the first.
   const [combineFileType, setCombineFileType] = useState<string>();
 
+  // An empty key means the book has no cover file, so there's none to fetch.
   const coverUrl = shareLink
     ? shareLink.bookCoverUrl(book)
-    : bookCoverUrl(book);
+    : book.cover_cache_key
+      ? bookCoverUrl(book)
+      : null;
 
   // The Related panel's content, loaded once for both places it can sit. A
   // recipient gets no panel and the hook sends nothing for one.

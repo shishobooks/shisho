@@ -54,6 +54,21 @@ describe("SeriesCard", () => {
       "/api/series/3/cover?v=12-1704067200&size=512&aspect=book&r=2",
     );
   });
+
+  it("asks for no cover when the series has none", () => {
+    render(
+      <MemoryRouter>
+        <SeriesCard
+          aspectClass="aspect-[2/3]"
+          isAudiobook={false}
+          libraryId="1"
+          seriesItem={{ ...series, cover_cache_key: "" }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByAltText("Saga Cover")).toBeNull();
+  });
 });
 
 describe("SeriesList search failure", () => {

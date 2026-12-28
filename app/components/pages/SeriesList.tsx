@@ -55,6 +55,8 @@ export const SeriesCard = ({
   isAudiobook,
 }: SeriesCardProps) => {
   const coverUrl = seriesCoverUrl(seriesItem);
+  // An empty key means no book in the series has a cover to fetch.
+  const hasCover = !!seriesItem.cover_cache_key;
   const [coverLoaded, setCoverLoaded] = useState(() => isCoverLoaded(coverUrl));
   const [coverError, setCoverError] = useState(false);
   const bookCount = seriesItem.book_count ?? 0;
@@ -77,14 +79,14 @@ export const SeriesCard = ({
       >
         <div className={cn("relative", aspectClass)}>
           {/* Placeholder shown until image loads or on error */}
-          {(!coverLoaded || coverError) && (
+          {(!hasCover || !coverLoaded || coverError) && (
             <CoverPlaceholder
               className={cn("absolute inset-0 rounded-sm border border-border")}
               variant={isAudiobook ? "audiobook" : "book"}
             />
           )}
           {/* Image hidden until loaded, removed on error */}
-          {!coverError && (
+          {hasCover && !coverError && (
             <CoverImage
               alt={`${seriesItem.name} Cover`}
               className={cn(
