@@ -880,11 +880,11 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 32)
+	require.Len(t, routes, 35)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
-			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID).Replace(route.Path)
+			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID, ":page", "0").Replace(route.Path)
 			assert.Equal(t, http.StatusForbidden, f.do(user, route.Method, path, nil).Code, "%s %s %s", role, route.Method, route.Path)
 		}
 	}

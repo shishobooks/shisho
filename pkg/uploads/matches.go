@@ -157,20 +157,105 @@ func uploadMatches(ctx context.Context, db bun.IDB, uploadID int) (map[int]*mode
 	return out, nil
 }
 
-// searchFor is what a File's match is first searched for with, as Identify
-// searches a Book: the File's name, else its Book's title, with its Book's
-// first author and the File's identifiers.
-func searchFor(u matchUnit) MatchSearch {
-	f := u.first()
+// firstSearch is what a File's match is first searched for with, as
+// Identify on the added Book would search: the File's name, else the
+// Book's title, with the Book's first author and the File's identifiers,
+// as adding would read them. It also returns the File as adding would make
+// it, nil when the preview fails and the search falls back to what the
+// Upload read of the file.
+func (s *Service) firstSearch(ctx context.Context, uploadID, fileID int) (MatchSearch, *models.File, error) {
+	upload := &models.Upload{ID: uploadID}
+	if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
+		return MatchSearch{}, nil, errors.WithStack(err)
+	}
+	f := &models.UploadFile{ID: fileID}
+	if err := s.db.NewSelect().Model(f).WherePK().Scan(ctx); err != nil {
+		return MatchSearch{}, nil, errors.WithStack(err)
+	}
+	if f.UploadBookID == nil {
+		return MatchSearch{}, nil, ErrFileNotFound
+	}
+	book, err := reviewBook(ctx, s.db, upload, *f.UploadBookID)
+	if err != nil {
+		return MatchSearch{}, nil, err
+	}
+	preview, file, err := s.previewFile(ctx, upload, book.ID, fileID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return MatchSearch{}, nil, err
+		}
+		logger.FromContext(ctx).Err(err).Warn("failed to preview an uploaded file to search for", logger.Data{"upload_file_id": fileID})
+		return uploadedSearch(f, book), nil, nil
+	}
+	search := MatchSearch{Query: preview.Title}
+	if file.Name != nil && strings.TrimSpace(*file.Name) != "" {
+		search.Query = strings.TrimSpace(*file.Name)
+	}
+	if len(preview.Authors) > 0 && preview.Authors[0].Person != nil {
+		search.Author = preview.Authors[0].Person.Name
+	}
+	for _, id := range file.Identifiers {
+		search.Identifiers = append(search.Identifiers, mediafile.ParsedIdentifier{Type: id.Type, Value: id.Value})
+	}
+	return search, file, nil
+}
+
+// fillFirstSearch keeps on row what its first search is for, and gives
+// file the page count adding would read.
+func (s *Service) fillFirstSearch(ctx context.Context, uploadID int, row *models.UploadMatch, file *models.File) error {
+	first, made, err := s.firstSearch(ctx, uploadID, row.UploadFileID)
+	if err != nil {
+		return err
+	}
+	identifiers, err := json.Marshal(nonNil(first.Identifiers))
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	row.Query, row.Author, row.Identifiers = first.Query, nilIfEmpty(first.Author), identifiers
+	if made != nil {
+		file.PageCount = made.PageCount
+	}
+	return nil
+}
+
+// previewFile is the Book adding a Book of upload would make, and its File
+// made of the upload file fileID.
+func (s *Service) previewFile(ctx context.Context, upload *models.Upload, bookID, fileID int) (*models.Book, *models.File, error) {
+	user, err := s.uploadUser(ctx, upload)
+	if err != nil {
+		return nil, nil, err
+	}
+	if user == nil {
+		return nil, nil, ErrNoUpload
+	}
+	req, err := s.previewRequest(ctx, user, upload, bookID)
+	if err != nil {
+		return nil, nil, err
+	}
+	book, err := s.importer.PreviewUpload(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, file := range book.Files {
+		if file.ID == -fileID {
+			return book, file, nil
+		}
+	}
+	return nil, nil, errors.Errorf("upload file %d isn't in its Book's preview", fileID)
+}
+
+// uploadedSearch is what a File's match is searched for with when its
+// Book can't be previewed: what the Upload read of the file and its Book.
+func uploadedSearch(f *models.UploadFile, book *models.UploadBook) MatchSearch {
 	search := MatchSearch{}
 	if f.Title != nil {
 		search.Query = strings.TrimSpace(*f.Title)
 	}
 	if search.Query == "" {
-		search.Query = u.book.Title
+		search.Query = book.Title
 	}
-	if len(u.book.Authors) > 0 {
-		search.Author = u.book.Authors[0]
+	if len(book.Authors) > 0 {
+		search.Author = book.Authors[0]
 	}
 	for _, id := range f.Identifiers {
 		if typ, value, ok := strings.Cut(id, ":"); ok {
@@ -212,16 +297,13 @@ func (s *Service) syncMatches(ctx context.Context, upload *models.Upload) error 
 			row := existing[f.ID]
 			switch {
 			case row == nil || row.LibraryID != u.library:
-				search := searchFor(u)
-				identifiers, err := json.Marshal(nonNil(search.Identifiers))
-				if err != nil {
-					return errors.WithStack(err)
-				}
+				// Searched for with what's worked out when it's searched,
+				// which an empty query stands for until then.
 				if row == nil {
 					row = &models.UploadMatch{CreatedAt: now, UploadID: upload.ID, UploadFileID: f.ID}
 				}
 				row.UpdatedAt, row.LibraryID, row.SetsBook, row.Joins = now, u.library, u.setsBook, u.joins
-				row.Query, row.Author, row.Identifiers = search.Query, nilIfEmpty(search.Author), identifiers
+				row.Query, row.Author, row.Identifiers = "", nil, json.RawMessage("[]")
 				row.Status, row.Results, row.Error = models.UploadMatchStatusSearching, nil, nil
 				row.Picked, row.Draft, row.Reviewed, row.Skipped, row.Payload = nil, nil, false, false, nil
 				if row.ID == 0 {
@@ -624,12 +706,22 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 		go func(row models.UploadMatch, file *models.File) {
 			defer wg.Done()
 			defer func() { <-slots }()
-			search := plugins.IdentifySearch{Query: row.Query}
-			if row.Author != nil {
-				search.Author = *row.Author
+			searchedFor := row.Query
+			columns := []string{"status", "results", "error", "updated_at"}
+			var results *plugins.PluginSearchResponse
+			var searchErr error
+			if searchedFor == "" {
+				searchErr = s.fillFirstSearch(ctx, uploadID, &row, file)
+				columns = append(columns, "query", "author", "identifiers")
 			}
-			_ = json.Unmarshal(row.Identifiers, &search.Identifiers)
-			results, searchErr := s.importer.SearchUpload(ctx, row.LibraryID, search, file)
+			if searchErr == nil {
+				search := plugins.IdentifySearch{Query: row.Query}
+				if row.Author != nil {
+					search.Author = *row.Author
+				}
+				_ = json.Unmarshal(row.Identifiers, &search.Identifiers)
+				results, searchErr = s.importer.SearchUpload(ctx, row.LibraryID, search, file)
+			}
 			if ctx.Err() != nil {
 				// Shisho is stopping. The next start searches again.
 				return
@@ -643,11 +735,11 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 				// Only what this search was for: the user may have searched
 				// again, or moved its Book to another Library, meanwhile.
 				_, err = s.db.NewUpdate().Model(&row).
-					Column("status", "results", "error", "updated_at").
+					Column(columns...).
 					WherePK().
 					Where("status = ?", models.UploadMatchStatusSearching).
 					Where("library_id = ?", row.LibraryID).
-					Where("query = ?", row.Query).
+					Where("query = ?", searchedFor).
 					Exec(ctx)
 				if err != nil && ctx.Err() == nil {
 					log.Err(err).Error("failed to keep an uploaded file's match")

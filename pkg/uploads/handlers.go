@@ -3,13 +3,18 @@ package uploads
 import (
 	"context"
 	"net/http"
+	"os"
+	"strconv"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/auth"
+	"github.com/shishobooks/shisho/pkg/cbzpages"
+	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/pdfpages"
 )
 
 type handler struct {
@@ -19,9 +24,12 @@ type handler struct {
 // refused maps the service's refusals to what the handlers answer.
 func refused(err error) error {
 	var disabled *DisabledError
+	var cantAdd *addError
 	switch {
 	case errors.As(err, &disabled):
 		return errcodes.InvalidState(disabled.Reason)
+	case errors.As(err, &cantAdd):
+		return errcodes.InvalidState(cantAdd.reason)
 	case errors.Is(err, ErrNoUpload):
 		return errcodes.NotFound("Upload")
 	case errors.Is(err, ErrUploadOpen):
@@ -78,6 +86,10 @@ func refused(err error) error {
 		return errcodes.InvalidState("Wait until every file has arrived, answer every question, and fix or take out each book that can't be added.")
 	case errors.Is(err, ErrTracksTaken):
 		return errcodes.InvalidState("Another audiobook in this upload is already being added as Tracks of that file. Combine the two first.")
+	case errors.Is(err, ErrFilesPending):
+		return errcodes.InvalidState("Some of this book's files are still arriving, being checked, or converting. Try again once they're ready.")
+	case errors.Is(err, ErrNoPages):
+		return errcodes.InvalidState("Only CBZ and PDF files have pages")
 	}
 	return err
 }
@@ -549,4 +561,87 @@ func (h *handler) skipMatches(c echo.Context) error {
 		return refused(err)
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// preview returns the Book adding a Book in the review would make.
+func (h *handler) preview(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Preview(c.Request().Context(), user, bookID)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// fileCover serves the cover adding a file would give its File. It's read
+// from the held file on each request, which changes when the file is
+// converted again or the Book changes, so it isn't cached.
+func (h *handler) fileCover(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	data, mimeType, err := h.service.FileCover(c.Request().Context(), user, fileID)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errcodes.NotFound("Cover")
+		}
+		return refused(err)
+	}
+	if data == nil {
+		return errcodes.NotFound("Cover")
+	}
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return errors.WithStack(c.Blob(http.StatusOK, mimeType, data))
+}
+
+// filePage serves a page of a CBZ or PDF held for the Upload, as the
+// library's page route serves a File's: a size asks a PDF for a
+// thumbnail, and a CBZ's page is served whole. The held file is the
+// user's own until it's added, so nothing is cached.
+func (h *handler) filePage(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	page, err := strconv.Atoi(c.Param("page"))
+	if err != nil {
+		return errcodes.ValidationError("Invalid page number")
+	}
+	if page < 0 {
+		return errcodes.NotFound("Page")
+	}
+	size := 0
+	if value := c.QueryParam("size"); value != "" {
+		size, err = strconv.Atoi(value)
+		if err != nil || !covers.ValidThumbnailSize(size) {
+			return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
+		}
+	}
+	data, mimeType, err := h.service.FilePage(c.Request().Context(), user, fileID, page, size)
+	switch {
+	case errors.Is(err, cbzpages.ErrPageOutOfRange) || errors.Is(err, pdfpages.ErrPageOutOfRange):
+		return errcodes.NotFound("Page")
+	case err != nil && errors.Is(err, os.ErrNotExist):
+		return errcodes.NotFound("Page")
+	case err != nil:
+		return refused(err)
+	}
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return errors.WithStack(c.Blob(http.StatusOK, mimeType, data))
 }

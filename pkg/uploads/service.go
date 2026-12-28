@@ -66,6 +66,8 @@ var (
 	ErrCantCombine         = errors.New("the audiobooks can't be combined")
 	ErrTracksTaken         = errors.New("another audiobook is already being added to the file")
 	ErrStillArriving       = errors.New("files that could join the audiobook are still arriving")
+	ErrFilesPending        = errors.New("some of the book's files are still arriving, being checked, or converting")
+	ErrNoPages             = errors.New("only CBZ and PDF files have pages")
 	// ErrMislabeled is a file whose contents aren't the type its name
 	// says, such as a .cbz that is really a RAR, which only an input
 	// converter makes a Book's file of.
@@ -83,15 +85,7 @@ type Importer interface {
 	Converter
 	AudioImporter
 	MetadataImporter
-	// ParseUpload reads a held file's metadata, with the title a Book of it
-	// would get, from name when the metadata has none, and an audio file's
-	// narrators from name when its tags have none. A DRM-protected file
-	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
-	// and any other error means Shisho can't read it.
-	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
-	// UploadFileTypeSupported reports whether Shisho can open a file of
-	// fileType as a Book's file.
-	UploadFileTypeSupported(fileType string) bool
+	Reader
 	// ImportUpload imports a file placed in a Library, without enrichers,
 	// into the Book opts names or else the one a Scan would put it in. An
 	// audio file joins a File of its folder as a Track, as a Scan groups
@@ -127,6 +121,28 @@ type AudioImporter interface {
 	// A File that keeps Tracks gets grouping, when it's set, in the same
 	// change.
 	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error
+}
+
+// Reader is what an Upload needs of the worker to read held files as a
+// Scan reads files in a Library, without changing anything.
+type Reader interface {
+	// ParseUpload reads a held file's metadata, with the title a Book of it
+	// would get, from name when the metadata has none, and an audio file's
+	// narrators from name when its tags have none. A DRM-protected file
+	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
+	// and any other error means Shisho can't read it.
+	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
+	// UploadFileTypeSupported reports whether Shisho can open a file of
+	// fileType as a Book's file.
+	UploadFileTypeSupported(fileType string) bool
+	// PreviewUpload is the Book adding req's files would make, or the
+	// library's Book as adding them would leave it, read as importing them
+	// reads them, without writing anything to the database or to disk.
+	PreviewUpload(ctx context.Context, req PreviewRequest) (*models.Book, error)
+	// UploadCover is the cover importing req would give its File fileID,
+	// read into memory, with its mime type. It's nil when the File would
+	// have none.
+	UploadCover(ctx context.Context, req PreviewRequest, fileID int) (data []byte, mimeType string, err error)
 }
 
 // Converter is what an Upload needs of the worker to convert files with a

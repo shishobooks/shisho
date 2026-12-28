@@ -351,7 +351,7 @@ type UploadMatchResponse struct {
 	// Results are what the search found, null until it's done.
 	Results *plugins.PluginSearchResponse `json:"results" tstype:"PluginSearchResponse | null,required"`
 	// Picked is the result the user picked, null for the best one.
-	Picked *plugins.EnrichSearchResult `json:"picked" tstype:"EnrichSearchResult | null,required"`
+	Picked *plugins.EnrichSearchResult `json:"picked" tstype:"PluginSearchResult | null,required"`
 	// Draft is the review as the user left it, in the browser's own shape,
 	// null before they opened it.
 	Draft json.RawMessage `json:"draft" tstype:"unknown"`
@@ -381,7 +381,7 @@ type SaveMatchPayload struct {
 	UploadID int `json:"upload_id" validate:"required,min=1"`
 	// Picked is the result the user picked, null for the best one, as the
 	// search gave it.
-	Picked json.RawMessage `json:"picked" tstype:"EnrichSearchResult | null"`
+	Picked json.RawMessage `json:"picked" tstype:"PluginSearchResult | null"`
 	// Draft is the review as the user left it, in the browser's own shape.
 	Draft json.RawMessage `json:"draft" tstype:"unknown"`
 	// Reviewed is true once the user went through the match and took it.
@@ -413,4 +413,14 @@ type TakenMatch struct {
 	Sources     map[string]string `json:"sources,omitempty" validate:"omitempty,dive,oneof=plugin user" tstype:"SourceIntents"`
 	PluginScope string            `json:"plugin_scope" validate:"required"`
 	PluginID    string            `json:"plugin_id" validate:"required"`
+}
+
+// UploadBookPreview is the Book adding a Book in the review would make, as
+// GET /books/:id would return it once added: a new Book with id 0, or the
+// library's Book it joins with the files added and what adding them would
+// change. Each File not yet in a library has the negative of the id of the
+// Upload's file it's made of, or of an audiobook's first Track, which the
+// Upload's cover and page routes take.
+type UploadBookPreview struct {
+	Book models.Book `json:"book" tstype:"Book"`
 }

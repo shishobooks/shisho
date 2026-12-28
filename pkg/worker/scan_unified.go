@@ -3678,15 +3678,9 @@ func (w *Worker) extractAndSaveCover(
 
 	// No cover on disk — fall back to whatever the parser extracted from
 	// the file itself.
-	if metadata == nil || len(metadata.CoverData) == 0 {
+	normalizedData, normalizedMime, coverExt := parsedCover(metadata)
+	if normalizedData == nil {
 		return "", "", false, nil
-	}
-
-	// Normalize the cover image
-	normalizedData, normalizedMime, _ := fileutils.NormalizeImage(metadata.CoverData, metadata.CoverMimeType)
-	coverExt := ".png"
-	if normalizedMime == metadata.CoverMimeType {
-		coverExt = metadata.CoverExtension()
 	}
 
 	// Save cover
@@ -3699,6 +3693,21 @@ func (w *Worker) extractAndSaveCover(
 	}
 
 	return coverFilename, normalizedMime, false, nil
+}
+
+// parsedCover is the cover image a File gets from the cover its parser
+// read, normalized, with its mime type and the extension it's saved under,
+// or nil when the parser read none.
+func parsedCover(metadata *mediafile.ParsedMetadata) (data []byte, mimeType, ext string) {
+	if metadata == nil || len(metadata.CoverData) == 0 {
+		return nil, "", ""
+	}
+	data, mimeType, _ = fileutils.NormalizeImage(metadata.CoverData, metadata.CoverMimeType)
+	ext = ".png"
+	if mimeType == metadata.CoverMimeType {
+		ext = metadata.CoverExtension()
+	}
+	return data, mimeType, ext
 }
 
 // upgradeEnricherCover checks if an enricher provided a cover image that is
@@ -3842,6 +3851,13 @@ func (w *Worker) upgradeEnricherCover(
 // For built-in types, uses the native parsers.
 // For other types, falls back to plugin file parsers if available.
 func (w *Worker) parseFileMetadata(ctx context.Context, path, fileType string) (*mediafile.ParsedMetadata, error) {
+	return w.parseFileMetadataNamed(ctx, path, filepath.Base(path), fileType)
+}
+
+// parseFileMetadataNamed is parseFileMetadata of a file read at path that
+// is to be named name, which a CBZ's series number can come from, as when
+// an Upload's held file is read for the name it would have in a Library.
+func (w *Worker) parseFileMetadataNamed(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error) {
 	var metadata *mediafile.ParsedMetadata
 	var err error
 
@@ -3851,7 +3867,7 @@ func (w *Worker) parseFileMetadata(ctx context.Context, path, fileType string) (
 	case models.FileTypeKePub:
 		metadata, err = epub.ParseKePub(path)
 	case models.FileTypeCBZ:
-		metadata, err = cbz.Parse(path)
+		metadata, err = cbz.ParseNamed(path, name)
 	case models.FileTypeM4B:
 		metadata, err = mp4.Parse(path)
 	case models.FileTypeMP3:

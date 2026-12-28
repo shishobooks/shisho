@@ -286,7 +286,7 @@ type UploadMatch struct {
 
 	ID           int       `bun:",pk,nullzero" json:"id"`
 	CreatedAt    time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"-"`
-	UpdatedAt    time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"-"`
+	UpdatedAt    time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
 	UploadID     int       `bun:",nullzero" json:"-"`
 	UploadFileID int       `bun:",nullzero" json:"upload_file_id"`
 	LibraryID    int       `bun:",nullzero" json:"library_id"`
@@ -298,15 +298,16 @@ type UploadMatch struct {
 	Author      *string         `json:"-"`
 	Identifiers json.RawMessage `bun:",notnull,type:json" json:"-"`
 	Status      string          `bun:",nullzero" json:"status" tstype:"UploadMatchStatus"`
-	Results     json.RawMessage `bun:",type:json" json:"-"`
+	Results     json.RawMessage `bun:",nullzero,type:json" json:"-"`
 	Error       *string         `json:"error" tstype:"string | null,required"`
-	Picked      json.RawMessage `bun:",type:json" json:"-"`
-	Draft       json.RawMessage `bun:",type:json" json:"-"`
+	Picked      json.RawMessage `bun:",nullzero,type:json" json:"-"`
+	Draft       json.RawMessage `bun:",nullzero,type:json" json:"-"`
 	Reviewed    bool            `bun:",notnull" json:"reviewed"`
 	Skipped     bool            `bun:",notnull" json:"skipped"`
 	// Payload is the match as the user took it, applied once the Book is
-	// added.
-	Payload json.RawMessage `bun:",type:json" json:"-"`
+	// added. Each JSON column here is nullzero, so one left unset is NULL
+	// rather than the JSON null it would read back as a value.
+	Payload json.RawMessage `bun:",nullzero,type:json" json:"-"`
 }
 
 // UploadMetadata is a File an Upload added, and how it gets its metadata:

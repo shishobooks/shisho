@@ -70,6 +70,13 @@ type ComicPageInfo struct {
 }
 
 func Parse(path string) (*mediafile.ParsedMetadata, error) {
+	return ParseNamed(path, filepath.Base(path))
+}
+
+// ParseNamed is Parse of a file read at path that is to be named name,
+// which a series number missing from its ComicInfo is read from, as when a
+// file held elsewhere is read for the name it's given in a Library.
+func ParseNamed(path, name string) (*mediafile.ParsedMetadata, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -226,7 +233,7 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	// The filename provides a fallback atomic number group only when ComicInfo
 	// does not provide one. Never combine endpoints and units from two sources.
 	if seriesNumber == nil {
-		filenameStart, filenameEnd, filenameUnit := extractSeriesNumberFromFilename(filepath.Base(path))
+		filenameStart, filenameEnd, filenameUnit := extractSeriesNumberFromFilename(name)
 		if filenameStart != nil {
 			seriesNumber = filenameStart
 			seriesNumberEnd = filenameEnd

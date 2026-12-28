@@ -941,16 +941,41 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found",
 		},
 		{
-			name:   "settling a file the upload's matches don't list",
-			method: http.MethodPost, path: "/api/uploads/current/matches/999999",
-			body:   fmt.Sprintf(`{"upload_id":%d,"outcome":"skipped"}`, upload.ID),
-			status: http.StatusNotFound, code: "not_found", message: "File not found.",
+			name:   "saving a match for a file the upload's matches don't list",
+			method: http.MethodPut, path: "/api/uploads/current/matches/999999",
+			body:   fmt.Sprintf(`{"upload_id":%d,"skipped":true}`, upload.ID),
+			status: http.StatusNotFound, code: "not_found", message: "Match not found.",
 		},
 		{
 			name:   "adding an upload's books before any arrive",
 			method: http.MethodPost, path: "/api/uploads/current/add",
 			body:   uploadAt,
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "previewing an upload's book with no files in yet",
+			method: http.MethodGet, path: fmt.Sprintf("/api/uploads/current/books/%d/preview", asked.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "previewing a book the upload doesn't have",
+			method: http.MethodGet, path: "/api/uploads/current/books/999999/preview",
+			status: http.StatusNotFound, code: "not_found", message: "Upload book not found.",
+		},
+		{
+			name:   "a page of an upload's file still arriving",
+			method: http.MethodGet, path: fmt.Sprintf("/api/uploads/current/files/%d/pages/0", upload.Files[0].ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "a page of an upload's file by something other than a number",
+			method: http.MethodGet, path: fmt.Sprintf("/api/uploads/current/files/%d/pages/first", upload.Files[0].ID),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Invalid page number",
+		},
+		{
+			name:   "the cover of a file the upload doesn't have",
+			method: http.MethodGet, path: "/api/uploads/current/files/999999/cover",
+			status: http.StatusNotFound, code: "not_found", message: "Upload file not found.",
 		},
 		{
 			name:   "library update with a tag namespace holding a colon",

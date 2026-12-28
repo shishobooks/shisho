@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/people"
 	"github.com/shishobooks/shisho/pkg/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -285,6 +287,8 @@ func TestUpload_ReviewSearchesEachFileOnce(t *testing.T) {
 		assert.False(t, m.Joins)
 		assert.Equal(t, -m.UploadFileID, m.PreviewFileID)
 		require.NotNil(t, m.Results)
+		assert.Nil(t, m.Picked, "nothing picked until the user picks")
+		assert.JSONEq(t, "null", string(m.Draft))
 	}
 	dune := f.matchFor(resp, "Dune.epub")
 	assert.Equal(t, "Dune", dune.Search.Query)
@@ -303,6 +307,21 @@ func TestUpload_ReviewSearchesEachFileOnce(t *testing.T) {
 	assert.Len(t, f.matches(), 2)
 	assert.Len(t, f.searches(), 2)
 	assert.True(t, f.current().Reviewing)
+}
+
+func TestUpload_ReviewSearchesWithWhatAddingWouldRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{}, false)
+	person := &models.Person{LibraryID: f.lib.ID, Name: "Frank Herbert", SortName: "Herbert, Frank", SortNameSource: models.DataSourceFilepath}
+	require.NoError(t, people.NewService(f.db).CreatePerson(f.ctx, person))
+	require.NoError(t, aliases.NewService(f.db).AddAlias(f.ctx, aliases.PersonConfig, person.ID, "F. Herbert", f.lib.ID))
+
+	src := testgen.GenerateEPUB(t, t.TempDir(), "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"F. Herbert"}})
+	resp := f.review(f.sendAll(f.create(source{path: src}), source{path: src}))
+	// As Identify on the added Book would search: by the name the alias
+	// is for.
+	assert.Equal(t, "Frank Herbert", f.matchFor(resp, "Dune.epub").Search.Author)
 }
 
 func TestUpload_RestartWhileSearchingSearchesAgain(t *testing.T) {
