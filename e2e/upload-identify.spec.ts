@@ -7,7 +7,8 @@ const username = "uploadidentify";
 const password = "password123";
 
 // The fixture enricher proposes "Fixture Title" for any EPUB, so an uploaded
-// Book left on Identify waits in the matches list until it's accepted.
+// Book left on Identify shows that match on the review step, and adding it
+// applies it.
 test.describe("Identifying uploaded books", () => {
   let libraryId: number;
   let bookFile: string;
@@ -84,15 +85,14 @@ test.describe("Identifying uploaded books", () => {
     await expect(
       page.getByRole("combobox", { name: "Metadata for Needs Identifying" }),
     ).toHaveText(/Identify/);
-    await page.getByRole("button", { name: "Add 1 book", exact: true }).click();
+    await page.getByRole("button", { name: "Review metadata" }).click();
 
-    const matches = page.getByRole("list", { name: "Matches" });
-    await expect(matches.getByText("Fixture Title")).toBeVisible();
-    // The Upload stays open while its match waits.
+    // Nothing is added until the review ends.
     await expect(
-      page.getByRole("heading", { name: "Upload complete" }),
-    ).toBeHidden();
-    await matches.getByRole("button", { name: "Accept", exact: true }).click();
+      page.getByRole("heading", { name: "Review the metadata" }),
+    ).toBeVisible();
+    await expect(page.getByText("Fixture Title")).toBeVisible();
+    await page.getByRole("button", { name: "Add 1 book", exact: true }).click();
 
     await expect(
       page.getByRole("heading", { name: "Upload complete" }),

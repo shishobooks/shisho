@@ -11,6 +11,7 @@ import { setAuth } from "@/testing/auth";
 import type {
   UploadBookResponse,
   UploadFileResponse,
+  UploadMatchResponse,
   UploadMetadataResponse,
   UploadOptionsResponse,
   UploadResponse,
@@ -141,6 +142,36 @@ const uploadOf = (
           !b.left_out &&
           included(b, files, ["ready", "converting"])),
     );
+  const withAddable = books.map((b) => ({
+    ...b,
+    addable:
+      b.addable ??
+      (b.status === "review" &&
+        (b.library_path_id !== null || b.target_book_id !== null) &&
+        !b.left_out &&
+        !b.converting &&
+        b.blocked === null &&
+        !b.asking &&
+        included(b, files, ["ready"])),
+  }));
+  // As the server works it out: every file arrived and placed, nothing
+  // being added, and every Book to add can be.
+  const reviewReady =
+    !files.some(
+      (f) =>
+        ["waiting", "checking", "converting"].includes(f.status) ||
+        (f.status === "ready" && f.upload_book_id === null),
+    ) &&
+    !books.some((b) => b.status === "queued" || b.status === "adding") &&
+    !books.some((b) => b.asking) &&
+    withAddable.some((b) => b.addable) &&
+    withAddable.every(
+      (b) =>
+        b.status !== "review" ||
+        b.addable ||
+        b.left_out ||
+        !included(b, files, ["ready", "converting"]),
+    );
   return {
     id: 3,
     created_at: "",
@@ -168,7 +199,10 @@ const uploadOf = (
     files,
     audiobooks: [],
     library_books: [],
-    matches: [],
+    outcomes: [],
+    reviewing: false,
+    review_ready: reviewReady,
+    needs_review: false,
     metadata: "identify",
     questions_left: 0,
     pending,
@@ -366,11 +400,51 @@ describe("UploadPage", () => {
       within(problems).getByText("Shisho can't open .lit files."),
     ).toBeInTheDocument();
 
-    // Books are added while the big file still arrives.
+    // Nothing is added while the big file still arrives.
+    expect(
+      screen.queryByRole("button", { name: /^Add \d/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Review metadata" }),
+    ).not.toBeInTheDocument();
+    expect(writes(request)).toEqual([]);
+    void user;
+  });
+
+  it("adds every Book once each file has arrived, or goes through the metadata first", async () => {
+    const files = [
+      file(1, { upload_book_id: 1 }),
+      file(2, { upload_book_id: 2 }),
+    ];
+    const { request, user } = renderPage({
+      upload: uploadOf([book(1), book(2)], files),
+    });
+    await flush();
     await user.click(screen.getByRole("button", { name: "Add 2 books" }));
     await flush();
     expect(writes(request)).toEqual([
-      ["POST", "/uploads/current/add", { upload_id: 3, revision: 5 }],
+      [
+        "POST",
+        "/uploads/current/add",
+        { upload_id: 3, revision: 5, matches: [] },
+      ],
+    ]);
+  });
+
+  it("goes to the review step when a Book has a file to identify", async () => {
+    const upload = {
+      ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      needs_review: true,
+    };
+    const { request, user } = renderPage({ upload });
+    await flush();
+    expect(
+      screen.queryByRole("button", { name: /^Add \d/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review metadata" }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/review", { upload_id: 3, revision: 5 }],
     ]);
   });
 
@@ -1641,8 +1715,15 @@ describe("UploadPage questions and corrections", () => {
         "Books can't convert .qaw files. Choose a library that can.",
       ),
     ).toBeInTheDocument();
-    // Neither holds up the Book that can be added.
-    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeEnabled();
+    // Adding waits for both: every Book is added at once.
+    expect(
+      screen.queryByRole("button", { name: /^Add \d/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Some books can't be added yet. Fix them or take them out to continue.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("starts an Upload of files for a Book from Add files", async () => {
@@ -2597,49 +2678,55 @@ describe("UploadPage metadata", () => {
     );
   });
 
-  it("keeps the Upload open while files wait to be checked, and leads to them", async () => {
-    const scrolled = vi
-      .spyOn(HTMLElement.prototype, "scrollIntoView")
-      .mockImplementation(() => {});
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn(() => ({ matches: false })),
-    );
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      cb(0);
-      return 0;
-    });
+  it("lists each Book's matches on the review step, and goes back to the files", async () => {
     const upload = {
-      ...uploadOf(
-        [book(1, { status: "added", book_id: 41 })],
-        [file(1, { upload_book_id: 1, status: "added", file_id: 7 })],
-      ),
-      matches: [metadataOf(7, 1, "identify")],
-      pending: true,
-      complete: false,
+      ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      reviewing: true,
+      needs_review: true,
     };
-    const { user } = renderPage({
+    const match: UploadMatchResponse = {
+      id: 1,
+      updated_at: "",
+      upload_file_id: 1,
+      library_id: 1,
+      sets_book: true,
+      joins: false,
+      status: "searching",
+      error: null,
+      reviewed: false,
+      skipped: false,
+      upload_book_id: 1,
+      preview_file_id: -1,
+      search: { query: "Book 1" },
+      results: null,
+      picked: null,
+      draft: null,
+    };
+    const { request, user } = renderPage({
       upload,
       uploadOptions: identifying,
       get: (path) =>
-        path === "/books/41"
-          ? { id: 41, library_id: 1, title: "Book 1", files: [] }
-          : [],
+        path === "/uploads/current/matches"
+          ? { matches: [match] }
+          : path === "/uploads/current/books/1/preview"
+            ? { book: { id: 0, title: "Book 1", files: [] } }
+            : undefined,
     });
     await flush();
 
-    expect(screen.getByText("1 file to review")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Finish upload|Done/ }),
-    ).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Review 1 file" }));
-    await flush();
-    expect(scrolled).toHaveBeenCalled();
-    expect(
-      screen.getByRole("heading", {
-        name: /Review the matches|Unmatched files/,
-      }),
+      screen.getByRole("heading", { name: "Review the metadata" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Searching for 1 file")).toBeInTheDocument();
+    // Adding waits for the searches, so no match is missed.
+    expect(screen.getByRole("button", { name: "Add 1 book" })).toBeDisabled();
+    expect(screen.getByText("Sets the book's details")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+    await flush();
+    expect(writes(request)).toEqual([
+      ["POST", "/uploads/current/arrange", { upload_id: 3, revision: 5 }],
+    ]);
   });
 
   it("says what came of each file once added", async () => {
@@ -2662,7 +2749,7 @@ describe("UploadPage metadata", () => {
           }),
         ],
       ),
-      matches: [
+      outcomes: [
         metadataOf(7, 1, "accepted"),
         metadataOf(8, 1, "filled", {
           mode: "automatic",

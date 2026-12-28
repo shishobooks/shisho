@@ -1,0 +1,241 @@
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { reviewPayload } from "@/components/library/identify-review";
+import type { PluginSearchResult } from "@/hooks/queries/plugins";
+import { API } from "@/libraries/api";
+import {
+  DataSourceEPUBMetadata,
+  FileRoleMain,
+  FileTypeEPUB,
+  type Book,
+  type File,
+  type UploadMatchResponse,
+} from "@/types";
+
+import {
+  isWeak,
+  resultOf,
+  summarizeChanges,
+  takenMatches,
+} from "./uploadMatchReview";
+
+const file = (overrides: Partial<File> = {}): File =>
+  ({
+    id: -5,
+    book_id: 0,
+    library_id: 1,
+    filepath: "/library/Dune/Dune.epub",
+    file_type: FileTypeEPUB,
+    file_role: FileRoleMain,
+    filesize_bytes: 1000,
+    created_at: "",
+    updated_at: "2024-01-01T00:00:00Z",
+    narrators: [],
+    identifiers: [],
+    ...overrides,
+  }) as File;
+
+// The preview of a Book not added yet: id 0, its Files negative.
+const preview = (overrides: Partial<Book> = {}): Book =>
+  ({
+    id: 0,
+    library_id: 1,
+    filepath: "/library/Dune",
+    title: "Dune: Deluxe Edition",
+    // As parsed from the file, which a match may replace.
+    title_source: DataSourceEPUBMetadata,
+    sort_title: "",
+    sort_title_source: DataSourceEPUBMetadata,
+    author_source: DataSourceEPUBMetadata,
+    authors: [{ role: "", person: { name: "Frank Herbert" } }],
+    files: [file()],
+    created_at: "",
+    updated_at: "",
+    ...overrides,
+  }) as Book;
+
+const result = (
+  overrides: Partial<PluginSearchResult> = {},
+): PluginSearchResult => ({
+  title: "Dune",
+  subtitle: "",
+  authors: [{ name: "Frank Herbert" }],
+  narrators: [],
+  series: "",
+  genres: [],
+  tags: [],
+  description: "",
+  publisher: "Ace",
+  url: "",
+  cover_mime_type: "",
+  cover_url: "",
+  duration: 0,
+  bitrate_bps: 0,
+  identifiers: [],
+  chapters: [],
+  plugin_scope: "local",
+  plugin_id: "alpha",
+  plugin_name: "Alpha",
+  confidence: 0.95,
+  ...overrides,
+});
+
+const match = (
+  overrides: Partial<UploadMatchResponse> = {},
+): UploadMatchResponse => ({
+  id: 1,
+  updated_at: "",
+  upload_file_id: 5,
+  library_id: 1,
+  sets_book: true,
+  joins: false,
+  status: "found",
+  error: null,
+  reviewed: false,
+  skipped: false,
+  upload_book_id: 2,
+  preview_file_id: -5,
+  search: { query: "Dune" },
+  results: { results: [result()], total_plugins: 1 },
+  picked: null,
+  draft: null,
+  ...overrides,
+});
+
+const pageUrl = () => "";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("upload matches", () => {
+  it("uses the result picked, else the best", () => {
+    const low = result({ title: "Dune Messiah", confidence: 0.5 });
+    const m = match({
+      results: { results: [low, result()], total_plugins: 1 },
+    });
+    expect(resultOf(m)?.title).toBe("Dune");
+    expect(resultOf({ ...m, picked: low })?.title).toBe("Dune Messiah");
+    expect(
+      resultOf(match({ results: { results: [], total_plugins: 1 } })),
+    ).toBeUndefined();
+  });
+
+  it("calls a result weak only under its library's scan threshold", () => {
+    expect(isWeak(result({ confidence: 0.5 }))).toBe(false);
+    expect(isWeak(result({ confidence: 0.5, confidence_threshold: 0.8 }))).toBe(
+      true,
+    );
+    expect(isWeak(result({ confidence: 0.9, confidence_threshold: 0.8 }))).toBe(
+      false,
+    );
+  });
+
+  it("adds what Identify's review would apply, for the matches not skipped", async () => {
+    const book = preview();
+    vi.spyOn(API, "request").mockResolvedValue({ book });
+    const queryClient = new QueryClient();
+    const taken = match();
+    const skipped = match({ upload_file_id: 6, skipped: true });
+    const nothing = match({
+      upload_file_id: 7,
+      results: { results: [], total_plugins: 1 },
+    });
+
+    const out = await takenMatches(
+      queryClient,
+      [taken, skipped, nothing],
+      pageUrl,
+      () => "Dune.epub",
+    );
+
+    const expected = await reviewPayload({
+      book,
+      fileId: -5,
+      result: result(),
+      pageUrl,
+    });
+    if (!("payload" in expected)) throw new Error("no payload");
+    expect(out).toEqual({
+      taken: [
+        {
+          file_id: 5,
+          fields: expected.payload.fields,
+          file_name: expected.payload.file_name,
+          sources: expected.payload.sources,
+          plugin_scope: "local",
+          plugin_id: "alpha",
+        },
+      ],
+    });
+    // The colon is part of the title the match replaces.
+    expect(expected.payload.fields.title).toBe("Dune");
+  });
+
+  it("leaves the Book's fields to the File that sets them", async () => {
+    const book = preview();
+    vi.spyOn(API, "request").mockResolvedValue({ book });
+    const out = await takenMatches(
+      new QueryClient(),
+      [match({ sets_book: false })],
+      pageUrl,
+      () => "Dune.epub",
+    );
+    if (!("taken" in out)) throw new Error(out.error);
+    expect(out.taken[0].fields).not.toHaveProperty("title");
+    expect(out.taken[0].fields.publisher).toBe("Ace");
+  });
+
+  it("names the file whose review can't be applied", async () => {
+    vi.spyOn(API, "request").mockResolvedValue({ book: preview() });
+    const draft = { title: "", decisions: { title: true } };
+    const out = await takenMatches(
+      new QueryClient(),
+      [match({ draft: draft as unknown })],
+      pageUrl,
+      () => "Dune.epub",
+    );
+    expect(out).toEqual({ error: "Dune.epub: Title cannot be blank" });
+  });
+
+  it("shows a title, authors, and series change, and counts the rest", () => {
+    const book = preview();
+    const summary = summarizeChanges(
+      book,
+      [
+        {
+          match: match(),
+          payload: {
+            book_id: 0,
+            fields: {
+              title: "Dune",
+              authors: [{ name: "Frank Herbert" }, { name: "Brian Herbert" }],
+              series: [{ name: "Dune", number: 1 }],
+              publisher: "Ace",
+            },
+            plugin_scope: "local",
+            plugin_id: "alpha",
+          },
+        },
+      ],
+      () => "",
+    );
+    expect(summary.shown).toEqual([
+      {
+        key: "title",
+        label: "Title",
+        from: "Dune: Deluxe Edition",
+        to: "Dune",
+      },
+      {
+        key: "authors",
+        label: "Authors",
+        from: "Frank Herbert",
+        to: "Frank Herbert, Brian Herbert",
+      },
+      { key: "series", label: "Series", from: undefined, to: "Dune #1" },
+    ]);
+    expect(summary.more).toBe(1);
+  });
+});

@@ -55,24 +55,24 @@ The original is kept as a supplement of the book unless the plugin has [Delete o
 
 ### Metadata
 
-When the library a book goes to has [metadata plugins](./plugins/overview.md), choose under **Metadata** how its files are filled in once added:
+When the library a book goes to has [metadata plugins](./plugins/overview.md), choose under **Metadata** how its files are filled in:
 
-- **Identify** lists each file's best match for you to review, as [Identify](./metadata.md#editing-and-identify) does on a book page.
-- **Automatic** applies the match a scan would apply, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold.
+- **Identify** shows each file's best match for you to review before the book is added, as [Identify](./metadata.md#editing-and-identify) does on a book page.
+- **Automatic** applies the match a scan would apply once the book is added, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold.
 
 With a role that can't edit books, your books are filled in automatically. A library without metadata plugins offers no choice; edit its books once they're added.
 
+### Review the Metadata
+
+Once every file has arrived and every question is answered, choose **Review metadata** to see what each book's matches change, or **Add books** when no book is on **Identify**. Choose **Review** on a book to check or change its matches in Identify; what you apply there is kept, not yet written. **Skip all** keeps each file's own metadata, and **Back** returns to the books with your choices kept.
+
+The first file of a new book fills in the book's title, authors, and series. Its other files, and files added to a book you already have, change only their own details unless you tick the book's.
+
+Adding the books applies every match not skipped, weak ones included, so look over those marked **Weak** first.
+
 ## Add the Books
 
-You can add books as soon as their files arrive, while others are still sending. Files that arrive later for a book already added, such as the rest of its folder, join it. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
-
-### Review the Matches
-
-Files on **Identify** are listed under **Review the matches** once their books are added, the least certain first. Change any match as in Identify, then accept the rest at once, or choose **Skip all** to keep each file's own metadata. A file with no match can be searched for again.
-
-A book's second file, or a file added to a book you already have, changes only its own details unless you tick the book's.
-
-The upload stays open until every listed file is settled, and **Continue upload** on the library page leads back to it. Your picks and changes last while you use the rest of Shisho, but reloading the page loses them and searches the unsettled files again.
+Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
 
 ### Discard an Upload
 

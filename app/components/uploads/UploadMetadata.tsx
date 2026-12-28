@@ -79,7 +79,7 @@ export const MetadataOutcome = ({
   const icon =
     match.state === "filling" ? (
       <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-    ) : match.state === "waiting" || match.state === "identify" ? (
+    ) : match.state === "waiting" ? (
       <Clock aria-hidden="true" className="size-3.5" />
     ) : match.state === "failed" || match.state === "no_match" ? (
       <AlertTriangle

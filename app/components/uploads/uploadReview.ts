@@ -330,7 +330,6 @@ export const questionsOf = (upload: UploadResponse): Question[] => {
 };
 
 const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
-  identify: "Waiting for you",
   waiting: "Not filled in yet",
   filling: "Filling in…",
   filled: "Filled in automatically",
@@ -338,7 +337,6 @@ const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
   failed: "Couldn't be filled in",
   accepted: "Identified",
   skipped: "Kept the file's metadata",
-  edited: "Edited by hand",
 };
 
 /** What came of filling in a File's metadata, in a few words, said of
@@ -370,4 +368,4 @@ export const matchOfFile = (
 ) =>
   file.file_id === null
     ? undefined
-    : upload.matches.find((m) => m.file_id === file.file_id);
+    : upload.outcomes.find((m) => m.file_id === file.file_id);

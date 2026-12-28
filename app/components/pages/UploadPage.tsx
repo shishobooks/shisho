@@ -58,7 +58,6 @@ import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import { TypeBadge } from "@/components/uploads/TypeBadge";
 import { AudiobookRows } from "@/components/uploads/UploadAudiobook";
 import { UploadDropTarget } from "@/components/uploads/uploadEntry";
-import { UploadMatches } from "@/components/uploads/UploadMatches";
 import {
   MenuSlot,
   MenuSpace,
@@ -84,6 +83,7 @@ import {
   outcomeLabel,
   questionsOf,
 } from "@/components/uploads/uploadReview";
+import { ReviewBar, ReviewList } from "@/components/uploads/UploadReviewStep";
 import { useBook } from "@/hooks/queries/books";
 import {
   useAddUploadBooks,
@@ -101,6 +101,7 @@ import {
   useSetUploadFileMetadata,
   useSetUploadFileRole,
   useSetUploadMetadata,
+  useStartUploadReview,
   useUploadOptions,
 } from "@/hooks/queries/uploads";
 import { useCan } from "@/hooks/useCan";
@@ -1593,6 +1594,7 @@ const Review = ({
   const sending = useTransfers();
   const send = useSendChosenFiles(libraryId, upload.book_id ?? undefined);
   const add = useAddUploadBooks();
+  const startReview = useStartUploadReview();
   const finish = useFinishUpload();
   const discard = useDiscardUpload();
   const navigate = useNavigate();
@@ -1604,7 +1606,7 @@ const Review = ({
   // Identify lists the Books it searches for, and applying a match edits
   // them.
   const canIdentify = useCan(["books:read", "books:write"]);
-  const hasMatches = upload.matches.length > 0;
+  const hasMatches = upload.outcomes.length > 0;
   const column = useMemo<MetadataColumn | undefined>(() => {
     const any = destinations.some((d) => d.identifies);
     // Shown to those who can choose, or edit what plugins can't fill in,
@@ -1621,8 +1623,7 @@ const Review = ({
             ),
     };
   }, [canIdentify, destinations, hasMatches]);
-  const toCheck = upload.matches.filter((m) => m.state === "identify").length;
-  const filling = upload.matches.filter(
+  const filling = upload.outcomes.filter(
     (m) => m.state === "waiting" || m.state === "filling",
   ).length;
   // The Upload a discard was asked for: the confirmation closes if the
@@ -1719,6 +1720,14 @@ const Review = ({
   }, [upload]);
   const ready = pending.filter((b) => b.addable);
   const adding = pending.filter((b) => b.status !== "review").length;
+  // Going through the matches before adding, once every file has arrived
+  // and every question is answered (ADR 0040).
+  const reviewing = upload.reviewing && adding === 0;
+  // Some Books can't be added as they are, which adding waits for.
+  const stuck =
+    !upload.review_ready &&
+    upload.questions_left === 0 &&
+    pending.some((b) => b.status === "review" && !b.addable);
   const done = uploadIsDone(upload);
   // Nothing to arrive or add, though what was taken out can still be put
   // back until the user finishes it.
@@ -1766,9 +1775,15 @@ const Review = ({
       )}
 
       <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+        {reviewing && <ReviewBar upload={upload} />}
         {/* As tall as the button beside it, so the card keeps its height
             when the button goes. */}
-        <div className="flex min-h-9 min-w-0 grow flex-col justify-center space-y-2">
+        <div
+          className={cn(
+            "flex min-h-9 min-w-0 grow flex-col justify-center space-y-2",
+            reviewing && "hidden",
+          )}
+        >
           {waiting.length > 0 ? (
             <>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -1817,16 +1832,6 @@ const Review = ({
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
                   Checking {formatCount(arriving.length, "file")}
                 </>
-              ) : toCheck > 0 ? (
-                <>
-                  {formatCount(toCheck, "file")} to review
-                  {filling > 0 && (
-                    <span className="font-normal text-muted-foreground">
-                      {formatCount(filling, "more file")} to fill in
-                      automatically
-                    </span>
-                  )}
-                </>
               ) : filling > 0 ? (
                 <>
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
@@ -1862,6 +1867,11 @@ const Review = ({
                     </Button>
                   )}
                 </>
+              ) : stuck ? (
+                <span className="font-normal text-amber-700 dark:text-amber-400">
+                  Some books can't be added yet. Fix them or take them out to
+                  continue.
+                </span>
               ) : (
                 <>
                   <Check
@@ -1874,7 +1884,7 @@ const Review = ({
             </div>
           )}
         </div>
-        {idle && (
+        {idle && !reviewing && (
           <Button
             className="shrink-0"
             disabled={finish.isPending}
@@ -1913,16 +1923,7 @@ const Review = ({
             {done ? "Done" : "Finish upload"}
           </Button>
         )}
-        {toCheck > 0 && !firstQuestion && (
-          <Button
-            className="shrink-0"
-            onClick={() => scrollToSection("upload-matches")}
-            variant={ready.length > 0 ? "outline" : "default"}
-          >
-            Review {formatCount(toCheck, "file")}
-          </Button>
-        )}
-        {firstQuestion ? (
+        {reviewing ? null : firstQuestion ? (
           <Button
             className="shrink-0"
             onClick={() => scrollToSection(firstQuestion.id)}
@@ -1931,12 +1932,26 @@ const Review = ({
             {formatCount(upload.questions_left, "question")} left
           </Button>
         ) : (
-          ready.length > 0 && (
+          upload.review_ready &&
+          (upload.needs_review ? (
+            <Button
+              className="shrink-0"
+              disabled={startReview.isPending}
+              onClick={() =>
+                startReview.mutate(undefined, {
+                  onError: (err) =>
+                    toastRequestError(err, "Failed to start the review"),
+                })
+              }
+            >
+              Review metadata
+            </Button>
+          ) : (
             <Button
               className="shrink-0"
               disabled={add.isPending}
               onClick={() =>
-                add.mutate(undefined, {
+                add.mutate([], {
                   onError: (err) =>
                     toastRequestError(err, "Failed to add the books"),
                 })
@@ -1944,19 +1959,21 @@ const Review = ({
             >
               Add {describeAdding(upload, ready)}
             </Button>
-          )
+          ))
         )}
       </div>
 
-      <UploadQuestions
-        libraryName={libraryName}
-        questions={questions}
-        upload={upload}
-      />
+      {reviewing && <ReviewList destinations={destinations} upload={upload} />}
 
-      {canIdentify && <UploadMatches upload={upload} />}
+      {!reviewing && (
+        <UploadQuestions
+          libraryName={libraryName}
+          questions={questions}
+          upload={upload}
+        />
+      )}
 
-      {(books.length > 0 || arriving.length > 0) && (
+      {!reviewing && (books.length > 0 || arriving.length > 0) && (
         <section className="@container space-y-3" id="upload-books">
           <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
             {describeAdding(upload, books) || "Books"}
@@ -1990,9 +2007,13 @@ const Review = ({
           </div>
         </section>
       )}
-      {leftOut.length > 0 && <LeftOut items={leftOut} />}
-      {problems.length > 0 && <Problems items={problems} upload={upload} />}
-      {removed.length > 0 && <Removed canPutBack={!done} items={removed} />}
+      {!reviewing && leftOut.length > 0 && <LeftOut items={leftOut} />}
+      {!reviewing && problems.length > 0 && (
+        <Problems items={problems} upload={upload} />
+      )}
+      {!reviewing && removed.length > 0 && (
+        <Removed canPutBack={!done} items={removed} />
+      )}
 
       <ConfirmDialog
         confirmLabel="Discard upload"

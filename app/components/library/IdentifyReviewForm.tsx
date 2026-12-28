@@ -140,6 +140,13 @@ interface IdentifyReviewFormProps {
   onApplied?: () => void;
   /** Told when applying starts and ends. */
   onApplyingChange?: (applying: boolean) => void;
+  /**
+   * Applies the review in place of the server, as an Upload keeps it for a
+   * Book not added yet. A rejection keeps the review open.
+   */
+  onApply?: (draft: IdentifyDraft) => Promise<void>;
+  /** Says which File this is, in place of the count of the Book's Files. */
+  fileCaption?: React.ReactNode;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +341,8 @@ export function IdentifyReviewForm({
   onDraftChange,
   onApplyingChange,
   onApplied,
+  onApply,
+  fileCaption,
 }: IdentifyReviewFormProps) {
   const filePageUrl = useFilePageUrl();
   // Prefixes the ids that link each FieldRow label to its control.
@@ -341,6 +350,8 @@ export function IdentifyReviewForm({
   const file = findFile(book, fileId);
   const anyCBZ = hasAnyCBZFile(book);
   const applyMutation = usePluginApply();
+  const [keeping, setKeeping] = useState(false);
+  const applying = applyMutation.isPending || keeping;
   const { data: pluginIdentifierTypes } = usePluginIdentifierTypes();
 
   // The plugin's field settings as the search result reports them.
@@ -945,6 +956,21 @@ export function IdentifyReviewForm({
       cover,
     });
 
+    if (onApply) {
+      setKeeping(true);
+      onApplyingChange?.(true);
+      try {
+        await onApply(liveDraft);
+        (onApplied ?? onClose)();
+      } catch (err) {
+        toastRequestError(err, "Failed to keep the match");
+      } finally {
+        setKeeping(false);
+        onApplyingChange?.(false);
+      }
+      return;
+    }
+
     onApplyingChange?.(true);
     try {
       const result = await applyMutation.mutateAsync(payload);
@@ -1059,7 +1085,7 @@ export function IdentifyReviewForm({
             Identify {book.title}
           </h3>
           <p className="truncate text-xs text-muted-foreground">
-            {formatCount(mainFileCount, "file")} ·{" "}
+            {fileCaption ?? formatCount(mainFileCount, "file")} ·{" "}
             {formatCount(proposedChangesCount, "change")} proposed
           </p>
         </div>
@@ -2029,7 +2055,7 @@ export function IdentifyReviewForm({
             </strong>
           </span>
           <Button
-            disabled={applyMutation.isPending}
+            disabled={applying}
             onClick={onClose}
             size="sm"
             type="button"
@@ -2039,7 +2065,7 @@ export function IdentifyReviewForm({
           </Button>
           <Button
             disabled={
-              applyMutation.isPending ||
+              applying ||
               totalChanges === 0 ||
               titleValidationError !== undefined ||
               seriesValidationError !== undefined ||
@@ -2053,7 +2079,7 @@ export function IdentifyReviewForm({
             {genresPending || tagsPending ? (
               <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
             ) : null}
-            {applyMutation.isPending ? (
+            {applying ? (
               <>
                 <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                 Applying…
