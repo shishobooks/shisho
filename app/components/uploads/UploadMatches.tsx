@@ -731,18 +731,21 @@ export const UploadMatches = ({ upload }: { upload: UploadResponse }) => {
       <ConfirmDialog
         confirmLabel="Skip all"
         description={
-          `${formatCount(waiting.length, "file")} will keep the metadata in ${waiting.length === 1 ? "it" : "them"}.` +
+          `Each file listed keeps its own metadata, ${formatCount(waiting.length, "file")} in all.` +
           (changed > 0
             ? ` What you picked or changed for ${formatCount(changed, "file")} is lost.`
             : "")
         }
         isPending={skipAll.isPending}
         onConfirm={() =>
-          skipAll.mutate(undefined, {
-            onError: (err) =>
-              toastRequestError(err, "Failed to skip the files"),
-            onSettled: () => setConfirmingSkip(false),
-          })
+          skipAll.mutate(
+            waiting.map((m) => m.file_id),
+            {
+              onError: (err) =>
+                toastRequestError(err, "Failed to skip the files"),
+              onSuccess: () => setConfirmingSkip(false),
+            },
+          )
         }
         onOpenChange={setConfirmingSkip}
         open={confirmingSkip}

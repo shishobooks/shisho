@@ -22,7 +22,7 @@ As files arrive, Shisho groups them into books by title and author, whichever fo
 
 Each book starts in the library you uploaded from, and you can send any book to another library or library folder you can access. Your choices save as you make them, so you can leave and come back.
 
-You can put back files you remove, alone or with their book, until you add the rest of the upload or finish it. Removing everything doesn't end the upload, so choose **Finish upload** when you're done. Once every book is added, the button says **Done**.
+You can put back files you remove, alone or with their book, until you add the rest of the upload or finish it. Removing everything doesn't end the upload, so choose **Finish upload** when you're done.
 
 If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
 
@@ -57,18 +57,18 @@ The original is kept as a supplement of the book unless the plugin has [Delete o
 
 When the library a book goes to has [metadata plugins](./plugins/overview.md), choose under **Metadata** how its files are filled in once added:
 
-- **Identify** lists each file's best match for you to check, as [Identify](./metadata.md#editing-and-identify) does on a book page.
-- **Automatic** applies the match a scan would apply, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold. A file whose plugins failed says **Couldn't be filled in**, with the reason.
+- **Identify** lists each file's best match for you to review, as [Identify](./metadata.md#editing-and-identify) does on a book page.
+- **Automatic** applies the match a scan would apply, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold.
 
 With a role that can't edit books, your books are filled in automatically. A library without metadata plugins offers no choice; edit its books once they're added.
 
 ## Add the Books
 
-You can add books as soon as their files arrive, while others are still sending. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
+You can add books as soon as their files arrive, while others are still sending. Files that arrive later for a book already added, such as the rest of its folder, join it. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
 
 ### Review the Matches
 
-Files on **Identify** are listed under **Review the matches** once their books are added, the least certain first. **Review** opens a match to change its fields or pick another result, as in Identify, and **Accept** applies it. The button above the list, such as **Accept 5 matches**, applies them all at once, and **Skip all** keeps each file's own metadata. A file can also be skipped alone or edited by hand. Files with no match are listed under **Unmatched files**, where you can search again.
+Files on **Identify** are listed under **Review the matches** once their books are added, the least certain first. Change any match as in Identify, then accept the rest at once, or choose **Skip all** to keep each file's own metadata. A file with no match can be searched for again.
 
 A book's second file, or a file added to a book you already have, changes only its own details unless you tick the book's.
 

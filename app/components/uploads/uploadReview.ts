@@ -166,6 +166,26 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
   return files.map((f, i) => [...parts[i].slice(shared), name(f)].join("/"));
 };
 
+/**
+ * Where each Track of a Book's audiobooks is, by file id: among all of
+ * them, so those split from one keep the disc folders that tell them apart.
+ */
+export const audiobookPaths = (
+  upload: UploadResponse,
+  bookId: number,
+): Map<number, string> => {
+  const byId = new Map(upload.files.map((f) => [f.id, f]));
+  const included = new Set(includedFiles(upload, bookId).map((f) => f.id));
+  const tracks = audiobooksOf(upload, bookId).flatMap((a) =>
+    a.file_ids.flatMap((id) => {
+      const f = byId.get(id);
+      return f && included.has(id) ? [f] : [];
+    }),
+  );
+  const paths = trackPaths(tracks);
+  return new Map(tracks.map((f, i) => [f.id, paths[i]]));
+};
+
 /** An Upload's file as a row of a Track order list. */
 export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => {
   const name = f.converted_name ?? f.name;

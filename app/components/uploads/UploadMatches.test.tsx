@@ -374,7 +374,10 @@ describe("UploadMatches", () => {
     await flush();
 
     expect(writes(request)).toEqual([
-      ["/uploads/current/matches/skip", { upload_id: 3 }],
+      [
+        "/uploads/current/matches/skip",
+        { upload_id: 3, file_ids: [11, 21, 31] },
+      ],
     ]);
   });
 

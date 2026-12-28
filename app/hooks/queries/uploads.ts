@@ -14,6 +14,7 @@ import type {
   MovePayload,
   SetDestinationPayload,
   SettlePayload,
+  SkipAllPayload,
   UploadBookAnswer,
   UploadCopyAnswer,
   UploadMetadataMode,
@@ -372,12 +373,16 @@ export const useSettleUploadMatch = () =>
       } satisfies SettlePayload),
   );
 
-/** Ends the list of matches, every File keeping its metadata. */
+/**
+ * Ends the list of matches, every File the user was shown keeping its
+ * metadata. One listed since stays.
+ */
 export const useSkipUploadMatches = () =>
-  useSettleChange<void>((_, uploadId) =>
+  useSettleChange<number[]>((fileIds, uploadId) =>
     API.request("POST", "/uploads/current/matches/skip", {
       upload_id: uploadId,
-    }),
+      file_ids: fileIds,
+    } satisfies SkipAllPayload),
   );
 
 export const useAddUploadBooks = () =>

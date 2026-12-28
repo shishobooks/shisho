@@ -300,13 +300,16 @@ describe("IdentifyBookDialog search sequencing", () => {
           plugin_scope: "test",
           plugin_id: "books",
           plugin_name: "Books",
-          message: "Timeout",
+          message:
+            "metadataEnricher.search failed: Error: Timeout at search (<eval>:2:9(3))",
         },
       ],
     });
     expect(
       await screen.findByText("Books (test/books) failed"),
     ).toBeInTheDocument();
+    // Without the hook it was in or the plugin's stack.
+    expect(screen.getByText("Timeout")).toBeInTheDocument();
     expect(
       screen.getByText(
         "Searched Books (first/books) and Books (second/books).",

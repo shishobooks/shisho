@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -333,6 +334,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			return &addError{reason: "This book isn't in any of its library's folders."}
 		}
 		folder, root = place.dir, place.rootPath
+		readFolderAs = numberedAs(folder, target)
 	}
 	if reason := pathProblem(root); reason != nil {
 		return &addError{reason: *reason}
@@ -821,8 +823,9 @@ func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
 // makeFolder makes the Book's own folder in the Library path, named as an
 // organized Book's folder is and never one that exists or a Book has, and
 // claims it from Scans and the folder monitor until release is called.
-// When the name had to be numbered, readAs is the name it would have had.
-func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (dir, readAs string, release func(), err error) {
+// When the name had to be numbered, it also returns the name it would
+// have had.
+func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (string, string, func(), error) {
 	fileType := ""
 	if files[0].FileType != nil {
 		fileType = *files[0].FileType
@@ -854,11 +857,35 @@ func (s *Service) makeFolder(ctx context.Context, root string, book *models.Uplo
 			return "", "", nil, errors.WithStack(err)
 		}
 		if n > 1 {
-			readAs = base
+			return dir, base, release, nil
 		}
-		return dir, readAs, release, nil
+		return dir, "", release, nil
 	}
 	return "", "", nil, errors.Errorf("no free folder name for %q in %s", base, root)
+}
+
+// numberedFolder is a folder name makeFolder numbered.
+var numberedFolder = regexp.MustCompile(`^(.+) \((\d+)\)$`)
+
+// numberedAs is the name a Book's folder would have had when it's numbered
+// as makeFolder numbers one, named for the Book, so the files added to it
+// later are named as its first were.
+func numberedAs(dir string, b *models.Book) string {
+	m := numberedFolder.FindStringSubmatch(filepath.Base(dir))
+	if m == nil {
+		return ""
+	}
+	for _, fileType := range append(mainFileTypes(b), "") {
+		name := fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{
+			AuthorNames: authorNames(b),
+			Title:       b.Title,
+			FileType:    fileType,
+		})
+		if name == m[1] {
+			return name
+		}
+	}
+	return ""
 }
 
 // placedName is the name a file is given in its Book's folder: its own,

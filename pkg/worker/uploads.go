@@ -86,8 +86,7 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 	if opts.Supplement {
 		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
 	}
-	ctx = withUploadImport(ctx, opts.KeepFileIDs, opts.OneOfTracks)
-	uploadImportFrom(ctx).readFolderAs = opts.ReadFolderAs
+	ctx = withUploadImport(ctx, uploadImport{oneOfTracks: opts.OneOfTracks, readFolderAs: opts.ReadFolderAs}, opts.KeepFileIDs...)
 	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
@@ -120,12 +119,12 @@ type uploadImport struct {
 	readFolderAs string
 }
 
-func withUploadImport(ctx context.Context, keep []int, oneOfTracks bool) context.Context {
-	ui := &uploadImport{keep: map[int]bool{}, oneOfTracks: oneOfTracks}
+func withUploadImport(ctx context.Context, ui uploadImport, keep ...int) context.Context {
+	ui.keep = map[int]bool{}
 	for _, id := range keep {
 		ui.keep[id] = true
 	}
-	return withBookOrganizeDeferred(context.WithValue(ctx, uploadImportKey{}, ui))
+	return withBookOrganizeDeferred(context.WithValue(ctx, uploadImportKey{}, &ui))
 }
 
 func uploadImportFrom(ctx context.Context) *uploadImport {
@@ -148,7 +147,7 @@ func keptByUpload(ctx context.Context, fileID int) bool {
 // recording beside another of the same narrators, is pinned too, so later
 // Scans keep it (ADR 0035).
 func (w *Worker) ArrangeUploadedAudio(ctx context.Context, bookID int, groups [][]int) error {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	owners := func() (map[int]*models.File, []*models.File, error) {
 		book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
 		if err != nil {
@@ -299,7 +298,7 @@ func scanRegroups(file *models.File, files []*models.File) bool {
 // order, as soon as they're stored and before organizing renames them, and
 // they're returned too.
 func (w *Worker) JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []uploads.TrackSlot, stored func(trackIDs []int) error) ([]int, error) {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if err != nil {
 		return nil, err
@@ -416,7 +415,7 @@ func (w *Worker) unpinIfScanAgrees(ctx context.Context, fileID int) error {
 // it, when grouping is set. A File left with none is scanned, which removes
 // it and, with its last File, the Book.
 func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if errors.Is(err, errcodes.NotFound("File")) {
 		return nil

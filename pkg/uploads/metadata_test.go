@@ -318,7 +318,15 @@ func TestUpload_SkipAllEndsTheListAndLetsAutomaticFilesRun(t *testing.T) {
 	require.Len(t, resp.Matches, 3)
 	assert.Equal(t, models.UploadMetadataStateWaiting, metadataOf(t, resp, libraryFile(t, resp, "01 Dune.mp3")).State)
 
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID})
+	// Only the files the user was shown are skipped, so one listed since
+	// waits for them.
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID, FileIDs: []int{libraryFile(t, resp, "Dune.epub")}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = f.current()
+	assert.Equal(t, models.UploadMetadataStateSkipped, metadataOf(t, resp, libraryFile(t, resp, "Dune.epub")).State)
+	assert.Equal(t, models.UploadMetadataStateIdentify, metadataOf(t, resp, libraryFile(t, resp, "Neuromancer.epub")).State)
+
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID, FileIDs: []int{libraryFile(t, resp, "Neuromancer.epub")}})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	f.service().Wait()
 	resp = f.current()

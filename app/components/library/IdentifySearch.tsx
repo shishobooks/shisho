@@ -32,7 +32,10 @@ import { getIdentifierUrl } from "@/utils/identifiers";
 import { pageThumbnailSize, type PageSourceFile } from "@/utils/pageUrl";
 import { formatSeriesNumber } from "@/utils/seriesNumber";
 
-import { computeIdentifyEmptyState } from "./identify-utils";
+import {
+  computeIdentifyEmptyState,
+  pluginFailureReason,
+} from "./identify-utils";
 
 export function IdentifySearchFields({
   query,
@@ -252,7 +255,7 @@ export function IdentifySearchResults({
                         className="text-muted-foreground break-words"
                         title={err.message}
                       >
-                        {err.message}
+                        {pluginFailureReason(err.message)}
                       </p>
                     </div>
                   </div>

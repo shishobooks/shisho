@@ -82,7 +82,7 @@ import {
   combinableFileGroups,
 } from "@/utils/audioGrouping";
 import { getOwnCoverShape } from "@/utils/coverSelection";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel, formatCount, formatDateTime } from "@/utils/format";
 import { anyOf } from "@/utils/permissions";
@@ -233,10 +233,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   // with the first.
   const [combineFileType, setCombineFileType] = useState<string>();
 
-  // An empty key means the book has no cover file, so there's none to fetch.
   const coverUrl = shareLink
     ? shareLink.bookCoverUrl(book)
-    : book.cover_cache_key
+    : hasCover(book)
       ? bookCoverUrl(book)
       : null;
 

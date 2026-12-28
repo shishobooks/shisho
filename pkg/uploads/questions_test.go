@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -491,6 +492,157 @@ func TestUpload_FolderFilesArrivingAfterTheirBookIsDeletedAreOnTheirOwn(t *testi
 	assert.Equal(t, models.UploadFileStatusProblem, notes.Status)
 }
 
+func TestUpload_FolderFilesArrivingAfterTheUserLostTheirBooksLibraryAreOnTheirOwn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	resp = f.current()
+	b := book(t, resp, "Dune")
+	f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: annex.ID, LibraryPathID: annex.LibraryPaths[0].ID})
+	resp = f.add()
+	b = bookByID(t, resp, b.ID)
+	require.NotNil(t, b.BookID)
+	added := *b.BookID
+	// Access to the Annex goes, and its Book is renamed there.
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model((*models.Book)(nil)).Set("title = ?", "Hidden Title").Where("id = ?", added).Exec(f.ctx)
+	require.NoError(t, err)
+
+	resp = f.sendAll(f.current(), sources[1])
+	m := file(t, resp, "Map.pdf")
+	assert.False(t, m.Supplement)
+	for _, ub := range resp.Books {
+		assert.NotEqual(t, &added, ub.TargetBookID)
+		assert.NotEqual(t, "Hidden Title", ub.Title)
+	}
+}
+
+func TestUpload_AnotherFileOfABookArrivingAfterItIsAddedJoinsIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GenerateEPUB(t, t.TempDir(), "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+
+	resp = f.sendAll(f.current(), sources[1:]...)
+	for _, name := range []string{"Dune (Ace).epub", "Map.pdf"} {
+		fr := file(t, resp, name)
+		require.NotNil(t, fr.UploadBookID, name)
+		assert.Equal(t, name == "Map.pdf", fr.Supplement, name)
+		assert.Equal(t, &books[0].ID, bookByID(t, resp, *fr.UploadBookID).TargetBookID, name)
+	}
+	f.add()
+	assert.Len(t, f.libraryBooks(), 1)
+}
+
+func TestUpload_AnotherFileOfABookArrivingWhileItIsAddedJoinsIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GenerateEPUB(t, t.TempDir(), "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	importing := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.service().SetBeforeImport(func(string) {
+		once.Do(func() {
+			close(importing)
+			<-release
+		})
+	})
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	<-importing
+	// The other edition arrives and is checked while the Book is being
+	// added, and waits for it.
+	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
+	ace := f.readyWhileAdding("Dune (Ace).epub")
+	assert.Nil(t, ace.UploadBookID)
+	close(release)
+	f.service().Wait()
+
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	resp = f.current()
+	ace = file(t, resp, "Dune (Ace).epub")
+	require.NotNil(t, ace.UploadBookID)
+	assert.Equal(t, &books[0].ID, bookByID(t, resp, *ace.UploadBookID).TargetBookID)
+}
+
+// readyWhileAdding waits for the file named name to be checked while a Book
+// is held mid-add, when Wait would wait for the held Book too.
+func (f *fixture) readyWhileAdding(name string) uploads.UploadFileResponse {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	fr := file(f.t, f.current(), name)
+	for fr.Status != models.UploadFileStatusReady && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		fr = file(f.t, f.current(), name)
+	}
+	require.Equal(f.t, models.UploadFileStatusReady, fr.Status, "checked while the Book is being added")
+	return fr
+}
+
+func TestUpload_FolderFilesLeftWaitingWhenShishoStoppedJoinTheirBook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src), folder: "Dune"},
+		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+	}
+	resp := f.create(sources...)
+	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
+	f.service().Wait()
+	f.add()
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	f.sendAll(f.current(), sources[1])
+	// As if Shisho stopped after adding the Book and before placing the map
+	// that waited for it.
+	_, err := f.db.ExecContext(f.ctx, `UPDATE upload_files SET upload_book_id = NULL, supplement = false WHERE name = 'Map.pdf'`)
+	require.NoError(t, err)
+	f.service().Close()
+	f.start()
+	f.service().Recover(f.ctx)
+	f.service().Wait()
+
+	m := file(t, f.current(), "Map.pdf")
+	require.NotNil(t, m.UploadBookID)
+	assert.True(t, m.Supplement)
+	for _, b := range f.current().Books {
+		if b.ID == *m.UploadBookID {
+			assert.Equal(t, &books[0].ID, b.TargetBookID)
+		}
+	}
+}
+
 func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -502,23 +654,27 @@ func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	sent := false
+	importing := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
 	f.service().SetBeforeImport(func(string) {
-		if sent {
-			return
-		}
-		sent = true
-		// The map arrives and is checked while the Book is being added.
-		f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
-		deadline := time.Now().Add(10 * time.Second)
-		for file(t, f.current(), "Map.pdf").Status != models.UploadFileStatusReady && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		once.Do(func() {
+			close(importing)
+			<-release
+		})
 	})
-	resp = f.add()
-	require.True(t, sent)
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(f.current()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	<-importing
+	// The map arrives and is checked while the Book is being added, and
+	// waits for it.
+	f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
+	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	close(release)
+	f.service().Wait()
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
+	resp = f.current()
 	m := file(t, resp, "Map.pdf")
 	require.NotNil(t, m.UploadBookID)
 	assert.True(t, m.Supplement)

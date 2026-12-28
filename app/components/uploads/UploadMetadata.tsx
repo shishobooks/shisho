@@ -55,7 +55,7 @@ export const MetadataSelect = ({
         <span>
           {MODES.identify}
           <span className="block text-xs text-muted-foreground">
-            Check each match yourself
+            Review each match yourself
           </span>
         </span>
       </SelectItem>

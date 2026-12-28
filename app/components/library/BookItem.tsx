@@ -46,7 +46,7 @@ import {
 import { isBookNeedsReview } from "@/utils/book";
 import { isCoverLoaded, markCoverLoaded } from "@/utils/coverCache";
 import { getCoverFileType, selectCoverFile } from "@/utils/coverSelection";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileTypeLabel, formatCount, formatRating } from "@/utils/format";
 import { hasAnyCBZFile } from "@/utils/hasAnyCBZFile";
@@ -118,8 +118,7 @@ const BookItem = ({
 
   const aspectClass = getAspectRatioClass(coverAspectRatio, book.files);
   const coverUrl = bookCoverUrl(book);
-  // An empty key means the book has no cover file, so there's none to fetch.
-  const hasCover = !!book.cover_cache_key;
+  const withCover = hasCover(book);
   const [coverLoaded, setCoverLoaded] = useState(() => isCoverLoaded(coverUrl));
   const [coverError, setCoverError] = useState(false);
   const [showRescanDialog, setShowRescanDialog] = useState(false);
@@ -272,7 +271,7 @@ const BookItem = ({
       >
         <div className={cn("relative", aspectClass)}>
           {/* Placeholder shown until image loads or on error */}
-          {(!hasCover || !coverLoaded || coverError) && (
+          {(!withCover || !coverLoaded || coverError) && (
             <CoverPlaceholder
               className={cn(
                 "absolute inset-0 rounded-sm border border-border",
@@ -282,7 +281,7 @@ const BookItem = ({
             />
           )}
           {/* Image hidden until loaded, removed on error */}
-          {hasCover && !coverError && (
+          {withCover && !coverError && (
             <CoverImage
               alt={`${book.title} Cover`}
               className={cn(

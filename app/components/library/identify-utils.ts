@@ -265,7 +265,10 @@ export function bestMatch(
 export function pluginFailureReason(message: string): string {
   const reason = message
     .replace(/\s+at (?:\S+ )?\(?<eval>[\s\S]*$/, "")
-    .replace(/\b[a-z]\w*\.\w+ failed: /g, "")
+    .replace(
+      /(^|: )(?:metadataEnricher|fileParser|inputConverter)\.\w+ failed: /g,
+      "$1",
+    )
     .replace(/(^|: )Error: /g, "$1")
     .trim();
   return reason || message;

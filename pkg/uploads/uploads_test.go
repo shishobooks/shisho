@@ -495,6 +495,23 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 		require.NotNil(t, lf.Name, lf.Filepath)
 		assert.Equal(t, "Neuromancer", *lf.Name, lf.Filepath)
 	}
+
+	// So does a file added to the Book later.
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	later := source{path: testgen.GeneratePDF(t, t.TempDir(), "Extras.pdf", testgen.PDFOptions{PageCount: 5})}
+	info, err := os.Stat(later.path)
+	require.NoError(t, err)
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{BookID: &books[0].ID, Files: []uploads.CreateUploadFile{{Name: "Extras.pdf", Size: info.Size()}}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	f.sendAll(decode[uploads.UploadResponse](t, rec), later)
+	f.add()
+	files := f.libraryBook(books[0].ID).Files
+	require.Len(t, files, 3)
+	for _, lf := range files {
+		require.NotNil(t, lf.Name, lf.Filepath)
+		assert.Equal(t, "Neuromancer", *lf.Name, lf.Filepath)
+	}
 }
 
 func TestUpload_ScanWhileAddingNeverImportsTwice(t *testing.T) {
@@ -759,7 +776,7 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, "/api/uploads/current/books/1/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: automatic}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/metadata", fileID), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: &automatic}},
 		{http.MethodPost, "/api/uploads/current/matches/1", uploads.SettlePayload{UploadID: resp.ID, Outcome: models.UploadMetadataStateSkipped}},
-		{http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID}},
+		{http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipAllPayload{UploadID: resp.ID, FileIDs: []int{1}}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)

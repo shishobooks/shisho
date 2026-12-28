@@ -13,7 +13,11 @@ import { usePageTitle } from "@/hooks/usePageTitle";
 import { isNotFoundError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 import type { SharedBookResponse } from "@/types";
-import { shareBookCoverUrl, shareFileCoverUrl } from "@/utils/coverUrl";
+import {
+  hasCover,
+  shareBookCoverUrl,
+  shareFileCoverUrl,
+} from "@/utils/coverUrl";
 import {
   shareFileDownloadAsUrl,
   shareFileDownloadUrl,
@@ -31,9 +35,8 @@ const shareLinkContext = (
   downloadUrl: (file) => shareFileDownloadUrl(token, file.id),
   downloadAsUrl: (file, fileType) =>
     shareFileDownloadAsUrl(token, file.id, fileType),
-  // An empty key means the book has no cover file to show.
   bookCoverUrl: (book) =>
-    book.cover_cache_key ? shareBookCoverUrl(token, book) : null,
+    hasCover(book) ? shareBookCoverUrl(token, book) : null,
   // The payload blanks cover filenames, but the cover's type stays and is
   // cleared along with them, so it says whether the file has a cover.
   fileCoverUrl: (file) =>

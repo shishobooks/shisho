@@ -341,7 +341,8 @@ type SettlePayload struct {
 }
 
 // SkipAllPayload ends the list of matches, keeping the metadata of every
-// File still in it.
+// File still in it that the user was shown. One listed since stays.
 type SkipAllPayload struct {
-	UploadID int `json:"upload_id" validate:"required,min=1"`
+	UploadID int   `json:"upload_id" validate:"required,min=1"`
+	FileIDs  []int `json:"file_ids" validate:"required,min=1"`
 }

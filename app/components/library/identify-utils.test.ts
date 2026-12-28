@@ -294,5 +294,10 @@ describe("pluginFailureReason", () => {
     expect(pluginFailureReason("the service is down")).toBe(
       "the service is down",
     );
+    expect(
+      pluginFailureReason(
+        "metadataEnricher.search failed: Request to openlibrary.org failed: 503",
+      ),
+    ).toBe("Request to openlibrary.org failed: 503");
   });
 });

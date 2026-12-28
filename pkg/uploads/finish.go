@@ -80,7 +80,7 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 		}
 		// Files still to identify keep the metadata they came with, and
 		// the automatic Files waiting on them take their turn.
-		if err := s.skipIdentify(ctx, tx, upload.ID); err != nil {
+		if err := s.skipIdentify(ctx, tx, upload.ID, nil); err != nil {
 			return err
 		}
 		added, err := tx.NewSelect().Model((*models.UploadBook)(nil)).Where("upload_id = ?", upload.ID).Count(ctx)
@@ -216,6 +216,29 @@ func (s *Service) recover(ctx context.Context) error {
 		if err := s.reconvert(ctx, upload, bookIDs); err != nil {
 			return err
 		}
+	}
+	// Files that waited for their folder's Book, when Shisho stopped before
+	// the adder placed them.
+	var waiting []int
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).
+		Join("JOIN uploads AS u ON u.id = uf.upload_id").
+		Where("u.status = ?", models.UploadStatusOpen).
+		Where("uf.status = ?", models.UploadFileStatusReady).
+		Where("uf.upload_book_id IS NULL").
+		Distinct().Column("uf.upload_id").
+		Scan(ctx, &waiting)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, uploadID := range waiting {
+		upload := &models.Upload{ID: uploadID}
+		unlock := s.lock(uploadID)
+		err := s.placeWaiting(ctx, upload)
+		unlock()
+		if err != nil {
+			return err
+		}
+		s.publish(upload)
 	}
 	return s.recoverFilling(ctx)
 }

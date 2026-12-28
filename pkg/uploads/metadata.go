@@ -295,26 +295,30 @@ func (s *Service) Settle(ctx context.Context, user *models.User, fileID int, pay
 	})
 }
 
-// SkipAll ends the list of matches: every File still in it keeps the
-// metadata it came with.
+// SkipAll ends the list of matches: every File still in it that the user
+// was shown keeps the metadata it came with. One listed since, as when
+// another Book was added meanwhile, stays for the user to see.
 func (s *Service) SkipAll(ctx context.Context, user *models.User, payload SkipAllPayload) (UploadResponse, error) {
 	if err := identifyDenied(user); err != nil {
 		return UploadResponse{}, err
 	}
 	return s.settle(ctx, user, payload.UploadID, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
-		return s.skipIdentify(ctx, tx, upload.ID)
+		return s.skipIdentify(ctx, tx, upload.ID, payload.FileIDs)
 	})
 }
 
-// skipIdentify settles every File of an Upload still waiting to be
-// identified as skipped.
-func (s *Service) skipIdentify(ctx context.Context, db bun.IDB, uploadID int) error {
-	_, err := db.NewUpdate().Model((*models.UploadMetadata)(nil)).
+// skipIdentify settles as skipped the Files of an Upload still waiting to
+// be identified, or only those fileIDs names when it names any.
+func (s *Service) skipIdentify(ctx context.Context, db bun.IDB, uploadID int, fileIDs []int) error {
+	q := db.NewUpdate().Model((*models.UploadMetadata)(nil)).
 		Set("state = ?", models.UploadMetadataStateSkipped).
 		Set("updated_at = ?", s.now()).
 		Where("upload_id = ?", uploadID).
-		Where("state = ?", models.UploadMetadataStateIdentify).
-		Exec(ctx)
+		Where("state = ?", models.UploadMetadataStateIdentify)
+	if len(fileIDs) > 0 {
+		q = q.Where("file_id IN (?)", bun.List(fileIDs))
+	}
+	_, err := q.Exec(ctx)
 	return errors.WithStack(err)
 }
 

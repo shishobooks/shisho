@@ -22,7 +22,7 @@ import {
 import { cn } from "@/libraries/utils";
 import { ListSortManual, type Book, type BookSeries, type List } from "@/types";
 import { getCoverFileType } from "@/utils/coverSelection";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 import { formatCount, formatYear } from "@/utils/format";
 import { hasAnyCBZFile } from "@/utils/hasAnyCBZFile";
 import { seriesNumberLabel } from "@/utils/seriesNumber";
@@ -52,7 +52,7 @@ const BookLine = ({
   const coverUrl = bookCoverUrl(book);
   // Keyed by URL, so a new cover gets its own try.
   const [failedCover, setFailedCover] = useState<string>();
-  const showCover = !!book.cover_cache_key && failedCover !== coverUrl;
+  const showCover = hasCover(book) && failedCover !== coverUrl;
   const row = (
     <div
       className={cn(

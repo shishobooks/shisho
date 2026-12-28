@@ -733,6 +733,25 @@ describe("UploadPage", () => {
     expect(screen.queryByRole("heading", { name: "Arriving" })).toBeNull();
   });
 
+  it("says what a checked file without a Book waits for", async () => {
+    const upload = uploadOf(
+      [book(1, { status: "adding" })],
+      [
+        file(1, { upload_book_id: 1, folder: "Dune" }),
+        file(2, { name: "Map.pdf", folder: "Dune", status: "ready" }),
+        file(3, { name: "Notes.lit", folder: "Saga", status: "ready" }),
+        file(4, { name: "Saga.epub", folder: "Saga", status: "waiting" }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+
+    const arriving = screen.getByRole("list", { name: "Still arriving" });
+    const rows = within(arriving).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Waiting for its book to be added");
+    expect(rows[1]).toHaveTextContent("Waiting for the other files in Saga");
+  });
+
   it("sets where Books go before any has arrived", async () => {
     const upload = uploadOf(
       [],
@@ -2158,11 +2177,18 @@ describe("UploadPage questions and corrections", () => {
               folder: "Dune/Disc 2",
               upload_audiobook_id: 8,
             },
+            {
+              ...track(4, "Track 01.mp3", "Four"),
+              folder: "Dune/Disc 3",
+              upload_audiobook_id: 9,
+              status: "converting" as const,
+            },
           ],
         ),
         audiobooks: [
           audiobook({ file_ids: [1, 2] }),
           audiobook({ id: 8, file_ids: [3] }),
+          audiobook({ id: 9, file_ids: [4] }),
         ],
       };
       const { user } = renderPage({ upload });
@@ -2175,8 +2201,27 @@ describe("UploadPage questions and corrections", () => {
         .map((li) => li.textContent);
       expect(names[0]).toContain("Disc 1/Track 01.mp3");
       expect(names[1]).toContain("Disc 1/Track 02.mp3");
-      // The other audiobook, one file, shows as a file with its folder.
+      // The others, one file each, show as files with their folders.
       expect(screen.getByText("Disc 2/Track 01.mp3")).toBeInTheDocument();
+      expect(screen.getByText("Disc 3/Track 01.mp3")).toBeInTheDocument();
+      expect(screen.getByText("Converting…")).toBeInTheDocument();
+
+      // Its menu tells the others apart by their folders too.
+      await user.click(
+        screen.getByRole("button", {
+          name: "More for the audiobook of Disc 1/Track 01.mp3 and 1 more Track",
+        }),
+      );
+      expect(
+        screen.getByRole("menuitem", {
+          name: "Combine with Disc 2/Track 01.mp3",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", {
+          name: "Combine with Disc 3/Track 01.mp3",
+        }),
+      ).toBeInTheDocument();
     });
 
     it("numbers Tracks that joined a library's audiobook by their places there", async () => {
@@ -2425,6 +2470,30 @@ describe("UploadPage metadata", () => {
     expect(
       screen.getByRole("combobox", { name: "Metadata for every book" }),
     ).toHaveTextContent(/^Mixed$/);
+  });
+
+  it("offers no metadata choice for a Book of supplements alone", async () => {
+    const upload = uploadOf(
+      [book(1), book(2, { target_book_id: 41 })],
+      [
+        file(1, { upload_book_id: 1 }),
+        file(2, {
+          upload_book_id: 2,
+          name: "Map.pdf",
+          file_type: "pdf",
+          supplement: true,
+        }),
+      ],
+    );
+    renderPage({ upload, uploadOptions: identifying });
+    await flush();
+
+    expect(
+      screen.getByRole("combobox", { name: "Metadata for Book 1" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Metadata for Book 2" }),
+    ).toBeNull();
   });
 
   it("chooses Identify or Automatic for a Book, every Book, or one file", async () => {

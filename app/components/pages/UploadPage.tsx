@@ -146,13 +146,6 @@ const problemText = (file: UploadFileResponse) =>
 const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1);
 
-/** A Track's name with its folder, which tells apart Tracks of one name
- *  in different disc folders. */
-const trackName = (f: UploadFileResponse) => {
-  const folder = f.folder.split("/").pop();
-  return folder ? `${folder}/${f.name}` : f.name;
-};
-
 const scrollToSection = (id: string) =>
   requestAnimationFrame(() =>
     document.getElementById(id)?.scrollIntoView({
@@ -569,8 +562,11 @@ const FileRow = ({
   editable: boolean;
   /** Shown on a file added before the rest of its row's files. */
   added?: boolean;
-  /** How it gets its metadata, or what came of it, in the Metadata
-   *  column when the review shows one. */
+  /**
+   * How it gets its metadata, or what came of it, in the Metadata column:
+   * undefined when the review shows no column, and null for an empty cell,
+   * as a supplement's.
+   */
   metadata?: ReactNode;
 }) => (
   <div
@@ -709,6 +705,11 @@ const BookRow = ({
   // got in the same place.
   const inReview = book.status === "review";
   const added = book.status === "added";
+  // Supplements alone, as ones that arrived after their Book was added,
+  // take no metadata.
+  const supplementsOnly = !includedFiles(upload, book.id).some(
+    (f) => !f.supplement,
+  );
   // The library's Book its files went or go to, when it's one already
   // there.
   const target = libraryBook(upload, libraryBookId(book));
@@ -898,7 +899,8 @@ const BookRow = ({
                   No metadata plugins
                 </span>
               )
-            ) : inReview && column.canIdentify ? (
+            ) : inReview && supplementsOnly ? null : inReview &&
+              column.canIdentify ? (
               <MetadataSelect
                 className="w-full min-w-0 px-2 shadow-none hover:bg-muted @min-[40rem]:-ml-[9px] @min-[40rem]:border-transparent"
                 label={`Metadata for ${book.title}`}
@@ -1011,13 +1013,7 @@ const BookRow = ({
                 editable={m.status === "review"}
                 key={`audiobook-${a.id}`}
                 metadata={
-                  column &&
-                  ((first) =>
-                    metadataFor(
-                      m,
-                      first,
-                      `Metadata for the audiobook starting with ${trackName(first)}`,
-                    ))
+                  column && ((first, label) => metadataFor(m, first, label))
                 }
                 upload={upload}
               />
@@ -1238,6 +1234,10 @@ const Arriving = ({
     {files.map((f) => (
       <ArrivingRow
         file={f}
+        folderArriving={files.some(
+          (other) =>
+            other.status !== "ready" && topFolder(other) === topFolder(f),
+        )}
         key={f.id}
         local={transferOf(f, sending)}
         metadataColumn={metadataColumn}
@@ -1246,13 +1246,21 @@ const Arriving = ({
   </div>
 );
 
+const topFolder = (f: UploadFileResponse) => f.folder.split("/")[0];
+
 // Memoized: a transfer's progress changes only its own file's row.
 const ArrivingRow = memo(function ArrivingRow({
   file: f,
+  folderArriving,
   local,
   metadataColumn,
 }: {
   file: UploadFileResponse;
+  /**
+   * Whether another file of its top folder is still arriving. A file
+   * checked once they all have waits for its Book to be added.
+   */
+  folderArriving: boolean;
   local?: Transfer;
   metadataColumn: boolean;
 }) {
@@ -1300,7 +1308,9 @@ const ArrivingRow = memo(function ArrivingRow({
           <>
             <Clock aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="truncate">
-              Waiting for the other files in {f.folder.split("/")[0]}
+              {f.folder && folderArriving
+                ? `Waiting for the other files in ${topFolder(f)}`
+                : "Waiting for its book to be added"}
             </span>
           </>
         ) : (
@@ -1639,7 +1649,8 @@ const Review = ({
     );
     return {
       // Files still arriving, being checked, or waiting for the rest of
-      // their folder to say which Book they're in.
+      // their folder to say which Book they're in or for their Book to be
+      // added.
       arriving: upload.files.filter(
         (f) =>
           f.status === "waiting" ||

@@ -308,10 +308,10 @@ func hashFile(path string) (string, error) {
 // every file joins that Book, as a supplement when Shisho can't open it.
 //
 // A file already in a Book never moves, and none joins a Book that was
-// taken out. One whose folder's Book is being added waits for it, and one
-// whose folder's Book was added joins the library's Book it became, in a
-// Book of the review going to it. Questions are asked again only of Books the user
-// hasn't answered.
+// taken out. One whose Book, or folder's Book, is being added waits for
+// it, and one whose Book was added joins the library's Book it became, in
+// a Book of the review going to it. Questions are asked again only of
+// Books the user hasn't answered.
 func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload, user *models.User) error {
 	if upload.BookID != nil {
 		if err := s.groupIntoBook(ctx, db, upload, *upload.BookID); err != nil {
@@ -409,8 +409,10 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 		return err
 	}
 	bookStatus := map[int]string{}
+	byID := map[int]*models.UploadBook{}
 	for _, b := range books {
 		bookStatus[b.ID] = b.Status
+		byID[b.ID] = b
 	}
 	var units []*unit
 	byAudiobook := map[int]*unit{}
@@ -447,7 +449,31 @@ func (s *Service) group(ctx context.Context, db bun.IDB, upload *models.Upload, 
 		}
 	}
 	groups := groupUnits(units)
+	var r *review
 	for i, u := range units {
+		if u.bookID == nil {
+			// A file of a Book being added waits for it, and one of a Book
+			// added joins the library's Book it became, as it would have
+			// joined it before.
+			if b := sameBookOut(units, groups, i, byID); b != nil {
+				if b.Status != models.UploadBookStatusAdded {
+					continue
+				}
+				if r == nil {
+					if r, err = s.loadReview(ctx, db, upload); err != nil {
+						return err
+					}
+				}
+				if b.BookID != nil && !r.unreachable[*b.BookID] {
+					to, err := s.bookGoingTo(ctx, db, upload, r, *b.BookID)
+					if err != nil {
+						return err
+					}
+					bookStatus[to.ID], byID[to.ID] = to.Status, to
+					u.bookID = &to.ID
+				}
+			}
+		}
 		if u.bookID == nil {
 			bookID, err := s.bookFor(ctx, db, upload, units, groups, i, bookStatus)
 			if err != nil {
@@ -706,9 +732,23 @@ func arrivingTops(files []*models.UploadFile) map[string]bool {
 
 // folderBook is the Book in the review that the main files in folder, or
 // in the nearest folder above it with any, all belong to, whether or not
-// it has been added, nil when they make more than one or there are none. For a PDF, one of them must be
-// something other than a PDF, as a Scan requires.
+// it has been added, nil when they make more than one or there are none.
+// For a PDF, one of them must be something other than a PDF, as a Scan
+// requires.
 func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
+	// A Book of the review going to the library Book that another became
+	// is that one.
+	same := func(id int) [2]int {
+		if b := r.book(id); b != nil {
+			if b.Status == models.UploadBookStatusAdded && b.BookID != nil {
+				return [2]int{1, *b.BookID}
+			}
+			if b.Status == models.UploadBookStatusReview && b.TargetBookID != nil {
+				return [2]int{1, *b.TargetBookID}
+			}
+		}
+		return [2]int{0, id}
+	}
 	for dir := folder; dir != ""; dir = parentFolder(dir) {
 		var bookID *int
 		nonPDF := false
@@ -720,7 +760,7 @@ func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 			if f.Folder != dir && !strings.HasPrefix(f.Folder, dir+"/") {
 				continue
 			}
-			if found && *bookID != *f.UploadBookID {
+			if found && same(*bookID) != same(*f.UploadBookID) {
 				return nil
 			}
 			found, bookID = true, f.UploadBookID
@@ -736,8 +776,9 @@ func (r *review) folderBook(folder string, pdf bool) *models.UploadBook {
 			return nil
 		}
 		// Deleting the library's Book it became clears book_id, and the
-		// folder then has no Book to join.
-		if book.Status == models.UploadBookStatusAdded && book.BookID == nil {
+		// folder then has no Book to join, as when the user can no longer
+		// reach its library.
+		if book.Status == models.UploadBookStatusAdded && (book.BookID == nil || r.unreachable[*book.BookID]) {
 			return nil
 		}
 		return book
@@ -845,6 +886,31 @@ func (s *Service) bookFor(ctx context.Context, db bun.IDB, upload *models.Upload
 	}
 	bookStatus[book.ID] = book.Status
 	return book.ID, nil
+}
+
+// sameBookOut is the Book of the Upload that a unit of unit i's group is in
+// and that has left the review to be added, when none of the group is in a
+// Book still in the review.
+func sameBookOut(units []*unit, groups []int, i int, byID map[int]*models.UploadBook) *models.UploadBook {
+	var out *models.UploadBook
+	for j, other := range units {
+		if j == i || groups[j] != groups[i] || other.bookID == nil {
+			continue
+		}
+		b := byID[*other.bookID]
+		if b == nil {
+			continue
+		}
+		switch b.Status {
+		case models.UploadBookStatusReview:
+			return nil
+		case models.UploadBookStatusQueued, models.UploadBookStatusAdding, models.UploadBookStatusAdded:
+			if out == nil {
+				out = b
+			}
+		}
+	}
+	return out
 }
 
 // fileTitle is the title a file gives its Book: its metadata's, else its

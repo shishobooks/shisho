@@ -53,13 +53,13 @@ import {
 } from "@/components/uploads/UploadMetadata";
 import {
   audiobookFiles,
+  audiobookPaths,
   audiobooksOf,
   fileTrackRow,
   includedFiles,
   moveTo,
   otherBooks,
   shownAsFile,
-  trackPaths,
 } from "@/components/uploads/uploadReview";
 import {
   useCombineUploadAudiobooks,
@@ -212,9 +212,12 @@ const ReorderDialog = ({
 const audiobookName = (
   upload: UploadResponse,
   audiobook: UploadAudiobookResponse,
+  paths: Map<number, string>,
 ) => {
   const files = audiobookFiles(upload, audiobook);
-  const first = files[0]?.name ?? "audiobook";
+  const first = files[0]
+    ? (paths.get(files[0].id) ?? files[0].name)
+    : "audiobook";
   return files.length > 1
     ? `${first} and ${formatCount(files.length - 1, "more Track")}`
     : first;
@@ -266,10 +269,11 @@ const AudiobookMenu = ({
     toastRequestError(err, `Failed to ${action}`);
   // Named by its Tracks, to tell it from the Book's other audiobooks, or
   // as a file when it's shown as one.
+  const paths = audiobookPaths(upload, book.id);
   const name =
     single && first
       ? first.name
-      : `the audiobook of ${audiobookName(upload, audiobook)}`;
+      : `the audiobook of ${audiobookName(upload, audiobook, paths)}`;
   const what = single ? "file" : "audiobook";
   // A Book keeps a main file, unless its files join a library's Book.
   const canLeaveBook = anotherMain || book.target_book_id !== null;
@@ -338,7 +342,7 @@ const AudiobookMenu = ({
               <Combine />
               {others.length === 1
                 ? "Combine with the other audiobook"
-                : `Combine with ${audiobookName(upload, other)}`}
+                : `Combine with ${audiobookName(upload, other, paths)}`}
             </DropdownMenuItem>
           ))}
           {first && canLeaveBook && (
@@ -485,8 +489,11 @@ export const AudiobookRows = ({
   editable: boolean;
   /** Shown on an audiobook added before the rest of its row's files. */
   added?: boolean;
-  /** How it gets its metadata, or what came of it, from its first Track. */
-  metadata?: (first: UploadFileResponse) => ReactNode;
+  /**
+   * How it gets its metadata, or what came of it, from its first Track,
+   * with a label that tells it apart from the Book's other audiobooks.
+   */
+  metadata?: (first: UploadFileResponse, label: string) => ReactNode;
 }) => {
   const included = new Set(includedFiles(upload, book.id).map((f) => f.id));
   const files = audiobookFiles(upload, audiobook).filter((f) =>
@@ -501,15 +508,9 @@ export const AudiobookRows = ({
     !audiobook.asking_join;
   const { joined } = audiobook;
   // Where they are, or go, in the library Book's folder once they join its
-  // File, else their own folders where names repeat, among all the Book's
-  // audiobooks, so those split from one apart keep their disc folders.
-  const siblings = audiobooksOf(upload, book.id).flatMap((a) =>
-    audiobookFiles(upload, a).filter((f) => included.has(f.id)),
-  );
-  const paths = trackPaths(siblings);
-  const own = files.map(
-    (f) => paths[siblings.findIndex((s) => s.id === f.id)] ?? f.name,
-  );
+  // File, else their own folders where names repeat.
+  const paths = audiobookPaths(upload, book.id);
+  const own = files.map((f) => paths.get(f.id) ?? f.name);
   const pathOf = (f: UploadFileResponse, i: number) => {
     const at = audiobook.file_ids.indexOf(f.id);
     return (
@@ -532,10 +533,8 @@ export const AudiobookRows = ({
       >
         <TypeBadge type={audiobook.file_type} />
         <span className="min-w-0 flex-1 wrap-anywhere">
-          {single && own[0].includes("/") ? (
-            <span className="font-medium">{own[0]}</span>
-          ) : single ? (
-            <AddedFileName file={files[0]} />
+          {single ? (
+            <AddedFileName file={files[0]} name={own[0]} />
           ) : (
             <span className="font-medium">
               {joined
@@ -560,7 +559,16 @@ export const AudiobookRows = ({
             {formatPlayerTime(seconds)}
           </span>
         )}
-        {metadata && <MetadataCell>{metadata(files[0])}</MetadataCell>}
+        {metadata && (
+          <MetadataCell>
+            {metadata(
+              files[0],
+              single
+                ? `Metadata for ${own[0]}`
+                : `Metadata for the audiobook starting with ${own[0]}`,
+            )}
+          </MetadataCell>
+        )}
         <span
           className={cn(
             "text-muted-foreground tabular-nums",

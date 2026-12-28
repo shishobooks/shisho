@@ -41,6 +41,15 @@ export const fileCacheKey = (file: Pick<File, "updated_at">): number =>
   new Date(file.updated_at).getTime();
 
 /**
+ * Whether a book or series has a cover to fetch. The server sends an empty
+ * `cover_cache_key` when none of its files has one, and the cover URL then
+ * only 404s, so show a placeholder without asking.
+ */
+export const hasCover = (
+  source: Pick<CoverSourceBook | CoverSourceSeries, "cover_cache_key">,
+): boolean => !!source.cover_cache_key;
+
+/**
  * The book cover URL, keyed on the backend-computed `cover_cache_key`, which
  * changes only when the file the cover is chosen from changes.
  */
