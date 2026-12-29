@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -35,6 +36,8 @@ func androidRepo(t *testing.T) (r apprelease.Repo, head string) {
 		_, err := r.Git(ctx, args...)
 		require.NoError(t, err)
 	}
+	// As the repository's own ignores the drafts.
+	require.NoError(t, apprelease.WriteFile(r.Path(".gitignore"), []byte("tmp/\n")))
 	require.NoError(t, apprelease.WriteFile(r.Path(r.InstallFile), []byte(`const val MINIMUM_SERVER_VERSION = "0.10.0"`+"\n")))
 	head = commitVersion(t, r, "0.1.0")
 	_, err = r.Git(ctx, "push", "-q", "origin", "master")
@@ -56,15 +59,25 @@ func commitVersion(t *testing.T, r apprelease.Repo, version string) string {
 	return head
 }
 
-// tracksPlay answers as play does, with internal's and production's
-// releases as given.
-func tracksPlay(internal, prod string) func(http.ResponseWriter, request) {
+// summarized is a release as releases.list has it.
+func summarized(name, state string, codes ...int) string {
+	var artifacts []string
+	for _, code := range codes {
+		artifacts = append(artifacts, fmt.Sprintf(`{"versionCode":%d}`, code))
+	}
+	return fmt.Sprintf(`{"releaseName":%q,"releaseLifecycleState":"RELEASE_LIFECYCLE_STATE_%s","activeArtifacts":[%s]}`,
+		name, state, strings.Join(artifacts, ","))
+}
+
+// listing answers as play does, with internal's and production's releases
+// as given.
+func listing(internal, prod []string) func(http.ResponseWriter, request) {
 	return func(w http.ResponseWriter, r request) {
 		switch {
-		case r.method == http.MethodGet && strings.HasSuffix(r.path, "/tracks/internal"):
-			_, _ = io.WriteString(w, `{"track":"internal","releases":`+internal+`}`)
-		case r.method == http.MethodGet && strings.HasSuffix(r.path, "/tracks/production"):
-			_, _ = io.WriteString(w, `{"track":"production","releases":`+prod+`}`)
+		case r.method == http.MethodGet && strings.HasSuffix(r.path, "/tracks/internal/releases"):
+			_, _ = fmt.Fprintf(w, `{"releases":[%s]}`, strings.Join(internal, ","))
+		case r.method == http.MethodGet && strings.HasSuffix(r.path, "/tracks/production/releases"):
+			_, _ = fmt.Fprintf(w, `{"releases":[%s]}`, strings.Join(prod, ","))
 		case r.method == http.MethodDelete:
 		default:
 			play(w, r)
@@ -72,8 +85,11 @@ func tracksPlay(internal, prod string) func(http.ResponseWriter, request) {
 	}
 }
 
+// internal84 is an internal track whose newest build is 84.
+var internal84 = []string{summarized("81", "PUBLISHED", 81), summarized("84", "PUBLISHED", 84)}
+
 // testReleaser releases r on Play, whose builds are the commits in builds,
-// with the app unchanged since any of them.
+// with the app unchanged since any of them, answering yes to every question.
 func testReleaser(c *client, r apprelease.Repo, builds map[string]string) releaser {
 	lookup := func(_ context.Context, number string) (string, error) {
 		if commit, ok := builds[number]; ok {
@@ -87,6 +103,7 @@ func testReleaser(c *client, r apprelease.Repo, builds map[string]string) releas
 		draft: func(context.Context, string, string) (string, error) {
 			return "", errors.New("no drafting in tests")
 		},
+		confirm: func(context.Context, string) bool { return true },
 	}
 }
 
@@ -101,43 +118,50 @@ func calls(requests []request) []string {
 func TestReleaseCheckChangesNothing(t *testing.T) {
 	t.Parallel()
 	r, head := androidRepo(t)
-	c, _, requests := fakePlay(t, tracksPlay(`[{"versionCodes":["81"],"status":"completed"},{"versionCodes":["84"],"status":"completed"}]`, `[]`))
+	c, _, requests := fakePlay(t, listing(internal84, nil))
 	require.NoError(t, testReleaser(c, r, map[string]string{"84": head}).release(context.Background(), []string{"-check"}))
 
-	app := "/androidpublisher/v3/applications/com.shishobooks.shisho"
 	assert.Equal(t, []string{
 		"POST /token",
-		"POST " + app + "/edits",
-		"GET " + app + "/edits/edit1/tracks/internal",
-		"GET " + app + "/edits/edit1/tracks/production",
-		"DELETE " + app + "/edits/edit1",
-	}, calls(requests()), "reads the tracks in an edit it discards")
+		"GET " + app + "/tracks/internal/releases",
+		"GET " + app + "/tracks/production/releases",
+	}, calls(requests()), "reads without an edit, which would cancel an upload in progress")
 }
 
 func TestReleaseRefusesWhatItShouldnt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	r, first := androidRepo(t)
-	internal := `[{"versionCodes":["84"],"status":"completed"}]`
+	builds := map[string]string{"84": first}
 
-	c, _, _ := fakePlay(t, tracksPlay(internal, `[{"name":"0.1.0","versionCodes":["84"],"status":"completed"}]`))
-	err := testReleaser(c, r, map[string]string{"84": first}).release(ctx, []string{"-check"})
-	require.ErrorContains(t, err, "already on production")
+	for _, tc := range []struct {
+		name, want string
+		prod       []string
+	}{
+		{"the version is out", "run `mise android:publish`", []string{summarized("0.1.0", "PUBLISHED", 81)}},
+		{"a review is going", "in review", []string{summarized("0.0.9", "IN_REVIEW", 70)}},
+		{"an approved one waits", "approved not published", []string{summarized("0.0.9", "APPROVED_NOT_PUBLISHED", 70)}},
+		{"the build is out", "already on production", []string{summarized("0.0.9", "PUBLISHED", 84)}},
+	} {
+		c, _, _ := fakePlay(t, listing(internal84, tc.prod))
+		require.ErrorContains(t, testReleaser(c, r, builds).release(ctx, []string{"-check"}), tc.want, tc.name)
+	}
 
-	c, _, _ = fakePlay(t, tracksPlay(internal, `[]`))
-	rel := testReleaser(c, r, map[string]string{"84": first})
+	c, _, _ := fakePlay(t, listing(internal84, []string{summarized("0.1.0", "NOT_APPROVED", 84), summarized("0.0.9", "PUBLISHED", 70)}))
+	require.NoError(t, testReleaser(c, r, builds).release(ctx, []string{"-check"}), "a rejected release is sent again")
+
+	c, _, _ = fakePlay(t, listing(internal84, nil))
+	rel := testReleaser(c, r, builds)
 	rel.changed = func(context.Context, string) (bool, error) { return true, nil }
-	err = rel.release(ctx, []string{"-check"})
-	require.ErrorContains(t, err, "-build 84", "the newest build has to be master's app")
+	require.ErrorContains(t, rel.release(ctx, []string{"-check"}), "-build 84", "the newest build has to be master's app")
 
-	c, _, _ = fakePlay(t, tracksPlay(`[]`, `[]`))
-	err = testReleaser(c, r, nil).release(ctx, []string{"-check"})
-	require.ErrorContains(t, err, "no build")
+	c, _, _ = fakePlay(t, listing(nil, nil))
+	require.ErrorContains(t, testReleaser(c, r, nil).release(ctx, []string{"-check"}), "no build")
 
 	commitVersion(t, r, "0.2.0")
-	c, _, _ = fakePlay(t, tracksPlay(internal, `[]`))
-	err = testReleaser(c, r, map[string]string{"84": first}).release(ctx, []string{"-check"})
-	require.ErrorContains(t, err, "build 84 is version 0.1.0, not 0.2.0", "a build carries the version it was made at")
+	c, _, _ = fakePlay(t, listing(internal84, nil))
+	require.ErrorContains(t, testReleaser(c, r, builds).release(ctx, []string{"-check"}),
+		"build 84 is version 0.1.0, not 0.2.0", "a build carries the version it was made at")
 }
 
 func TestReleaseTakesAnOlderBuildOnMaster(t *testing.T) {
@@ -145,7 +169,7 @@ func TestReleaseTakesAnOlderBuildOnMaster(t *testing.T) {
 	ctx := context.Background()
 	r, first := androidRepo(t)
 	unpushed := commitVersion(t, r, "0.1.0")
-	c, _, _ := fakePlay(t, tracksPlay(`[{"versionCodes":["84"],"status":"completed"}]`, `[]`))
+	c, _, _ := fakePlay(t, listing(internal84, nil))
 	rel := testReleaser(c, r, map[string]string{"81": first, "83": unpushed})
 	rel.changed = func(context.Context, string) (bool, error) { return true, nil }
 
@@ -160,12 +184,59 @@ func TestReleaseRefusesStrayArguments(t *testing.T) {
 	require.ErrorContains(t, err, "-check", "a second -- would drop the flags after it")
 }
 
+// Not parallel: it sets the editor.
+func TestTheFirstRelease(t *testing.T) {
+	ctx := context.Background()
+	r, head := androidRepo(t)
+	refused := true
+	c, _, requests := fakePlay(t, func(w http.ResponseWriter, req request) {
+		if isCommit(req) && refused {
+			refused = false
+			failing(isCommit, http.StatusBadRequest, "Precondition check failed.", "CHANGES_ALREADY_IN_REVIEW")(w, req)
+			return
+		}
+		listing(internal84, nil)(w, req)
+	})
+	rel := testReleaser(c, r, map[string]string{"84": head})
+
+	t.Setenv("EDITOR", "true")
+	require.ErrorContains(t, rel.release(ctx, nil), "can't be empty", "no release before it to draft from, so the file starts empty")
+
+	t.Setenv("EDITOR", `printf '%s\n' '- New.' >`)
+	err := releaseHint(rel.release(ctx, nil))
+	require.ErrorContains(t, err, "run `mise android:release` again", "not an upload's advice")
+	assert.NotContains(t, err.Error(), "next upload")
+	notes, err := r.Git(ctx, "show", "origin/master:"+r.NotesFile("0.1.0"))
+	require.NoError(t, err)
+	assert.Equal(t, "- New.", notes, "committed before Play's commit")
+
+	t.Setenv("EDITOR", "true")
+	require.NoError(t, rel.release(ctx, nil), "a run again picks up the notes")
+	log, err := r.Git(ctx, "log", "--format=%s", "origin/master")
+	require.NoError(t, err)
+	assert.Equal(t, "[Release] android-v0.1.0\nVersion 0.1.0", log, "one release commit")
+
+	var sent []map[string]any
+	for _, req := range requests() {
+		if req.method == http.MethodPut {
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(req.body, &body))
+			sent = append(sent, body)
+		}
+	}
+	require.Len(t, sent, 2)
+	assert.Equal(t, sent[0], sent[1])
+	releases, _ := sent[1]["releases"].([]any)
+	require.Len(t, releases, 1)
+	sentRelease, _ := releases[0].(map[string]any)
+	assert.Equal(t, []any{map[string]any{"language": "en-US", "text": "- New."}}, sentRelease["releaseNotes"])
+}
+
 func TestSendToProduction(t *testing.T) {
 	t.Parallel()
 	c, _, requests := fakePlay(t, play)
 	require.NoError(t, testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New."))
 
-	app := "/androidpublisher/v3/applications/com.shishobooks.shisho"
 	assert.Equal(t, []string{
 		"POST /token",
 		"POST " + app + "/edits",
@@ -187,59 +258,76 @@ func TestSendToProduction(t *testing.T) {
 func TestARefusedReleaseSaysWhichPermission(t *testing.T) {
 	t.Parallel()
 	c, _, requests := fakePlay(t, failing(func(r request) bool { return r.method == http.MethodPut }, http.StatusForbidden, "The caller does not have permission"))
-	err := hint(testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New."))
+	err := releaseHint(testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New."))
 	require.ErrorContains(t, err, "docs/agents/releases.md")
 	last := requests()[len(requests())-1]
 	assert.Equal(t, http.MethodDelete, last.method, "the edit is discarded")
 }
 
-func TestPublishNeedsTheRelease(t *testing.T) {
+func TestPublishTagsThePublishedBuild(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	r, head := androidRepo(t)
-	c, _, _ := fakePlay(t, tracksPlay(`[]`, `[{"name":"0.0.9","versionCodes":["70"],"status":"completed"}]`))
-	err := testReleaser(c, r, map[string]string{"70": head}).publish(context.Background(), nil)
-	require.ErrorContains(t, err, "mise android:release")
-	require.ErrorContains(t, err, "no release 0.1.0")
+	c, _, _ := fakePlay(t, listing(nil, []string{summarized("0.1.0", "PUBLISHED", 84)}))
+	require.NoError(t, testReleaser(c, r, map[string]string{"84": head}).publish(ctx, nil))
+
+	tagged, err := r.Git(ctx, "ls-remote", "origin", "refs/tags/android-v0.1.0^{}")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(tagged, head))
+	log, err := r.Git(ctx, "log", "-1", "--format=%s", "origin/master")
+	require.NoError(t, err)
+	assert.Equal(t, "[Release] Move on from android-v0.1.0 to 0.2.0", log)
+	data, err := os.ReadFile(r.Path(r.VersionFile))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `        versionName = "0.2.0"`)
 }
 
-func TestTracksReleases(t *testing.T) {
+func TestPublishNeedsOnePublishedRelease(t *testing.T) {
 	t.Parallel()
-	tr := track{Track: production, Releases: []release{
-		{Name: "0.1.0", VersionCodes: []string{"84"}, Status: "completed"},
-		{Name: "0.2.0", VersionCodes: []string{"120"}, Status: "inProgress"},
-		{Name: "both", VersionCodes: []string{"90", "91"}, Status: "halted"},
-	}}
-	newest, code := tr.newest()
-	assert.Equal(t, "120", code, "by number, not text")
-	assert.Equal(t, "0.2.0", newest.Name)
-	_, code = track{}.newest()
-	assert.Empty(t, code)
+	r, head := androidRepo(t)
+	for _, tc := range []struct {
+		name, want string
+		prod       []string
+	}{
+		{"none", "mise android:release", []string{summarized("0.0.9", "PUBLISHED", 70)}},
+		{"in review", "in review, not published", []string{summarized("0.1.0", "IN_REVIEW", 84)}},
+		{"two", "2 published releases", []string{summarized("0.1.0", "PUBLISHED", 84), summarized("0.1.0", "PUBLISHED", 85)}},
+	} {
+		c, _, _ := fakePlay(t, listing(nil, tc.prod))
+		require.ErrorContains(t, testReleaser(c, r, map[string]string{"84": head}).publish(context.Background(), nil), tc.want, tc.name)
+	}
+}
 
-	_, code, err := tr.named("0.1.0")
-	require.NoError(t, err)
-	assert.Equal(t, "84", code)
-	_, _, err = tr.named("both")
-	require.ErrorContains(t, err, "not one")
-	_, _, err = tr.named("0.3.0")
-	require.Error(t, err)
+func TestNewest(t *testing.T) {
+	t.Parallel()
+	var list []summary
+	require.NoError(t, json.Unmarshal([]byte("["+strings.Join([]string{
+		summarized("0.1.0", "PUBLISHED", 84),
+		summarized("0.3.0", "NOT_APPROVED", 130),
+		summarized("0.2.0", "IN_REVIEW", 120),
+	}, ",")+"]"), &list))
+	_, code := newest(list)
+	assert.Equal(t, "130", code, "by number, not text")
+	found, code := newest(list, inReview, published)
+	assert.Equal(t, "120", code)
+	assert.Equal(t, "0.2.0", found.Name)
+	assert.Equal(t, "in review", found.state())
+	_, code = newest(nil)
+	assert.Empty(t, code)
 }
 
 func TestSubmitted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	c, _, _ := fakePlay(t, tracksPlay(`[]`, `[{"name":"0.1.0","versionCodes":["84"],"status":"completed"}]`))
-	require.NoError(t, c.signIn(ctx))
 	builds := func(_ context.Context, number string) (string, error) { return "commit-" + number, nil }
+	c, _, _ := fakePlay(t, listing(nil, []string{summarized("0.1.0", "PUBLISHED", 84), summarized("0.2.0", "NOT_APPROVED", 90)}))
+	require.NoError(t, c.signIn(ctx))
 	version, number, commit, err := submitted(ctx, c, builds)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"0.1.0", "84", "commit-84"}, []string{version, number, commit})
+	assert.Equal(t, []string{"0.1.0", "84", "commit-84"}, []string{version, number, commit}, "not the rejected one")
 
-	c, _, _ = fakePlay(t, func(w http.ResponseWriter, r request) {
-		if r.method == http.MethodGet {
-			http.Error(w, `{"error":{"code":404,"message":"Track not found."}}`, http.StatusNotFound)
-			return
-		}
-		tracksPlay(`[]`, `[]`)(w, r)
+	c, _, _ = fakePlay(t, func(w http.ResponseWriter, _ request) {
+		http.Error(w, `{"error":{"code":404,"message":"Track not found."}}`, http.StatusNotFound)
 	})
 	require.NoError(t, c.signIn(ctx))
 	_, number, _, err = submitted(ctx, c, builds)
@@ -250,5 +338,5 @@ func TestSubmitted(t *testing.T) {
 // Not parallel: it sets the environment.
 func TestSubmittedSourceNeedsTheKey(t *testing.T) {
 	t.Setenv("GOOGLE_PLAY_KEY_PATH", "")
-	assert.Nil(t, submittedSource(), "no key, so the last release's tag")
+	assert.Nil(t, submittedSource(nil), "no key, so the last release's tag")
 }

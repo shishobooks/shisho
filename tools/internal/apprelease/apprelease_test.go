@@ -555,3 +555,30 @@ func TestAndroidNotesFitPlay(t *testing.T) {
 	require.Error(t, Android.CheckNotes(strings.Repeat("x", 501), Servers{}))
 	require.NoError(t, Android.CheckNotes(strings.Repeat("x", 500), Servers{}))
 }
+
+func TestAndroidUploaded(t *testing.T) {
+	t.Parallel()
+	view := func(job, step string) []byte {
+		return []byte(`{"jobs":[{"name":"` + job + `","conclusion":"success","steps":[{"name":"Upload","conclusion":"` + step + `"}]}]}`)
+	}
+	ran, err := Android.Uploaded(view("Upload to Google Play", "success"))
+	require.NoError(t, err)
+	assert.True(t, ran)
+	ran, err = Android.Uploaded(view("Build for Google Play", "success"))
+	require.NoError(t, err)
+	assert.False(t, ran, "a dry run's job uploads nothing")
+}
+
+func TestAndroidChangesLeaveOutTests(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	r.Platform = Android
+	_, err := r.Git(ctx, "tag", "android-v0.1.0")
+	require.NoError(t, err)
+	appCommit(t, r, "mobile/android/core/src/test/kotlin/com/shishobooks/shisho/core/InstallationTest.kt", "Only the tests")
+	head := appCommit(t, r, "mobile/android/core/src/main/kotlin/A.kt", "In the app")
+	list, err := r.AppLog(ctx, "--format=%s", "android-v0.1.0", head)
+	require.NoError(t, err)
+	assert.Equal(t, "In the app", list)
+}

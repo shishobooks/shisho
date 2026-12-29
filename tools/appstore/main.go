@@ -199,10 +199,7 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	// The notes go in the repository before the submission, so a failed
 	// push never leaves Apple with notes it doesn't have.
 	if notes != "" {
-		if err := apprelease.WriteFile(r.NotesPath(version), []byte(notes+"\n")); err != nil {
-			return err
-		}
-		if err := r.CommitAndPush(ctx, "[Release] "+r.Tag(version), r.NotesFile(version)); err != nil {
+		if err := r.CommitNotes(ctx, version, notes); err != nil {
 			return err
 		}
 		// The push may have brought in a merge made while the maintainer
@@ -299,13 +296,7 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 			return err
 		}
 	}
-	if err := r.PushTag(ctx, tag, commit); err != nil {
-		return err
-	}
-	if err := r.SetVersion(*next); err != nil {
-		return err
-	}
-	if err := r.CommitAndPush(ctx, "[Release] Move on from "+tag+" to "+*next, r.VersionFile); err != nil {
+	if err := r.MoveOn(ctx, version, commit, *next); err != nil {
 		return err
 	}
 	fmt.Printf("Released %s. master is on %s.\n", version, *next)

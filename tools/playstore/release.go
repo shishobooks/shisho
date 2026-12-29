@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/pkg/errors"
 
@@ -26,6 +28,7 @@ type releaser struct {
 	// workflow decides it.
 	changed func(ctx context.Context, commit string) (bool, error)
 	draft   apprelease.Drafter
+	confirm func(ctx context.Context, question string) bool
 }
 
 // release sends the version in development to the production track for
@@ -54,29 +57,28 @@ func (rel releaser) release(ctx context.Context, args []string) error {
 	if err := rel.c.signIn(ctx); err != nil {
 		return err
 	}
-	tracks, err := readTracks(ctx, rel.c, "internal", production)
-	if err != nil {
-		return err
-	}
+	newestBuild := *number == ""
 	var commit string
-	if *number != "" {
-		if commit, err = rel.uploadedBuild(ctx, *number); err != nil {
+	if newestBuild {
+		internal, err := releases(ctx, rel.c, "internal")
+		if err != nil {
 			return err
 		}
-		if err := r.OnMaster(ctx, commit); err != nil {
-			return errors.Wrapf(err, "build %s", *number)
-		}
-	} else {
-		if _, *number = tracks["internal"].newest(); *number == "" {
+		if _, *number = newest(internal); *number == "" {
 			return errors.New("the internal track has no build; upload one with Google Play's workflow")
 		}
 		if commit, err = rel.build(ctx, *number); err != nil {
 			return err
 		}
-		if changed, err := rel.changed(ctx, commit); err != nil {
+		if err := rel.unchangedSince(ctx, *number, commit, "since"); err != nil {
 			return err
-		} else if changed {
-			return errors.Errorf("the app changed since build %s; wait for Google Play's workflow to upload a newer one, or send it anyway with `mise android:release -- -build %s`", *number, *number)
+		}
+	} else {
+		if commit, err = rel.uploadedBuild(ctx, *number); err != nil {
+			return err
+		}
+		if err := r.OnMaster(ctx, commit); err != nil {
+			return errors.Wrapf(err, "build %s", *number)
 		}
 	}
 	if built, err := r.VersionAt(ctx, commit); err != nil {
@@ -84,8 +86,8 @@ func (rel releaser) release(ctx context.Context, args []string) error {
 	} else if built != version {
 		return errors.Errorf("build %s is version %s, not %s; send a build made since the version moved on", *number, built, version)
 	}
-	if existing, code := tracks[production].newest(); code == *number {
-		return errors.Errorf("build %s is already on production, as release %q (%s)", *number, existing.Name, existing.Status)
+	if err := rel.checkProduction(ctx, version, *number); err != nil {
+		return err
 	}
 	last, err := r.LastRelease(ctx, "HEAD")
 	if err != nil {
@@ -108,21 +110,60 @@ func (rel releaser) release(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("\nRelease notes:\n\n%s\n\n", notes)
-	if !apprelease.Confirm(ctx, fmt.Sprintf("Send %s (build %s) to Google Play's production track for review?", version, *number)) {
+	if !rel.confirm(ctx, fmt.Sprintf("Send %s (build %s) to Google Play's production track for review, with anything Play Console has ready for review?", version, *number)) {
 		return errors.New("stopped; nothing was sent to Google Play")
 	}
 	// The notes go in the repository first, so a failed push never leaves
 	// Play with notes it doesn't have.
-	if err := apprelease.WriteFile(r.NotesPath(version), []byte(notes+"\n")); err != nil {
+	if err := r.CommitNotes(ctx, version, notes); err != nil {
 		return err
 	}
-	if err := r.CommitAndPush(ctx, "[Release] "+r.Tag(version), r.NotesFile(version)); err != nil {
+	// The push may have brought in a merge made while the maintainer edited
+	// the notes, and Play may have moved on meanwhile too.
+	if newestBuild {
+		if err := rel.unchangedSince(ctx, *number, commit, "while you edited the notes, after"); err != nil {
+			return err
+		}
+	}
+	if err := rel.checkProduction(ctx, version, *number); err != nil {
 		return err
 	}
 	if err := rel.sendToProduction(ctx, version, *number, notes); err != nil {
 		return err
 	}
 	fmt.Printf("Sent %s to review. Play publishes it once it's approved; then run `mise android:publish`.\n", version)
+	return nil
+}
+
+// unchangedSince fails when master's app changed since the newest build's
+// commit, so a newer build is on its way.
+func (rel releaser) unchangedSince(ctx context.Context, number, commit, when string) error {
+	if changed, err := rel.changed(ctx, commit); err != nil {
+		return err
+	} else if changed {
+		return errors.Errorf("the app changed %s build %s; wait for Google Play's workflow to upload a newer one, or send it anyway with `mise android:release -- -build %s`", when, number, number)
+	}
+	return nil
+}
+
+// checkProduction fails when sending the build would replace a release Play
+// is reviewing or has published for this version, or the build is on
+// production already. A rejected release, or one never sent, is replaced.
+func (rel releaser) checkProduction(ctx context.Context, version, number string) error {
+	list, err := releases(ctx, rel.c, production)
+	if err != nil {
+		return err
+	}
+	for _, s := range list {
+		switch {
+		case s.Name == version && s.State == published:
+			return errors.Errorf("%s is already published on production; run `mise android:publish` to move on from it", version)
+		case s.State == inReview || s.State == approved:
+			return errors.Errorf("production's release %s (build %s) is %s; wait for it, or take it out of review in Play Console", s.Name, strings.Join(s.codes(), ", "), s.state())
+		case slices.Contains(s.codes(), number) && s.State != rejected:
+			return errors.Errorf("build %s is already on production, as release %s (%s)", number, s.Name, s.state())
+		}
+	}
 	return nil
 }
 
@@ -176,45 +217,67 @@ func (rel releaser) publish(ctx context.Context, args []string) error {
 	if err := rel.c.signIn(ctx); err != nil {
 		return err
 	}
-	tracks, err := readTracks(ctx, rel.c, production)
+	list, err := releases(ctx, rel.c, production)
 	if err != nil {
 		return err
 	}
-	found, number, err := tracks[production].named(version)
+	number, err := publishedBuild(list, version)
 	if err != nil {
-		return errors.Wrap(err, "send it with `mise android:release` first")
+		return err
 	}
 	commit, err := rel.build(ctx, number)
 	if err != nil {
 		return err
 	}
+	if built, err := r.VersionAt(ctx, commit); err != nil {
+		return err
+	} else if built != version {
+		return errors.Errorf("production's release %s is build %s, which is version %s", version, number, built)
+	}
 	tag := r.Tag(version)
 	if err := r.CheckTag(ctx, tag, commit); err != nil {
 		return err
 	}
-	// Play's API doesn't say whether a release is still in review, only
-	// Play Console does.
-	fmt.Printf("Production's release %s is build %s (%s).\n", version, number, found.Status)
-	if !apprelease.Confirm(ctx, fmt.Sprintf("Has Play Console published it? Tag %.9s as %s, and move on to %s?", commit, tag, *next)) {
+	if !rel.confirm(ctx, fmt.Sprintf("Play published %s (build %s). Tag %.9s as %s, and move on to %s?", version, number, commit, tag, *next)) {
 		return errors.New("stopped; nothing changed")
 	}
-	if err := r.PushTag(ctx, tag, commit); err != nil {
-		return err
-	}
-	if err := r.SetVersion(*next); err != nil {
-		return err
-	}
-	if err := r.CommitAndPush(ctx, "[Release] Move on from "+tag+" to "+*next, r.VersionFile); err != nil {
+	if err := r.MoveOn(ctx, version, commit, *next); err != nil {
 		return err
 	}
 	fmt.Printf("Published %s. master is on %s.\n", version, *next)
 	return nil
 }
 
+// publishedBuild is the version code of production's published release of
+// version. Play doesn't keep release names unique, so more than one fails.
+func publishedBuild(list []summary, version string) (string, error) {
+	var found, others []summary
+	for _, s := range list {
+		switch {
+		case s.Name != version:
+		case s.State == published:
+			found = append(found, s)
+		default:
+			others = append(others, s)
+		}
+	}
+	switch {
+	case len(found) == 0 && len(others) > 0:
+		return "", errors.Errorf("production's release %s is %s, not published yet", version, others[0].state())
+	case len(found) == 0:
+		return "", errors.Errorf("production has no release %s; send it with `mise android:release` first", version)
+	case len(found) > 1:
+		return "", errors.Errorf("production has %d published releases named %s; tag the right build by hand", len(found), version)
+	case len(found[0].codes()) != 1:
+		return "", errors.Errorf("production's release %s has version codes %v, not one", version, found[0].codes())
+	}
+	return found[0].codes()[0], nil
+}
+
 // submittedSource looks up the version last sent to production with the
 // service account key, or is nil when GOOGLE_PLAY_KEY_PATH isn't set, which
 // leaves `changes` the last release's tag.
-func submittedSource() func(context.Context) (string, string, string, error) {
+func submittedSource(build apprelease.BuildLookup) func(context.Context) (string, string, string, error) {
 	if os.Getenv("GOOGLE_PLAY_KEY_PATH") == "" {
 		return nil
 	}
@@ -226,21 +289,36 @@ func submittedSource() func(context.Context) (string, string, string, error) {
 		if err := c.signIn(ctx); err != nil {
 			return "", "", "", hint(err)
 		}
-		return submitted(ctx, c, apprelease.Android.BuildCommit)
+		return submitted(ctx, c, build)
 	}
 }
 
-// submitted is production's newest release, its build's number and commit,
-// or "" for each before the first.
+// submitted is the newest release sent to production's review, its build's
+// number, and its commit, or "" for each before the first.
 func submitted(ctx context.Context, c *client, build apprelease.BuildLookup) (version, number, commit string, err error) {
-	tracks, err := readTracks(ctx, c, production)
+	list, err := releases(ctx, c, production)
 	if err != nil {
 		return "", "", "", hint(err)
 	}
-	newest, number := tracks[production].newest()
+	found, number := newest(list, inReview, approved, published)
 	if number == "" {
 		return "", "", "", nil
 	}
 	commit, err = build(ctx, number)
-	return newest.Name, number, commit, err
+	return found.Name, number, commit, err
+}
+
+// releaseHint says what to do about the errors sending a release runs into,
+// which a rerun of `mise android:release` picks up from.
+func releaseHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch message := err.Error(); {
+	case strings.Contains(message, "CHANGES_ALREADY_IN_REVIEW"):
+		return errors.Wrap(err, "Play is reviewing earlier changes, such as a closed test's release; run `mise android:release` again once the review is over")
+	case strings.Contains(message, "changesNotSentForReview"):
+		return errors.Wrap(err, "Play Console has changes that haven't been sent for review: send or discard them in Play Console's Publishing overview, then run `mise android:release` again")
+	}
+	return hint(err)
 }

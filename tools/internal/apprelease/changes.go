@@ -15,7 +15,7 @@ type ChangeSources struct {
 	// Build is the commit a store build came from.
 	Build BuildLookup
 	// Submitted is the newest version sent to the store's review, its
-	// build's number and commit, or "" for each before the first. It's nil
+	// build's number, and its commit, or "" for each before the first. It's nil
 	// without the store's key.
 	Submitted func(ctx context.Context) (version, number, commit string, err error)
 	// Draft is the notes from NotesPrompt and the commits, as `release`

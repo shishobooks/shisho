@@ -72,13 +72,13 @@ func (r Repo) DraftPath(version, number string) string {
 func (p Platform) CheckNotes(notes string, s Servers) error {
 	switch {
 	case strings.TrimSpace(notes) == "":
-		return errors.Errorf("%s is empty", p.Notes)
+		return errors.Errorf("%s can't be empty", p.Notes)
 	case len([]rune(notes)) > p.MaxNotes:
-		return errors.Errorf("%s is over %d characters", p.Notes, p.MaxNotes)
+		return errors.Errorf("%s can't be over %d characters", p.Notes, p.MaxNotes)
 	case s.Raised && !strings.Contains(notes, "Shisho "+s.Now+" or newer"):
-		return errors.Errorf("this release raises the minimum server version, so %s has to say it needs Shisho %s or newer", p.Notes, s.Now)
+		return errors.Errorf("this release raises the minimum server version, so %s must say it needs Shisho %s or newer", p.Notes, s.Now)
 	case strings.ContainsRune(notes, 0x2014):
-		return errors.Errorf("%s has an em dash", p.Notes)
+		return errors.Errorf("%s can't have an em dash", p.Notes)
 	}
 	return nil
 }
@@ -86,12 +86,16 @@ func (p Platform) CheckNotes(notes string, s Servers) error {
 // Drafter writes the notes from prompt and the app's commits.
 type Drafter func(ctx context.Context, prompt, changes string) (string, error)
 
-// Notes returns the notes for version after the maintainer edits them: what
-// an earlier run committed, or drafted for the same build, or else Claude's
-// draft of what changed after last, up to the build's commit, or before the
-// first release, which has no commits to go by, an empty file. The draft
-// stays in DraftDir until the release commits it, so a run that stops leaves
-// the checkout clean.
+// Notes returns the notes for version after the maintainer edits them,
+// starting from the first of:
+//
+//   - the draft an earlier run left for the same build;
+//   - the notes an earlier run committed for the version;
+//   - Claude's draft of what changed after last, up to the build's commit;
+//   - an empty file, before the first release, which has no last to go by.
+//
+// The draft stays in DraftDir until the release commits it, so a run that
+// stops leaves the checkout clean.
 func (r Repo) Notes(ctx context.Context, version, number, last, build string, server Servers, drafter Drafter) (string, error) {
 	path := r.DraftPath(version, number)
 	if _, err := os.Stat(path); os.IsNotExist(err) {

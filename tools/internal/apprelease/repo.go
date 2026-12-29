@@ -329,6 +329,28 @@ func (r Repo) CommitAndPush(ctx context.Context, subject, file string) error {
 	return err
 }
 
+// CommitNotes commits and pushes version's notes as its release's commit,
+// which AppLog leaves out of later notes.
+func (r Repo) CommitNotes(ctx context.Context, version, notes string) error {
+	if err := WriteFile(r.NotesPath(version), []byte(notes+"\n")); err != nil {
+		return err
+	}
+	return r.CommitAndPush(ctx, "[Release] "+r.Tag(version), r.NotesFile(version))
+}
+
+// MoveOn tags commit, the build's, as version's release, pushes the tag, and
+// moves the version in development on to next.
+func (r Repo) MoveOn(ctx context.Context, version, commit, next string) error {
+	tag := r.Tag(version)
+	if err := r.PushTag(ctx, tag, commit); err != nil {
+		return err
+	}
+	if err := r.SetVersion(next); err != nil {
+		return err
+	}
+	return r.CommitAndPush(ctx, "[Release] Move on from "+tag+" to "+next, r.VersionFile)
+}
+
 // WriteFile writes data to path, making its folder.
 func WriteFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

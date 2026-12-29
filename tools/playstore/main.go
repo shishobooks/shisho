@@ -60,7 +60,7 @@ func run(ctx context.Context, args []string) error {
 	r := apprelease.Repo{Root: root, Platform: apprelease.Android}
 	if args[0] == "changes" {
 		// Before the key: it needs none, and with -since never uses it.
-		sources := apprelease.ChangeSources{Build: r.UploadedBuildCommit, Submitted: submittedSource(), Draft: apprelease.DraftWithClaude}
+		sources := apprelease.ChangeSources{Build: r.UploadedBuildCommit, Submitted: submittedSource(r.BuildCommit), Draft: apprelease.DraftWithClaude}
 		return r.PreviewChanges(ctx, args[1:], sources, os.Stdout)
 	}
 	switch args[0] {
@@ -71,9 +71,9 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		rel := releaser{c: c, repo: r, build: r.BuildCommit, uploadedBuild: r.UploadedBuildCommit, changed: r.AppChangedSince, draft: apprelease.DraftWithClaude}
+		rel := releaser{c: c, repo: r, build: r.BuildCommit, uploadedBuild: r.UploadedBuildCommit, changed: r.AppChangedSince, draft: apprelease.DraftWithClaude, confirm: apprelease.Confirm}
 		if args[0] == "release" {
-			return hint(rel.release(ctx, args[1:]))
+			return releaseHint(rel.release(ctx, args[1:]))
 		}
 		return hint(rel.publish(ctx, args[1:]))
 	}
@@ -129,27 +129,6 @@ func parseTracks(list string) ([]string, error) {
 		tracks = append(tracks, track)
 	}
 	return tracks, nil
-}
-
-// track is a track's releases, which an update replaces.
-type track struct {
-	Track    string    `json:"track"`
-	Releases []release `json:"releases"`
-}
-
-// release is one release on a track. Play shows its name, which is the
-// version a production release is of, only in Play Console.
-type release struct {
-	Name         string          `json:"name,omitempty"`
-	VersionCodes []string        `json:"versionCodes"`
-	Status       string          `json:"status"`
-	ReleaseNotes []localizedText `json:"releaseNotes,omitempty"`
-}
-
-// localizedText is a release's notes in one language.
-type localizedText struct {
-	Language string `json:"language"`
-	Text     string `json:"text"`
 }
 
 // upload sends the bundle to Play in a new edit, puts it on each track as

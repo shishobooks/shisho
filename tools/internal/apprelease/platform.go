@@ -1,7 +1,7 @@
 // Package apprelease is what releasing the Shisho app has in common between
 // the App Store (tools/appstore) and Google Play (tools/playstore): the
 // version in development, the release tags, the app's commits since a
-// release, and the notes Claude drafts from them, and the store builds'
+// release with the notes Claude drafts from them, and the store builds'
 // commits, which are their workflow runs'. docs/agents/releases.md has the
 // process.
 package apprelease
@@ -32,7 +32,7 @@ type Platform struct {
 	NotesDir, DraftDir string
 	// MaxNotes is the store's limit on the notes, in characters.
 	MaxNotes int
-	// Store, Notes and Builds name the store, its release notes, and the
+	// Store, Notes, and Builds name the store, its release notes, and the
 	// builds a number names, in messages.
 	Store, Notes, Builds string
 	// App describes the app to Claude, which drafts the notes, and Layout
@@ -63,7 +63,7 @@ var IOS = Platform{
 	Notes:         "What's New",
 	Builds:        "TestFlight",
 	App:           `the App Store "What's New" text for a release of the Shisho app, an iPhone and iPad app`,
-	Layout:        `Group the lines by the area of the app they're about, under a short heading naming it the way someone using the app thinks of it, such as "Audiobooks", "Downloads" or "Reading Stats", never by kind of change such as "New" or "Fixed". Pick areas that fit this release's changes, and split one that runs long. A line that doesn't clearly belong to an area, or would be its area's only line, goes in a last group headed "Other" instead. Put the area that matters most first, with Other always last, and the line that matters most first in each group, new things before fixes. Write each heading alone on its line, each item as one short sentence on a line starting with "- ", and a blank line between groups. When there would be only one group, as in a release with a few lines, leave out the headings and write the lines alone.`,
+	Layout:        `Group the lines by the area of the app they're about, under a short heading naming it the way someone using the app thinks of it, such as "Audiobooks", "Downloads", or "Reading Stats", never by kind of change such as "New" or "Fixed". Pick areas that fit this release's changes, and split one that runs long. A line that doesn't clearly belong to an area, or would be its area's only line, goes in a last group headed "Other" instead. Put the area that matters most first, with Other always last, and the line that matters most first in each group, new things before fixes. Write each heading alone on its line, each item as one short sentence on a line starting with "- ", and a blank line between groups. When there would be only one group, as in a release with a few lines, leave out the headings and write the lines alone.`,
 	Workflow:      "testflight.yml",
 	UploadJob:     "Upload to TestFlight",
 	UploadStep:    "Sign and upload",
@@ -80,7 +80,7 @@ var Android = Platform{
 	InstallFile:   "mobile/android/core/src/main/kotlin/com/shishobooks/shisho/core/Installation.kt",
 	MinimumServer: regexp.MustCompile(`MINIMUM_SERVER_VERSION = "(\d+\.\d+\.\d+)"`),
 	AppPaths: []string{
-		"mobile/android", ":!mobile/android/*/src/test", ":!mobile/android/app/src/debug",
+		"mobile/android", ":!mobile/android/*/src/test/*", ":!mobile/android/app/src/debug",
 		"app/libraries/foliate", "app/assets/fonts",
 		// What the Android build copies from the iOS app.
 		"mobile/ios/Shisho/Resources/Fonts", "mobile/ios/Shisho/Resources/Assets.xcassets/Logo.imageset", "mobile/ios/Shisho/Reader/ReaderWeb",
