@@ -131,13 +131,22 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   // uploads
   useUploadOptions: requires("uploads:write", []),
   useCurrentUpload: requires("uploads:write", []),
-  useUploadMatches: requires("uploads:write", []),
-  useUploadBookPreview: requires("uploads:write", [1]),
-  useUploadMatchResults: requires("uploads:write", [
-    { upload_file_id: 1, results: null, updated_at: "2026-12-28T00:00:00Z" },
-    { query: "dune" },
-    1,
-  ]),
+  useUploadMatches: requires(
+    ["uploads:write", "books:read", "books:write"],
+    [],
+  ),
+  useUploadBookPreview: requires(
+    ["uploads:write", "books:read", "books:write"],
+    [1],
+  ),
+  useUploadMatchResults: requires(
+    ["uploads:write", "books:read", "books:write"],
+    [
+      { upload_file_id: 1, results: null, updated_at: "2026-12-28T00:00:00Z" },
+      { query: "dune" },
+      1,
+    ],
+  ),
   // entity-search
   usePeopleSearch: requires("people:read", [1, true, "a"]),
   useAuthorSearch: requires("people:read", [1, true, "a"]),

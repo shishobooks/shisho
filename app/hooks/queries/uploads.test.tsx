@@ -7,7 +7,9 @@ import {
   invalidateCurrentUpload,
   useAddUploadBooks,
   useCurrentUpload,
+  useSkipUploadMatches,
   useUploadBookPreview,
+  useUploadMatches,
   useUploadMatchResults,
 } from "@/hooks/queries/uploads";
 import { API } from "@/libraries/api";
@@ -121,7 +123,7 @@ describe("Upload changes", () => {
 
 describe("Searching again for an Upload's match", () => {
   beforeEach(() => {
-    setAuth({ permissions: ["uploads:write"] });
+    setAuth({ permissions: ["uploads:write", "books:read", "books:write"] });
   });
 
   afterEach(() => {
@@ -148,20 +150,28 @@ describe("Searching again for an Upload's match", () => {
     );
     const match = {
       upload_file_id: 5,
+      library_id: 1,
       updated_at: "",
       results: { results: [], total_plugins: 1 },
     } as unknown as UploadMatchResponse;
     const { rerender } = renderHook(
-      ({ search }: { search: MatchSearch }) =>
-        useUploadMatchResults(match, search, 1),
-      { wrapper, initialProps: { search: { query: "Dune" } } },
+      ({ search, m }: { search: MatchSearch; m: UploadMatchResponse }) =>
+        useUploadMatchResults(m, search, 1),
+      { wrapper, initialProps: { search: { query: "Dune" }, m: match } },
     );
     await act(() => vi.advanceTimersByTimeAsync(10));
 
     // Identify closed and opened again counts its runs from the start.
-    rerender({ search: { query: "Foundation" } });
+    rerender({ search: { query: "Foundation" }, m: match });
     await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(asked).toEqual(["Dune", "Foundation"]);
+    // And the same search for a Book moved to another library searches
+    // that library's plugins.
+    rerender({
+      search: { query: "Foundation" },
+      m: { ...match, library_id: 2 },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(asked).toEqual(["Dune", "Foundation", "Foundation"]);
   });
 });
 
@@ -215,5 +225,48 @@ describe("The review's Book previews", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(previews).toBe(2);
+  });
+
+  it("has the matches current before a change in the review settles", async () => {
+    let server: UploadResponse = {
+      ...uploadWith("review"),
+      reviewing: true,
+    };
+    let matchLists = 0;
+    vi.spyOn(API, "request").mockImplementation(async (method, path) => {
+      if (method === "GET" && path === "/uploads/current") return server;
+      if (method === "GET" && path === "/uploads/current/matches") {
+        matchLists++;
+        return { matches: [] };
+      }
+      if (method === "POST" && path === "/uploads/current/matches/skip") {
+        server = { ...server, revision: server.revision + 1 };
+        return server;
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        current: useCurrentUpload(),
+        matches: useUploadMatches(),
+        skip: useSkipUploadMatches(),
+      }),
+      { wrapper },
+    );
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(matchLists).toBe(1);
+
+    // A change can drop or start over a match, which an Add queued after
+    // it works out its matches from.
+    await act(async () => {
+      await result.current.skip.mutateAsync(true);
+    });
+    expect(matchLists).toBe(2);
   });
 });

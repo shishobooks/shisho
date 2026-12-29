@@ -958,6 +958,16 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
 		},
 		{
+			name:   "an upload file's cover at a size thumbnails don't come in",
+			method: http.MethodGet, path: fmt.Sprintf("/api/uploads/current/files/%d/cover?size=7", upload.Files[0].ID),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "an upload file's cover in an aspect thumbnails don't come in",
+			method: http.MethodGet, path: fmt.Sprintf("/api/uploads/current/files/%d/cover?aspect=wide", upload.Files[0].ID),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
 			name:   "previewing a book the upload doesn't have",
 			method: http.MethodGet, path: "/api/uploads/current/books/999999/preview",
 			status: http.StatusNotFound, code: "not_found", message: "Upload book not found.",

@@ -461,7 +461,10 @@ func TestUpload_SearchesAgainForAMatchChangedWhileSearching(t *testing.T) {
 	other := f.addLibrary("Other", true)
 	searched := make(chan struct{})
 	release := make(chan struct{})
-	var once sync.Once
+	var once, released sync.Once
+	// Released however the test ends, or the fixture waits on the search.
+	unblock := func() { released.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	f.service().SetAfterSearch(func() {
 		once.Do(func() {
 			close(searched)
@@ -474,12 +477,16 @@ func TestUpload_SearchesAgainForAMatchChangedWhileSearching(t *testing.T) {
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/review", at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp = decode[uploads.UploadResponse](t, rec)
-	<-searched
+	select {
+	case <-searched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the search never ran")
+	}
 
 	// Not f.patch, which waits for the search held up here.
 	rec = f.do(f.user, http.MethodPatch, fmt.Sprintf("/api/uploads/current/books/%d", book(t, resp, "Dune").ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	close(release)
+	unblock()
 	f.service().Wait()
 	m := f.matchFor(f.current(), "Dune.epub")
 	assert.Equal(t, other.ID, m.LibraryID)
@@ -501,6 +508,8 @@ func TestUpload_MatchesChangeOnlyInTheReview(t *testing.T) {
 	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", dune.UploadFileID), uploads.SaveMatchPayload{UploadID: resp.ID, Skipped: true})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/matches/%d/search", dune.UploadFileID), uploads.SearchMatchPayload{UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"}})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 }
 

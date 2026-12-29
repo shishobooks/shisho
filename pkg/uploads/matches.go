@@ -627,6 +627,10 @@ func (s *Service) SkipMatches(ctx context.Context, user *models.User, payload Sk
 		return UploadResponse{}, err
 	}
 	return s.change(ctx, user, payload.ChangePayload, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+		// Adding reads it for each Book, so it can't change partway.
+		if !upload.Reviewing {
+			return ErrNotInReview
+		}
 		if upload.MatchesSkipped == payload.Skipped {
 			return errUnchanged
 		}
@@ -680,6 +684,9 @@ func (s *Service) startSearching(uploadID int) {
 func (s *Service) runSearches(ctx context.Context, uploadID int) {
 	log := logger.FromContext(ctx)
 	inFlight := map[int]bool{}
+	// A search whose results couldn't be kept leaves its match searching,
+	// which looking again would only search for again.
+	writeFailed := false
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, searchesAtOnce)
@@ -720,7 +727,10 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 			// still running, so it looks again before it stops.
 			wg.Wait()
 			unlock = s.lock(uploadID)
-			if isNoRows(err) && ctx.Err() == nil {
+			mu.Lock()
+			failed := writeFailed
+			mu.Unlock()
+			if isNoRows(err) && ctx.Err() == nil && !failed {
 				more, existsErr := s.db.NewSelect().Model((*models.UploadMatch)(nil)).
 					Where("upload_id = ?", uploadID).
 					Where("status = ?", models.UploadMatchStatusSearching).
@@ -769,6 +779,7 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 				s.afterSearch()
 			}
 			unlock := s.lock(uploadID)
+			kept := false
 			if err := setResults(&row, results, searchErr); err == nil {
 				row.UpdatedAt = s.now()
 				// Only what this search was for: the user may have searched
@@ -783,8 +794,12 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 				if err != nil && ctx.Err() == nil {
 					log.Err(err).Error("failed to keep an uploaded file's match")
 				}
+				kept = err == nil
 			}
 			mu.Lock()
+			if !kept {
+				writeFailed = true
+			}
 			delete(inFlight, row.ID)
 			mu.Unlock()
 			unlock()

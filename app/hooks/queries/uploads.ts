@@ -50,6 +50,10 @@ const useUploadsOn = (enabled = true) => {
   return useRequires("uploads:write", enabled && !demoMode);
 };
 
+// What only Identify shows: it needs what Identify needs as well.
+const useIdentifyOn = (enabled = true) =>
+  useRequires(["books:read", "books:write"], useUploadsOn(enabled));
+
 /** For a caller that needs uploading only sometimes, as on a Share Link. */
 type UploadQueryOptions = { enabled?: boolean };
 
@@ -110,15 +114,25 @@ const adding = (queryClient: QueryClient, upload: UploadResponse) =>
   queryClient.isMutating({ mutationKey: ADD_BOOKS }) > 0 ||
   upload.books.some((b) => b.status === "queued" || b.status === "adding");
 
+// What adding a Book makes changes with a change the user made, which
+// counts a revision, or with a File it joins being filled in.
+const sameForPreviews = (before: UploadResponse, after: UploadResponse) =>
+  before.id === after.id &&
+  before.revision === after.revision &&
+  before.outcomes.map((o) => `${o.file_id}:${o.state}`).join() ===
+    after.outcomes.map((o) => `${o.file_id}:${o.state}`).join();
+
 /**
- * Has the review's Book previews follow the Upload, now in the cache, from
- * what it was before. Only a change the user made, which counts a
- * revision, changes what adding a Book makes: a search finding something
- * or a match kept doesn't, and a preview parses every file of its Book.
+ * Has what the review shows follow the Upload, now in the cache, from what
+ * it was before: the matches too when asked, as for a change's answer, so
+ * Add queued after it works them out afresh. A search finding something or
+ * a match kept doesn't change a Book's preview, which parses every file of
+ * its Book, so previews are asked for again only when the Upload changed.
  */
-const previewsFollow = (
+const reviewFollows = async (
   queryClient: QueryClient,
   before: UploadResponse | null | undefined,
+  { matches }: { matches: boolean },
 ) => {
   const after = cachedUpload(queryClient);
   if (!after) return;
@@ -128,29 +142,41 @@ const previewsFollow = (
     forgetReview(queryClient);
     return;
   }
-  if (before?.id === after.id && before.revision === after.revision) return;
+  if (before && sameForPreviews(before, after)) return;
+  const refetchType = adding(queryClient, after) ? "none" : "active";
   void queryClient.invalidateQueries({
     queryKey: [QueryKey.UploadBookPreview],
-    refetchType: adding(queryClient, after) ? "none" : "active",
+    refetchType,
   });
+  if (matches) {
+    await queryClient.invalidateQueries({
+      queryKey: [QueryKey.UploadMatches],
+      refetchType,
+    });
+  }
 };
 
 /** Refetches the Upload, as when the server says it changed. */
 export const invalidateCurrentUpload = async (queryClient: QueryClient) => {
   changesHeard++;
   // A change can find, drop, or start over a match. Matches are only on
-  // screen on the review step: while arranging, they're dropped.
+  // screen on the review step: while arranging, they're dropped. Waited
+  // for with the Upload, so a change settles only once both are current.
   const before = cachedUpload(queryClient);
+  let matches: Promise<void> | undefined;
   if (before && !before.reviewing) {
     forgetReview(queryClient);
   } else {
-    void queryClient.invalidateQueries({
+    matches = queryClient.invalidateQueries({
       queryKey: [QueryKey.UploadMatches],
       refetchType: before && adding(queryClient, before) ? "none" : "active",
     });
   }
-  await queryClient.invalidateQueries({ queryKey: [QueryKey.CurrentUpload] });
-  previewsFollow(queryClient, before);
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: [QueryKey.CurrentUpload] }),
+    matches,
+  ]);
+  await reviewFollows(queryClient, before, { matches: false });
 };
 
 // The server says the Upload changed as each file arrives and is checked,
@@ -205,7 +231,7 @@ const setUpload = async (
   await queryClient.cancelQueries({ queryKey: [QueryKey.CurrentUpload] });
   const before = cachedUpload(queryClient);
   queryClient.setQueryData([QueryKey.CurrentUpload], upload);
-  previewsFollow(queryClient, before);
+  await reviewFollows(queryClient, before, { matches: true });
   if (changesHeard !== heard) await invalidateCurrentUpload(queryClient);
 };
 
@@ -442,7 +468,7 @@ export const useEndUploadReview = () =>
  */
 export const useUploadMatches = ({ enabled }: UploadQueryOptions = {}) =>
   useQuery<UploadMatchesResponse, ShishoAPIError>({
-    enabled: useUploadsOn(enabled),
+    enabled: useIdentifyOn(enabled),
     queryKey: [QueryKey.UploadMatches],
     queryFn: ({ signal }) =>
       API.request("GET", "/uploads/current/matches", null, null, signal),
@@ -474,7 +500,7 @@ export const useUploadBookPreview = (
 ) =>
   useQuery({
     ...uploadBookPreviewQuery(bookId),
-    enabled: useUploadsOn(enabled),
+    enabled: useIdentifyOn(enabled),
   });
 
 /**
@@ -491,15 +517,22 @@ export const useUploadMatchResults = (
   const fileId = match?.upload_file_id;
   return useQuery<PluginSearchResponse, ShishoAPIError>({
     // What the server found is keyed on when the match last changed, and
-    // each search on what it asks and its run, so keeping its answer
-    // doesn't search again. Its run alone isn't enough: Identify counts
-    // its runs from the start each time it opens.
+    // each search on what it asks, where, and its run, so keeping its
+    // answer doesn't search again. Its run alone isn't enough: Identify
+    // counts its runs from the start each time it opens.
     queryKey:
       run === 0
         ? [QueryKey.UploadMatchSearch, fileId, "found", match?.updated_at]
-        : [QueryKey.UploadMatchSearch, fileId, "run", run, search],
+        : [
+            QueryKey.UploadMatchSearch,
+            fileId,
+            "run",
+            run,
+            match?.library_id,
+            search,
+          ],
     enabled:
-      useUploadsOn() &&
+      useIdentifyOn() &&
       match !== undefined &&
       (run === 0 ? match.results !== null : search !== null),
     placeholderData: keepPreviousData,
@@ -597,15 +630,18 @@ export const useAddUploadBooks = () =>
     ADD_BOOKS,
   );
 
-/** The matches, and whether every one is skipped, as the page has them. */
-export const uploadMatchesNow = (queryClient: QueryClient) => ({
-  matches:
-    queryClient.getQueryData<UploadMatchesResponse>([QueryKey.UploadMatches])
-      ?.matches ?? [],
-  skipped: !!queryClient.getQueryData<UploadResponse | null>([
-    QueryKey.CurrentUpload,
-  ])?.matches_skipped,
-});
+/**
+ * The matches, and whether every one is skipped, as the page has them, or
+ * undefined once the review has ended.
+ */
+export const uploadMatchesNow = (queryClient: QueryClient) => {
+  const upload = cachedUpload(queryClient);
+  const list = queryClient.getQueryData<UploadMatchesResponse>([
+    QueryKey.UploadMatches,
+  ]);
+  if (!upload?.reviewing || !list) return undefined;
+  return { matches: list.matches, skipped: upload.matches_skipped };
+};
 
 // Finishing ends an Upload with nothing left to add; discarding drops what's
 // still in the review. Both keep the Books added. Each is sent for the

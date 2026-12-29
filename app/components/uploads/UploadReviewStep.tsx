@@ -149,6 +149,11 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
       // as they are then.
       await add.mutateAsync(async () => {
         const now = uploadMatchesNow(queryClient);
+        if (!now) {
+          throw new UnappliedMatch(
+            "Back on the files, so nothing was added. Review them again to add them.",
+          );
+        }
         const out = await takenMatches(
           queryClient,
           now.matches,
@@ -226,7 +231,12 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
         // Waits for the changes to the matches on their way, so what's
         // added is what the user chose.
         disabled={
-          !matches || !!searching || changing || add.isPending || !books.length
+          !matches ||
+          !!searching ||
+          changing ||
+          back.isPending ||
+          add.isPending ||
+          !books.length
         }
         onClick={() => void addBooks()}
       >
