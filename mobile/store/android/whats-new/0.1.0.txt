@@ -1,0 +1,6 @@
+The first release of Shisho for Android.
+
+- Read EPUB, MOBI and AZW3 books, CBZ comics and PDFs, and listen to audiobooks, including in Android Auto.
+- Download books to read and listen offline. Your place, statuses, ratings, bookmarks and lists sync when you're back online.
+- Reading Stats, a To Read list and your own lists.
+- Use several servers and accounts, with more than one address for each server.
