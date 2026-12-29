@@ -257,7 +257,7 @@ type BuildLookup func(ctx context.Context, number string) (string, error)
 
 // Resolve is the commit ref names, and what to call it: a build number is a
 // store build, whose commit build looks up, and anything else, or a number
-// that's no build, is a git commit, tag or branch.
+// that's no build, is a git commit, tag, or branch.
 func (r Repo) Resolve(ctx context.Context, ref string, build BuildLookup) (commit, name string, err error) {
 	var buildErr error
 	if IsBuildNumber(ref) {
@@ -272,7 +272,7 @@ func (r Repo) Resolve(ctx context.Context, ref string, build BuildLookup) (commi
 	case buildErr != nil:
 		return "", "", buildErr
 	}
-	return "", "", errors.Errorf("%s is neither a %s build number nor a commit, tag or branch this clone has", ref, r.Builds)
+	return "", "", errors.Errorf("%s is neither a %s build number nor a commit, tag, or branch this clone has", ref, r.Builds)
 }
 
 // OnMaster fails unless commit is in master's history as last fetched from

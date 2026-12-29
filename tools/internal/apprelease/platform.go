@@ -1,7 +1,7 @@
 // Package apprelease is what releasing the Shisho app has in common between
 // the App Store (tools/appstore) and Google Play (tools/playstore): the
 // version in development, the release tags, the app's commits since a
-// release and the notes Claude drafts from them, and the store builds'
+// release, and the notes Claude drafts from them, and the store builds'
 // commits, which are their workflow runs'. docs/agents/releases.md has the
 // process.
 package apprelease
@@ -92,7 +92,7 @@ var Android = Platform{
 	Store:    "Google Play",
 	Notes:    "release notes",
 	Builds:   "Google Play",
-	App:      `the Google Play "What's new" release notes for a release of the Shisho app, an Android app for phones, tablets and Android Auto,`,
+	App:      `the Google Play "What's new" release notes for a release of the Shisho app, an Android app for phones, tablets, and Android Auto,`,
 	// Too short for headings: Play shows a few lines.
 	Layout:      `Write each item as one short sentence on a line starting with "- ", with no headings, the line that matters most first and new things before fixes. The limit fits only a handful of lines, so when there are more changes, keep the ones most people will notice and fold or leave out the rest.`,
 	Workflow:    "play.yml",

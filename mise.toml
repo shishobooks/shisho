@@ -605,9 +605,9 @@ description = "Upload the bundle from android:bundle to Google Play's internal t
 run = "go run ./tools/playstore upload"
 
 # GOOGLE_PLAY_KEY_PATH can sit in the checkout's gitignored .env, which
-# android:release, android:publish and android:changes load when it's there.
+# android:release, android:publish, and android:changes load when it's there.
 [tasks."android:release"]
-description = "Send the Android app's versionName to Google Play's production track for review, with release notes in mobile/store/android/whats-new (-- -build N sends version code N, -- -check only checks)"
+description = "Send the Android app's versionName to Google Play's production track for review, committing its release notes (-- -build N sends version code N, -- -check only checks)"
 env = { _.file = ".env" }
 run = "go run ./tools/playstore release"
 

@@ -29,8 +29,8 @@ type ChangeSources struct {
 // else the last release's tag, to origin's master.
 func (r Repo) PreviewChanges(ctx context.Context, args []string, sources ChangeSources, out io.Writer) error {
 	flags := flag.NewFlagSet("changes", flag.ExitOnError)
-	since := flags.String("since", "", fmt.Sprintf("start after this %s build number, or git commit, tag or branch; without it, the build of the version last sent to %s, or with no key, the last release", r.Builds, r.Review))
-	until := flags.String("until", "", fmt.Sprintf("stop at this %s build number, or git commit, tag or branch; without it, origin's master", r.Builds))
+	since := flags.String("since", "", fmt.Sprintf("start after this %s build number, or git commit, tag, or branch; without it, the build of the version last sent to %s, or with no key, the last release", r.Builds, r.Review))
+	until := flags.String("until", "", fmt.Sprintf("stop at this %s build number, or git commit, tag, or branch; without it, origin's master", r.Builds))
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
