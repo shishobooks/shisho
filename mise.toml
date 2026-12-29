@@ -598,11 +598,28 @@ esac
   --console=plain --quiet
 '''
 
-# The service account needs only the app's testing-release permissions in
-# Play Console (docs/agents/releases.md).
+# The service account's Play Console permissions are in
+# docs/agents/releases.md.
 [tasks."android:upload"]
 description = "Upload the bundle from android:bundle to Google Play's internal test, with the service account key GOOGLE_PLAY_KEY_PATH names"
 run = "go run ./tools/playstore upload"
+
+# GOOGLE_PLAY_KEY_PATH can sit in the checkout's gitignored .env, which
+# android:release, android:publish, and android:changes load when it's there.
+[tasks."android:release"]
+description = "Send the Android app's versionName to Google Play's production track for review, committing its release notes (-- -build N sends version code N, -- -check only checks)"
+env = { _.file = ".env" }
+run = "go run ./tools/playstore release"
+
+[tasks."android:publish"]
+description = "Tag the Android app version Google Play published, and move versionName on"
+env = { _.file = ".env" }
+run = "go run ./tools/playstore publish"
+
+[tasks."android:changes"]
+description = "List the Android app's commits since the version last sent to production, or with no key since the last release, and draft release notes for them (-- -since N starts after version code N or a commit, -- -until N stops at one)"
+env = { _.file = ".env" }
+run = "go run ./tools/playstore changes"
 
 [tasks."android:run"]
 description = "Build the Android app and run it on this worktree's own emulator, which it starts with no window and leaves running, or on the device or emulator named"

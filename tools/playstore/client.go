@@ -160,13 +160,21 @@ func (c *client) send(req *http.Request, out any) error {
 		return errors.WithStack(err)
 	}
 	if resp.StatusCode >= 300 {
-		return errors.New(apiError(resp.Status, data))
+		return errors.WithStack(&statusError{code: resp.StatusCode, message: apiError(resp.Status, data)})
 	}
 	if out == nil || len(data) == 0 {
 		return nil
 	}
 	return errors.WithStack(json.Unmarshal(data, out))
 }
+
+// statusError is a response Google refused, with what it says is wrong.
+type statusError struct {
+	code    int
+	message string
+}
+
+func (e *statusError) Error() string { return e.message }
 
 // apiError is what Google says is wrong, with the reasons its details
 // carry, such as CHANGES_ALREADY_IN_REVIEW. The API and the token endpoint

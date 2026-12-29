@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+
+	"github.com/shishobooks/shisho/tools/internal/apprelease"
 )
 
 const (
@@ -109,7 +111,7 @@ func submitted(versions []resource) (*resource, error) {
 			continue
 		}
 		if found != nil {
-			later, err := isLater(v.attr("versionString"), found.attr("versionString"))
+			later, err := apprelease.IsLater(v.attr("versionString"), found.attr("versionString"))
 			if err != nil {
 				return nil, err
 			}

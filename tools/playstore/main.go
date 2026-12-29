@@ -1,18 +1,30 @@
-// Command playstore uploads the Shisho app to Google Play.
+// Command playstore uploads the Shisho app to Google Play and releases it.
 //
 //	go run ./tools/playstore upload [-bundle PATH] [-tracks internal]
+//	go run ./tools/playstore release [-build VERSION_CODE] [-check]
+//	go run ./tools/playstore publish [-next VERSION]
+//	go run ./tools/playstore changes [-since BUILD_OR_REF] [-until BUILD_OR_REF]
 //
 // `upload` sends the release bundle from `mise android:bundle` to Play and
 // rolls it out to each track named, in one edit, so a failure leaves Play
-// as it was. It signs in with the service account key GOOGLE_PLAY_KEY_PATH
-// names. docs/agents/releases.md has the process; use `mise android:upload`.
+// as it was. `release` sends the version in development (versionName) to
+// the production track for review, with release notes Claude drafts for
+// the maintainer to edit: the newest build on the internal track, or the
+// one `-build` names. `-check` stops before changing anything. Play
+// publishes it once it's approved. `publish` then tags the commit its build
+// came from and moves the version on. `changes` lists the app's commits
+// since the version last sent to production, or since a build, with the
+// notes Claude would draft for them. Each signs in with the service account
+// key GOOGLE_PLAY_KEY_PATH names; `changes` without it starts from the last
+// release's tag. docs/agents/releases.md has the process; use the mise tasks
+// (`mise android:upload`, `mise android:release`, `mise android:publish`,
+// `mise android:changes`).
 package main
 
 import (
 	"context"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -20,6 +32,8 @@ import (
 	"syscall"
 
 	"github.com/pkg/errors"
+
+	"github.com/shishobooks/shisho/tools/internal/apprelease"
 )
 
 // packageName is the app's application id, which Play knows it by.
@@ -36,9 +50,47 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "upload" {
-		return errors.New("usage: playstore upload [flags]")
+	if len(args) == 0 {
+		return errors.New("usage: playstore upload [flags] | release [flags] | publish [flags] | changes [flags]")
 	}
+	root, err := os.Getwd()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	r := apprelease.Repo{Root: root, Platform: apprelease.Android}
+	if args[0] == "changes" {
+		// Before the key: it needs none, and with -since never uses it.
+		sources := apprelease.ChangeSources{Build: r.UploadedBuildCommit, Submitted: submittedSource(r.BuildCommit), Draft: apprelease.DraftWithClaude}
+		return r.PreviewChanges(ctx, args[1:], sources, os.Stdout)
+	}
+	switch args[0] {
+	case "upload":
+		return uploadCommand(ctx, args[1:])
+	case "release", "publish":
+		c, err := playClient()
+		if err != nil {
+			return err
+		}
+		rel := releaser{c: c, repo: r, build: r.BuildCommit, uploadedBuild: r.UploadedBuildCommit, changed: r.AppChangedSince, draft: apprelease.DraftWithClaude, confirm: apprelease.Confirm}
+		if args[0] == "release" {
+			return releaseHint(rel.release(ctx, args[1:]))
+		}
+		return hint(rel.publish(ctx, args[1:]))
+	}
+	return errors.Errorf("unknown command %q", args[0])
+}
+
+// playClient is a client with the service account key GOOGLE_PLAY_KEY_PATH
+// names.
+func playClient() (*client, error) {
+	keyPath := os.Getenv("GOOGLE_PLAY_KEY_PATH")
+	if keyPath == "" {
+		return nil, errors.New("set GOOGLE_PLAY_KEY_PATH to the path of the service account's JSON key")
+	}
+	return newClient(keyPath)
+}
+
+func uploadCommand(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("upload", flag.ExitOnError)
 	bundle := flags.String("bundle", "mobile/android/app/build/outputs/bundle/release/app-release.aab", "the bundle to upload")
 	// The internal test reaches the maintainer's own phones within minutes
@@ -47,18 +99,14 @@ func run(ctx context.Context, args []string) error {
 	// promotes one in Play Console, not on every upload, which would keep
 	// its review from ever finishing.
 	named := flags.String("tracks", "internal", "the tracks to roll the bundle out to, comma-separated")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	tracks, err := parseTracks(*named)
 	if err != nil {
 		return err
 	}
-	keyPath := os.Getenv("GOOGLE_PLAY_KEY_PATH")
-	if keyPath == "" {
-		return errors.New("set GOOGLE_PLAY_KEY_PATH to the path of the service account's JSON key")
-	}
-	c, err := newClient(keyPath)
+	c, err := playClient()
 	if err != nil {
 		return err
 	}
@@ -83,18 +131,6 @@ func parseTracks(list string) ([]string, error) {
 	return tracks, nil
 }
 
-// track is a track's releases, which an update replaces.
-type track struct {
-	Track    string    `json:"track"`
-	Releases []release `json:"releases"`
-}
-
-// release is one release on a track.
-type release struct {
-	VersionCodes []string `json:"versionCodes"`
-	Status       string   `json:"status"`
-}
-
 // upload sends the bundle to Play in a new edit, puts it on each track as
 // the track's only release, and commits the edit, which sends what needs
 // review to Play's review. It returns the bundle's version code.
@@ -106,27 +142,20 @@ func upload(ctx context.Context, c *client, bundle string, tracks []string) (cod
 	if err := c.signIn(ctx); err != nil {
 		return 0, err
 	}
-
-	app := "/androidpublisher/v3/applications/" + packageName
-	var edit struct {
-		ID string `json:"id"`
-	}
-	if err := c.call(ctx, http.MethodPost, app+"/edits", struct{}{}, &edit); err != nil {
+	e, err := openEdit(ctx, c)
+	if err != nil {
 		return 0, err
 	}
-	editPath := app + "/edits/" + edit.ID
 	defer func() {
-		// An edit left open blocks nothing, but it's deleted so the console
-		// shows no half-made changes, even when the upload was interrupted.
 		if err != nil {
-			_ = c.call(context.WithoutCancel(ctx), http.MethodDelete, editPath, nil, nil)
+			e.discard(ctx)
 		}
 	}()
 
 	var uploaded struct {
 		VersionCode int64 `json:"versionCode"`
 	}
-	if err := c.postFile(ctx, "/upload"+editPath+"/bundles?uploadType=media", bundle, &uploaded); err != nil {
+	if err := c.postFile(ctx, "/upload"+e.path+"/bundles?uploadType=media", bundle, &uploaded); err != nil {
 		return 0, err
 	}
 	if uploaded.VersionCode == 0 {
@@ -134,13 +163,12 @@ func upload(ctx context.Context, c *client, bundle string, tracks []string) (cod
 	}
 	for _, name := range tracks {
 		body := track{Track: name, Releases: []release{{VersionCodes: []string{strconv.FormatInt(uploaded.VersionCode, 10)}, Status: "completed"}}}
-		if err := c.call(ctx, http.MethodPut, editPath+"/tracks/"+name, body, nil); err != nil {
+		if err := e.put(ctx, body); err != nil {
 			return 0, err
 		}
 	}
-	// Play's default cancels a review in progress and sends everything
-	// again, which would restart the closed test's review on every upload.
-	if err := c.call(ctx, http.MethodPost, editPath+":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", nil, nil); err != nil {
+	// Committing an upload never restarts the closed test's review.
+	if err := e.commit(ctx); err != nil {
 		return 0, err
 	}
 	return uploaded.VersionCode, nil
@@ -159,6 +187,8 @@ func hint(err error) error {
 		return errors.Wrap(err, "Play Console has changes that haven't been sent for review: send or discard them in Play Console's Publishing overview, then start a manual run")
 	case strings.Contains(message, "draft app"):
 		return errors.Wrap(err, "Play takes no other releases until you roll out the app's first release by hand in Play Console (docs/agents/releases.md)")
+	case strings.Contains(message, "does not have permission"):
+		return errors.Wrap(err, "the service account is missing a permission in Play Console; docs/agents/releases.md lists the ones it needs")
 	case strings.Contains(message, "Package not found"):
 		return errors.Wrap(err, "Play learns the app's package name from its first bundle, which is uploaded by hand in Play Console (docs/agents/releases.md)")
 	}
