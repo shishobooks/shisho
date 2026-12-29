@@ -888,12 +888,14 @@ func TestUpdateVersion_StoreFaultRollsBack(t *testing.T) {
 }
 
 // installStaged checks again under the plugin's lock: a row that appeared
-// after the handler's check is refused, and so is a directory with no row,
-// which may be an unscanned local plugin. Neither touches the directory.
+// after the handler's check is refused, and so is a local directory with no
+// row, which may be a plugin not scanned yet. Neither touches the directory.
+// Another scope's directory with no row is left from an install whose row
+// is gone, as after the database is reset, so it's replaced.
 func TestInstallStaged_RefusesUnderLock(t *testing.T) {
 	t.Parallel()
-	stage := func(t *testing.T, e *lifecycleEnv) *stagedPackage {
-		dir := filepath.Join(e.pluginDir, "test", stagingDirName, "pkg")
+	stageIn := func(t *testing.T, e *lifecycleEnv, scope string) *stagedPackage {
+		dir := filepath.Join(e.pluginDir, scope, stagingDirName, "pkg")
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		files := lifecycleSpec{id: "late", version: "2.0.0", enricher: true}.files()
 		for name, content := range files {
@@ -903,6 +905,7 @@ func TestInstallStaged_RefusesUnderLock(t *testing.T) {
 		require.NoError(t, err)
 		return &stagedPackage{dir: dir, manifest: m}
 	}
+	stage := func(t *testing.T, e *lifecycleEnv) *stagedPackage { return stageIn(t, e, "test") }
 
 	t.Run("row exists", func(t *testing.T) {
 		t.Parallel()
@@ -915,17 +918,42 @@ func TestInstallStaged_RefusesUnderLock(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(e.pluginDir, "test", stagingDirName, "pkg"))
 	})
 
-	t.Run("directory without a row", func(t *testing.T) {
+	t.Run("local directory without a row", func(t *testing.T) {
+		t.Parallel()
+		e := newLifecycleEnv(t)
+		live := filepath.Join(e.pluginDir, "local", "late")
+		require.NoError(t, os.MkdirAll(live, 0o755))
+		for name, content := range (lifecycleSpec{id: "late", version: "1.0.0", enricher: true}).files() {
+			require.NoError(t, os.WriteFile(filepath.Join(live, name), []byte(content), 0o644))
+		}
+
+		err := e.mgr.installStaged(context.Background(), &models.Plugin{Scope: "local", ID: "late", InstalledAt: time.Now()}, stageIn(t, e, "local"))
+		require.ErrorIs(t, err, ErrDirectoryExists)
+		data, err := os.ReadFile(filepath.Join(live, "manifest.json"))
+		require.NoError(t, err)
+		m, err := ParseManifest(data)
+		require.NoError(t, err)
+		assert.Equal(t, "1.0.0", m.Version)
+		plugins, err := e.svc.ListPlugins(context.Background())
+		require.NoError(t, err)
+		assert.Empty(t, plugins)
+	})
+
+	t.Run("repository directory without a row", func(t *testing.T) {
 		t.Parallel()
 		e := newLifecycleEnv(t)
 		writeLive(t, e.pluginDir, lifecycleSpec{id: "late", version: "1.0.0", enricher: true})
 
 		err := e.mgr.installStaged(context.Background(), &models.Plugin{Scope: "test", ID: "late", InstalledAt: time.Now()}, stage(t, e))
-		require.ErrorIs(t, err, ErrDirectoryExists)
-		assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "late"))
-		plugins, err := e.svc.ListPlugins(context.Background())
 		require.NoError(t, err)
-		assert.Empty(t, plugins)
+		assert.Equal(t, "2.0.0", liveManifestVersion(t, e.pluginDir, "late"))
+		row, err := e.svc.RetrievePlugin(context.Background(), "test", "late")
+		require.NoError(t, err)
+		assert.Equal(t, "2.0.0", row.Version)
+		trash, err := os.ReadDir(filepath.Join(e.pluginDir, "test", trashDirName))
+		if err == nil {
+			assert.Empty(t, trash, "the leftover is deleted once replaced")
+		}
 	})
 }
 

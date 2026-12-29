@@ -119,7 +119,7 @@ For repository authors, see [Publishing Plugins](./publishing.md).
 
 - **Nothing appears in Discover:** Check the repository URL, scope, and **Sync error** in **Advanced plugin settings > Repositories**.
 - **A version is missing from Discover:** Sync the repository in **Advanced plugin settings > Repositories**. Shisho skips a version whose ZIP isn't where [Host the ZIP](./publishing.md#host-the-zip) requires, and the sync names each one. That is a problem in the publisher's release, not your server.
-- **Install fails:** Confirm the version is compatible. A SHA256 mismatch is a problem in the publisher's release, not your server. Installing also refuses a scope and ID whose directory already exists under `plugin_dir`, such as a local plugin you have not scanned yet.
+- **Install fails:** Confirm the version is compatible. A SHA256 mismatch is a problem in the publisher's release, not your server. Installing also refuses a local plugin whose directory already exists under `plugin_dir`; use **Scan for Local Plugins** to add it. A repository plugin's directory left from an earlier install, such as after resetting the database, is replaced.
 - **Plugin shows Error:** Open the plugin and read **Plugin failed to load**. Common causes are invalid `manifest.json`, missing `main.js`, invalid JavaScript, an undeclared hook capability, or an invalid enricher field.
 - **Plugin does not run:** Check the global **Enabled** switch, the hook's mode and order, any library-specific order customization, the enricher's global **Metadata Fields**, and required plugin configuration.
 - **Local changes do not appear:** Local reload is available only for active plugins with scope `local`. See [Developing Plugins](./development.md#test-in-shisho).
