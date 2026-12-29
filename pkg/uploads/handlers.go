@@ -592,16 +592,13 @@ func (h *handler) fileCover(c echo.Context) error {
 		return err
 	}
 	// A size asks for a thumbnail, as the library's cover route takes one.
-	size := 0
-	if value := c.QueryParam("size"); value != "" {
-		size, err = strconv.Atoi(value)
-		if err != nil || !covers.ValidThumbnailSize(size) {
-			return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
-		}
+	size, err := covers.ThumbnailSizeParam(c)
+	if err != nil {
+		return err
 	}
-	aspect := c.QueryParam("aspect")
-	if aspect != "" && aspect != "book" && aspect != "square" {
-		return errcodes.ValidationError(covers.ErrInvalidThumbnailAspect.Error())
+	aspect, err := covers.ThumbnailAspectParam(c)
+	if err != nil {
+		return err
 	}
 	data, mimeType, err := h.service.FileCover(c.Request().Context(), user, fileID)
 	if err != nil {
@@ -613,7 +610,7 @@ func (h *handler) fileCover(c echo.Context) error {
 	if data == nil {
 		return errcodes.NotFound("Cover")
 	}
-	if size > 0 && h.thumbnails != nil {
+	if size > 0 {
 		thumb, err := h.thumbnails.Resize(c.Request().Context(), data, size, aspect)
 		switch {
 		case err == nil:
@@ -646,12 +643,9 @@ func (h *handler) filePage(c echo.Context) error {
 	if page < 0 {
 		return errcodes.NotFound("Page")
 	}
-	size := 0
-	if value := c.QueryParam("size"); value != "" {
-		size, err = strconv.Atoi(value)
-		if err != nil || !covers.ValidThumbnailSize(size) {
-			return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
-		}
+	size, err := covers.ThumbnailSizeParam(c)
+	if err != nil {
+		return err
 	}
 	data, mimeType, err := h.service.FilePage(c.Request().Context(), user, fileID, page, size)
 	switch {

@@ -58,8 +58,9 @@ func (s *Service) changeAs(ctx context.Context, user *models.User, at ChangePayl
 		return UploadResponse{}, err
 	}
 	// On the review step, a change can add, drop, or change what the user
-	// goes through Identify for.
-	if err := s.syncMatches(ctx, upload); err != nil {
+	// goes through Identify for. Made even if the request ends now, since
+	// the change is kept.
+	if err := s.syncMatches(context.WithoutCancel(ctx), upload); err != nil {
 		return UploadResponse{}, err
 	}
 	s.publish(upload)

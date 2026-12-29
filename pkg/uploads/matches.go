@@ -398,22 +398,47 @@ func (s *Service) EndReview(ctx context.Context, user *models.User, payload Chan
 
 // Matches are an Upload's matches, in the order of its Books and their
 // Files.
-func (s *Service) Matches(ctx context.Context, user *models.User) (UploadMatchesResponse, error) {
+func (s *Service) Matches(ctx context.Context, user *models.User) ([]UploadMatchResponse, error) {
 	if err := identifyDenied(user); err != nil {
-		return UploadMatchesResponse{}, err
+		return nil, err
 	}
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
-		return UploadMatchesResponse{}, err
+		return nil, err
+	}
+	if upload.Reviewing {
+		if err := s.ensureMatches(ctx, upload); err != nil {
+			return nil, err
+		}
 	}
 	return s.buildMatches(ctx, upload)
 }
 
-func (s *Service) buildMatches(ctx context.Context, upload *models.Upload) (UploadMatchesResponse, error) {
+// ensureMatches makes a review's matches when it has none, as when what
+// entered the review failed or ended before making them.
+func (s *Service) ensureMatches(ctx context.Context, upload *models.Upload) error {
+	unlock := s.lock(upload.ID)
+	defer unlock()
+	exists, err := s.db.NewSelect().Model((*models.UploadMatch)(nil)).Where("upload_id = ?", upload.ID).Exists(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if exists {
+		return nil
+	}
+	// Read again under the lock, which a change may have held.
+	current := &models.Upload{ID: upload.ID}
+	if err := s.db.NewSelect().Model(current).WherePK().Scan(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	return s.syncMatches(context.WithoutCancel(ctx), current)
+}
+
+func (s *Service) buildMatches(ctx context.Context, upload *models.Upload) ([]UploadMatchResponse, error) {
 	files, err := s.uploadFiles(ctx, s.db, upload.ID)
 	if err != nil {
-		return UploadMatchesResponse{}, err
+		return nil, err
 	}
 	byID := make(map[int]*models.UploadFile, len(files))
 	for _, f := range files {
@@ -421,9 +446,9 @@ func (s *Service) buildMatches(ctx context.Context, upload *models.Upload) (Uplo
 	}
 	var rows []*models.UploadMatch
 	if err := s.db.NewSelect().Model(&rows).Where("uma.upload_id = ?", upload.ID).Scan(ctx); err != nil {
-		return UploadMatchesResponse{}, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
-	resp := UploadMatchesResponse{Matches: []UploadMatchResponse{}}
+	resp := []UploadMatchResponse{}
 	for _, row := range rows {
 		f := byID[row.UploadFileID]
 		if f == nil || f.UploadBookID == nil {
@@ -431,16 +456,16 @@ func (s *Service) buildMatches(ctx context.Context, upload *models.Upload) (Uplo
 		}
 		m, err := matchResponse(row, *f.UploadBookID)
 		if err != nil {
-			return UploadMatchesResponse{}, err
+			return nil, err
 		}
-		resp.Matches = append(resp.Matches, m)
+		resp = append(resp, m)
 	}
 	// In the order of the Books and the Files they're made of.
 	position := map[int]int{}
 	for _, f := range files {
 		position[f.ID] = f.Position
 	}
-	slices.SortStableFunc(resp.Matches, func(a, b UploadMatchResponse) int {
+	slices.SortStableFunc(resp, func(a, b UploadMatchResponse) int {
 		if a.UploadBookID != b.UploadBookID {
 			return a.UploadBookID - b.UploadBookID
 		}

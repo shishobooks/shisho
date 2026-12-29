@@ -2049,12 +2049,9 @@ func (p PageImages) Serve(c echo.Context, file *models.File, pageNum int) error 
 
 	// A size asks for a thumbnail, in the tiers cover URLs use, for page
 	// grids and pickers instead of the reader.
-	thumbSize := 0
-	if value := c.QueryParam("size"); value != "" {
-		thumbSize, err = strconv.Atoi(value)
-		if err != nil || !covers.ValidThumbnailSize(thumbSize) {
-			return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
-		}
+	thumbSize, err := covers.ThumbnailSizeParam(c)
+	if err != nil {
+		return err
 	}
 
 	// Get or render the page from the appropriate cache. A PDF thumbnail is

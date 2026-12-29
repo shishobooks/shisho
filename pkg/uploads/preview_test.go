@@ -122,8 +122,8 @@ func (f *fixture) preview(bookID int) *models.Book {
 	f.t.Helper()
 	rec := f.do(f.user, http.MethodGet, fmt.Sprintf("/api/uploads/current/books/%d/preview", bookID), nil)
 	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
-	p := decode[uploads.UploadBookPreview](f.t, rec)
-	return &p.Book
+	p := decode[models.Book](f.t, rec)
+	return &p
 }
 
 // previewThenAdd previews the Upload's only Book, adds it, and checks the

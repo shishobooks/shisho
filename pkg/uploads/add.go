@@ -496,7 +496,13 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			// Nothing to choose, so nothing is listed.
 			return nil
 		}
-		return s.queueMetadata(ctx, tx, user, book, target == nil, files, joined, outcomes)
+		// An audiobook's choice is its first Track's in play order, as the
+		// review has it.
+		leads := map[int]bool{}
+		for _, p := range plans {
+			leads[p.tracks[0].ID] = true
+		}
+		return s.queueMetadata(ctx, tx, user, book, target == nil, files, leads, joined, outcomes)
 	})
 	if err != nil {
 		return err

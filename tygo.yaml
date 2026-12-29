@@ -216,7 +216,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/uploads"
     output_path: "app/types/generated/uploads.ts"
     frontmatter: |
-      import { Book, FileType, ParsedIdentifier, PluginSearchResponse, PluginSearchResult, SourceIntents, Upload, UploadAudiobook, UploadAudiobookAnswer, UploadBook, UploadBookAnswer, UploadCopyAnswer, UploadFile, UploadMatch, UploadMetadata, UploadMetadataMode } from "@/types";
+      import { FileType, ParsedIdentifier, PluginSearchResponse, PluginSearchResult, SourceIntents, Upload, UploadAudiobook, UploadAudiobookAnswer, UploadBook, UploadBookAnswer, UploadCopyAnswer, UploadFile, UploadMatch, UploadMetadata, UploadMetadataMode } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   AudiobookAnswer,
+  Book,
   ChangePayload,
   CreateUploadPayload,
   MatchSearch,
@@ -21,9 +22,7 @@ import type {
   SkipMatchesPayload,
   TakenMatch,
   UploadBookAnswer,
-  UploadBookPreview,
   UploadCopyAnswer,
-  UploadMatchesResponse,
   UploadMatchResponse,
   UploadMetadataMode,
   UploadOptionsResponse,
@@ -466,17 +465,39 @@ export const useEndUploadReview = () =>
  * The Upload's matches, which the server searches for once the user goes
  * to the review step, and keeps with what the user chose.
  */
-export const useUploadMatches = ({ enabled }: UploadQueryOptions = {}) =>
-  useQuery<UploadMatchesResponse, ShishoAPIError>({
+export const useUploadMatches = ({ enabled }: UploadQueryOptions = {}) => {
+  const queryClient = useQueryClient();
+  return useQuery<UploadMatchResponse[], ShishoAPIError>({
     enabled: useIdentifyOn(enabled),
     queryKey: [QueryKey.UploadMatches],
-    queryFn: ({ signal }) =>
-      API.request("GET", "/uploads/current/matches", null, null, signal),
+    queryFn: async ({ signal }) => {
+      const heard = changesHeard;
+      const matches = await API.request<UploadMatchResponse[]>(
+        "GET",
+        "/uploads/current/matches",
+        null,
+        null,
+        signal,
+      );
+      // Told they changed while this was on its way, which a first load
+      // takes as this answer, so it may be older than they are: asked for
+      // again once it's kept.
+      if (changesHeard !== heard) {
+        setTimeout(
+          () =>
+            void queryClient.invalidateQueries({
+              queryKey: [QueryKey.UploadMatches],
+            }),
+        );
+      }
+      return matches;
+    },
   });
+};
 
 /** The Book adding one of the Upload's Books would make. */
 export const uploadBookPreviewQuery = (bookId: number) =>
-  queryOptions<UploadBookPreview, ShishoAPIError>({
+  queryOptions<Book, ShishoAPIError>({
     queryKey: [QueryKey.UploadBookPreview, bookId],
     queryFn: ({ signal }) =>
       API.request(
@@ -556,14 +577,10 @@ export const useUploadMatchResults = (
 // all, so these carry no revision and run outside the queue of changes.
 // Each shows its answer in the list of matches.
 const setMatch = (queryClient: QueryClient, match: UploadMatchResponse) =>
-  queryClient.setQueryData<UploadMatchesResponse>(
+  queryClient.setQueryData<UploadMatchResponse[]>(
     [QueryKey.UploadMatches],
     (list) =>
-      list && {
-        matches: list.matches.map((m) =>
-          m.upload_file_id === match.upload_file_id ? match : m,
-        ),
-      },
+      list?.map((m) => (m.upload_file_id === match.upload_file_id ? match : m)),
   );
 
 const uploadIdOf = (queryClient: QueryClient) =>
@@ -636,11 +653,11 @@ export const useAddUploadBooks = () =>
  */
 export const uploadMatchesNow = (queryClient: QueryClient) => {
   const upload = cachedUpload(queryClient);
-  const list = queryClient.getQueryData<UploadMatchesResponse>([
+  const list = queryClient.getQueryData<UploadMatchResponse[]>([
     QueryKey.UploadMatches,
   ]);
   if (!upload?.reviewing || !list) return undefined;
-  return { matches: list.matches, skipped: upload.matches_skipped };
+  return { matches: list, skipped: upload.matches_skipped };
 };
 
 // Finishing ends an Upload with nothing left to add; discarding drops what's

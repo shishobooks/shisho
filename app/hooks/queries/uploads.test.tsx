@@ -59,7 +59,11 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
   audiobooks: [],
   book_id: null,
   library_books: [],
-  matches: [],
+  reviewing: false,
+  matches_skipped: false,
+  outcomes: [],
+  review_ready: false,
+  needs_review: false,
   metadata: "identify",
   questions_left: 0,
   pending: status !== "added",
@@ -106,7 +110,7 @@ describe("Upload changes", () => {
     expect(result.current.current.data?.books[0].status).toBe("review");
 
     await act(async () => {
-      result.current.add.mutate();
+      result.current.add.mutate([]);
       await vi.advanceTimersByTimeAsync(10);
     });
     server = uploadWith("added");
@@ -195,7 +199,7 @@ describe("The review's Book previews", () => {
       if (method === "GET" && path === "/uploads/current") return server;
       if (method === "GET" && path === "/uploads/current/books/1/preview") {
         previews++;
-        return { book: { id: 0, title: "Dune", files: [] } };
+        return { id: 0, title: "Dune", files: [] };
       }
       throw new Error(`unexpected ${method} ${path}`);
     });
@@ -237,7 +241,7 @@ describe("The review's Book previews", () => {
       if (method === "GET" && path === "/uploads/current") return server;
       if (method === "GET" && path === "/uploads/current/matches") {
         matchLists++;
-        return { matches: [] };
+        return [];
       }
       if (method === "POST" && path === "/uploads/current/matches/skip") {
         server = { ...server, revision: server.revision + 1 };
@@ -266,6 +270,43 @@ describe("The review's Book previews", () => {
     // it works out its matches from.
     await act(async () => {
       await result.current.skip.mutateAsync(true);
+    });
+    expect(matchLists).toBe(2);
+  });
+
+  it("asks for the matches again when the server said they changed while the first answer was on its way", async () => {
+    const server: UploadResponse = { ...uploadWith("review"), reviewing: true };
+    let matchLists = 0;
+    let answerFirst: (() => void) | undefined;
+    vi.spyOn(API, "request").mockImplementation(async (method, path) => {
+      if (method === "GET" && path === "/uploads/current") return server;
+      if (method === "GET" && path === "/uploads/current/matches") {
+        matchLists++;
+        if (matchLists === 1) {
+          await new Promise<void>((resolve) => {
+            answerFirst = resolve;
+          });
+        }
+        return [];
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    renderHook(() => [useCurrentUpload(), useUploadMatches()], { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(matchLists).toBe(1);
+
+    // A search finished before the first answer arrived.
+    await act(async () => {
+      void invalidateCurrentUpload(client);
+      await vi.advanceTimersByTimeAsync(10);
+      answerFirst?.();
+      await vi.advanceTimersByTimeAsync(10);
     });
     expect(matchLists).toBe(2);
   });

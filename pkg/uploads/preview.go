@@ -72,26 +72,30 @@ func pendingFile(f *models.UploadFile) bool {
 	return false
 }
 
-// Preview is the Book adding a Book in the review would make, or the
-// library's Book it joins as adding would leave it.
-func (s *Service) Preview(ctx context.Context, user *models.User, bookID int) (UploadBookPreview, error) {
+// Preview is the Book adding a Book in the review would make, as GET
+// /books/:id would return it once added: a new Book with id 0, or the
+// library's Book it joins with the files added and what adding them would
+// change. Each File not yet in a library has the negative of the id of the
+// Upload's file it's made of, or of an audiobook's first Track, which the
+// Upload's cover and page routes take.
+func (s *Service) Preview(ctx context.Context, user *models.User, bookID int) (*models.Book, error) {
 	// Only Identify shows it, and it holds a Book the Upload joins.
 	if err := identifyDenied(user); err != nil {
-		return UploadBookPreview{}, err
+		return nil, err
 	}
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
-		return UploadBookPreview{}, err
+		return nil, err
 	}
 	req, err := s.previewRequest(ctx, user, upload, bookID)
 	if err != nil {
-		return UploadBookPreview{}, err
+		return nil, err
 	}
 	book, err := s.importer.PreviewUpload(ctx, req)
 	if err != nil {
-		return UploadBookPreview{}, err
+		return nil, err
 	}
-	return UploadBookPreview{Book: *book}, nil
+	return book, nil
 }
 
 // previewRequest works out what adding a Book of upload would import, as

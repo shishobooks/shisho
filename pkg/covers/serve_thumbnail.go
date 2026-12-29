@@ -21,21 +21,18 @@ import (
 // set. The ETag (the thumbnail key) identifies the source version, size, and
 // aspect.
 func serveThumbnail(c echo.Context, file *models.File, cacheControl, resource string, cache *ThumbnailCache) (bool, error) {
-	value := c.QueryParam("size")
-	if cache == nil || value == "" {
+	if cache == nil || c.QueryParam("size") == "" {
 		return false, nil
 	}
-	params := CoverThumbnailQuery{Aspect: c.QueryParam("aspect"), RenderKey: c.QueryParam("r")}
-	var err error
-	params.Size, err = strconv.Atoi(value)
-	if err != nil || !ValidThumbnailSize(params.Size) {
-		return true, errcodes.ValidationError(InvalidThumbnailSizeMessage)
+	size, err := ThumbnailSizeParam(c)
+	if err != nil {
+		return true, err
 	}
-	aspect := params.Aspect
-	if aspect != "" && aspect != "book" && aspect != "square" {
-		return true, errcodes.ValidationError(ErrInvalidThumbnailAspect.Error())
+	aspect, err := ThumbnailAspectParam(c)
+	if err != nil {
+		return true, err
 	}
-	thumb, err := cache.GetForAspect(c.Request().Context(), file, params.Size, aspect)
+	thumb, err := cache.GetForAspect(c.Request().Context(), file, size, aspect)
 	if err != nil {
 		if errors.Is(err, ErrUnsupportedThumbnail) {
 			return true, serveOriginalThumbnailFallback(c, file, resource)
@@ -45,11 +42,35 @@ func serveThumbnail(c echo.Context, file *models.File, cacheControl, resource st
 		}
 		return true, err
 	}
-	if params.RenderKey != ThumbnailRenderKey {
+	if c.QueryParam("r") != ThumbnailRenderKey {
 		cacheControl = "private, no-store"
 	}
 	WriteThumbnail(c, thumb, cacheControl)
 	return true, nil
+}
+
+// ThumbnailSizeParam reads the size a cover or page route's request asks
+// for: 0 when it asks for none, else one of the cache's tiers.
+func ThumbnailSizeParam(c echo.Context) (int, error) {
+	value := c.QueryParam("size")
+	if value == "" {
+		return 0, nil
+	}
+	size, err := strconv.Atoi(value)
+	if err != nil || !ValidThumbnailSize(size) {
+		return 0, errcodes.ValidationError(InvalidThumbnailSizeMessage)
+	}
+	return size, nil
+}
+
+// ThumbnailAspectParam reads the aspect a cover route's request asks for:
+// "", "book" or "square".
+func ThumbnailAspectParam(c echo.Context) (string, error) {
+	aspect := c.QueryParam("aspect")
+	if aspect != "" && aspect != "book" && aspect != "square" {
+		return "", errcodes.ValidationError(ErrInvalidThumbnailAspect.Error())
+	}
+	return aspect, nil
 }
 
 // WriteThumbnail sends a generated thumbnail with its ETag, answering a

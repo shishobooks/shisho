@@ -10,6 +10,7 @@ import {
   type IdentifyDraft,
 } from "@/components/library/identify-review";
 import { bestMatch } from "@/components/library/identify-utils";
+import { humanizeField } from "@/components/pages/review-criteria-utils";
 import type { PluginSearchResult } from "@/hooks/queries/plugins";
 import { fetchUploadBookPreview } from "@/hooks/queries/uploads";
 import type {
@@ -30,6 +31,26 @@ export const resultOf = (
 /** The review the user left for a match, for the result it uses. */
 export const draftOf = (match: UploadMatchResponse) =>
   (match.draft ?? undefined) as IdentifyDraft | undefined;
+
+// A value as JSON with its keys in order, so the same value reads the same
+// however it was put together.
+const stableJSON = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : v,
+  );
+
+/**
+ * Whether two results are the same one: two editions from one plugin can
+ * share a title and a score, and differ in everything else.
+ */
+export const sameResult = (a: PluginSearchResult, b: PluginSearchResult) =>
+  stableJSON(a) === stableJSON(b);
 
 /** Whether a result scores under what a scan of its library takes. */
 export const isWeak = (result: PluginSearchResult) =>
@@ -63,13 +84,10 @@ export const matchPayload = (
   });
 };
 
-/** Whether a payload changes anything. */
-const changesSomething = (payload: PluginApplyPayload) =>
-  Object.keys(payload.fields).length > 0 || payload.file_name !== undefined;
-
 /**
  * The matches adding takes, worked out from each Book's preview, or the
- * first reason one can't be applied, named by its file.
+ * first reason one can't be applied, named by its file. One that changes
+ * nothing is taken too: it still identified its file.
  */
 export const takenMatches = async (
   queryClient: QueryClient,
@@ -84,10 +102,9 @@ export const takenMatches = async (
       queryClient,
       match.upload_book_id,
     );
-    const out = await matchPayload(preview.book, match, pageUrl);
+    const out = await matchPayload(preview, match, pageUrl);
     if (!out) continue;
     if ("error" in out) return { error: `${nameOf(match)}: ${out.error}` };
-    if (!changesSomething(out.payload)) continue;
     taken.push({
       file_id: match.upload_file_id,
       fields: out.payload.fields,
@@ -125,22 +142,6 @@ const seriesText = (list: unknown) =>
         .join(", ")
     : "";
 
-// The other fields a match can change, named when a Book has none of the
-// ones that matter most, as one joining a library's Book changes only its
-// file's.
-const OTHER_LABELS: Record<string, string> = {
-  description: "Description",
-  publisher: "Publisher",
-  imprint: "Imprint",
-  identifiers: "Identifiers",
-  genres: "Genres",
-  tags: "Tags",
-  narrators: "Narrators",
-  release_date: "Release date",
-  language: "Language",
-  url: "URL",
-};
-
 // A short form of what a field becomes, for a line of the list.
 const shortValue = (value: unknown): string => {
   if (Array.isArray(value)) {
@@ -157,12 +158,6 @@ const shortValue = (value: unknown): string => {
   }
   const text = `${value ?? ""}`;
   return text.length > 60 ? `${text.slice(0, 59)}…` : text;
-};
-
-/** A field's name, as a label: "page_count" is "Page count". */
-const labelOf = (key: string) => {
-  const words = key.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 /**
@@ -238,7 +233,7 @@ export const summarizeChanges = (
         default:
           rest.push({
             key,
-            label: OTHER_LABELS[key] ?? labelOf(key),
+            label: humanizeField(key),
             to: shortValue(value),
           });
       }

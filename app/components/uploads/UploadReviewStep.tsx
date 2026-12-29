@@ -82,6 +82,7 @@ import {
   isWeak,
   matchPayload,
   resultOf,
+  sameResult,
   skips,
   summarizeChanges,
   takenMatches,
@@ -129,7 +130,7 @@ const fileLabels = (upload: UploadResponse, matches: UploadMatchResponse[]) => {
 export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
   const queryClient = useQueryClient();
   const matchesQuery = useUploadMatches();
-  const matches = matchesQuery.data?.matches;
+  const matches = matchesQuery.data;
   const back = useEndUploadReview();
   const add = useAddUploadBooks();
   const changing = useIsMutating({ mutationKey: MATCH_CHANGES }) > 0;
@@ -304,7 +305,7 @@ export const ReviewList = ({
   const books = booksToAdd(upload);
   const byBook = useMemo(() => {
     const out = new Map<number, UploadMatchResponse[]>();
-    for (const m of matchesQuery.data?.matches ?? []) {
+    for (const m of matchesQuery.data ?? []) {
       out.set(m.upload_book_id, [...(out.get(m.upload_book_id) ?? []), m]);
     }
     return out;
@@ -313,7 +314,7 @@ export const ReviewList = ({
     <section className="@container space-y-3" id="upload-books">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className="text-xl font-semibold">Review the metadata</h2>
-        {!!matchesQuery.data?.matches.length && (
+        {!!matchesQuery.data?.length && (
           <SkipAllButton
             className="sm:hidden"
             size="sm"
@@ -444,7 +445,7 @@ const ReviewRow = ({
     enabled: matches.length > 0,
   });
   const allSkipped = upload.matches_skipped;
-  const changes = useChanges(preview.data?.book, matches, allSkipped);
+  const changes = useChanges(preview.data, matches, allSkipped);
   const labels = useMemo(() => fileLabels(upload, matches), [upload, matches]);
   const target = libraryBook(upload, libraryBookId(book));
   const library = destinations.find(
@@ -593,7 +594,7 @@ const ReviewRow = ({
       </div>
       {preview.data && opening !== null && (
         <UploadIdentifyDialog
-          book={preview.data.book}
+          book={preview.data}
           labels={labels}
           matches={matches}
           onOpenChange={(open) => !open && setOpening(null)}
@@ -919,12 +920,6 @@ const UploadIdentifyDialog = ({
 
 /** A search the user ran again, and what it found. */
 type SearchedAgain = { search: MatchSearch; results: PluginSearchResponse };
-
-const sameResult = (a: PluginSearchResult, b: PluginSearchResult) =>
-  a.plugin_scope === b.plugin_scope &&
-  a.plugin_id === b.plugin_id &&
-  a.title === b.title &&
-  a.confidence === b.confidence;
 
 /** Identify's search step for a File of a Book not added yet. */
 const UploadIdentifySearch = ({

@@ -16,6 +16,7 @@ import {
 import {
   isWeak,
   resultOf,
+  sameResult,
   summarizeChanges,
   takenMatches,
   takesMatch,
@@ -61,7 +62,7 @@ const result = (
 ): PluginSearchResult => ({
   title: "Dune",
   subtitle: "",
-  authors: [{ name: "Frank Herbert" }],
+  authors: [{ name: "Frank Herbert", role: "" }],
   narrators: [],
   series: "",
   genres: [],
@@ -135,7 +136,7 @@ describe("upload matches", () => {
 
   it("adds what Identify's review would apply, for the matches not skipped", async () => {
     const book = preview();
-    vi.spyOn(API, "request").mockResolvedValue({ book });
+    vi.spyOn(API, "request").mockResolvedValue(book);
     const queryClient = new QueryClient();
     const taken = match();
     const skipped = match({ upload_file_id: 6, skipped: true });
@@ -176,7 +177,7 @@ describe("upload matches", () => {
 
   it("leaves the Book's fields to the File that sets them", async () => {
     const book = preview();
-    vi.spyOn(API, "request").mockResolvedValue({ book });
+    vi.spyOn(API, "request").mockResolvedValue(book);
     const out = await takenMatches(
       new QueryClient(),
       [match({ sets_book: false })],
@@ -189,7 +190,7 @@ describe("upload matches", () => {
   });
 
   it("names the file whose review can't be applied", async () => {
-    vi.spyOn(API, "request").mockResolvedValue({ book: preview() });
+    vi.spyOn(API, "request").mockResolvedValue(preview());
     const draft = { title: "", decisions: { title: true } };
     const out = await takenMatches(
       new QueryClient(),
@@ -270,7 +271,7 @@ describe("upload matches", () => {
   it("takes no match while every match is skipped", async () => {
     expect(takesMatch(match())).toBe(true);
     expect(takesMatch(match(), true)).toBe(false);
-    vi.spyOn(API, "request").mockResolvedValue({ book: preview() });
+    vi.spyOn(API, "request").mockResolvedValue(preview());
     const out = await takenMatches(
       new QueryClient(),
       [match()],
@@ -279,5 +280,35 @@ describe("upload matches", () => {
       true,
     );
     expect(out).toEqual({ taken: [] });
+  });
+
+  it("takes a match that changes nothing, which still identifies its file", async () => {
+    // The Book already has what the result proposes.
+    const book = preview({
+      title: "Dune",
+      title_source: "plugin",
+      files: [file({ name: "Dune" })],
+    });
+    vi.spyOn(API, "request").mockResolvedValue(book);
+    const out = await takenMatches(
+      new QueryClient(),
+      [
+        match({
+          results: { results: [result({ publisher: "" })], total_plugins: 1 },
+        }),
+      ],
+      pageUrl,
+      () => "Dune.epub",
+    );
+    if (!("taken" in out)) throw new Error(out.error);
+    expect(out.taken.map((t) => t.file_id)).toEqual([5]);
+  });
+
+  it("tells two editions with the same title and score apart", () => {
+    const ace = result({ identifiers: [{ type: "isbn_13", value: "1" }] });
+    expect(sameResult(ace, { ...ace })).toBe(true);
+    expect(
+      sameResult(ace, { ...ace, publisher: "Chilton", identifiers: [] }),
+    ).toBe(false);
   });
 });

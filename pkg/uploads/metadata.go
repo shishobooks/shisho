@@ -200,7 +200,7 @@ func (s *Service) SetFileMetadata(ctx context.Context, user *models.User, fileID
 // the Book. A user who can't edit Books gets Automatic. Tracks that joined
 // a File already in the library aren't listed: that File's metadata is
 // set.
-func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, joined map[int]bool, outcomes map[int]matchOutcome) error {
+func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, leads, joined map[int]bool, outcomes map[int]matchOutcome) error {
 	type entry struct {
 		fileID   int
 		mode     string
@@ -208,13 +208,21 @@ func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.Use
 		position int
 	}
 	var entries []entry
+	// The Tracks of an audiobook make one File, which gets the choice of
+	// the first in play order (leads).
+	choiceOf := map[int]*models.UploadFile{}
+	for _, f := range files {
+		if f.FileID != nil && (leads[f.ID] || choiceOf[*f.FileID] == nil) {
+			choiceOf[*f.FileID] = f
+		}
+	}
 	seen := map[int]bool{}
 	for _, f := range files {
 		if f.Supplement || f.FileID == nil || joined[f.ID] || seen[*f.FileID] {
 			continue
 		}
 		seen[*f.FileID] = true
-		mode := effectiveChoice(book, f)
+		mode := effectiveChoice(book, choiceOf[*f.FileID])
 		if !canIdentify(user) {
 			mode = models.UploadMetadataAutomatic
 		}

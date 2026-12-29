@@ -113,7 +113,7 @@ func (f *fixture) matches() []uploads.UploadMatchResponse {
 	f.t.Helper()
 	rec := f.do(f.user, http.MethodGet, "/api/uploads/current/matches", nil)
 	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
-	return decode[uploads.UploadMatchesResponse](f.t, rec).Matches
+	return decode[[]uploads.UploadMatchResponse](f.t, rec)
 }
 
 // matchFor is the open Upload's match for the upload file named name.
@@ -491,6 +491,67 @@ func TestUpload_SearchesAgainForAMatchChangedWhileSearching(t *testing.T) {
 	m := f.matchFor(f.current(), "Dune.epub")
 	assert.Equal(t, other.ID, m.LibraryID)
 	assert.Equal(t, models.UploadMatchStatusFound, m.Status)
+}
+
+// A review whose matches were never made, as when the request entering it
+// ended between the two, makes them once they're asked for.
+func TestUpload_AReviewMissingItsMatchesMakesThem(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	_, err := f.db.ExecContext(f.ctx, "UPDATE uploads SET reviewing = TRUE WHERE id = ?", resp.ID)
+	require.NoError(t, err)
+
+	require.Len(t, f.matches(), 1)
+	f.service().Wait()
+	assert.Equal(t, models.UploadMatchStatusFound, f.matchFor(f.current(), "Dune.epub").Status)
+}
+
+// A match the user took that changes nothing still identified the File.
+func TestUpload_AMatchThatChangesNothingIdentifies(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	resp = f.addTaking(alphaMatch(file(t, resp, "Dune.epub").ID, map[string]any{}))
+	m := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	assert.Equal(t, models.UploadMetadataStateAccepted, m.State)
+	assert.Nil(t, m.Error)
+}
+
+// Audiobooks combined with different choices get their metadata as the
+// first Track in play order says, in the review and once added alike.
+func TestUpload_ACombinedAudiobookGetsItsFirstTracksChoice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	// Read by different narrators, so two audiobooks; the second has the
+	// first Track.
+	sources := []source{
+		mp3(t, src, "Dune", "02.mp3", testgen.MP3Options{Title: "Chapter 2", Album: "Dune", Composer: "Scott Brick", Track: "2"}),
+		mp3(t, src, "Dune", "03.mp3", testgen.MP3Options{Title: "Chapter 3", Album: "Dune", Composer: "Scott Brick", Track: "3"}),
+		mp3(t, src, "Dune", "01.mp3", testgen.MP3Options{Title: "Chapter 1", Album: "Dune", Composer: "Simon Vance", Track: "1"}),
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	require.Len(t, resp.Audiobooks, 2)
+	brick, vance := audiobookOf(t, resp, "02.mp3"), audiobookOf(t, resp, "01.mp3")
+	automatic := models.UploadMetadataAutomatic
+	resp = f.change(fmt.Sprintf("/files/%d/metadata", file(t, resp, "01.mp3").ID), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: &automatic})
+	resp = f.audiobookChange(brick.ID, "combine", uploads.CombineAudiobooksPayload{ChangePayload: at(resp), AudiobookIDs: []int{vance.ID}})
+	require.Len(t, resp.Audiobooks, 1)
+
+	// Chapter 1 is Automatic, so there's nothing to go through.
+	assert.False(t, resp.NeedsReview)
+	resp = f.add()
+	m := metadataOf(t, resp, libraryFile(t, resp, "01.mp3"))
+	assert.Equal(t, models.UploadMetadataAutomatic, m.Mode)
 }
 
 // A match is the review's: once its Book is being added, changing it would

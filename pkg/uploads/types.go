@@ -364,11 +364,6 @@ type MatchSearch struct {
 	Identifiers []mediafile.ParsedIdentifier `json:"identifiers,omitempty" validate:"max=100" tstype:"ParsedIdentifier[]"`
 }
 
-// UploadMatchesResponse is every match of an Upload, in its Books' order.
-type UploadMatchesResponse struct {
-	Matches []UploadMatchResponse `json:"matches"`
-}
-
 // SearchMatchPayload searches again for a File's match, which answers with
 // what it found and keeps nothing. It carries no revision: only that it's
 // this Upload's.
@@ -419,14 +414,4 @@ type TakenMatch struct {
 	Sources     map[string]string `json:"sources,omitempty" validate:"omitempty,dive,oneof=plugin user" tstype:"SourceIntents"`
 	PluginScope string            `json:"plugin_scope" validate:"required"`
 	PluginID    string            `json:"plugin_id" validate:"required"`
-}
-
-// UploadBookPreview is the Book adding a Book in the review would make, as
-// GET /books/:id would return it once added: a new Book with id 0, or the
-// library's Book it joins with the files added and what adding them would
-// change. Each File not yet in a library has the negative of the id of the
-// Upload's file it's made of, or of an audiobook's first Track, which the
-// Upload's cover and page routes take.
-type UploadBookPreview struct {
-	Book models.Book `json:"book" tstype:"Book"`
 }

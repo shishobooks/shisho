@@ -194,6 +194,7 @@ const uploadOf = (
     library_books: [],
     outcomes: [],
     reviewing: false,
+    matches_skipped: false,
     review_ready: reviewReady,
     needs_review: false,
     metadata: "identify",
@@ -2783,9 +2784,9 @@ describe("UploadPage metadata", () => {
       uploadOptions: identifying,
       get: (path) =>
         path === "/uploads/current/matches"
-          ? { matches: [match] }
+          ? [match]
           : path === "/uploads/current/books/1/preview"
-            ? { book: { id: 0, title: "Book 1", files: [] } }
+            ? { id: 0, title: "Book 1", files: [] }
             : undefined,
     });
     await flush();
@@ -2835,9 +2836,9 @@ describe("UploadPage metadata", () => {
       uploadOptions: identifying,
       get: (path) =>
         path === "/uploads/current/matches"
-          ? { matches: [match] }
+          ? [match]
           : path === "/uploads/current/books/1/preview"
-            ? { book: { id: 0, title: "Book 1", files: [] } }
+            ? { id: 0, title: "Book 1", files: [] }
             : undefined,
     });
     await flush();
@@ -2904,9 +2905,9 @@ describe("UploadPage metadata", () => {
       uploadOptions: identifying,
       get: (path) =>
         path === "/uploads/current/matches"
-          ? { matches: [match] }
+          ? [match]
           : path === "/uploads/current/books/1/preview"
-            ? { book: { id: 0, title: "Book 1", files: [] } }
+            ? { id: 0, title: "Book 1", files: [] }
             : undefined,
     });
     await flush();
