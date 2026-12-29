@@ -139,9 +139,10 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
   const searching = matches?.filter((m) => m.status === "searching").length;
   const allSkipped = upload.matches_skipped;
   const taken = matches?.filter((m) => takesMatch(m, allSkipped)) ?? [];
+  // Weak ones not gone through yet, which the user is asked to review.
   const weak = taken.filter((m) => {
     const result = resultOf(m);
-    return result && isWeak(result);
+    return !m.reviewed && result && isWeak(result);
   }).length;
 
   const addBooks = async () => {
@@ -199,7 +200,7 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
             {!allSkipped && (
               <span className="text-xs text-muted-foreground">
                 {weak > 0
-                  ? `Including ${formatCount(weak, "weak match", "weak matches")}. Review them before adding.`
+                  ? `Including ${formatCount(weak, "weak match", "weak matches")}. Review ${weak === 1 ? "it" : "them"} before adding.`
                   : "Applied as each book is added"}
               </span>
             )}
@@ -461,9 +462,10 @@ const ReviewRow = ({
     withResults.find((m) => !m.reviewed && !skips(m, allSkipped)) ??
     withResults[0] ??
     matches[0];
+  // Marked until the user goes through it.
   const weak = matches.some((m) => {
     const r = resultOf(m);
-    return !skips(m, allSkipped) && r && isWeak(r);
+    return !m.reviewed && !skips(m, allSkipped) && r && isWeak(r);
   });
   // A library without metadata plugins fills in nothing.
   const automatic =
@@ -507,7 +509,10 @@ const ReviewRow = ({
     );
   } else if (changes && changes.shown.length + changes.more === 0) {
     changesCell = (
-      <span className="text-xs text-muted-foreground">Nothing to change</span>
+      // Still applied, which marks its Files identified, so not "nothing".
+      <span className="text-xs text-muted-foreground">
+        Matches what it already has
+      </span>
     );
   } else if (changes) {
     changesCell = (
@@ -552,6 +557,13 @@ const ReviewRow = ({
             {target
               ? `Joins the book in ${library.library_name}`
               : library.library_name}
+          </p>
+        )}
+        {/* As the files step says. */}
+        {book.target_lost && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            You can no longer add to the book you chose, so these files will
+            make a new book.
           </p>
         )}
       </div>

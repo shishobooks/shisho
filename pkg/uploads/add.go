@@ -890,7 +890,7 @@ func (s *Service) targetGone(ctx context.Context, book *models.UploadBook, files
 	if err := s.clearTarget(ctx, s.db, book, files); err != nil {
 		return err
 	}
-	return &addError{reason: "The book you chose to add these files to is gone. They'll make a new book unless you choose another."}
+	return &addError{reason: "The book you chose to add these files to is gone, so they'll make a new book. To add them to another, use Move to another book."}
 }
 
 // clearTarget makes a Book a new one of files, no longer asked about or

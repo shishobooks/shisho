@@ -319,12 +319,15 @@ func TestUpload_AsksAgainWhenALibraryChangesBeforeAdding(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", seeded.ID).Exec(f.ctx)
 	require.NoError(t, err)
+	// Said before adding, as for one in a library the user lost.
+	assert.True(t, book(t, f.current(), "Dune").TargetLost)
 	resp = f.add()
 	b = book(t, resp, "Dune")
 	assert.Equal(t, models.UploadBookStatusReview, b.Status)
 	require.NotNil(t, b.Error)
 	assert.Contains(t, *b.Error, "is gone")
 	assert.Nil(t, b.Answer)
+	assert.False(t, b.TargetLost, "a new Book now")
 
 	resp = f.add()
 	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)

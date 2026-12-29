@@ -128,9 +128,13 @@ func (r *review) book(id int) *models.UploadBook {
 }
 
 // targetLost reports whether the Book in a library a Book was to join is
-// in one the user can no longer access, which makes it a new Book.
+// in one the user can no longer access, or was deleted, which clears it,
+// either of which makes it a new Book.
 func (r *review) targetLost(b *models.UploadBook) bool {
-	return b.TargetBookID != nil && r.unreachable[*b.TargetBookID]
+	if b.TargetBookID == nil {
+		return b.Answer != nil && *b.Answer == models.UploadBookAnswerExisting
+	}
+	return r.unreachable[*b.TargetBookID]
 }
 
 // target is the Book in a library a Book's files join, nil for a new Book.

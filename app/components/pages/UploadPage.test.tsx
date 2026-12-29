@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { PluginSearchResult } from "@/hooks/queries/plugins";
 import { QueryKey as UploadsQueryKey } from "@/hooks/queries/uploads";
 import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
@@ -2858,6 +2859,99 @@ describe("UploadPage metadata", () => {
     expect(
       screen.getByRole("button", { name: "1 question left" }),
     ).toBeInTheDocument();
+  });
+
+  it("says on the review a Book whose chosen Book is gone will be a new one", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { answer: "existing", target_lost: true })],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      reviewing: true,
+      needs_review: true,
+    };
+    renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? []
+          : path === "/uploads/current/books/1/preview"
+            ? { id: 0, title: "Book 1", files: [] }
+            : undefined,
+    });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Review the metadata" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "You can no longer add to the book you chose, so these files will make a new book.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("asks for a review of each weak match only until it's reviewed", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1), book(2)],
+        [file(1, { upload_book_id: 1 }), file(2, { upload_book_id: 2 })],
+      ),
+      reviewing: true,
+      needs_review: true,
+    };
+    const weak = (id: number, reviewed: boolean): UploadMatchResponse => ({
+      id,
+      updated_at: "",
+      upload_file_id: id,
+      library_id: 1,
+      sets_book: true,
+      joins: false,
+      status: "found",
+      error: null,
+      reviewed,
+      skipped: false,
+      upload_book_id: id,
+      preview_file_id: -id,
+      search: { query: `Book ${id}` },
+      results: {
+        results: [
+          {
+            title: `Book ${id}`,
+            plugin_scope: "local",
+            plugin_id: "alpha",
+            plugin_name: "Alpha",
+            confidence: 0.6,
+            confidence_threshold: 0.85,
+          } as PluginSearchResult,
+        ],
+        total_plugins: 1,
+      },
+      picked: null,
+      draft: null,
+    });
+    renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? [weak(1, true), weak(2, false)]
+          : path.startsWith("/uploads/current/books/")
+            ? { id: 0, title: "Book", files: [] }
+            : undefined,
+    });
+    await flush();
+
+    expect(
+      screen.getByText("Including 1 weak match. Review it before adding."),
+    ).toBeInTheDocument();
+    expect(document.getElementById("upload-book-1")).not.toHaveClass(
+      "border-l-amber-500",
+    );
+    expect(document.getElementById("upload-book-2")).toHaveClass(
+      "border-l-amber-500",
+    );
   });
 
   it("says every file keeps its own metadata once the matches are skipped", async () => {
