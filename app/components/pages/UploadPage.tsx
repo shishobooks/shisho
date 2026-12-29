@@ -1720,8 +1720,11 @@ const Review = ({
   const ready = pending.filter((b) => b.addable);
   const adding = pending.filter((b) => b.status !== "review").length;
   // Going through the matches before adding, once every file has arrived
-  // and every question is answered (ADR 0040).
-  const reviewing = upload.reviewing && adding === 0;
+  // and every question is answered (ADR 0040). A question can come back
+  // during the review, as when the Book a Book was to join is deleted, so
+  // the files are shown with it until it's answered.
+  const reviewing =
+    upload.reviewing && adding === 0 && upload.questions_left === 0;
   // Books that can't be added as they are. The others are added without
   // them.
   const stuck =

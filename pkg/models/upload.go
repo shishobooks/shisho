@@ -294,20 +294,22 @@ type UploadMatch struct {
 	UploadID     int       `bun:",nullzero" json:"-"`
 	UploadFileID int       `bun:",nullzero" json:"upload_file_id"`
 	LibraryID    int       `bun:",nullzero" json:"library_id"`
-	// SetsBook and Joins are what the choice was made for: whether the File
-	// sets its Book's fields, and whether the Book joins one in a library.
-	SetsBook    bool            `bun:",notnull" json:"sets_book"`
-	Joins       bool            `bun:",notnull" json:"joins"`
-	Query       string          `bun:",notnull" json:"-"`
-	Author      *string         `json:"-"`
-	Identifiers json.RawMessage `bun:",notnull,type:json" json:"-"`
-	Status      string          `bun:",nullzero" json:"status" tstype:"UploadMatchStatus"`
-	Results     json.RawMessage `bun:",nullzero,type:json" json:"-"`
-	Error       *string         `json:"error" tstype:"string | null,required"`
-	Picked      json.RawMessage `bun:",nullzero,type:json" json:"-"`
-	Draft       json.RawMessage `bun:",nullzero,type:json" json:"-"`
-	Reviewed    bool            `bun:",notnull" json:"reviewed"`
-	Skipped     bool            `bun:",notnull" json:"skipped"`
+	// SetsBook, Joins and TargetBookID are what the choice was made for:
+	// whether the File sets its Book's fields, and which Book in a library
+	// the Book joins, if any.
+	SetsBook     bool            `bun:",notnull" json:"sets_book"`
+	Joins        bool            `bun:",notnull" json:"joins"`
+	TargetBookID *int            `json:"-"`
+	Query        string          `bun:",notnull" json:"-"`
+	Author       *string         `json:"-"`
+	Identifiers  json.RawMessage `bun:",notnull,type:json" json:"-"`
+	Status       string          `bun:",nullzero" json:"status" tstype:"UploadMatchStatus"`
+	Results      json.RawMessage `bun:",nullzero,type:json" json:"-"`
+	Error        *string         `json:"error" tstype:"string | null,required"`
+	Picked       json.RawMessage `bun:",nullzero,type:json" json:"-"`
+	Draft        json.RawMessage `bun:",nullzero,type:json" json:"-"`
+	Reviewed     bool            `bun:",notnull" json:"reviewed"`
+	Skipped      bool            `bun:",notnull" json:"skipped"`
 	// Payload is the match as the user took it, applied once the Book is
 	// added. Each JSON column here is nullzero, so one left unset is NULL
 	// rather than the JSON null it would read back as a value.

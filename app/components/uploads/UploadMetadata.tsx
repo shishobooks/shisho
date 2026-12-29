@@ -110,6 +110,12 @@ export const MetadataOutcome = ({
           {pluginFailureReason(match.error)}
         </span>
       )}
+      {/* What of a match that was applied couldn't be, such as its cover. */}
+      {match.state === "accepted" && match.error && (
+        <span className="text-xs text-amber-700 wrap-break-word dark:text-amber-400">
+          {match.error}
+        </span>
+      )}
     </span>
   );
 };

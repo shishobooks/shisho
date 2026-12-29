@@ -2806,6 +2806,60 @@ describe("UploadPage metadata", () => {
     ]);
   });
 
+  it("shows a question that comes back during the review, and returns to it once answered", async () => {
+    // The Book Dune was to join was deleted while the user reviewed.
+    const lost = {
+      ...uploadOf(
+        [
+          book(1, {
+            title: "Dune",
+            match_book_id: 41,
+            target_book_id: 41,
+            answer: "existing",
+            question: "in_library",
+            asking: true,
+            target_lost: true,
+          }),
+        ],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [
+        {
+          id: 41,
+          title: "Dune",
+          authors: ["Frank Herbert"],
+          library_id: 1,
+          library_name: "Books",
+          file_types: ["epub"],
+        },
+      ],
+      reviewing: true,
+      needs_review: true,
+      questions_left: 1,
+    };
+    renderPage({
+      upload: lost,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? []
+          : path === "/uploads/current/books/1/preview"
+            ? { id: 0, title: "Dune", files: [] }
+            : undefined,
+    });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "1 question for you" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Review the metadata" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "1 question left" }),
+    ).toBeInTheDocument();
+  });
+
   it("says every file keeps its own metadata once the matches are skipped", async () => {
     const upload = {
       ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
@@ -2960,5 +3014,28 @@ describe("UploadPage metadata", () => {
     expect(screen.getByText("Identified")).toBeInTheDocument();
     expect(screen.getByText("Filled in automatically")).toBeInTheDocument();
     expect(screen.getByText("No match found")).toBeInTheDocument();
+  });
+
+  it("says what of an applied match couldn't be applied", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1, { status: "added", book_id: 41 })],
+        [file(1, { upload_book_id: 1, status: "added", file_id: 7 })],
+      ),
+      outcomes: [
+        metadataOf(7, 1, "accepted", {
+          error: "Cover was not applied: the cover could not be downloaded.",
+        }),
+      ],
+    };
+    const { user } = renderPage({ upload, uploadOptions: identifying });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Files of Book 1" }));
+    expect(
+      screen.getByText(
+        "Cover was not applied: the cover could not be downloaded.",
+      ),
+    ).toBeInTheDocument();
   });
 });

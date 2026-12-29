@@ -716,6 +716,43 @@ func TestUpload_AFileJoiningALibraryBookDoesntSetItsFields(t *testing.T) {
 	}
 }
 
+// What the user chose for a File joining one library Book isn't kept when
+// it joins another, even in the same Library, where its search still holds.
+func TestUpload_JoiningAnotherLibraryBookDropsTheChoice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	other := f.seed(filepath.Join(f.libDir, "Dune Messiah"), "Dune Messiah", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Dune Messiah.epub", testgen.EPUBOptions{Title: "Dune Messiah", Authors: []string{"Frank Herbert"}})
+	})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"})}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	resp = f.answer(resp, book(t, resp, "Dune").ID, models.UploadBookAnswerExisting)
+	resp = f.review(resp)
+	m := f.matchFor(resp, "Dune (Ace).epub")
+	require.True(t, m.Joins)
+	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", m.UploadFileID), uploads.SaveMatchPayload{
+		UploadID: resp.ID, Picked: mustJSON(t, m.Results.Results[0]), Draft: json.RawMessage(`{"fields":{"title":true}}`), Reviewed: true,
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	searched := len(f.searches())
+
+	resp = f.change("/arrange", at(f.current()))
+	b := book(t, resp, "Dune")
+	resp = f.change(fmt.Sprintf("/books/%d/answer", b.ID), uploads.AnswerPayload{
+		ChangePayload: at(resp), Answer: models.UploadBookAnswerExisting, MatchBookID: *b.MatchBookID, BookID: &other.ID,
+	})
+	resp = f.review(resp)
+	m = f.matchFor(resp, "Dune (Ace).epub")
+	assert.True(t, m.Joins)
+	assert.False(t, m.Reviewed)
+	assert.Nil(t, m.Picked)
+	assert.JSONEq(t, "null", string(m.Draft))
+	assert.Len(t, f.searches(), searched, "the same Library's search still holds")
+}
+
 // The ebook's match is applied before the audiobook of its Book is filled
 // in automatically, which searches with the title it gave.
 func TestUpload_AutomaticFilesSearchWithTheMatchesTaken(t *testing.T) {

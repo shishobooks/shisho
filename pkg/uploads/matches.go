@@ -44,6 +44,8 @@ type matchUnit struct {
 	library  int
 	setsBook bool
 	joins    bool
+	// target is the Book in a library it joins, nil for a new Book.
+	target *int
 }
 
 // first is the upload file the File is made of first, which stands for it.
@@ -118,7 +120,8 @@ func (r *review) matchUnits(identifies map[int]bool) []matchUnit {
 		for i := range own {
 			own[i].book = b
 			own[i].library = r.libraryOf(b)
-			own[i].joins = r.target(b) != nil
+			own[i].target = r.target(b)
+			own[i].joins = own[i].target != nil
 			own[i].setsBook = i == 0 && !own[i].joins
 		}
 		units = append(units, own...)
@@ -302,7 +305,7 @@ func (s *Service) syncMatches(ctx context.Context, upload *models.Upload) error 
 				if row == nil {
 					row = &models.UploadMatch{CreatedAt: now, UploadID: upload.ID, UploadFileID: f.ID}
 				}
-				row.UpdatedAt, row.LibraryID, row.SetsBook, row.Joins = now, u.library, u.setsBook, u.joins
+				row.UpdatedAt, row.LibraryID, row.SetsBook, row.Joins, row.TargetBookID = now, u.library, u.setsBook, u.joins, u.target
 				row.Query, row.Author, row.Identifiers = "", nil, json.RawMessage("[]")
 				row.Status, row.Results, row.Error = models.UploadMatchStatusSearching, nil, nil
 				row.Picked, row.Draft, row.Reviewed, row.Skipped, row.Payload = nil, nil, false, false, nil
@@ -315,11 +318,14 @@ func (s *Service) syncMatches(ctx context.Context, upload *models.Upload) error 
 					return errors.WithStack(err)
 				}
 				searching = true
-			case row.SetsBook != u.setsBook || row.Joins != u.joins:
-				row.UpdatedAt, row.SetsBook, row.Joins = now, u.setsBook, u.joins
+			case row.SetsBook != u.setsBook || row.Joins != u.joins || !equalIDs(row.TargetBookID, u.target):
+				// Searched for in the same Library, so what was found
+				// holds, but what the user chose was for another role or
+				// another Book to join.
+				row.UpdatedAt, row.SetsBook, row.Joins, row.TargetBookID = now, u.setsBook, u.joins, u.target
 				row.Picked, row.Draft, row.Reviewed, row.Payload = nil, nil, false, nil
 				if _, err := tx.NewUpdate().Model(row).
-					Column("updated_at", "sets_book", "joins", "picked", "draft", "reviewed", "payload").
+					Column("updated_at", "sets_book", "joins", "target_book_id", "picked", "draft", "reviewed", "payload").
 					WherePK().Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
