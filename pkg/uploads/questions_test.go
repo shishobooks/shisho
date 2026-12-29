@@ -1087,15 +1087,16 @@ func TestUpload_ConvertsAgainOnlyForOtherConverters(t *testing.T) {
 	assert.Equal(t, 1, f.conversions("qa-wrap"))
 	assert.Nil(t, book(t, resp, "Story").Blocked)
 
-	// None there: it can't be added there, and Dune waits for it.
+	// None there: it can't be added there, and Dune is added without it.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: none.ID, LibraryPathID: none.LibraryPaths[0].ID})
 	blocked := book(t, resp, "Story").Blocked
 	require.NotNil(t, blocked)
 	assert.Equal(t, "No converters can't convert .qaw files. Choose a library that can.", *blocked)
 	assert.Nil(t, file(t, resp, "Story.qaw").ConvertedFileType)
-	assert.False(t, resp.ReviewReady)
-	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/add", at(resp))
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.True(t, resp.ReviewReady)
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
+	assert.Equal(t, models.UploadBookStatusReview, book(t, resp, "Story").Status)
 
 	// Back to a Library that converts it.
 	resp = f.patch(fmt.Sprintf("/books/%d", story.ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID})

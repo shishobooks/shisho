@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -451,6 +452,58 @@ func TestUpload_TakingTheMatchesAgainKeepsTheOnesSkippedAlone(t *testing.T) {
 	assert.False(t, f.matchFor(resp, "Neuromancer.epub").Skipped)
 }
 
+// A Book moved to another Library while its search runs is searched for
+// there, though the searches still running were all there was to do.
+func TestUpload_SearchesAgainForAMatchChangedWhileSearching(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	other := f.addLibrary("Other", true)
+	searched := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.service().SetAfterSearch(func() {
+		once.Do(func() {
+			close(searched)
+			<-release
+		})
+	})
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.sendAll(f.create(sources...), sources...)
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/review", at(resp))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	resp = decode[uploads.UploadResponse](t, rec)
+	<-searched
+
+	// Not f.patch, which waits for the search held up here.
+	rec = f.do(f.user, http.MethodPatch, fmt.Sprintf("/api/uploads/current/books/%d", book(t, resp, "Dune").ID), uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	close(release)
+	f.service().Wait()
+	m := f.matchFor(f.current(), "Dune.epub")
+	assert.Equal(t, other.ID, m.LibraryID)
+	assert.Equal(t, models.UploadMatchStatusFound, m.Status)
+}
+
+// A match is the review's: once its Book is being added, changing it would
+// change nothing, or change it partway through.
+func TestUpload_MatchesChangeOnlyInTheReview(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	dune := f.matchFor(resp, "Dune.epub")
+	resp = f.add()
+
+	rec := f.do(f.user, http.MethodPut, fmt.Sprintf("/api/uploads/current/matches/%d", dune.UploadFileID), uploads.SaveMatchPayload{UploadID: resp.ID, Skipped: true})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/matches/%d/search", dune.UploadFileID), uploads.SearchMatchPayload{UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"}})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+}
+
 // Applying a match after skipping every match takes only that one: the
 // rest still keep their own metadata.
 func TestUpload_ApplyingAMatchAfterSkippingAllTakesOnlyThatOne(t *testing.T) {
@@ -673,6 +726,25 @@ func TestUpload_AutomaticShowsAFailedPlugin(t *testing.T) {
 	assert.Contains(t, *m.Error, "the service is down")
 }
 
+// A plugin that fails while searching for an Identify match is said to
+// have failed, not to have found nothing.
+func TestUpload_IdentifyShowsAFailedPlugin(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("down", nil, true)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	match := f.matchFor(resp, "Dune.epub")
+	require.Len(t, match.Results.Errors, 1, "the review shows why")
+	resp = f.add()
+	m := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	assert.Equal(t, models.UploadMetadataStateFailed, m.State)
+	require.NotNil(t, m.Error)
+	assert.Contains(t, *m.Error, "Plugin down failed")
+	assert.Contains(t, *m.Error, "the service is down")
+}
+
 func TestUpload_UsersWhoCantEditBooksGetAutomatic(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{plugins: true})
@@ -831,4 +903,9 @@ func TestUpload_IdentifySaysWhichPermissionIsMissing(t *testing.T) {
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: models.UploadMetadataIdentify})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), "permission to read books")
+	// Nor does it see what the review would show, a Book it joins included.
+	for _, path := range []string{"/matches", fmt.Sprintf("/books/%d/preview", book(t, resp, "Dune").ID)} {
+		rec = f.get(path)
+		assert.Equal(t, http.StatusForbidden, rec.Code, path)
+	}
 }

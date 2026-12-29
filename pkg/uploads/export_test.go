@@ -11,6 +11,10 @@ import (
 // imported, for tests that act partway through adding.
 func (s *Service) SetBeforeImport(fn func(path string)) { s.beforeImport = fn }
 
+// SetAfterSearch sets the hook called once a match's search is done and
+// before what it found is kept, for tests that act meanwhile.
+func (s *Service) SetAfterSearch(fn func()) { s.afterSearch = fn }
+
 // SetNow replaces the clock.
 func (s *Service) SetNow(now func() time.Time) { s.now = now }
 

@@ -7,10 +7,17 @@ import {
   invalidateCurrentUpload,
   useAddUploadBooks,
   useCurrentUpload,
+  useUploadBookPreview,
+  useUploadMatchResults,
 } from "@/hooks/queries/uploads";
 import { API } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
-import type { UploadBookStatus, UploadResponse } from "@/types";
+import type {
+  MatchSearch,
+  UploadBookStatus,
+  UploadMatchResponse,
+  UploadResponse,
+} from "@/types";
 
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
@@ -109,5 +116,104 @@ describe("Upload changes", () => {
     });
 
     expect(result.current.current.data?.books[0].status).toBe("added");
+  });
+});
+
+describe("Searching again for an Upload's match", () => {
+  beforeEach(() => {
+    setAuth({ permissions: ["uploads:write"] });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("searches for what was asked, though an earlier search had the same run", async () => {
+    const asked: string[] = [];
+    vi.spyOn(API, "request").mockImplementation(async (method, path, body) => {
+      if (method === "POST" && path === "/uploads/current/matches/5/search") {
+        const { query } = body as MatchSearch;
+        asked.push(query);
+        return { results: [], total_plugins: 1, query };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    // As the app has it: a query keeps its answer until told otherwise.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const match = {
+      upload_file_id: 5,
+      updated_at: "",
+      results: { results: [], total_plugins: 1 },
+    } as unknown as UploadMatchResponse;
+    const { rerender } = renderHook(
+      ({ search }: { search: MatchSearch }) =>
+        useUploadMatchResults(match, search, 1),
+      { wrapper, initialProps: { search: { query: "Dune" } } },
+    );
+    await act(() => vi.advanceTimersByTimeAsync(10));
+
+    // Identify closed and opened again counts its runs from the start.
+    rerender({ search: { query: "Foundation" } });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(asked).toEqual(["Dune", "Foundation"]);
+  });
+});
+
+describe("The review's Book previews", () => {
+  beforeEach(() => {
+    setAuth({ permissions: ["uploads:write", "books:read", "books:write"] });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("are asked for again only when the user changed the Upload", async () => {
+    let server: UploadResponse = {
+      ...uploadWith("review"),
+      reviewing: true,
+    };
+    let previews = 0;
+    vi.spyOn(API, "request").mockImplementation(async (method, path) => {
+      if (method === "GET" && path === "/uploads/current") return server;
+      if (method === "GET" && path === "/uploads/current/books/1/preview") {
+        previews++;
+        return { book: { id: 0, title: "Dune", files: [] } };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    renderHook(() => [useCurrentUpload(), useUploadBookPreview(1)], {
+      wrapper,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(previews).toBe(1);
+
+    // A search found something: the Upload is as it was.
+    await act(async () => {
+      void invalidateCurrentUpload(client);
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(previews).toBe(1);
+
+    // Another tab changed it.
+    server = { ...server, revision: server.revision + 1 };
+    await act(async () => {
+      void invalidateCurrentUpload(client);
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(previews).toBe(2);
   });
 });

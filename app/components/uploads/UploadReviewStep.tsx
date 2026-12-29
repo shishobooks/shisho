@@ -4,7 +4,7 @@
 // and keeps what was found and what the user chose, so nothing here
 // searches unless the user asks. Adding applies the matches not skipped,
 // weak ones too, each right after its Book is added.
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -16,7 +16,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { IdentifyDraft } from "@/components/library/identify-review";
-import { bestMatch } from "@/components/library/identify-utils";
+import {
+  bestMatch,
+  pluginFailureReason,
+} from "@/components/library/identify-utils";
 import { IdentifyReviewForm } from "@/components/library/IdentifyReviewForm";
 import {
   ConfidenceBadge,
@@ -47,6 +50,9 @@ import {
   type PluginSearchResult,
 } from "@/hooks/queries/plugins";
 import {
+  ADD_BOOKS,
+  MATCH_CHANGES,
+  uploadMatchesNow,
   useAddUploadBooks,
   useEndUploadReview,
   useSaveUploadMatch,
@@ -126,9 +132,8 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
   const matches = matchesQuery.data?.matches;
   const back = useEndUploadReview();
   const add = useAddUploadBooks();
-  const skip = useSkipUploadMatches();
+  const changing = useIsMutating({ mutationKey: MATCH_CHANGES }) > 0;
   const pageUrl = useFilePageUrl();
-  const [preparing, setPreparing] = useState(false);
   const books = booksToAdd(upload);
   const searching = matches?.filter((m) => m.status === "searching").length;
   const allSkipped = upload.matches_skipped;
@@ -139,25 +144,24 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
   }).length;
 
   const addBooks = async () => {
-    if (!matches) return;
-    setPreparing(true);
     try {
-      const out = await takenMatches(
-        queryClient,
-        matches,
-        pageUrl,
-        (m) => fileOf(upload, m)?.name ?? "A file",
-        allSkipped,
-      );
-      if ("error" in out) {
-        toast.error(out.error);
-        return;
-      }
-      await add.mutateAsync(out.taken);
+      // Worked out once the changes before it are made, from the matches
+      // as they are then.
+      await add.mutateAsync(async () => {
+        const now = uploadMatchesNow(queryClient);
+        const out = await takenMatches(
+          queryClient,
+          now.matches,
+          pageUrl,
+          (m) => fileOf(upload, m)?.name ?? "A file",
+          now.skipped,
+        );
+        if ("error" in out) throw new UnappliedMatch(out.error);
+        return out.taken;
+      });
     } catch (err) {
-      toastRequestError(err, "Failed to add the books");
-    } finally {
-      setPreparing(false);
+      if (err instanceof UnappliedMatch) toast.error(err.message);
+      else toastRequestError(err, "Failed to add the books");
     }
   };
 
@@ -198,7 +202,7 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
       </div>
       <Button
         className="shrink-0"
-        disabled={back.isPending || preparing || add.isPending}
+        disabled={back.isPending || add.isPending}
         onClick={() =>
           back.mutate(undefined, {
             onError: (err) =>
@@ -211,33 +215,66 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
         Back
       </Button>
       {!!matches && matches.length > 0 && (
-        <Button
+        <SkipAllButton
           className="hidden shrink-0 sm:inline-flex"
-          disabled={skip.isPending}
-          onClick={() =>
-            skip.mutate(!allSkipped, {
-              onError: (err) =>
-                toastRequestError(err, "Failed to change the matches"),
-            })
-          }
+          upload={upload}
           variant="outline"
-        >
-          {allSkipped ? "Use the matches" : "Skip all"}
-        </Button>
+        />
       )}
       <Button
         className="shrink-0 grow sm:grow-0"
+        // Waits for the changes to the matches on their way, so what's
+        // added is what the user chose.
         disabled={
-          !matches || !!searching || preparing || add.isPending || !books.length
+          !matches || !!searching || changing || add.isPending || !books.length
         }
         onClick={() => void addBooks()}
       >
-        {(preparing || add.isPending) && (
+        {add.isPending && (
           <Loader2 aria-hidden="true" className="animate-spin" />
         )}
         Add {describeAdding(upload, books)}
       </Button>
     </>
+  );
+};
+
+/** A match that can't be applied, named by its file, which stops Add. */
+class UnappliedMatch extends Error {}
+
+/**
+ * Skips every match, or takes them again: in the bar, and over the list on
+ * a phone, where the bar has no room.
+ */
+const SkipAllButton = ({
+  upload,
+  className,
+  size,
+  variant,
+}: {
+  upload: UploadResponse;
+  className?: string;
+  size?: "sm";
+  variant: "outline" | "link";
+}) => {
+  const skip = useSkipUploadMatches();
+  const changing = useIsMutating({ mutationKey: MATCH_CHANGES }) > 0;
+  const adding = useIsMutating({ mutationKey: ADD_BOOKS }) > 0;
+  return (
+    <Button
+      className={className}
+      disabled={changing || adding}
+      onClick={() =>
+        skip.mutate(!upload.matches_skipped, {
+          onError: (err) =>
+            toastRequestError(err, "Failed to change the matches"),
+        })
+      }
+      size={size}
+      variant={variant}
+    >
+      {upload.matches_skipped ? "Use the matches" : "Skip all"}
+    </Button>
   );
 };
 
@@ -262,27 +299,17 @@ export const ReviewList = ({
     }
     return out;
   }, [matchesQuery.data]);
-  const skip = useSkipUploadMatches();
-  const allSkipped = upload.matches_skipped;
   return (
     <section className="@container space-y-3" id="upload-books">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className="text-xl font-semibold">Review the metadata</h2>
         {!!matchesQuery.data?.matches.length && (
-          <Button
+          <SkipAllButton
             className="sm:hidden"
-            disabled={skip.isPending}
-            onClick={() =>
-              skip.mutate(!allSkipped, {
-                onError: (err) =>
-                  toastRequestError(err, "Failed to change the matches"),
-              })
-            }
             size="sm"
+            upload={upload}
             variant="link"
-          >
-            {allSkipped ? "Use the matches" : "Skip all"}
-          </Button>
+          />
         )}
       </div>
       <p className="text-sm text-muted-foreground">
@@ -401,6 +428,8 @@ const ReviewRow = ({
   loading: boolean;
 }) => {
   const [opening, setOpening] = useState<number | null>(null);
+  // What Add is working out the matches from stays as it is.
+  const adding = useIsMutating({ mutationKey: ADD_BOOKS }) > 0;
   const preview = useUploadBookPreview(book.id, {
     enabled: matches.length > 0,
   });
@@ -408,7 +437,9 @@ const ReviewRow = ({
   const changes = useChanges(preview.data?.book, matches, allSkipped);
   const labels = useMemo(() => fileLabels(upload, matches), [upload, matches]);
   const target = libraryBook(upload, libraryBookId(book));
-  const library = destinations.find((d) => d.library_id === book.library_id);
+  const library = destinations.find(
+    (d) => d.library_id === (target?.library_id ?? book.library_id),
+  );
   const title = target?.title ?? book.title;
   const authors = target?.authors ?? book.authors;
   const searching = matches.some((m) => m.status === "searching");
@@ -423,9 +454,12 @@ const ReviewRow = ({
     const r = resultOf(m);
     return !skips(m, allSkipped) && r && isWeak(r);
   });
-  const automatic = includedFiles(upload, book.id).some(
-    (f) => !f.supplement && (f.metadata ?? book.metadata) === "automatic",
-  );
+  // A library without metadata plugins fills in nothing.
+  const automatic =
+    !!library?.identifies &&
+    includedFiles(upload, book.id).some(
+      (f) => !f.supplement && (f.metadata ?? book.metadata) === "automatic",
+    );
 
   let changesCell;
   if (loading || (matches.length > 0 && (searching || !changes))) {
@@ -450,9 +484,14 @@ const ReviewRow = ({
       </span>
     );
   } else if (!withResults.length) {
+    const failed = matches.some(
+      (m) => m.status === "failed" || !!m.results?.errors?.length,
+    );
     changesCell = (
       <span className="text-xs text-muted-foreground">
-        Nothing found. Try another search.
+        {failed
+          ? "The search failed. Try again."
+          : "Nothing found. Try another search."}
       </span>
     );
   } else if (changes && changes.shown.length + changes.more === 0) {
@@ -525,7 +564,7 @@ const ReviewRow = ({
         {next && (
           <Button
             aria-label={`${withResults.length > 0 ? "Review" : "Search for"} ${title}`}
-            disabled={searching || !preview.data}
+            disabled={searching || !preview.data || adding}
             onClick={() => setOpening(next.upload_file_id)}
             size="sm"
             variant="outline"
@@ -568,6 +607,7 @@ const MatchLine = ({
   const result = resultOf(match);
   const file = fileOf(upload, match);
   const skipped = skips(match, upload.matches_skipped);
+  const failure = match.results?.errors?.[0];
   let status;
   if (match.status === "searching") {
     status = <span className="text-muted-foreground">Searching…</span>;
@@ -581,6 +621,17 @@ const MatchLine = ({
   } else if (skipped) {
     // The row says what the File keeps.
     status = <span className="text-muted-foreground">Skipped</span>;
+  } else if (!result && failure) {
+    // Found nothing because a plugin failed: not the same as no match.
+    status = (
+      <span
+        className="flex items-center gap-1 text-amber-700 dark:text-amber-400"
+        title={`${failure.plugin_name}: ${pluginFailureReason(failure.message)}`}
+      >
+        <AlertTriangle aria-hidden="true" className="size-3.5" />
+        {failure.plugin_name} failed
+      </span>
+    );
   } else if (!result) {
     status = <span className="text-muted-foreground">No match</span>;
   } else {
@@ -640,6 +691,7 @@ const RowMenu = ({
   labels: Map<number, string>;
 }) => {
   const save = useSaveUploadMatch();
+  const adding = useIsMutating({ mutationKey: ADD_BOOKS }) > 0;
   const setRole = useSetUploadFileRole();
   // A Book keeps at least one main file or audiobook.
   const main = includedFiles(upload, book.id).filter((f) => !f.supplement);
@@ -657,6 +709,7 @@ const RowMenu = ({
       <DropdownMenuTrigger asChild>
         <Button
           aria-label={`More for ${book.title}`}
+          disabled={adding}
           size="icon-sm"
           variant="ghost"
         >

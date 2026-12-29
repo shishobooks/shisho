@@ -53,8 +53,9 @@ describe("fileTrackRow", () => {
 });
 
 describe("outcomesSummary", () => {
-  const outcome = (state: UploadMetadataResponse["state"]) =>
-    ({ state }) as UploadMetadataResponse;
+  let next = 0;
+  const outcome = (state: UploadMetadataResponse["state"], fileId = ++next) =>
+    ({ state, file_id: fileId }) as UploadMetadataResponse;
 
   it("says a shared outcome once, of every file", () => {
     expect(outcomesSummary([])).toBeUndefined();
@@ -72,5 +73,16 @@ describe("outcomesSummary", () => {
         outcome("accepted"),
       ]),
     ).toBe("1 kept its own metadata, 2 identified");
+  });
+
+  it("counts an audiobook's Tracks as its one File", () => {
+    expect(
+      outcomesSummary([
+        outcome("accepted"),
+        outcome("filled", 99),
+        outcome("filled", 99),
+        outcome("filled", 99),
+      ]),
+    ).toBe("1 identified, 1 filled in automatically");
   });
 });

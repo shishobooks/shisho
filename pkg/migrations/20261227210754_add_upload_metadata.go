@@ -106,6 +106,7 @@ func init() {
 			for _, statement := range []string{
 				`DROP TABLE upload_metadata`,
 				`DROP TABLE upload_matches`,
+				`ALTER TABLE uploads DROP COLUMN matches_skipped`,
 				`ALTER TABLE uploads DROP COLUMN reviewing`,
 				`ALTER TABLE upload_files DROP COLUMN metadata`,
 				`ALTER TABLE upload_books DROP COLUMN metadata`,

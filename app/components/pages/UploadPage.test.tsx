@@ -155,7 +155,7 @@ const uploadOf = (
         included(b, files, ["ready"])),
   }));
   // As the server works it out: every file arrived and placed, nothing
-  // being added, and every Book to add can be.
+  // being added, and some Book can be.
   const reviewReady =
     !files.some(
       (f) =>
@@ -164,14 +164,7 @@ const uploadOf = (
     ) &&
     !books.some((b) => b.status === "queued" || b.status === "adding") &&
     !books.some((b) => b.asking) &&
-    withAddable.some((b) => b.addable) &&
-    withAddable.every(
-      (b) =>
-        b.status !== "review" ||
-        b.addable ||
-        b.left_out ||
-        !included(b, files, ["ready", "converting"]),
-    );
+    withAddable.some((b) => b.addable);
   return {
     id: 3,
     created_at: "",
@@ -1715,7 +1708,7 @@ describe("UploadPage questions and corrections", () => {
         "Books can't convert .qaw files. Choose a library that can.",
       ),
     ).toBeInTheDocument();
-    // Adding waits for both: every Book is added at once.
+    // Adding waits for the conversion.
     expect(
       screen.queryByRole("button", { name: /^Add \d/ }),
     ).not.toBeInTheDocument();
@@ -1723,6 +1716,37 @@ describe("UploadPage questions and corrections", () => {
       screen.getByText(
         "Some books can't be added yet. Fix them or take them out to continue.",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("adds the Books that can be added without one that can't", async () => {
+    const upload = uploadOf(
+      [
+        book(1, {
+          title: "Tale",
+          blocked: "Books can't convert .qaw files. Choose a library that can.",
+        }),
+        book(2, { title: "Dune" }),
+      ],
+      [
+        file(1, {
+          name: "Tale.qaw",
+          upload_book_id: 1,
+          file_type: "qaw",
+          convertible: true,
+        }),
+        file(2, { upload_book_id: 2 }),
+      ],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(
+      screen.getByText(
+        "1 book can't be added yet. The others can be added without it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add 1 book" }),
     ).toBeInTheDocument();
   });
 
@@ -2678,6 +2702,58 @@ describe("UploadPage metadata", () => {
     );
   });
 
+  it("offers the metadata choices of the library a Book joins", async () => {
+    const annex = {
+      ...options.destinations[0],
+      library_id: 2,
+      library_name: "Annex",
+      library_path_id: 21,
+      path: "/annex",
+    };
+    const upload = {
+      ...uploadOf(
+        [book(1, { title: "Dune", target_book_id: 41, match_book_id: 41 })],
+        [file(1, { upload_book_id: 1 })],
+      ),
+      library_books: [
+        {
+          id: 41,
+          title: "Dune",
+          authors: [],
+          library_id: 2,
+          library_name: "Annex",
+          file_types: ["epub"],
+        },
+      ],
+    };
+    // Its own library has no plugins; the one it joins does.
+    renderPage({
+      upload,
+      uploadOptions: {
+        ...options,
+        destinations: [...options.destinations, { ...annex, identifies: true }],
+      },
+    });
+    await flush();
+    expect(
+      screen.getAllByRole("combobox", { name: /^Metadata for/ }).length,
+    ).toBeGreaterThan(0);
+    cleanup();
+
+    // And the other way around.
+    renderPage({
+      upload,
+      uploadOptions: {
+        ...options,
+        destinations: [{ ...options.destinations[0], identifies: true }, annex],
+      },
+    });
+    await flush();
+    expect(
+      screen.queryByRole("combobox", { name: /^Metadata for/ }),
+    ).toBeNull();
+  });
+
   it("lists each Book's matches on the review step, and goes back to the files", async () => {
     const upload = {
       ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
@@ -2786,6 +2862,60 @@ describe("UploadPage metadata", () => {
         { upload_id: 3, revision: 5, skipped: false },
       ],
     ]);
+  });
+
+  it("says a plugin failed, not that nothing was found", async () => {
+    const upload = {
+      ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
+      reviewing: true,
+      needs_review: true,
+    };
+    const match: UploadMatchResponse = {
+      id: 1,
+      updated_at: "",
+      upload_file_id: 1,
+      library_id: 1,
+      sets_book: true,
+      joins: false,
+      status: "found",
+      error: null,
+      reviewed: false,
+      skipped: false,
+      upload_book_id: 1,
+      preview_file_id: -1,
+      search: { query: "Book 1" },
+      results: {
+        results: [],
+        total_plugins: 1,
+        errors: [
+          {
+            plugin_scope: "local",
+            plugin_id: "down",
+            plugin_name: "Plugin down",
+            message: "the service is down",
+          },
+        ],
+      },
+      picked: null,
+      draft: null,
+    };
+    renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? { matches: [match] }
+          : path === "/uploads/current/books/1/preview"
+            ? { book: { id: 0, title: "Book 1", files: [] } }
+            : undefined,
+    });
+    await flush();
+
+    expect(screen.getByText("Plugin down failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("The search failed. Try again."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No match")).toBeNull();
   });
 
   it("says what came of each file once added", async () => {

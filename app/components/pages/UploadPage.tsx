@@ -70,6 +70,7 @@ import {
   addedType,
   audiobookOf,
   audiobooksOf,
+  bookLibraryId,
   bookMetadataChoice,
   describeAdding,
   includedFiles,
@@ -659,7 +660,7 @@ const FileMetadata = ({
     !editable ||
     file.supplement ||
     !column.canIdentify ||
-    !column.identifies(book.library_id)
+    !column.identifies(bookLibraryId(upload, book))
   ) {
     return null;
   }
@@ -1114,7 +1115,7 @@ const BookRowsBody = ({
     (books.length === 0 || review.length > 0) &&
     (books.length === 0
       ? destinations.some((d) => d.identifies)
-      : review.some((b) => column.identifies(b.library_id)));
+      : review.some((b) => column.identifies(bookLibraryId(upload, b))));
   const layout = column ? metadataGrid : grid;
   return (
     <>
@@ -1721,11 +1722,12 @@ const Review = ({
   // Going through the matches before adding, once every file has arrived
   // and every question is answered (ADR 0040).
   const reviewing = upload.reviewing && adding === 0;
-  // Some Books can't be added as they are, which adding waits for.
+  // Books that can't be added as they are. The others are added without
+  // them.
   const stuck =
-    !upload.review_ready &&
-    upload.questions_left === 0 &&
-    pending.some((b) => b.status === "review" && !b.addable);
+    upload.questions_left === 0
+      ? pending.filter((b) => b.status === "review" && !b.addable).length
+      : 0;
   const done = uploadIsDone(upload);
   // Nothing to arrive or add, though what was taken out can still be put
   // back until the user finishes it.
@@ -1871,10 +1873,11 @@ const Review = ({
                     </Button>
                   )}
                 </>
-              ) : stuck ? (
+              ) : stuck > 0 ? (
                 <span className="font-normal text-amber-700 dark:text-amber-400">
-                  Some books can't be added yet. Fix them or take them out to
-                  continue.
+                  {upload.review_ready
+                    ? `${formatCount(stuck, "book")} can't be added yet. The others can be added without ${stuck === 1 ? "it" : "them"}.`
+                    : "Some books can't be added yet. Fix them or take them out to continue."}
                 </span>
               ) : (
                 <>

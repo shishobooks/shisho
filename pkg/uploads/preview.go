@@ -75,6 +75,10 @@ func pendingFile(f *models.UploadFile) bool {
 // Preview is the Book adding a Book in the review would make, or the
 // library's Book it joins as adding would leave it.
 func (s *Service) Preview(ctx context.Context, user *models.User, bookID int) (UploadBookPreview, error) {
+	// Only Identify shows it, and it holds a Book the Upload joins.
+	if err := identifyDenied(user); err != nil {
+		return UploadBookPreview{}, err
+	}
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
 		return UploadBookPreview{}, err

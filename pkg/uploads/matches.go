@@ -73,10 +73,10 @@ func (r *review) reviewReady() bool {
 		case models.UploadBookStatusQueued, models.UploadBookStatusAdding:
 			return false
 		case models.UploadBookStatusReview:
+			// A Book that can't be added waits for the user without holding
+			// up the others.
 			if r.addable(b) {
 				ready = true
-			} else if !r.bookLeftOut(b) && len(r.included(b.ID)) > 0 {
-				return false
 			}
 		}
 	}
@@ -399,6 +399,9 @@ func (s *Service) EndReview(ctx context.Context, user *models.User, payload Chan
 // Matches are an Upload's matches, in the order of its Books and their
 // Files.
 func (s *Service) Matches(ctx context.Context, user *models.User) (UploadMatchesResponse, error) {
+	if err := identifyDenied(user); err != nil {
+		return UploadMatchesResponse{}, err
+	}
 	s.ensureRecovered(ctx)
 	upload, err := s.openUpload(ctx, s.db, user.ID)
 	if err != nil {
@@ -521,6 +524,11 @@ func (s *Service) withMatch(ctx context.Context, user *models.User, uploadID, fi
 	}
 	if err != nil {
 		return nil, nil, errors.WithStack(err)
+	}
+	// Once its Book is being added, a match changes nothing, or changes it
+	// partway through.
+	if !upload.Reviewing {
+		return nil, nil, ErrNotInReview
 	}
 	if err := fn(ctx, upload, row); err != nil {
 		return nil, nil, err
@@ -707,11 +715,21 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 			if !isNoRows(err) && ctx.Err() == nil {
 				log.Err(err).Error("failed to find the next upload match to search for")
 			}
-			// Waits for the searches running, which may leave more to do
-			// only if the user changed something meanwhile, and that starts
-			// the runner again once this one stops.
+			// Waits for the searches running. A change the user made
+			// meanwhile may have left more to do, which found this runner
+			// still running, so it looks again before it stops.
 			wg.Wait()
 			unlock = s.lock(uploadID)
+			if isNoRows(err) && ctx.Err() == nil {
+				more, existsErr := s.db.NewSelect().Model((*models.UploadMatch)(nil)).
+					Where("upload_id = ?", uploadID).
+					Where("status = ?", models.UploadMatchStatusSearching).
+					Exists(ctx)
+				if existsErr == nil && more {
+					unlock()
+					continue
+				}
+			}
 			s.searching.Delete(uploadID)
 			unlock()
 			return
@@ -746,6 +764,9 @@ func (s *Service) runSearches(ctx context.Context, uploadID int) {
 			}
 			if searchErr != nil {
 				log.Err(searchErr).Warn("failed to search for an uploaded file's match", logger.Data{"upload_file_id": row.UploadFileID})
+			}
+			if s.afterSearch != nil {
+				s.afterSearch()
 			}
 			unlock := s.lock(uploadID)
 			if err := setResults(&row, results, searchErr); err == nil {
@@ -940,7 +961,16 @@ func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*
 			}
 		}
 		skipped := row.Skipped || allSkipped
-		if !skipped && row.Status == models.UploadMatchStatusFound && len(results.Results) == 0 {
+		switch {
+		case skipped:
+		case row.Status == models.UploadMatchStatusFailed:
+			o.state, o.err = models.UploadMetadataStateFailed, row.Error
+		case row.Status == models.UploadMatchStatusFound && len(results.Results) == 0 && len(results.Errors) > 0:
+			// Found nothing because a plugin failed, said as Automatic says
+			// it.
+			failure := results.Errors[0].PluginName + " failed: " + results.Errors[0].Message
+			o.state, o.err = models.UploadMetadataStateFailed, &failure
+		case row.Status == models.UploadMatchStatusFound && len(results.Results) == 0:
 			o.state = models.UploadMetadataStateNoMatch
 		}
 		if len(row.Payload) > 0 && !skipped && canIdentify(user) {

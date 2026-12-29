@@ -68,6 +68,16 @@ export const libraryBookId = (book: UploadBookResponse): number | null =>
   book.target_lost ? null : (book.book_id ?? book.target_book_id);
 
 /**
+ * The library a Book's files go to: that of the library Book they join,
+ * else the one chosen for it.
+ */
+export const bookLibraryId = (
+  upload: UploadResponse,
+  book: UploadBookResponse,
+): number | null =>
+  libraryBook(upload, libraryBookId(book))?.library_id ?? book.library_id;
+
+/**
  * Whether a Book's files join a Book already in a library, rather than
  * making a new one.
  */
@@ -359,9 +369,11 @@ const COUNTED: Record<UploadMetadataResponse["state"], [string, string]> = {
 
 /**
  * What came of filling in several Files' metadata, in one phrase: the
- * outcome when they share one, else how many had each.
+ * outcome when they share one, else how many Files had each.
  */
-export const outcomesSummary = (matches: UploadMetadataResponse[]) => {
+export const outcomesSummary = (outcomes: UploadMetadataResponse[]) => {
+  // An audiobook's Tracks share their File's one outcome.
+  const matches = [...new Map(outcomes.map((m) => [m.file_id, m])).values()];
   const counts = new Map<UploadMetadataResponse["state"], number>();
   for (const m of matches) counts.set(m.state, (counts.get(m.state) ?? 0) + 1);
   if (counts.size === 0) return undefined;

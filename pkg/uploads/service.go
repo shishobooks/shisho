@@ -236,6 +236,9 @@ type Service struct {
 	// beforeImport, when set, is called before each file of a Book is
 	// imported. Tests set it to act partway through adding.
 	beforeImport func(path string)
+	// afterSearch, when set, is called once a match's search is done and
+	// before what it found is kept. Tests set it to act meanwhile.
+	afterSearch func()
 }
 
 // NewService builds the Upload service. importer is the worker.
