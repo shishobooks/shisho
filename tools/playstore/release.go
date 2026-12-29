@@ -64,8 +64,9 @@ func (rel releaser) release(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, *number = newest(internal); *number == "" {
-			return errors.New("the internal track has no build; upload one with Google Play's workflow")
+		// Only a published build has reached testers' phones.
+		if _, *number = newest(internal, published); *number == "" {
+			return errors.New("the internal track has no published build; upload one with Google Play's workflow")
 		}
 		if commit, err = rel.build(ctx, *number); err != nil {
 			return err
@@ -119,17 +120,19 @@ func (rel releaser) release(ctx context.Context, args []string) error {
 		return err
 	}
 	// The push may have brought in a merge made while the maintainer edited
-	// the notes, and Play may have moved on meanwhile too.
+	// the notes.
 	if newestBuild {
 		if err := rel.unchangedSince(ctx, *number, commit, "while you edited the notes, after"); err != nil {
 			return err
 		}
 	}
-	if err := rel.checkProduction(ctx, version, *number); err != nil {
+	unsent, err := rel.sendToProduction(ctx, version, *number, notes)
+	if err != nil {
 		return err
 	}
-	if err := rel.sendToProduction(ctx, version, *number, notes); err != nil {
-		return err
+	if unsent {
+		fmt.Printf("Put %s on production. After a rejection Play takes changes only by hand, so send it for review from Play Console's Publishing overview; once it's published, run `mise android:publish`.\n", version)
+		return nil
 	}
 	fmt.Printf("Sent %s to review. Play publishes it once it's approved; then run `mise android:publish`.\n", version)
 	return nil
@@ -168,15 +171,20 @@ func (rel releaser) checkProduction(ctx context.Context, version, number string)
 }
 
 // sendToProduction makes the build the production track's release, rolled
-// out to everyone once Play approves it, in an edit of its own.
-func (rel releaser) sendToProduction(ctx context.Context, version, number, notes string) (err error) {
+// out to everyone once Play approves it, in an edit of its own, after
+// checking production again, as Play may have moved on while the maintainer
+// edited the notes. It's unsent when Play wanted it sent for review by hand.
+func (rel releaser) sendToProduction(ctx context.Context, version, number, notes string) (unsent bool, err error) {
 	// The token lasts an hour, which editing the notes may have used up.
 	if err := rel.c.signIn(ctx); err != nil {
-		return err
+		return false, err
+	}
+	if err := rel.checkProduction(ctx, version, number); err != nil {
+		return false, err
 	}
 	e, err := openEdit(ctx, rel.c)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
 		if err != nil {
@@ -187,9 +195,16 @@ func (rel releaser) sendToProduction(ctx context.Context, version, number, notes
 		Name: version, VersionCodes: []string{number}, Status: "completed",
 		ReleaseNotes: []localizedText{{Language: "en-US", Text: notes}},
 	}}}); err != nil {
-		return err
+		return false, err
 	}
-	return e.commit(ctx)
+	err = e.commit(ctx)
+	// A failed commit leaves the edit open. Play names the parameter it
+	// wants in the message, which has no reason of its own.
+	var refused *statusError
+	if errors.As(err, &refused) && strings.Contains(refused.message, "changesNotSentForReview") {
+		return true, e.commitUnsent(ctx)
+	}
+	return false, err
 }
 
 // publish tags the commit the production release's build came from, once
@@ -317,8 +332,6 @@ func releaseHint(err error) error {
 	switch message := err.Error(); {
 	case strings.Contains(message, "CHANGES_ALREADY_IN_REVIEW"):
 		return errors.Wrap(err, "Play is reviewing earlier changes, such as a closed test's release; run `mise android:release` again once the review is over")
-	case strings.Contains(message, "changesNotSentForReview"):
-		return errors.Wrap(err, "Play Console has changes that haven't been sent for review: send or discard them in Play Console's Publishing overview, then run `mise android:release` again")
 	}
 	return hint(err)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -150,13 +151,16 @@ func TestReleaseRefusesWhatItShouldnt(t *testing.T) {
 	c, _, _ := fakePlay(t, listing(internal84, []string{summarized("0.1.0", "NOT_APPROVED", 84), summarized("0.0.9", "PUBLISHED", 70)}))
 	require.NoError(t, testReleaser(c, r, builds).release(ctx, []string{"-check"}), "a rejected release is sent again")
 
+	c, _, _ = fakePlay(t, listing(append([]string{summarized("85", "DRAFT", 85)}, internal84...), nil))
+	require.NoError(t, testReleaser(c, r, builds).release(ctx, []string{"-check"}), "the newest build testers have, not a draft")
+
 	c, _, _ = fakePlay(t, listing(internal84, nil))
 	rel := testReleaser(c, r, builds)
 	rel.changed = func(context.Context, string) (bool, error) { return true, nil }
 	require.ErrorContains(t, rel.release(ctx, []string{"-check"}), "-build 84", "the newest build has to be master's app")
 
 	c, _, _ = fakePlay(t, listing(nil, nil))
-	require.ErrorContains(t, testReleaser(c, r, nil).release(ctx, []string{"-check"}), "no build")
+	require.ErrorContains(t, testReleaser(c, r, nil).release(ctx, []string{"-check"}), "no published build")
 
 	commitVersion(t, r, "0.2.0")
 	c, _, _ = fakePlay(t, listing(internal84, nil))
@@ -210,8 +214,10 @@ func TestTheFirstRelease(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "- New.", notes, "committed before Play's commit")
 
+	// Only what was committed, as from another checkout.
+	require.NoError(t, os.RemoveAll(r.Path(r.DraftDir)))
 	t.Setenv("EDITOR", "true")
-	require.NoError(t, rel.release(ctx, nil), "a run again picks up the notes")
+	require.NoError(t, rel.release(ctx, nil), "a run again picks up the committed notes")
 	log, err := r.Git(ctx, "log", "--format=%s", "origin/master")
 	require.NoError(t, err)
 	assert.Equal(t, "[Release] android-v0.1.0\nVersion 0.1.0", log, "one release commit")
@@ -234,17 +240,20 @@ func TestTheFirstRelease(t *testing.T) {
 
 func TestSendToProduction(t *testing.T) {
 	t.Parallel()
-	c, _, requests := fakePlay(t, play)
-	require.NoError(t, testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New."))
+	c, _, requests := fakePlay(t, listing(nil, nil))
+	unsent, err := testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New.")
+	require.NoError(t, err)
+	assert.False(t, unsent)
 
 	assert.Equal(t, []string{
 		"POST /token",
+		"GET " + app + "/tracks/production/releases",
 		"POST " + app + "/edits",
 		"PUT " + app + "/edits/edit1/tracks/production",
 		"POST " + app + "/edits/edit1:commit",
-	}, calls(requests()))
+	}, calls(requests()), "signs in again and checks production again, as editing the notes takes a while")
 	var body map[string]any
-	require.NoError(t, json.Unmarshal(requests()[2].body, &body))
+	require.NoError(t, json.Unmarshal(requests()[3].body, &body))
 	assert.Equal(t, map[string]any{
 		"track": "production",
 		"releases": []any{map[string]any{
@@ -252,13 +261,79 @@ func TestSendToProduction(t *testing.T) {
 			"releaseNotes": []any{map[string]any{"language": "en-US", "text": "- New."}},
 		}},
 	}, body)
-	assert.Equal(t, "changesInReviewBehavior=ERROR_IF_IN_REVIEW", requests()[3].query, "never cancels a review in progress")
+	assert.Equal(t, "changesInReviewBehavior=ERROR_IF_IN_REVIEW", requests()[4].query, "never cancels a review in progress")
+}
+
+func TestAfterARejectionTheReleaseIsSentByHand(t *testing.T) {
+	t.Parallel()
+	c, _, requests := fakePlay(t, func(w http.ResponseWriter, r request) {
+		if isCommit(r) && !strings.Contains(r.query, "changesNotSentForReview") {
+			failing(isCommit, http.StatusBadRequest, "Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true.")(w, r)
+			return
+		}
+		listing(nil, nil)(w, r)
+	})
+	unsent, err := testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New.")
+	require.NoError(t, err)
+	assert.True(t, unsent)
+	last := requests()[len(requests())-1]
+	assert.Equal(t, "POST "+app+"/edits/edit1:commit", last.method+" "+last.path, "the same edit, not a discarded one")
+	assert.Contains(t, last.query, "changesNotSentForReview=true")
+}
+
+// Not parallel: it sets the editor.
+func TestReleaseChecksAgainBeforeSending(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("EDITOR", `printf '%s\n' '- New.' >`)
+	for _, tc := range []struct {
+		name, want string
+		changed    bool
+		prod       []string
+	}{
+		{"a merge the push brought in", "while you edited the notes", true, nil},
+		{"a release sent meanwhile", "in review", false, []string{summarized("0.0.9", "IN_REVIEW", 70)}},
+	} {
+		r, head := androidRepo(t)
+		reads := 0
+		c, _, requests := fakePlay(t, func(w http.ResponseWriter, req request) {
+			prod := []string(nil)
+			if strings.HasSuffix(req.path, "/tracks/production/releases") {
+				if reads++; reads > 1 {
+					prod = tc.prod
+				}
+			}
+			listing(internal84, prod)(w, req)
+		})
+		rel := testReleaser(c, r, map[string]string{"84": head})
+		checks := 0
+		rel.changed = func(context.Context, string) (bool, error) {
+			checks++
+			return tc.changed && checks > 1, nil
+		}
+		require.ErrorContains(t, rel.release(ctx, nil), tc.want, tc.name)
+		for _, req := range requests() {
+			assert.NotEqual(t, http.MethodPut, req.method, tc.name)
+		}
+	}
+}
+
+func TestAListAtPlaysLimitIsRefused(t *testing.T) {
+	t.Parallel()
+	var full []string
+	for i := range listLimit {
+		full = append(full, summarized("0.0."+strconv.Itoa(i), "NOT_APPROVED", 100+i))
+	}
+	c, _, _ := fakePlay(t, listing(nil, full))
+	require.NoError(t, c.signIn(context.Background()))
+	_, err := releases(context.Background(), c, production)
+	require.ErrorContains(t, err, "some may be missing", "a published release could be among the ones left out")
 }
 
 func TestARefusedReleaseSaysWhichPermission(t *testing.T) {
 	t.Parallel()
 	c, _, requests := fakePlay(t, failing(func(r request) bool { return r.method == http.MethodPut }, http.StatusForbidden, "The caller does not have permission"))
-	err := releaseHint(testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New."))
+	_, err := testReleaser(c, apprelease.Repo{}, nil).sendToProduction(context.Background(), "0.1.0", "84", "- New.")
+	err = releaseHint(err)
 	require.ErrorContains(t, err, "docs/agents/releases.md")
 	last := requests()[len(requests())-1]
 	assert.Equal(t, http.MethodDelete, last.method, "the edit is discarded")

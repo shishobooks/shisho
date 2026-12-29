@@ -44,6 +44,13 @@ func (e *edit) commit(ctx context.Context) error {
 	return e.c.call(ctx, http.MethodPost, e.path+":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", nil, nil)
 }
 
+// commitUnsent commits the edit's changes without sending them for review,
+// which the maintainer then does in Play Console. Play takes only this after
+// a rejection.
+func (e *edit) commitUnsent(ctx context.Context) error {
+	return e.c.call(ctx, http.MethodPost, e.path+":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true", nil, nil)
+}
+
 // discard deletes the edit, so the console shows no half-made changes, even
 // after an interruption.
 func (e *edit) discard(ctx context.Context) {
@@ -102,6 +109,9 @@ func (s summary) codes() []string {
 	return codes
 }
 
+// listLimit is the most releases releases.list returns, in no set order.
+const listLimit = 20
+
 // releases are a track's releases that aren't obsolete, with where each is in
 // review. Reading them needs no edit, so it never cancels one.
 func releases(ctx context.Context, c *client, name string) ([]summary, error) {
@@ -113,6 +123,10 @@ func releases(ctx context.Context, c *client, name string) ([]summary, error) {
 	var refused *statusError
 	if errors.As(err, &refused) && refused.code == http.StatusNotFound {
 		return nil, nil
+	}
+	if err == nil && len(listed.Releases) >= listLimit {
+		// Some may be missing, so nothing decided from them would be sure.
+		return nil, errors.Errorf("Play lists only %d of the %s track's releases, so some may be missing; have Play Console's release pages show fewer", listLimit, name)
 	}
 	return listed.Releases, err
 }
