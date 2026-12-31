@@ -52,11 +52,34 @@ func (r *review) detailsFiles(b *models.UploadBook) []*models.UploadFile {
 		}
 	}
 	for _, a := range r.audiobooksOf(b.ID) {
-		if tracks := r.tracks(a); len(tracks) > 0 && !r.joinsAsTracks(a) {
+		// Tracks that joined a library's File once the Book was added
+		// stay out too.
+		joined := b.Status == models.UploadBookStatusAdded && a.Answer != nil &&
+			*a.Answer == models.UploadAudiobookAnswerTracks && a.JoinFileID != nil
+		if tracks := r.tracks(a); len(tracks) > 0 && !r.joinsAsTracks(a) && !joined {
 			out = append(out, tracks[0])
 		}
 	}
 	return out
+}
+
+// metadataOrder orders a Book's main files as their metadata is filled in
+// once it's added: those to identify first, the first of which sets the
+// Book's details, then in detailsOrder, as queueMetadata takes them.
+func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFile) int {
+	order := r.detailsOrder(b)
+	identifies := func(f *models.UploadFile) bool {
+		return canIdentify(r.user) && effectiveChoice(b, f) == models.UploadMetadataIdentify
+	}
+	return func(x, y *models.UploadFile) int {
+		if ix, iy := identifies(x), identifies(y); ix != iy {
+			if ix {
+				return -1
+			}
+			return 1
+		}
+		return order(x, y)
+	}
 }
 
 // chosenDetails is the file the user chose to set a Book's details, nil

@@ -81,8 +81,12 @@ func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, pay
 			return errors.WithStack(err)
 		}
 		// Joining a library's Book, its PDFs named like supplements are
-		// supplements, as a scan of that Book's folder would make them.
-		return s.demotePDFSupplements(ctx, tx, upload, before, map[int]bool{})
+		// supplements, as a scan of that Book's folder would make them, and
+		// a new Book after all that has nothing else takes them back.
+		if err := s.demotePDFSupplements(ctx, tx, upload, before, map[int]bool{}); err != nil {
+			return err
+		}
+		return s.promoteLonePDFSupplements(ctx, tx, upload, book.ID)
 	})
 	return s.afterChange(ctx, user, resp, err, []int{bookID})
 }
@@ -433,7 +437,7 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 	madeMain := from != nil && r.hasNonPDFMain(from)
 	joinsBook := !separate && r.hasNonPDFMain(to)
 	for _, f := range moving {
-		if !separate && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
+		if !separate && !f.Supplement && !leftOut(f) && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
 			joinsBook = true
 		}
 	}

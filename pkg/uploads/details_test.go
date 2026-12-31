@@ -167,3 +167,23 @@ func TestUpload_ChoosingTheDetailsFileRefusesOthers(t *testing.T) {
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/books/999999/details-file", uploads.DetailsFilePayload{ChangePayload: at(resp)})
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
+
+// Files to identify set the Book's details before automatic ones, so the
+// order the files are listed in puts them first.
+func TestUpload_FilesToIdentifyComeFirstInTheDetailsOrder(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{Title: "Dune", Author: "Frank Herbert"})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 1)
+	epub, pdf := file(t, resp, "Dune.epub").ID, file(t, resp, "Dune.pdf").ID
+	assert.Equal(t, []int{epub, pdf}, resp.Books[0].DetailsOrder)
+
+	resp = f.setAllAutomatic(resp)
+	resp = f.change(fmt.Sprintf("/files/%d/metadata", pdf), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataIdentify)})
+	assert.Equal(t, []int{pdf, epub}, resp.Books[0].DetailsOrder)
+}

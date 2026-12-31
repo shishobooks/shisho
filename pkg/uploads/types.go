@@ -209,9 +209,9 @@ type UploadBookResponse struct {
 	// it while it's in review, or once it's added, to the library's Book it
 	// became, while the user can reach that Book.
 	TakesCopies bool `json:"takes_copies"`
-	// DetailsOrder is its main files in the order Shisho picks the one
-	// that sets its details from, each audiobook by its first Track, as
-	// the review and the files it lists go.
+	// DetailsOrder is its main files in the order their metadata is filled
+	// in, the first setting its details, each audiobook by its first
+	// Track, as the review and the files it lists go.
 	DetailsOrder []int `json:"details_order"`
 }
 

@@ -457,6 +457,35 @@ func (r *review) hasNonPDFMain(b *models.UploadBook) bool {
 	return false
 }
 
+// promoteLonePDFSupplements makes main files again the PDFs named like
+// supplements of a Book in the review left with no main file, as one no
+// longer said to be a library's Book: they're all it has.
+func (s *Service) promoteLonePDFSupplements(ctx context.Context, db bun.IDB, upload *models.Upload, bookID int) error {
+	r, err := s.loadReview(ctx, db, upload)
+	if err != nil {
+		return err
+	}
+	b := r.book(bookID)
+	if b == nil || b.Status != models.UploadBookStatusReview || b.TargetBookID != nil {
+		return nil
+	}
+	files := r.included(b.ID)
+	if slices.ContainsFunc(files, func(f *models.UploadFile) bool { return !f.Supplement && r.canBeMain(f) }) {
+		return nil
+	}
+	for _, f := range files {
+		if f.Status != models.UploadFileStatusReady || mainType(f) != models.FileTypePDF || !r.canBeMain(f) ||
+			!fileutils.LooksLikePDFSupplement(f.Name, s.cfg.PDFSupplementFilenames) {
+			continue
+		}
+		f.Supplement, f.UpdatedAt = false, s.now()
+		if _, err := db.NewUpdate().Model(f).Column("supplement", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
+}
+
 // demotePDFSupplements makes a PDF named like a supplement one of its
 // Book's supplements, as a scan does, whether or not it came in a folder:
 // when it first joins a Book with a main file that isn't a PDF, or its Book

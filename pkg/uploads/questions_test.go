@@ -559,6 +559,24 @@ func TestUpload_SupplementPDFOfABookSaidToBeALibraryBookBecomesOne(t *testing.T)
 	assert.False(t, file(t, resp, "Dune.pdf").Supplement)
 }
 
+func TestUpload_SupplementPDFIsMainAgainWhenItsBookIsNewAfterAll(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	src := t.TempDir()
+	pdf := source{path: supplementPDF(t, src)}
+	resp := f.sendAll(f.create(pdf), pdf)
+	b := book(t, resp, "Dune")
+	require.NotNil(t, b.MatchBookID)
+	resp = f.answer(resp, b.ID, models.UploadBookAnswerExisting)
+	require.True(t, file(t, resp, "Supplement.pdf").Supplement)
+
+	// A new Book after all has nothing for it to be a supplement of.
+	resp = f.change(fmt.Sprintf("/books/%d/answer", b.ID), uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerNew, MatchBookID: *b.MatchBookID})
+	assert.False(t, file(t, resp, "Supplement.pdf").Supplement)
+	assert.True(t, bookByID(t, resp, b.ID).Addable)
+}
+
 func TestUpload_SupplementPDFMadeMainStaysMainWhenItsBookMoves(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})

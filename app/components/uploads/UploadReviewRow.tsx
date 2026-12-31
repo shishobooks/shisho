@@ -80,9 +80,11 @@ import {
   type ReviewStatus,
 } from "./uploadMatchReview";
 import {
+  audiobookOf,
   fileLabels,
   fileOf,
   includedFiles,
+  joinsLibraryFile,
   libraryBook,
   libraryBookId,
   mainUnits,
@@ -345,22 +347,29 @@ export const ReviewRow = ({
   const authorsChange = changes?.shown.find((c) => c.key === "authors");
   const now = preview.data;
   const title = titleChange?.to || (target?.title ?? now?.title ?? book.title);
-  const authors =
-    authorsChange?.to ||
-    [
-      ...new Set(
-        target?.authors ??
-          (now?.authors
-            ? now.authors.flatMap((a) => (a.person ? [a.person.name] : []))
-            : book.authors),
-      ),
-    ].join(", ");
-  // A library without metadata plugins fills in nothing.
+  // Authors cleared by a match say so, as an empty line.
+  const authors = authorsChange
+    ? authorsChange.to
+    : [
+        ...new Set(
+          target?.authors ??
+            (now?.authors
+              ? now.authors.flatMap((a) => (a.person ? [a.person.name] : []))
+              : book.authors),
+        ),
+      ].join(", ");
+  // A library without metadata plugins fills in nothing, nor do Tracks
+  // joining a library's File.
   const automatic =
     !!library?.identifies &&
-    includedFiles(upload, book.id).some(
-      (f) => !f.supplement && (f.metadata ?? book.metadata) === "automatic",
-    );
+    includedFiles(upload, book.id).some((f) => {
+      const audiobook = audiobookOf(upload, f.id);
+      return (
+        !f.supplement &&
+        !(audiobook && joinsLibraryFile(audiobook)) &&
+        (f.metadata ?? book.metadata) === "automatic"
+      );
+    });
   const openReview = (fileId?: number) =>
     setOpening(fileId ?? next?.upload_file_id ?? null);
 

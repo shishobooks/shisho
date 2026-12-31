@@ -105,13 +105,17 @@ export const describeAdding = (
   ]);
 };
 
-/** The Books of the Upload a file can be moved to. */
+/**
+ * The Books of the Upload a file can be moved to: one added only while the
+ * user can still reach the Book it became.
+ */
 export const otherBooks = (upload: UploadResponse, bookId?: number) =>
   upload.books.filter(
     (b) =>
       b.id !== bookId &&
       !b.left_out &&
-      (b.status === "review" || (b.status === "added" && b.book_id !== null)),
+      (b.status === "review" ||
+        (b.status === "added" && b.book_id !== null && b.takes_copies)),
   );
 
 /** Where a file goes, as a move says it, for the Book the user picked. */

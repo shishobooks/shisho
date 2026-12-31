@@ -382,7 +382,7 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		shown := *b
 		shown.DetailsFileID = r.chosenDetails(b)
 		details := r.detailsFiles(b)
-		slices.SortStableFunc(details, r.detailsOrder(b))
+		slices.SortStableFunc(details, r.metadataOrder(b))
 		order := make([]int, 0, len(details))
 		for _, f := range details {
 			order = append(order, f.ID)

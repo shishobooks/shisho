@@ -211,6 +211,7 @@ export const UploadIdentifyDialog = ({
                     ? ((match.draft ?? undefined) as IdentifyDraft | undefined)
                     : undefined
                 }
+                draftKept
                 fileCaption={subtitle}
                 fileId={match.preview_file_id}
                 key={`${match.upload_file_id}-${result.plugin_id}-${result.title}`}

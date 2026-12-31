@@ -135,6 +135,11 @@ interface IdentifyReviewFormProps {
   bookFieldsOff?: boolean;
   /** Where the review starts, as the user left it before. */
   draft?: IdentifyDraft;
+  /**
+   * Whether the draft is one the user kept, as an Upload's accepted choice,
+   * so leaving it as it is loses nothing.
+   */
+  draftKept?: boolean;
   /** Told the review's values and checked rows as they change, and
    *  undefined once they're back to where the review started. */
   onDraftChange?: (draft: IdentifyDraft | undefined) => void;
@@ -349,6 +354,7 @@ export function IdentifyReviewForm({
   layout = "dialog",
   bookFieldsOff,
   draft,
+  draftKept = false,
   onDraftChange,
   onApplyingChange,
   onApplied,
@@ -905,10 +911,6 @@ export function IdentifyReviewForm({
     defaultCoverSelection,
   ]);
 
-  useEffect(() => {
-    onHasChangesChange?.(hasChanges || genresPending || tagsPending);
-  }, [hasChanges, genresPending, tagsPending, onHasChangesChange]);
-
   // ---- The draft, as the user leaves it ----
   const liveDraft: IdentifyDraft = useMemo(
     () => ({
@@ -950,6 +952,18 @@ export function IdentifyReviewForm({
       userCoverSelection,
     ],
   );
+  // What would be lost: changes from the draft the user kept, or else from
+  // the suggestions. Compared as kept, which drops what's undefined.
+  const kept = draftKept ? draft : undefined;
+  const unsaved = useMemo(
+    () =>
+      kept ? !equal(JSON.parse(JSON.stringify(liveDraft)), kept) : hasChanges,
+    [kept, liveDraft, hasChanges],
+  );
+  useEffect(() => {
+    onHasChangesChange?.(unsaved || genresPending || tagsPending);
+  }, [unsaved, genresPending, tagsPending, onHasChangesChange]);
+
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
     onDraftChangeRef.current = onDraftChange;

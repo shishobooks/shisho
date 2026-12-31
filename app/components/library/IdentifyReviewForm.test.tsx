@@ -260,6 +260,8 @@ function renderForm(
     bookFieldsOff?: boolean;
     onDraftChange?: (draft: IdentifyDraft | undefined) => void;
     layout?: "dialog" | "page";
+    draft?: IdentifyDraft;
+    draftKept?: boolean;
   } = {},
 ) {
   const queryClient = new QueryClient({
@@ -276,6 +278,8 @@ function renderForm(
         <IdentifyReviewForm
           book={opts.book ?? makeBook()}
           bookFieldsOff={opts.bookFieldsOff}
+          draft={opts.draft}
+          draftKept={opts.draftKept}
           fileId={opts.fileId}
           layout={opts.layout}
           onBack={onBack}
@@ -579,6 +583,35 @@ describe("IdentifyReviewForm component", () => {
     expect(
       screen.queryByRole("spinbutton", { name: "Series start" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("counts only changes to a kept draft as unsaved", async () => {
+    const user = createUser();
+    let draft: IdentifyDraft | undefined;
+    const first = renderForm({ onDraftChange: (d) => (draft = d) });
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Mine");
+    await waitFor(() => expect(draft?.name).toBe("Mine"));
+    first.unmount();
+
+    // As an Upload's accepted choice, reopened: nothing to lose yet.
+    const onHasChangesChange = vi.fn();
+    renderForm({
+      draft: JSON.parse(JSON.stringify(draft)) as IdentifyDraft,
+      draftKept: true,
+      onHasChangesChange,
+    });
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Mine");
+    expect(onHasChangesChange).toHaveBeenLastCalledWith(false);
+
+    // Going back to the suggestions is a change to what was kept.
+    await user.click(
+      screen.getByRole("button", { name: "Restore suggestions" }),
+    );
+    await waitFor(() =>
+      expect(onHasChangesChange).toHaveBeenLastCalledWith(true),
+    );
   });
 
   it("tracks series end edits and restores the suggested range", async () => {

@@ -6,9 +6,11 @@ import {
   keepOwnOrder,
   mainFileLabels,
   mainUnits,
+  otherBooks,
   outcomesSummary,
 } from "@/components/uploads/uploadReview";
 import type {
+  UploadBookResponse,
   UploadFileResponse,
   UploadMetadataResponse,
   UploadResponse,
@@ -135,5 +137,29 @@ describe("mainUnits", () => {
         [1, "M4B 2"],
       ]),
     );
+  });
+});
+
+describe("otherBooks", () => {
+  const b = (id: number, overrides: Partial<UploadBookResponse> = {}) =>
+    ({
+      id,
+      status: "added",
+      book_id: 40 + id,
+      left_out: false,
+      takes_copies: true,
+      ...overrides,
+    }) as UploadBookResponse;
+
+  it("offers a Book added only while the user can reach the Book it became", () => {
+    const upload = {
+      books: [
+        b(1, { status: "review", book_id: null }),
+        b(2),
+        b(3, { takes_copies: false }),
+        b(4, { book_id: null }),
+      ],
+    } as UploadResponse;
+    expect(otherBooks(upload, 1).map((x) => x.id)).toEqual([2]);
   });
 });
