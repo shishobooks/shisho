@@ -740,11 +740,13 @@ const toggleFromRow = (e: MouseEvent<HTMLElement>, toggle: () => void) => {
   toggle();
 };
 
+// The Files column widens once there's room, so a Book of an ebook and an
+// audiobook with a supplement fits its badges on one line.
 const grid =
-  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_14rem_5rem_2rem]";
+  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_14rem_5rem_2rem] @min-[52rem]:grid-cols-[minmax(0,1fr)_9rem_14rem_5rem_2rem]";
 // With a Metadata column after Library.
 const metadataGrid =
-  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_11rem_10rem_5rem_2rem]";
+  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_11rem_10rem_5rem_2rem] @min-[52rem]:grid-cols-[minmax(0,1fr)_9rem_11rem_10rem_5rem_2rem]";
 
 /** How the Files of a Book or file get their metadata, as the review shows
  *  it: who can choose, and where Identify can be. */
@@ -842,7 +844,8 @@ const BookRow = ({
   const libraryName = target?.library_name ?? library?.library_name;
   // Named as the library's Book its files joined or join.
   const title = target?.title ?? book.title;
-  const authors = target?.authors ?? book.authors;
+  // A person with two roles, as a comic's writer and artist, is named once.
+  const authors = [...new Set(target?.authors ?? book.authors)];
   // Linked only while the user can still reach its library.
   const addedTo = target?.library_id ?? book.library_id;
   const reachable = destinations.some((d) => d.library_id === addedTo);

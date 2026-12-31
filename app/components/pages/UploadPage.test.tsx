@@ -1167,6 +1167,16 @@ describe("UploadPage questions and corrections", () => {
     expect(within(row("Dune.epub")).getByText("EPUB")).toBeInTheDocument();
   });
 
+  it("names an author once who holds two roles", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Saga", authors: ["Fiona Staples", "Fiona Staples"] })],
+      [file(1, { name: "Saga.cbz", upload_book_id: 1, file_type: "cbz" })],
+    );
+    renderPage({ upload });
+    await flush();
+    expect(screen.getByText("Fiona Staples")).toBeInTheDocument();
+  });
+
   it("opens a Book's files from anywhere on its row but its controls", async () => {
     const upload = uploadOf(
       [book(1, { title: "Dune" })],

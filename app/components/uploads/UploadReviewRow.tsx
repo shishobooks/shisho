@@ -328,7 +328,8 @@ export const ReviewRow = ({
   const authorsChange = changes?.shown.find((c) => c.key === "authors");
   const title = titleChange?.to || (target?.title ?? book.title);
   const authors =
-    authorsChange?.to || (target?.authors ?? book.authors).join(", ");
+    authorsChange?.to ||
+    [...new Set(target?.authors ?? book.authors)].join(", ");
   // A library without metadata plugins fills in nothing.
   const automatic =
     !!library?.identifies &&
