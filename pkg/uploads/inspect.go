@@ -328,6 +328,7 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 	if err != nil {
 		return err
 	}
+	before := pdfSupplementsBefore(r)
 	candidate := func(f *models.UploadFile) bool {
 		if !r.canBeMain(f) {
 			return true
@@ -406,7 +407,81 @@ func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload
 			return err
 		}
 	}
+	if err := s.demotePDFSupplements(ctx, db, upload, before, touched); err != nil {
+		return err
+	}
 	return s.rematch(ctx, db, upload, user, touched)
+}
+
+// pdfSupplementState is what demotePDFSupplements compares against: the
+// files already in a Book, and the Books that already had a main file that
+// isn't a PDF, before a regroup placed any file.
+type pdfSupplementState struct {
+	placed map[int]bool
+	had    map[int]bool
+}
+
+func pdfSupplementsBefore(r *review) pdfSupplementState {
+	st := pdfSupplementState{placed: map[int]bool{}, had: map[int]bool{}}
+	for _, f := range r.files {
+		if f.UploadBookID != nil {
+			st.placed[f.ID] = true
+		}
+	}
+	for _, b := range r.books {
+		st.had[b.ID] = r.hasNonPDFMain(b)
+	}
+	return st
+}
+
+// hasNonPDFMain reports whether a Book has a main file that isn't a PDF, or
+// joins a Book in a library, as a scan's PDF Auto-Demotion asks of a book
+// directory.
+func (r *review) hasNonPDFMain(b *models.UploadBook) bool {
+	if b.TargetBookID != nil {
+		return true
+	}
+	for _, f := range r.byBook[b.ID] {
+		if inBook(f) && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
+			return true
+		}
+	}
+	return false
+}
+
+// demotePDFSupplements makes a PDF named like a supplement one of its
+// Book's supplements, as a scan does, whether or not it came in a folder:
+// when it first joins a Book with a main file that isn't a PDF, or its Book
+// first gets one. A PDF already in a Book that has one keeps its role, so
+// one the user made a main file or moved there stays as it is.
+func (s *Service) demotePDFSupplements(ctx context.Context, db bun.IDB, upload *models.Upload, before pdfSupplementState, touched map[int]bool) error {
+	if len(s.cfg.PDFSupplementFilenames) == 0 {
+		return nil
+	}
+	r, err := s.loadReview(ctx, db, upload)
+	if err != nil {
+		return err
+	}
+	for _, b := range r.books {
+		if b.Status != models.UploadBookStatusReview || !r.hasNonPDFMain(b) {
+			continue
+		}
+		for _, f := range r.byBook[b.ID] {
+			if f.Status != models.UploadFileStatusReady || f.Supplement || mainType(f) != models.FileTypePDF ||
+				!fileutils.LooksLikePDFSupplement(f.Name, s.cfg.PDFSupplementFilenames) {
+				continue
+			}
+			if before.placed[f.ID] && before.had[b.ID] {
+				continue
+			}
+			f.Supplement, f.UpdatedAt = true, s.now()
+			if _, err := db.NewUpdate().Model(f).Column("supplement", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+			touched[b.ID] = true
+		}
+	}
+	return nil
 }
 
 // group puts each ready file not in a Book that take accepts into one, by

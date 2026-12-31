@@ -354,6 +354,58 @@ describe("upload matches", () => {
     ]);
   });
 
+  it("names each author's role and each identifier's type", () => {
+    const book = preview({
+      authors: [
+        { role: "writer", person: { name: "Isayama Hajime" } },
+        { role: "penciller", person: { name: "Isayama Hajime" } },
+      ] as Book["authors"],
+      files: [
+        file({
+          identifiers: [
+            { type: "asin", value: "B003TFE0C2" },
+          ] as File["identifiers"],
+        }),
+      ],
+    });
+    const changes = fileChanges(
+      book,
+      match(),
+      {
+        book_id: 0,
+        fields: {
+          authors: [
+            { name: "Hajime Isayama", role: "writer" },
+            { name: "Hajime Isayama", role: "penciller" },
+          ],
+          identifiers: [
+            { type: "goodreads", value: "8658213" },
+            { type: "asin", value: "B003TFE0C2" },
+            { type: "comicvine", value: "4000-1" },
+          ],
+        },
+        plugin_scope: "local",
+        plugin_id: "alpha",
+      },
+      () => "",
+      (type) => (type === "comicvine" ? "Comic Vine" : type.toUpperCase()),
+    );
+    expect(changes).toEqual([
+      {
+        key: "authors",
+        label: "Authors",
+        from: "Isayama Hajime (Writer, Penciller)",
+        to: "Hajime Isayama (Writer, Penciller)",
+      },
+      {
+        key: "identifiers",
+        label: "Identifiers",
+        from: "ASIN B003TFE0C2",
+        to: "GOODREADS 8658213, ASIN B003TFE0C2, Comic Vine 4000-1",
+      },
+    ]);
+  });
+
   it("takes no match while every match is skipped", async () => {
     expect(takesMatch(match())).toBe(true);
     expect(takesMatch(match(), true)).toBe(false);

@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -95,6 +96,7 @@ import {
   useCurrentUpload,
   useDiscardUpload,
   useFinishUpload,
+  useMoveUploadBook,
   useMoveUploadFile,
   useRemoveUploadBook,
   useRemoveUploadFile,
@@ -559,6 +561,93 @@ const FileMenu = ({
   );
 };
 
+/**
+ * A Book's own menu: moving all its files into another Book, as when two
+ * Books are one, and taking it out of the Upload.
+ */
+const BookMenu = ({
+  upload,
+  book,
+  title,
+  shared,
+}: {
+  upload: UploadResponse;
+  book: UploadBookResponse;
+  title: string;
+  /** Whether some of the row's files were added already. */
+  shared: boolean;
+}) => {
+  const [moving, setMoving] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const move = useMoveUploadBook();
+  const removeBook = useRemoveUploadBook();
+  const canMove =
+    useCan(ROUTE_PERMISSIONS.libraryBooks) ||
+    otherBooks(upload, book.id).length > 0;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            aria-label={`More for ${title}`}
+            ref={trigger}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
+          {canMove && (
+            <DropdownMenuItem
+              // Opens after the menu closes, so the dialog keeps focus.
+              onSelect={() => setTimeout(() => setMoving(true), 0)}
+            >
+              <FolderInput />
+              Move files to another book
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={() =>
+              removeBook.mutate(book.id, {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to remove the book"),
+              })
+            }
+          >
+            <Trash2 />
+            {shared ? "Remove the files not added yet" : "Remove from upload"}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {moving && (
+        <PickBookDialog
+          action="Move files"
+          books={otherBooks(upload, book.id)}
+          description={`Choose the book the files of ${title} belong to. They join its files, and ${title} is taken out of the upload.`}
+          excludeBookId={book.target_book_id ?? undefined}
+          onOpenChange={setMoving}
+          onPick={(picked) =>
+            move.mutate(
+              { bookId: book.id, to: moveTo(picked) },
+              {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to move the files"),
+              },
+            )
+          }
+          open={moving}
+          returnFocusRef={trigger}
+          title="Move files to another book"
+        />
+      )}
+    </>
+  );
+};
+
 const FileRow = ({
   upload,
   book,
@@ -624,6 +713,23 @@ const FileRow = ({
     )}
   </div>
 );
+
+// What a click on a row's own controls does is theirs, as is one in a
+// menu they open, which React passes up through its portal, and one that
+// ends selecting text.
+const toggleFromRow = (e: MouseEvent<HTMLElement>, toggle: () => void) => {
+  const target = e.target as Element;
+  if (!e.currentTarget.contains(target)) return;
+  if (
+    target.closest(
+      "a, button, input, label, select, textarea, [role=combobox], [role=menuitem]",
+    )
+  ) {
+    return;
+  }
+  if (window.getSelection()?.toString()) return;
+  toggle();
+};
 
 const grid =
   "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_14rem_5rem_2rem]";
@@ -710,7 +816,6 @@ const BookRow = ({
   const [open, setOpen] = useState(false);
   const setDestination = useSetUploadBookDestination();
   const setBookMetadata = useSetUploadBookMetadata();
-  const removeBook = useRemoveUploadBook();
   const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   // Only a Book in the review can change; the rest show how far they've
   // got in the same place.
@@ -797,12 +902,15 @@ const BookRow = ({
   );
   return (
     <div className="scroll-mt-44" id={`upload-book-${book.id}`}>
+      {/* The whole row opens its files; the chevron is the control for
+          the keyboard and screen readers. */}
       <div
         className={cn(
           column ? metadataGrid : grid,
-          "grid-cols-[minmax(0,1fr)_auto] text-sm",
+          "cursor-pointer grid-cols-[minmax(0,1fr)_auto] text-sm hover:bg-muted/40",
           open && "bg-muted/40",
         )}
+        onClick={(e) => toggleFromRow(e, () => setOpen(!open))}
       >
         <div className="col-span-1 flex min-w-0 items-center gap-2">
           {/* Negative margin widens the target without moving the title. */}
@@ -968,23 +1076,12 @@ const BookRow = ({
           )}
         >
           {inReview && (
-            <Button
-              aria-label={
-                shared
-                  ? `Remove the files of ${title} not added yet`
-                  : `Remove ${title} from the upload`
-              }
-              onClick={() =>
-                removeBook.mutate(book.id, {
-                  onError: (err) =>
-                    toastRequestError(err, "Failed to remove the book"),
-                })
-              }
-              size="icon-sm"
-              variant="ghost"
-            >
-              <Trash2 />
-            </Button>
+            <BookMenu
+              book={book}
+              shared={shared}
+              title={title}
+              upload={upload}
+            />
           )}
         </div>
         {book.error && (

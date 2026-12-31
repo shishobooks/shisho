@@ -71,6 +71,8 @@ func refused(err error) error {
 		return errcodes.InvalidState("Shisho can't open this file, so it can only be a supplement.")
 	case errors.Is(err, ErrCantMove):
 		return errcodes.ValidationError("This file can't be moved there.")
+	case errors.Is(err, ErrCantMoveBook):
+		return errcodes.ValidationError("This book's files can't be moved there.")
 	case errors.Is(err, ErrNotDetailsFile):
 		return errcodes.ValidationError("Choose one of this book's main files to set its details.")
 	case errors.Is(err, ErrAudiobookNotFound):
@@ -358,6 +360,24 @@ func (h *handler) moveFile(c echo.Context) error {
 	}
 	return h.respond(c, func() (UploadResponse, error) {
 		return h.service.Move(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) moveBook(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := MoveBookPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.MoveBook(c.Request().Context(), user, bookID, params)
 	})
 }
 

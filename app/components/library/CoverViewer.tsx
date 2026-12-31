@@ -65,8 +65,9 @@ const CoverViewer = ({
           <DialogTitle className="break-words">
             {title}
             {one && images.length > 1 && (
-              <span className="ml-2 font-normal text-muted-foreground">
-                · {one.label}
+              <span className="font-normal text-muted-foreground">
+                {" · "}
+                {one.label}
               </span>
             )}
           </DialogTitle>
@@ -74,32 +75,39 @@ const CoverViewer = ({
         <DialogBody className="space-y-3">
           {one ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                {images.length > 1 ? (
-                  <Button
-                    onClick={() => setFocused(null)}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <ChevronLeft aria-hidden="true" />
-                    Side by side
-                  </Button>
-                ) : (
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {sizes[one.src]}
-                  </span>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {images.length > 1 && (
+                    <Button
+                      className="-ml-2"
+                      onClick={() => setFocused(null)}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <ChevronLeft aria-hidden="true" />
+                      Side by side
+                    </Button>
+                  )}
+                  {sizes[one.src] && (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {sizes[one.src]}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1">
+                  <span className="mr-2 hidden text-xs text-muted-foreground sm:inline">
+                    Click to zoom, scroll to move around
+                  </span>
                   <Button
                     aria-label="Zoom out"
                     disabled={zoom <= 1}
                     onClick={() => setZoom((z) => Math.max(1, z - 1))}
                     size="icon-sm"
-                    variant="outline"
+                    variant="ghost"
                   >
                     <ZoomOut />
                   </Button>
-                  <span className="w-10 text-center text-xs text-muted-foreground tabular-nums">
+                  <span className="w-9 text-center text-xs text-muted-foreground tabular-nums">
                     {zoom === 1 ? "Fit" : `${zoom}×`}
                   </span>
                   <Button
@@ -107,7 +115,7 @@ const CoverViewer = ({
                     disabled={zoom >= MAX_ZOOM}
                     onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + 1))}
                     size="icon-sm"
-                    variant="outline"
+                    variant="ghost"
                   >
                     <ZoomIn />
                   </Button>
@@ -115,9 +123,9 @@ const CoverViewer = ({
               </div>
               <div
                 className={cn(
-                  "h-[75vh] rounded-md border bg-muted",
+                  "h-[75vh]",
                   zoom > 1
-                    ? "overflow-auto"
+                    ? "overflow-auto rounded-md"
                     : "flex items-center justify-center overflow-hidden",
                 )}
               >
@@ -134,6 +142,7 @@ const CoverViewer = ({
                   <img
                     alt={one.alt}
                     className={cn(
+                      "rounded-sm shadow-sm",
                       zoom === 1
                         ? "max-h-full max-w-full object-contain"
                         : "max-w-none",
@@ -145,9 +154,6 @@ const CoverViewer = ({
                   />
                 </Button>
               </div>
-              <p className="text-center text-xs text-muted-foreground">
-                Click the image to zoom in or out. Scroll to move around.
-              </p>
             </>
           ) : (
             <div className="grid grid-cols-2 gap-4">
@@ -155,14 +161,14 @@ const CoverViewer = ({
                 <figure className="min-w-0 space-y-2" key={img.src}>
                   <Button
                     aria-label={`Zoom into ${img.label.toLowerCase()}`}
-                    className="flex h-[65vh] w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-md border bg-muted"
+                    className="group flex h-[65vh] w-full cursor-zoom-in items-center justify-center"
                     onClick={() => setFocused(i)}
                     variant="unstyled"
                   >
                     <img
                       alt={img.alt}
                       className={cn(
-                        "max-h-full max-w-full object-contain",
+                        "max-h-full max-w-full rounded-sm object-contain shadow-sm transition group-hover:ring-2 group-hover:ring-primary/50",
                         img.page && "bg-white",
                       )}
                       onLoad={measured(img)}

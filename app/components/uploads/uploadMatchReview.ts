@@ -20,6 +20,8 @@ import type {
   TakenMatch,
   UploadMatchResponse,
 } from "@/types";
+import { formatAuthorCredits } from "@/utils/authorRoles";
+import { formatIdentifierType } from "@/utils/format";
 import { formatSeriesNumber } from "@/utils/seriesNumber";
 
 /** The result a File's match uses: the one picked, else the best. */
@@ -122,11 +124,27 @@ export type MatchChange =
   | { key: "cover"; label: string; to: string }
   | { key: string; label: string; from?: string; to: string };
 
-const names = (list: unknown) =>
+// Authors as the book page credits them, each role beside the name.
+const credits = (list: unknown) =>
+  Array.isArray(list)
+    ? formatAuthorCredits(
+        list.map((v: string | { name?: string; role?: string | null }) =>
+          typeof v === "string"
+            ? { name: v }
+            : { name: String(v.name), role: v.role },
+        ),
+      )
+    : "";
+
+/** Names an identifier's type, as "ASIN", plugin types by their own name. */
+export type IdentifierTypeName = (type: string) => string;
+
+// Identifiers with their types, as "ASIN B003TFE0C2".
+const identifiersText = (list: unknown, typeName: IdentifierTypeName) =>
   Array.isArray(list)
     ? list
-        .map((v) =>
-          typeof v === "string" ? v : String((v as { name?: string }).name),
+        .map((v: { type: string; value: string }) =>
+          `${typeName(v.type)} ${v.value}`.trim(),
         )
         .join(", ")
     : "";
@@ -176,8 +194,6 @@ const restFrom = (
       return current.genres.join(", ") || undefined;
     case "tags":
       return current.tags.join(", ") || undefined;
-    case "identifiers":
-      return current.identifiers.map((i) => i.value).join(", ") || undefined;
     case "publisher":
       return file?.publisher?.name || undefined;
     case "release_date":
@@ -207,6 +223,7 @@ export const fileChanges = (
   match: UploadMatchResponse,
   payload: PluginApplyPayload,
   coverUrl: (match: UploadMatchResponse, payload: PluginApplyPayload) => string,
+  typeName: IdentifierTypeName = (type) => formatIdentifierType(type),
 ): MatchChange[] => {
   const file = findFile(book, match.preview_file_id);
   const current = currentValues(book, file);
@@ -231,8 +248,8 @@ export const fileChanges = (
         out.push({
           key,
           label: "Authors",
-          from: names(current.authors) || undefined,
-          to: names(value),
+          from: credits(current.authors) || undefined,
+          to: credits(value),
         });
         break;
       case "series":
@@ -247,6 +264,14 @@ export const fileChanges = (
               })),
             ) || undefined,
           to: seriesText(value),
+        });
+        break;
+      case "identifiers":
+        out.push({
+          key,
+          label: "Identifiers",
+          from: identifiersText(current.identifiers, typeName) || undefined,
+          to: identifiersText(value, typeName),
         });
         break;
       case "cover_url":
@@ -291,6 +316,7 @@ export const summarizeChanges = (
   book: Book,
   payloads: { match: UploadMatchResponse; payload: PluginApplyPayload }[],
   coverUrl: (match: UploadMatchResponse, payload: PluginApplyPayload) => string,
+  typeName?: IdentifierTypeName,
 ) => {
   const shown: MatchChange[] = [];
   const rest: MatchChange[] = [];
@@ -302,7 +328,13 @@ export const summarizeChanges = (
     (a, b) => Number(b.match.sets_book) - Number(a.match.sets_book),
   );
   for (const { match, payload } of ordered) {
-    for (const change of fileChanges(book, match, payload, coverUrl)) {
+    for (const change of fileChanges(
+      book,
+      match,
+      payload,
+      coverUrl,
+      typeName,
+    )) {
       // Each File's new name counts, as each File gets its own.
       if (change.key === "file_name") {
         more++;

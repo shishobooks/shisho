@@ -24,7 +24,7 @@ Each book starts in the library you uploaded from, and you can send any book to 
 
 You can put back files you remove, alone or with their book, until you add the rest of the upload or finish it. Removing everything doesn't end the upload, so choose **Finish upload** when you're done.
 
-If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
+If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement. When Shisho made two books of what is one, open the book's menu and choose **Move files to another book** to move all its files at once.
 
 ### Audiobooks
 
@@ -45,7 +45,7 @@ Books can be added once every question is answered.
 
 ### Supplements
 
-Other files in a book's folder go with it as [supplements](./supplement-files.md), and a PDF follows the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, as in a scan. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
+Other files in a book's folder go with it as [supplements](./supplement-files.md). A PDF named like a supplement under the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, such as `Supplement.pdf`, becomes one when it joins a book already in a library or one with a main file that isn't a PDF, whether or not it came in a folder. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
 
 ### Conversions
 

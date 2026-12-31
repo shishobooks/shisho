@@ -15,6 +15,7 @@ import type {
   ChangePayload,
   CreateUploadPayload,
   MatchSearch,
+  MoveBookPayload,
   MovePayload,
   PluginSearchResponse,
   SaveMatchPayload,
@@ -357,6 +358,21 @@ export const useMoveUploadFile = () =>
     to: Omit<MovePayload, keyof ChangePayload>;
   }>(({ fileId, to }, at) =>
     API.request("POST", `/uploads/current/files/${fileId}/move`, {
+      ...to,
+      ...at,
+    }),
+  );
+
+/**
+ * Moves every file of a Book in the review into another Book, which takes
+ * the first Book out.
+ */
+export const useMoveUploadBook = () =>
+  useUploadChange<{
+    bookId: number;
+    to: Omit<MoveBookPayload, keyof ChangePayload>;
+  }>(({ bookId, to }, at) =>
+    API.request("POST", `/uploads/current/books/${bookId}/move`, {
       ...to,
       ...at,
     }),

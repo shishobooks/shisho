@@ -499,8 +499,9 @@ describe("UploadPage", () => {
     });
     await flush();
 
+    await user.click(screen.getByRole("button", { name: "More for Book 1" }));
     await user.click(
-      screen.getByRole("button", { name: "Remove Book 1 from the upload" }),
+      screen.getByRole("menuitem", { name: "Remove from upload" }),
     );
     await flush();
 
@@ -1146,6 +1147,25 @@ describe("UploadPage questions and corrections", () => {
     ).toBeNull();
   });
 
+  it("opens a Book's files from anywhere on its row but its controls", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [file(1, { name: "Dune.epub", upload_book_id: 1 })],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+    const toggle = screen.getByRole("button", { name: "Files of Dune" });
+    await user.click(screen.getByText("Dune"));
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByText("Dune"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Library for Dune" }),
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("names a row after the library's book it joins, for screen readers too", async () => {
     const upload = {
       ...uploadOf(
@@ -1167,7 +1187,7 @@ describe("UploadPage questions and corrections", () => {
       screen.getByRole("button", { name: "Files of Dune" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Remove Dune from the upload" }),
+      screen.getByRole("button", { name: "More for Dune" }),
     ).toBeInTheDocument();
   });
 
@@ -1217,6 +1237,39 @@ describe("UploadPage questions and corrections", () => {
         "POST",
         "/uploads/current/files/2/move",
         { upload_id: 3, revision: 5, upload_book_id: 2 },
+      ],
+    ]);
+  });
+
+  it("moves every file of a Book into another from the Book's menu", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" }), book(2, { title: "Dune (Audio)" })],
+      [
+        file(1, { name: "Dune.epub", upload_book_id: 1 }),
+        file(2, { name: "Dune.pdf", upload_book_id: 2, file_type: "pdf" }),
+      ],
+    );
+    const { request, user } = renderPage({ upload });
+    await flush();
+    await user.click(
+      screen.getByRole("button", { name: "More for Dune (Audio)" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Move files to another book" }),
+    );
+    await flush();
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByLabelText(/^Dune/));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Move files" }),
+    );
+    await flush();
+
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/books/2/move",
+        { upload_id: 3, revision: 5, upload_book_id: 1 },
       ],
     ]);
   });
@@ -1437,7 +1490,7 @@ describe("UploadPage questions and corrections", () => {
       ),
       library_books: [dune],
     };
-    renderPage({ upload });
+    const { user } = renderPage({ upload });
     await flush();
 
     const section = screen
@@ -1447,10 +1500,11 @@ describe("UploadPage questions and corrections", () => {
       within(section).getByRole("heading", { level: 2 }),
     ).toHaveTextContent("3 files2 files added");
     expect(within(section).getByText("500 B")).toBeInTheDocument();
+    await user.click(
+      within(section).getByRole("button", { name: "More for Dune" }),
+    );
     expect(
-      within(section).getByRole("button", {
-        name: "Remove the files of Dune not added yet",
-      }),
+      screen.getByRole("menuitem", { name: "Remove the files not added yet" }),
     ).toBeInTheDocument();
   });
 
@@ -3025,6 +3079,35 @@ describe("UploadPage metadata", () => {
       },
     };
   };
+
+  it("marks an accepted file in each file's changes too", async () => {
+    const { found, upload, matches, preview } = epubAndPdf();
+    const changed = { ...found, title: "Dune Messiah" };
+    matches[0] = {
+      ...matches[0],
+      results: { results: [changed], total_plugins: 1 },
+    };
+    const { user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? matches
+          : path === "/uploads/current/books/1/preview"
+            ? preview
+            : undefined,
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Compare each file" }));
+    const epub = screen.getByRole("region", { name: "EPUB" });
+    expect(within(epub).getByRole("img", { name: "Accepted" })).toBeVisible();
+    expect(
+      within(epub).getByRole("row", { name: "Title Dune Dune Messiah" }),
+    ).toBeVisible();
+    const pdf = screen.getByRole("region", { name: "PDF" });
+    expect(within(pdf).queryByRole("img", { name: "Accepted" })).toBeNull();
+  });
 
   it("starts Review on the first file not accepted, found or not, and keeps its search", async () => {
     const { found, upload, matches, preview } = epubAndPdf();

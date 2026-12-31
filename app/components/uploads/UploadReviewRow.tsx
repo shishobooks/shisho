@@ -35,6 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useUserLibrary } from "@/hooks/queries/libraries";
+import { usePluginIdentifierTypes } from "@/hooks/queries/plugins";
 import {
   ADD_BOOKS,
   useSaveUploadMatch,
@@ -57,7 +58,7 @@ import type {
 import { selectCoverFile } from "@/utils/coverSelection";
 import { fileCoverUrl } from "@/utils/coverUrl";
 import { isAudiobookFileType } from "@/utils/fileTypes";
-import { formatCount } from "@/utils/format";
+import { formatCount, formatIdentifierType } from "@/utils/format";
 import { pageThumbnailSize } from "@/utils/pageUrl";
 
 import { UploadIdentifyDialog } from "./UploadIdentifyDialog";
@@ -70,6 +71,7 @@ import {
   skips,
   summarizeChanges,
   takesMatch,
+  type IdentifierTypeName,
   type MatchChange,
   type ReviewStatus,
 } from "./uploadMatchReview";
@@ -82,6 +84,15 @@ import {
 } from "./uploadReview";
 
 type PageUrl = ReturnType<typeof useFilePageUrl>;
+
+/** Names identifier types, plugin ones by the name their plugin gives. */
+const useIdentifierTypeName = (): IdentifierTypeName => {
+  const { data: pluginTypes } = usePluginIdentifierTypes();
+  return useMemo(
+    () => (type: string) => formatIdentifierType(type, pluginTypes),
+    [pluginTypes],
+  );
+};
 
 /** A File's new cover from its match, if the match brings one. */
 const payloadCover = (
@@ -107,6 +118,7 @@ const useChanges = (
   allSkipped: boolean,
 ) => {
   const pageUrl = useFilePageUrl();
+  const typeName = useIdentifierTypeName();
   const [changes, setChanges] = useState<
     | {
         shown: MatchChange[];
@@ -136,13 +148,14 @@ const useChanges = (
         payloads,
         (match, payload) =>
           payloadCover(findPreviewFile(book, match), payload, pageUrl) ?? "",
+        typeName,
       );
       if (!cancelled) setChanges({ ...summary, error, payloads });
     })();
     return () => {
       cancelled = true;
     };
-  }, [book, matches, pageUrl, allSkipped]);
+  }, [book, matches, pageUrl, allSkipped, typeName]);
   return changes;
 };
 
@@ -157,14 +170,18 @@ type FileView = {
   payload?: PluginApplyPayload;
   currentCover?: string;
   newCover?: string;
+  /** The new cover as large as the viewer shows it. */
+  newCoverLarge?: string;
   /** An audiobook's cover is square, an ebook's a page. */
   square: boolean;
   page: boolean;
   changes: MatchChange[];
 };
 
-// The size of the covers in a File's table, for a page's thumbnail.
+// The size of the covers in a File's table, for a page's thumbnail, and of
+// one shown in the viewer.
 const TABLE_COVER_PX = 80;
+const VIEWER_COVER_PX = 1024;
 
 const useFileViews = ({
   preview,
@@ -180,6 +197,7 @@ const useFileViews = ({
   libraryId?: number;
 }) => {
   const pageUrl = useFilePageUrl();
+  const typeName = useIdentifierTypeName();
   const library = useUserLibrary(libraryId);
   const aspect = library.data?.cover_aspect_ratio ?? "book";
   return useMemo(() => {
@@ -200,6 +218,9 @@ const useFileViews = ({
         newCover: payload
           ? payloadCover(file, payload, pageUrl, TABLE_COVER_PX)
           : undefined,
+        newCoverLarge: payload
+          ? payloadCover(file, payload, pageUrl, VIEWER_COVER_PX)
+          : undefined,
         square: !!file && isAudiobookFileType(file.file_type),
         page: fields.cover_page != null,
         changes:
@@ -209,6 +230,7 @@ const useFileViews = ({
                 match,
                 payload,
                 () => payloadCover(file, payload, pageUrl) ?? "",
+                typeName,
               )
             : [],
       };
@@ -228,6 +250,7 @@ const useFileViews = ({
     const cover = leadView
       ? {
           src: leadView.newCover ?? leadView.currentCover,
+          large: leadView.newCoverLarge ?? leadView.currentCover,
           isNew: !!leadView.newCover,
           square: leadView.square,
           page: leadView.page && !!leadView.newCover,
@@ -241,7 +264,7 @@ const useFileViews = ({
           }
         : undefined;
     return { views, cover };
-  }, [preview, matches, labels, payloads, aspect, pageUrl]);
+  }, [preview, matches, labels, payloads, aspect, pageUrl, typeName]);
 };
 
 // ---------------------------------------------------------------------------
@@ -337,7 +360,7 @@ export const ReviewRow = ({
               images: [
                 {
                   label: "Cover",
-                  src,
+                  src: cover?.large ?? src,
                   alt: `${title} cover`,
                   page: cover?.page,
                 },
@@ -433,7 +456,7 @@ export const ReviewRow = ({
         </div>
       </div>
       {expanded && (
-        <div className="space-y-5 rounded-b-lg border-t bg-muted/30 p-3 sm:p-4">
+        <div className="space-y-3 rounded-b-lg border-t bg-muted/30 p-3 sm:p-4">
           {views.map((v) => (
             <FileCompare
               canReview={canReview}
@@ -475,7 +498,13 @@ const BookCover = ({
   loading,
   onOpen,
 }: {
-  cover?: { src?: string; isNew: boolean; square: boolean; page: boolean };
+  cover?: {
+    src?: string;
+    large?: string;
+    isNew: boolean;
+    square: boolean;
+    page: boolean;
+  };
   loading: boolean;
   onOpen: (src: string) => void;
 }) => (
@@ -732,6 +761,27 @@ const SetsBookIcon = () => (
   </Tooltip>
 );
 
+/** Whether a File's match sets the Book's details, and whether it's accepted. */
+const FileMarks = ({
+  match,
+  skipped,
+}: {
+  match: UploadMatchResponse;
+  skipped: boolean;
+}) =>
+  skipped ? null : (
+    <>
+      {match.sets_book && <SetsBookIcon />}
+      {match.reviewed && (
+        <Check
+          aria-label="Accepted"
+          className="size-3.5 shrink-0 text-green-700 dark:text-green-400"
+          role="img"
+        />
+      )}
+    </>
+  );
+
 /** A File of the card: its format, what its match is, and its menu. */
 const FileLine = ({
   upload,
@@ -808,14 +858,7 @@ const FileLine = ({
       </Badge>
       {status}
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        {match.sets_book && !skipped && <SetsBookIcon />}
-        {match.reviewed && !skipped && (
-          <Check
-            aria-label="Accepted"
-            className="size-3.5 text-green-700 dark:text-green-400"
-            role="img"
-          />
-        )}
+        <FileMarks match={match} skipped={skipped} />
         <FileMenu book={book} upload={upload} view={view} />
       </span>
     </div>
@@ -997,6 +1040,27 @@ const BookMenu = ({
 // A File, opened
 // ---------------------------------------------------------------------------
 
+// Past this, a value shows its start until the user asks for all of it, so
+// a long list of tags doesn't push the other fields away.
+const LONG_VALUE = 240;
+
+const LongValue = ({ text }: { text: string }) => {
+  const [all, setAll] = useState(false);
+  if (text.length <= LONG_VALUE) return text;
+  return (
+    <>
+      {all ? text : `${text.slice(0, LONG_VALUE - 1)}…`}{" "}
+      <Button
+        className="text-xs font-normal"
+        onClick={() => setAll((a) => !a)}
+        variant="link"
+      >
+        {all ? "Show less" : "Show all"}
+      </Button>
+    </>
+  );
+};
+
 /** One File's changes, each beside what it holds now, its cover first. */
 const FileCompare = ({
   upload,
@@ -1027,7 +1091,7 @@ const FileCompare = ({
       ? [
           {
             label: "New",
-            src: view.newCover,
+            src: view.newCoverLarge ?? view.newCover,
             alt: `${view.label} new cover`,
             page: view.page,
           },
@@ -1035,23 +1099,37 @@ const FileCompare = ({
       : []),
   ];
   const rows = view.changes.filter((c) => c.key !== "cover");
-  const cover = cn("w-14", view.square ? "aspect-square" : "aspect-[2/3]");
+  const cover = cn("w-12", view.square ? "aspect-square" : "aspect-[2/3]");
+  const cell = "px-3 py-2 align-top";
   return (
-    <section aria-label={view.label} className="min-w-0 space-y-2">
-      <div className="flex min-w-0 items-center gap-2">
+    <section
+      aria-label={view.label}
+      className="min-w-0 overflow-hidden rounded-md border bg-card text-xs"
+    >
+      <div className="flex min-w-0 items-center gap-2 px-3 py-2">
         <Badge
           className="min-w-12 shrink-0 justify-center font-mono text-[10px]"
           variant="outline"
         >
           {view.label}
         </Badge>
-        <span className="truncate text-xs text-muted-foreground">
+        <span className="truncate font-medium">
           {fileOf(upload, match)?.name}
         </span>
-        {match.sets_book && !skipped && <SetsBookIcon />}
+        <FileMarks match={match} skipped={skipped} />
+        {!skipped && (
+          <Button
+            className="ml-auto shrink-0 text-xs"
+            disabled={!canReview}
+            onClick={onMore}
+            variant="link"
+          >
+            {resultOf(match) ? "Review this file" : "Search for this file"}
+          </Button>
+        )}
       </div>
       {skipped || !view.payload ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="border-t px-3 py-2 text-muted-foreground">
           {skipped
             ? "Not identified, so it keeps its own metadata"
             : resultOf(match)
@@ -1059,15 +1137,15 @@ const FileCompare = ({
               : "No match"}
         </p>
       ) : (
-        <table className="w-full max-w-4xl table-fixed text-sm">
+        <table className="w-full table-fixed border-t">
           <colgroup>
-            <col className="w-28" />
+            <col className="w-24 sm:w-28" />
             <col />
             <col />
           </colgroup>
-          <thead>
-            <tr className="text-xs text-muted-foreground">
-              <th className="py-1.5 pr-3 text-left font-medium" scope="col">
+          <thead className="bg-muted/50 text-muted-foreground">
+            <tr>
+              <th className="px-3 py-1.5 text-left font-medium" scope="col">
                 Field
               </th>
               <th className="px-3 py-1.5 text-left font-medium" scope="col">
@@ -1078,15 +1156,18 @@ const FileCompare = ({
               </th>
             </tr>
           </thead>
-          <tbody>
-            <tr className="border-t align-top">
+          <tbody className="divide-y border-t">
+            <tr>
               <th
-                className="py-2 pr-3 text-left font-normal text-muted-foreground"
+                className={cn(
+                  cell,
+                  "text-left font-normal text-muted-foreground",
+                )}
                 scope="row"
               >
                 Cover
               </th>
-              <td className="px-3 py-2">
+              <td className={cell}>
                 <Thumb
                   className={cover}
                   label={`${view.label}'s current cover`}
@@ -1095,7 +1176,7 @@ const FileCompare = ({
                   src={view.currentCover}
                 />
               </td>
-              <td className="px-3 py-2">
+              <td className={cell}>
                 {view.newCover ? (
                   <Thumb
                     className={cover}
@@ -1110,33 +1191,26 @@ const FileCompare = ({
               </td>
             </tr>
             {rows.map((c) => (
-              <tr className="border-t align-top" key={c.key}>
+              <tr key={c.key}>
                 <th
-                  className="py-1.5 pr-3 text-left font-normal text-muted-foreground"
+                  className={cn(
+                    cell,
+                    "text-left font-normal text-muted-foreground",
+                  )}
                   scope="row"
                 >
                   {c.label}
                 </th>
-                <td className="px-3 py-1.5 text-muted-foreground wrap-anywhere">
-                  {("from" in c && c.from) || "None"}
+                <td className={cn(cell, "text-muted-foreground wrap-anywhere")}>
+                  <LongValue text={("from" in c && c.from) || "None"} />
                 </td>
-                <td className="px-3 py-1.5 font-medium wrap-anywhere">
-                  {c.to || "None"}
+                <td className={cn(cell, "font-medium wrap-anywhere")}>
+                  <LongValue text={c.to || "None"} />
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
-      {!skipped && (
-        <Button
-          className="text-xs"
-          disabled={!canReview}
-          onClick={onMore}
-          variant="link"
-        >
-          {resultOf(match) ? "Review this file" : "Search for this file"}
-        </Button>
       )}
     </section>
   );

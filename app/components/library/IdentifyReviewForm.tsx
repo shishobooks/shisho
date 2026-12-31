@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   Loader2,
+  Maximize2,
   RefreshCcw,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import { SortableEntityList } from "@/components/common/SortableEntityList";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import WordCount from "@/components/common/WordCount";
 import CoverImage from "@/components/library/CoverImage";
+import CoverViewer from "@/components/library/CoverViewer";
 import { ExtractSubtitleButton } from "@/components/library/ExtractSubtitleButton";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { Button } from "@/components/ui/button";
@@ -492,6 +494,12 @@ export function IdentifyReviewForm({
     currentCoverPage,
     isPageBasedCoverChoice,
   } = cover;
+  // The covers side by side, large; a page as a large thumbnail.
+  const [comparingCovers, setComparingCovers] = useState(false);
+  const newCoverLargeUrl =
+    file && isPageBasedCoverChoice && newCoverPage != null
+      ? filePageUrl(file, newCoverPage, pageThumbnailSize(1024))
+      : newCoverPreviewUrl;
   const currentCover = useImageDimensions(
     isPageBasedCoverChoice ? undefined : currentCoverUrl,
   );
@@ -1607,6 +1615,20 @@ export function IdentifyReviewForm({
                     decision={decisions.cover}
                     disabled={isDisabled("cover")}
                     hidden={!isRowVisible("cover")}
+                    inlineAction={
+                      currentCoverUrl &&
+                      newCoverLargeUrl && (
+                        <Button
+                          className="h-6 px-2 text-xs"
+                          onClick={() => setComparingCovers(true)}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                          Compare covers
+                        </Button>
+                      )
+                    }
                     label={formatMetadataFieldLabel("cover")}
                     onDecisionChange={(v) => setDecision("cover", v)}
                     status={fieldStatus.cover}
@@ -1692,6 +1714,25 @@ export function IdentifyReviewForm({
                       </span>
                     </div>
                   </FieldRow>
+                )}
+                {comparingCovers && currentCoverUrl && newCoverLargeUrl && (
+                  <CoverViewer
+                    images={[
+                      {
+                        label: "Current",
+                        src: currentCoverUrl,
+                        alt: "Current cover",
+                      },
+                      {
+                        label: "New",
+                        src: newCoverLargeUrl,
+                        alt: "New cover",
+                        page: isPageBasedCoverChoice,
+                      },
+                    ]}
+                    onOpenChange={(o) => !o && setComparingCovers(false)}
+                    title={book.title}
+                  />
                 )}
 
                 {/* Name (file.Name) */}

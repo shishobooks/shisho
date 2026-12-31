@@ -426,6 +426,66 @@ func TestUpload_FolderFilesBecomeSupplements(t *testing.T) {
 	assert.Equal(t, []string{"Dune.epub:main", "Dune.lit:supplement", "Dune.pdf:supplement"}, fileNames(duneBook.Files))
 }
 
+// supplementPDF is a PDF named like a supplement whose metadata names it
+// as Dune, so it goes into Dune's Book by title and author.
+func supplementPDF(t *testing.T, dir string) string {
+	return testgen.GeneratePDF(t, dir, "Supplement.pdf", testgen.PDFOptions{Title: "Dune", Author: "Frank Herbert"})
+}
+
+func TestUpload_LooseSupplementPDFsBecomeSupplements(t *testing.T) {
+	t.Parallel()
+	for _, pdfFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pdf first %v", pdfFirst), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureOptions{})
+			src := t.TempDir()
+			epub := source{path: dune(t, src)}
+			pdf := source{path: supplementPDF(t, src)}
+			resp := f.create(epub, pdf)
+			first, second := epub, pdf
+			if pdfFirst {
+				first, second = pdf, epub
+			}
+			resp = f.sendAll(resp, first)
+			resp = f.sendAll(resp, second)
+			b := book(t, resp, "Dune")
+			s := file(t, resp, "Supplement.pdf")
+			require.NotNil(t, s.UploadBookID)
+			assert.Equal(t, b.ID, *s.UploadBookID)
+			assert.True(t, s.Supplement)
+			assert.False(t, file(t, resp, "Dune.epub").Supplement)
+			require.Len(t, resp.Books, 1)
+		})
+	}
+}
+
+func TestUpload_LooseSupplementPDFAloneStaysABook(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	pdf := source{path: supplementPDF(t, t.TempDir())}
+	resp := f.sendAll(f.create(pdf), pdf)
+	s := file(t, resp, "Supplement.pdf")
+	require.NotNil(t, s.UploadBookID)
+	assert.False(t, s.Supplement)
+}
+
+func TestUpload_LooseSupplementPDFMadeMainStaysMain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{{path: dune(t, src)}, {path: supplementPDF(t, src)}, {path: writeFile(t, src, "Late.txt", "x")}}
+	resp := f.create(sources...)
+	resp = f.sendAll(resp, sources[:2]...)
+	s := file(t, resp, "Supplement.pdf")
+	require.True(t, s.Supplement)
+	resp = f.change(fmt.Sprintf("/files/%d/role", s.ID), uploads.RolePayload{ChangePayload: at(resp), Supplement: false})
+	require.False(t, file(t, resp, "Supplement.pdf").Supplement)
+	// Another file arriving regroups the Upload, which leaves it as the
+	// user made it.
+	resp = f.sendAll(resp, sources[2])
+	assert.False(t, file(t, resp, "Supplement.pdf").Supplement)
+}
+
 func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -1601,4 +1661,69 @@ func TestUpload_KeepsTheBooksNameWhenAFileLeftOutIsConverted(t *testing.T) {
 	resp = f.patch(fmt.Sprintf("/books/%d", b.ID), uploads.SetDestinationPayload{ChangePayload: at(f.current()), LibraryID: other.ID, LibraryPathID: other.LibraryPaths[0].ID})
 	assert.Equal(t, 1, f.conversions("qa-wrap-2"))
 	assert.Equal(t, "Dune", bookByID(t, resp, b.ID).Title)
+}
+
+func (f *fixture) moveBook(resp uploads.UploadResponse, bookID int, payload uploads.MoveBookPayload) uploads.UploadResponse {
+	f.t.Helper()
+	payload.ChangePayload = at(resp)
+	return f.change(fmt.Sprintf("/books/%d/move", bookID), payload)
+}
+
+func TestUpload_MovesEveryFileOfABookIntoAnother(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	seeded := f.seed(filepath.Join(f.libDir, "Saga"), "Saga", func(dir string) {
+		testgen.GenerateEPUB(t, dir, "Saga.epub", testgen.EPUBOptions{Title: "Saga", Authors: []string{"Brian K. Vaughan"}})
+	})
+	src := t.TempDir()
+	sources := audiobook(t, src, "", 2)
+	sources = append(sources,
+		source{path: dune(t, src)},
+		source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+		source{path: testgen.GeneratePDF(t, src, "Neuromancer.pdf", testgen.PDFOptions{})},
+		source{path: testgen.GenerateEPUB(t, src, "Count Zero.epub", testgen.EPUBOptions{Title: "Count Zero", Authors: []string{"William Gibson"}})},
+	)
+	resp := f.sendAll(f.create(sources...), sources[:5]...)
+	require.Len(t, resp.Books, 2)
+	duneBook := book(t, resp, "Dune")
+	neuromancer := book(t, resp, "Neuromancer")
+	pdf := file(t, resp, "Neuromancer.pdf")
+	resp = f.change(fmt.Sprintf("/files/%d/role", pdf.ID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true})
+
+	// Nowhere, or two places, is refused.
+	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/move", duneBook.ID), uploads.MoveBookPayload{ChangePayload: at(resp)})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/move", duneBook.ID), uploads.MoveBookPayload{ChangePayload: at(resp), UploadBookID: &neuromancer.ID, BookID: &seeded.ID})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+
+	// Into itself changes nothing.
+	resp = f.moveBook(resp, duneBook.ID, uploads.MoveBookPayload{UploadBookID: &duneBook.ID})
+	assert.Equal(t, duneBook.ID, *file(t, resp, "Dune.epub").UploadBookID)
+
+	// Every file of Dune goes to Neuromancer's Book, its Tracks together,
+	// and the supplement stays one.
+	resp = f.moveBook(resp, duneBook.ID, uploads.MoveBookPayload{UploadBookID: &neuromancer.ID})
+	for _, name := range []string{"01 Dune.mp3", "02 Dune.mp3", "Dune.epub", "Neuromancer.epub", "Neuromancer.pdf"} {
+		assert.Equal(t, neuromancer.ID, *file(t, resp, name).UploadBookID, name)
+	}
+	assert.True(t, file(t, resp, "Neuromancer.pdf").Supplement)
+	assert.False(t, file(t, resp, "Dune.epub").Supplement)
+	assert.Equal(t, models.UploadBookStatusRemoved, bookByID(t, resp, duneBook.ID).Status)
+	ab := audiobookOf(t, resp, "01 Dune.mp3")
+	assert.Equal(t, neuromancer.ID, ab.UploadBookID)
+	assert.Len(t, ab.FileIDs, 2)
+	assert.True(t, ab.Pinned)
+
+	// Another file arriving regroups the Upload, which keeps them there.
+	resp = f.sendAll(resp, sources[5])
+	assert.Equal(t, neuromancer.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	assert.Equal(t, neuromancer.ID, audiobookOf(t, resp, "01 Dune.mp3").UploadBookID)
+
+	// Count Zero goes to a Book in the library instead.
+	countZero := *file(t, resp, "Count Zero.epub").UploadBookID
+	resp = f.moveBook(resp, countZero, uploads.MoveBookPayload{BookID: &seeded.ID})
+	to := bookByID(t, resp, *file(t, resp, "Count Zero.epub").UploadBookID)
+	require.NotNil(t, to.TargetBookID)
+	assert.Equal(t, seeded.ID, *to.TargetBookID)
+	assert.Nil(t, to.Question)
 }

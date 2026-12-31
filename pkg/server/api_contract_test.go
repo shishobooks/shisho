@@ -947,6 +947,24 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 		{
+			name:   "moving a book's files nowhere",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/books/%d/move", asked.ID),
+			body:   uploadAt,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "This book's files can't be moved there.",
+		},
+		{
+			name:   "moving a book's files to a book that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/uploads/current/books/%d/move", asked.ID),
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"book_id":999999}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found", message: "Book not found.",
+		},
+		{
+			name:   "moving the files of a book the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/books/999999/move",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"upload_book_id":%d}`, upload.ID, upload.Revision, asked.ID),
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
 			name:   "choosing metadata for a file the upload doesn't have",
 			method: http.MethodPost, path: "/api/uploads/current/files/999999/metadata",
 			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"metadata":"automatic"}`, upload.ID, upload.Revision),

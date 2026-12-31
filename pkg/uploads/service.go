@@ -62,6 +62,7 @@ var (
 	ErrLibraryBookNotFound = errors.New("no such book in the user's libraries")
 	ErrCantBeMain          = errors.New("the file can only be a supplement")
 	ErrCantMove            = errors.New("the file can't be moved there")
+	ErrCantMoveBook        = errors.New("the book's files can't be moved there")
 	ErrAudiobookNotFound   = errors.New("no such audiobook in the upload")
 	ErrCantCombine         = errors.New("the audiobooks can't be combined")
 	ErrTracksTaken         = errors.New("another audiobook is already being added to the file")

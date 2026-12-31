@@ -2070,6 +2070,28 @@ describe("IdentifyReviewForm component", () => {
     expect(applyMock.mock.calls[0][0].fields.cover_page).toBe(2);
   });
 
+  it("compares the current cover and the new one large", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        files: [
+          makeFile({
+            file_type: FileTypeCBZ,
+            cover_image_filename: "book.cover.jpg",
+            cover_page: 0,
+            page_count: 10,
+          }),
+        ],
+      }),
+      result: makeResult({ cover_page: 2 }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Compare covers" }));
+    const viewer = screen.getByRole("dialog", { name: "Some Title" });
+    expect(within(viewer).getByAltText("Current cover")).toBeInTheDocument();
+    expect(within(viewer).getByAltText("New cover")).toBeInTheDocument();
+  });
+
   it("says there is nothing to change when the result matches the book", async () => {
     const user = createUser();
     renderForm({

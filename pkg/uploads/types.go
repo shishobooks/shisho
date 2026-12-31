@@ -78,6 +78,14 @@ type MovePayload struct {
 	Separate      bool `json:"separate,omitempty"`
 }
 
+// MoveBookPayload names where every file of a Book in the review goes:
+// another of the Upload's Books or a Book in a library.
+type MoveBookPayload struct {
+	ChangePayload `tstype:",extends"`
+	UploadBookID  *int `json:"upload_book_id,omitempty" tstype:"number"`
+	BookID        *int `json:"book_id,omitempty" tstype:"number"`
+}
+
 // CombineAudiobooksPayload names the audiobooks whose Tracks join one, of
 // the same Book and File Type.
 type CombineAudiobooksPayload struct {

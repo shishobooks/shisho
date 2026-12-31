@@ -33,6 +33,7 @@ func RegisterRoutes(g *echo.Group, service *Service, thumbnails *covers.Thumbnai
 	g.POST("/current/books/:bookId/remove", h.removeBook)
 	g.POST("/current/books/:bookId/answer", h.answer)
 	g.POST("/current/books/:bookId/details-file", h.setDetailsFile)
+	g.POST("/current/books/:bookId/move", h.moveBook)
 	g.GET("/current/books/:bookId/preview", h.preview)
 	g.POST("/current/files/:fileId/remove", h.removeFile)
 	g.POST("/current/files/:fileId/restore", h.restoreFile)
