@@ -45,7 +45,7 @@ Books can be added once every question is answered.
 
 ### Supplements
 
-Other files in a book's folder go with it as [supplements](./supplement-files.md). A PDF named like a supplement under the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, such as `Supplement.pdf`, becomes one when it joins a book already in a library or one with a main file that isn't a PDF, whether or not it came in a folder. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
+Other files in a book's folder go with it as [supplements](./supplement-files.md). A PDF named like a supplement under the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, such as `Supplement.pdf`, becomes one when it joins a book already in a library or one with a main file that isn't a PDF, whether or not it came in a folder, and also when you move it there. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
 
 ### Conversions
 

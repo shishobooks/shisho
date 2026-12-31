@@ -1147,6 +1147,26 @@ describe("UploadPage questions and corrections", () => {
     ).toBeNull();
   });
 
+  it("counts a Book's files of one format, and numbers them as the review does", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [
+        file(1, { name: "Dune.epub", upload_book_id: 1 }),
+        file(2, { name: "Dune A.m4b", upload_book_id: 1, file_type: "m4b" }),
+        file(3, { name: "Dune B.m4b", upload_book_id: 1, file_type: "m4b" }),
+      ],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+    expect(screen.getByText("M4B ×2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+    const row = (name: string) =>
+      screen.getByText(name).closest("div.border-t") as HTMLElement;
+    expect(within(row("Dune A.m4b")).getByText("M4B 1")).toBeInTheDocument();
+    expect(within(row("Dune B.m4b")).getByText("M4B 2")).toBeInTheDocument();
+    expect(within(row("Dune.epub")).getByText("EPUB")).toBeInTheDocument();
+  });
+
   it("opens a Book's files from anywhere on its row but its controls", async () => {
     const upload = uploadOf(
       [book(1, { title: "Dune" })],
@@ -3080,9 +3100,14 @@ describe("UploadPage metadata", () => {
     };
   };
 
-  it("marks an accepted file in each file's changes too", async () => {
+  it("shows each file's changes as the site shows them, its menu, and whether it's accepted", async () => {
     const { found, upload, matches, preview } = epubAndPdf();
-    const changed = { ...found, title: "Dune Messiah" };
+    const changed = {
+      ...found,
+      title: "Dune Messiah",
+      language: "en",
+      identifiers: [{ type: "asin", value: "B00B7NPRY8" }],
+    };
     matches[0] = {
       ...matches[0],
       results: { results: [changed], total_plugins: 1 },
@@ -3104,6 +3129,18 @@ describe("UploadPage metadata", () => {
     expect(within(epub).getByRole("img", { name: "Accepted" })).toBeVisible();
     expect(
       within(epub).getByRole("row", { name: "Title Dune Dune Messiah" }),
+    ).toBeVisible();
+    expect(
+      within(epub).getByRole("row", { name: "Language None English (en)" }),
+    ).toBeVisible();
+    // As Identify's search shows them, a pill each.
+    const ids = within(epub).getByRole("row", { name: /^Identifiers/ });
+    expect(within(ids).getByText("ASIN: B00B7NPRY8")).toHaveAttribute(
+      "data-slot",
+      "badge",
+    );
+    expect(
+      within(epub).getByRole("button", { name: "More for the EPUB" }),
     ).toBeVisible();
     const pdf = screen.getByRole("region", { name: "PDF" });
     expect(within(pdf).queryByRole("img", { name: "Accepted" })).toBeNull();

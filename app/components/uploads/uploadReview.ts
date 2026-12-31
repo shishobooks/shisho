@@ -414,22 +414,69 @@ export const fileOf = (upload: UploadResponse, match: UploadMatchResponse) =>
   upload.files.find((f) => f.id === match.upload_file_id);
 
 /**
- * The label of each File of a Book in the list: its format, numbered in
- * the order the files were chosen when the Book has two of one format.
+ * A Book's main files as it adds them, each a File or an audiobook's
+ * Tracks, in the order they were chosen, with the label the files step
+ * and the review both show: its format, numbered when the Book has two of
+ * one format.
  */
+export const mainUnits = (upload: UploadResponse, bookId: number) => {
+  const units = new Map<string, UploadFileResponse[]>();
+  for (const f of includedFiles(upload, bookId)) {
+    if (f.supplement) continue;
+    const key =
+      f.upload_audiobook_id === null
+        ? `file-${f.id}`
+        : `audiobook-${f.upload_audiobook_id}`;
+    units.set(key, [...(units.get(key) ?? []), f]);
+  }
+  const list = [...units.values()]
+    .map((files) => ({
+      files,
+      type: unitType(upload, files[0]),
+      position: Math.min(...files.map((f) => f.position)),
+    }))
+    .sort((a, b) => a.position - b.position);
+  return list.map((unit) => {
+    const same = list.filter((o) => o.type === unit.type);
+    const type = fileTypeLabel(unit.type ?? "");
+    return {
+      files: unit.files,
+      type: unit.type,
+      label: same.length > 1 ? `${type} ${same.indexOf(unit) + 1}` : type,
+    };
+  });
+};
+
+/** The label of each main file of a Book, by its id. */
+export const mainFileLabels = (upload: UploadResponse, bookId: number) =>
+  new Map(
+    mainUnits(upload, bookId).flatMap((u) =>
+      u.files.map((f) => [f.id, u.label] as const),
+    ),
+  );
+
+// What a main file is added as: an audiobook's Tracks as the audiobook.
+const unitType = (upload: UploadResponse, f: UploadFileResponse) =>
+  (f.upload_audiobook_id !== null &&
+    upload.audiobooks.find((a) => a.id === f.upload_audiobook_id)?.file_type) ||
+  addedType(f);
+
+/** The label of each File of a Book in the list, by its match. */
 export const fileLabels = (
   upload: UploadResponse,
   matches: UploadMatchResponse[],
 ) => {
-  const files = matches
-    .map((m) => fileOf(upload, m))
-    .filter((f): f is UploadFileResponse => !!f)
-    .sort((a, b) => a.position - b.position);
   const labels = new Map<number, string>();
-  for (const f of files) {
-    const type = fileTypeLabel(addedType(f) ?? "");
-    const same = files.filter((o) => addedType(o) === addedType(f));
-    labels.set(f.id, same.length > 1 ? `${type} ${same.indexOf(f) + 1}` : type);
+  for (const bookId of new Set(matches.map((m) => m.upload_book_id))) {
+    for (const [id, label] of mainFileLabels(upload, bookId)) {
+      labels.set(id, label);
+    }
+  }
+  for (const m of matches) {
+    const f = fileOf(upload, m);
+    if (!labels.has(m.upload_file_id) && f) {
+      labels.set(m.upload_file_id, fileTypeLabel(addedType(f) ?? ""));
+    }
   }
   return labels;
 };

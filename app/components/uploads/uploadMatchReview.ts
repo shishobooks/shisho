@@ -11,6 +11,7 @@ import {
 } from "@/components/library/identify-review";
 import { bestMatch } from "@/components/library/identify-utils";
 import { humanizeField } from "@/components/pages/review-criteria-utils";
+import { languageLabel } from "@/constants/languages";
 import type { PluginSearchResult } from "@/hooks/queries/plugins";
 import { fetchUploadBookPreview } from "@/hooks/queries/uploads";
 import type {
@@ -21,7 +22,12 @@ import type {
   UploadMatchResponse,
 } from "@/types";
 import { formatAuthorCredits } from "@/utils/authorRoles";
-import { formatIdentifierType } from "@/utils/format";
+import {
+  formatDate,
+  formatIdentifierType,
+  formatMetadataFieldLabel,
+  METADATA_FIELD_LABELS,
+} from "@/utils/format";
 import { formatSeriesNumber } from "@/utils/seriesNumber";
 
 /** The result a File's match uses: the one picked, else the best. */
@@ -119,10 +125,30 @@ export const takenMatches = async (
   return { taken };
 };
 
-/** A change a match makes that the list of matches names. */
+/**
+ * A change a match makes that the list of matches names, as text, and for
+ * a field the site shows as pills, as each pill's text.
+ */
 export type MatchChange =
   | { key: "cover"; label: string; to: string }
-  | { key: string; label: string; from?: string; to: string };
+  | {
+      key: string;
+      label: string;
+      from?: string;
+      to: string;
+      fromItems?: string[];
+      toItems?: string[];
+    };
+
+// A field's name as Identify's review labels it.
+const fieldLabel = (key: string) => {
+  if (key === "file_name") return "Name";
+  if (key === "cover") return formatMetadataFieldLabel("cover");
+  const camel = key.replace(/_(\w)/g, (_m, c: string) => c.toUpperCase());
+  return Object.prototype.hasOwnProperty.call(METADATA_FIELD_LABELS, camel)
+    ? METADATA_FIELD_LABELS[camel]
+    : humanizeField(key);
+};
 
 // Authors as the book page credits them, each role beside the name.
 const credits = (list: unknown) =>
@@ -139,15 +165,22 @@ const credits = (list: unknown) =>
 /** Names an identifier's type, as "ASIN", plugin types by their own name. */
 export type IdentifierTypeName = (type: string) => string;
 
-// Identifiers with their types, as "ASIN B003TFE0C2".
-const identifiersText = (list: unknown, typeName: IdentifierTypeName) =>
+// Identifiers with their types, as "ASIN: B003TFE0C2".
+const identifierItems = (list: unknown, typeName: IdentifierTypeName) =>
   Array.isArray(list)
-    ? list
-        .map((v: { type: string; value: string }) =>
-          `${typeName(v.type)} ${v.value}`.trim(),
-        )
-        .join(", ")
-    : "";
+    ? list.map(
+        (v: { type: string; value: string }) =>
+          `${typeName(v.type)}: ${v.value}`,
+      )
+    : [];
+
+// Each name of a list of genres or tags.
+const nameItems = (list: unknown): string[] =>
+  Array.isArray(list)
+    ? list.map((v) =>
+        typeof v === "string" ? v : String((v as { name?: string }).name),
+      )
+    : [];
 
 const seriesText = (list: unknown) =>
   Array.isArray(list)
@@ -160,8 +193,18 @@ const seriesText = (list: unknown) =>
         .join(", ")
     : "";
 
-// A short form of what a field becomes, for a line of the list.
-const shortValue = (value: unknown): string => {
+// A field's value as the book page shows it: a date in words, a language
+// by its name.
+const shownValue = (key: string, value: unknown): string => {
+  const text = listText(value);
+  if (!text) return text;
+  if (key === "release_date") return formatDate(text);
+  if (key === "language") return languageLabel(text);
+  return text;
+};
+
+// A value as text, a list's items joined.
+const listText = (value: unknown): string => {
   if (Array.isArray(value)) {
     return value
       .map((v) =>
@@ -174,8 +217,7 @@ const shortValue = (value: unknown): string => {
       )
       .join(", ");
   }
-  const text = `${value ?? ""}`;
-  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+  return `${value ?? ""}`;
 };
 
 // What a File holds now for a field outside the headline ones.
@@ -190,14 +232,10 @@ const restFrom = (
       return book.description || undefined;
     case "narrators":
       return current.narrators.join(", ") || undefined;
-    case "genres":
-      return current.genres.join(", ") || undefined;
-    case "tags":
-      return current.tags.join(", ") || undefined;
     case "publisher":
       return file?.publisher?.name || undefined;
     case "release_date":
-      return file?.release_date?.split("T")[0] || undefined;
+      return file?.release_date || undefined;
     case "url":
       return file?.url || undefined;
     case "language":
@@ -234,12 +272,17 @@ export const fileChanges = (
     const value = fields[key];
     switch (key) {
       case "title":
-        out.push({ key, label: "Title", from: book.title, to: `${value}` });
+        out.push({
+          key,
+          label: fieldLabel("title"),
+          from: book.title,
+          to: `${value}`,
+        });
         break;
       case "subtitle":
         out.push({
           key,
-          label: "Subtitle",
+          label: fieldLabel("subtitle"),
           from: book.subtitle || undefined,
           to: `${value}`,
         });
@@ -247,7 +290,7 @@ export const fileChanges = (
       case "authors":
         out.push({
           key,
-          label: "Authors",
+          label: fieldLabel("authors"),
           from: credits(current.authors) || undefined,
           to: credits(value),
         });
@@ -255,7 +298,7 @@ export const fileChanges = (
       case "series":
         out.push({
           key,
-          label: "Series",
+          label: fieldLabel("series"),
           from:
             seriesText(
               current.series.map((s) => ({
@@ -267,20 +310,31 @@ export const fileChanges = (
         });
         break;
       case "identifiers":
+      case "genres":
+      case "tags": {
+        const items = (list: unknown) =>
+          key === "identifiers"
+            ? identifierItems(list, typeName)
+            : nameItems(list);
+        const fromItems = items(current[key]);
+        const toItems = items(value);
         out.push({
           key,
-          label: "Identifiers",
-          from: identifiersText(current.identifiers, typeName) || undefined,
-          to: identifiersText(value, typeName),
+          label: fieldLabel(key),
+          from: fromItems.join(", ") || undefined,
+          to: toItems.join(", "),
+          fromItems,
+          toItems,
         });
         break;
+      }
       case "cover_url":
       case "cover_page":
         if (cover) break;
         cover = true;
         out.push({
           key: "cover",
-          label: "Cover",
+          label: fieldLabel("cover"),
           to: coverUrl(match, payload),
         });
         break;
@@ -288,9 +342,9 @@ export const fileChanges = (
         const from = restFrom(key, book, file, current);
         out.push({
           key,
-          label: humanizeField(key),
-          from: from === undefined ? undefined : shortValue(from),
-          to: key === "abridged" ? yesNo(value) : shortValue(value),
+          label: fieldLabel(key),
+          from: from === undefined ? undefined : shownValue(key, from),
+          to: key === "abridged" ? yesNo(value) : shownValue(key, value),
         });
       }
     }
@@ -298,7 +352,7 @@ export const fileChanges = (
   if (payload.file_name !== undefined) {
     out.push({
       key: "file_name",
-      label: "File name",
+      label: fieldLabel("file_name"),
       from: file?.name || undefined,
       to: payload.file_name,
     });

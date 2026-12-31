@@ -4,9 +4,15 @@ import type { TrackOrderRow } from "@/components/library/TrackOrderList";
 import {
   fileTrackRow,
   keepOwnOrder,
+  mainFileLabels,
+  mainUnits,
   outcomesSummary,
 } from "@/components/uploads/uploadReview";
-import type { UploadFileResponse, UploadMetadataResponse } from "@/types";
+import type {
+  UploadFileResponse,
+  UploadMetadataResponse,
+  UploadResponse,
+} from "@/types";
 
 const row = (key: string): TrackOrderRow => ({
   key,
@@ -84,5 +90,50 @@ describe("outcomesSummary", () => {
         outcome("filled", 99),
       ]),
     ).toBe("1 identified, 1 filled in automatically");
+  });
+});
+
+describe("mainUnits", () => {
+  const f = (
+    id: number,
+    file_type: string,
+    overrides: Partial<UploadFileResponse> = {},
+  ) =>
+    ({
+      id,
+      file_type,
+      converted_file_type: null,
+      upload_book_id: 1,
+      upload_audiobook_id: null,
+      status: "ready",
+      supplement: false,
+      position: id,
+      ...overrides,
+    }) as UploadFileResponse;
+
+  it("numbers two of a format in the order they were chosen, an audiobook's Tracks as one", () => {
+    const upload = {
+      files: [
+        f(1, "m4b", { position: 5 }),
+        f(2, "epub"),
+        f(3, "mp3", { upload_audiobook_id: 7 }),
+        f(4, "mp3", { upload_audiobook_id: 7 }),
+        f(6, "pdf", { supplement: true }),
+      ],
+      audiobooks: [{ id: 7, file_type: "m4b" }],
+    } as unknown as UploadResponse;
+    expect(mainUnits(upload, 1).map((u) => u.label)).toEqual([
+      "EPUB",
+      "M4B 1",
+      "M4B 2",
+    ]);
+    expect(mainFileLabels(upload, 1)).toEqual(
+      new Map([
+        [2, "EPUB"],
+        [3, "M4B 1"],
+        [4, "M4B 1"],
+        [1, "M4B 2"],
+      ]),
+    );
   });
 });

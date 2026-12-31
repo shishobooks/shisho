@@ -321,6 +321,8 @@ describe("upload matches", () => {
           release_date: "1990-09-01",
           description: "A desert planet",
           abridged: false,
+          language: "en",
+          genres: ["Science Fiction", "Classics"],
         },
         file_name: "Dune (Ace)",
         plugin_scope: "local",
@@ -335,13 +337,13 @@ describe("upload matches", () => {
         from: "Dune: Deluxe Edition",
         to: "Dune",
       },
-      { key: "cover", label: "Cover", to: "/page/0" },
+      { key: "cover", label: "Cover Image", to: "/page/0" },
       { key: "publisher", label: "Publisher", from: "Chilton", to: "Ace" },
       {
         key: "release_date",
-        label: "Release date",
-        from: "1965-08-01",
-        to: "1990-09-01",
+        label: "Release Date",
+        from: "Aug 1, 1965",
+        to: "Sep 1, 1990",
       },
       {
         key: "description",
@@ -350,7 +352,15 @@ describe("upload matches", () => {
         to: "A desert planet",
       },
       { key: "abridged", label: "Abridged", to: "No" },
-      { key: "file_name", label: "File name", from: "Dune", to: "Dune (Ace)" },
+      { key: "language", label: "Language", to: "English (en)" },
+      {
+        key: "genres",
+        label: "Genres",
+        to: "Science Fiction, Classics",
+        fromItems: [],
+        toItems: ["Science Fiction", "Classics"],
+      },
+      { key: "file_name", label: "Name", from: "Dune", to: "Dune (Ace)" },
     ]);
   });
 
@@ -400,8 +410,14 @@ describe("upload matches", () => {
       {
         key: "identifiers",
         label: "Identifiers",
-        from: "ASIN B003TFE0C2",
-        to: "GOODREADS 8658213, ASIN B003TFE0C2, Comic Vine 4000-1",
+        from: "ASIN: B003TFE0C2",
+        to: "GOODREADS: 8658213, ASIN: B003TFE0C2, Comic Vine: 4000-1",
+        fromItems: ["ASIN: B003TFE0C2"],
+        toItems: [
+          "GOODREADS: 8658213",
+          "ASIN: B003TFE0C2",
+          "Comic Vine: 4000-1",
+        ],
       },
     ]);
   });

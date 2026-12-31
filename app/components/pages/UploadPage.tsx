@@ -81,6 +81,7 @@ import {
   joinsLibraryBook,
   libraryBook,
   libraryBookId,
+  mainUnits,
   matchOfFile,
   moveTo,
   otherBooks,
@@ -137,7 +138,12 @@ import type {
   UploadResponse,
 } from "@/types";
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
-import { formatCount, formatFileSize, formatList } from "@/utils/format";
+import {
+  fileTypeLabel,
+  formatCount,
+  formatFileSize,
+  formatList,
+} from "@/utils/format";
 import { pathTails } from "@/utils/pathTails";
 import { ROUTE_PERMISSIONS } from "@/utils/permissions";
 
@@ -654,6 +660,7 @@ const FileRow = ({
   file,
   editable,
   added,
+  label,
   metadata,
 }: {
   upload: UploadResponse;
@@ -662,6 +669,8 @@ const FileRow = ({
   editable: boolean;
   /** Shown on a file added before the rest of its row's files. */
   added?: boolean;
+  /** Its format, numbered when the Book has two of it. */
+  label?: string;
   /**
    * How it gets its metadata, or what came of it, in the Metadata column:
    * undefined when the review shows no column, and null for an empty cell,
@@ -676,7 +685,7 @@ const FileRow = ({
         "flex-wrap @min-[40rem]:flex-nowrap @min-[40rem]:gap-x-3",
     )}
   >
-    <TypeBadge type={addedType(file)} />
+    <TypeBadge label={label} type={addedType(file)} />
     <span className="min-w-0 flex-1 wrap-anywhere">
       <AddedFileName file={file} />
     </span>
@@ -858,7 +867,16 @@ const BookRow = ({
     ? chosen.some((id) => !!audiobookOf(upload, id))
     : audiobookCoversFirst(coverAspect);
   const files = rows.map((r) => r.file);
-  const types = [...new Set(files.filter((f) => !f.supplement).map(addedType))];
+  // Each format once, with how many of it the Book adds; each file's own
+  // label, numbered as the review numbers it, is on its row.
+  const units = members.flatMap((m) => mainUnits(upload, m.id));
+  const typeCounts = new Map<string | null, number>();
+  for (const u of units) {
+    typeCounts.set(u.type, (typeCounts.get(u.type) ?? 0) + 1);
+  }
+  const labels = new Map(
+    units.flatMap((u) => u.files.map((f) => [f.id, u.label] as const)),
+  );
   // In review, the size of what's still to add, beside the files of Books
   // already added to the same library Book.
   const total = files
@@ -895,6 +913,7 @@ const BookRow = ({
         book={m}
         editable={m.status === "review"}
         key={`audiobook-${a.id}`}
+        label={a.file_ids.map((id) => labels.get(id)).find(Boolean)}
         metadata={column && ((first, label) => metadataFor(m, first, label))}
         upload={upload}
       />
@@ -948,8 +967,16 @@ const BookRow = ({
           </span>
         </div>
         <div className="col-span-2 flex flex-wrap items-center gap-1 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-          {types.map((type) => (
-            <TypeBadge key={type ?? ""} type={type} />
+          {[...typeCounts].map(([type, count]) => (
+            <TypeBadge
+              key={type ?? ""}
+              label={
+                count > 1
+                  ? `${type ? fileTypeLabel(type) : "?"} ×${count}`
+                  : undefined
+              }
+              type={type}
+            />
           ))}
           {files.some((f) => f.supplement) && (
             <Paperclip
@@ -1128,6 +1155,7 @@ const BookRow = ({
                 editable={m.status === "review"}
                 file={f}
                 key={f.id}
+                label={labels.get(f.id)}
                 metadata={column && (f.supplement ? null : metadataFor(m, f))}
                 upload={upload}
               />
@@ -1142,6 +1170,7 @@ const BookRow = ({
                 editable={m.status === "review"}
                 file={f}
                 key={f.id}
+                label={labels.get(f.id)}
                 metadata={column && (f.supplement ? null : metadataFor(m, f))}
                 upload={upload}
               />

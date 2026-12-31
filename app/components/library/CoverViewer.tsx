@@ -122,19 +122,25 @@ const CoverViewer = ({
                 </div>
               </div>
               <div
+                // The ring for the image's button goes on the box that
+                // scrolls, which would cut it off.
                 className={cn(
-                  "h-[75vh]",
+                  "h-[75vh] rounded-md has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring",
                   zoom > 1
-                    ? "overflow-auto rounded-md"
+                    ? "overflow-auto"
                     : "flex items-center justify-center overflow-hidden",
                 )}
               >
                 <Button
                   aria-label={zoom === 1 ? "Zoom in" : "Zoom out"}
                   className={cn(
+                    "focus-visible:ring-0",
                     zoom === 1
                       ? "flex size-full cursor-zoom-in items-center justify-center"
-                      : "block cursor-zoom-out",
+                      : // At least as wide as the box, so an image narrower
+                        // than it stays centered, and as wide as the image,
+                        // so a wider one scrolls from its left edge.
+                        "block w-max min-w-full cursor-zoom-out",
                   )}
                   onClick={() => setZoom((z) => (z === 1 ? 2 : 1))}
                   variant="unstyled"
@@ -145,7 +151,7 @@ const CoverViewer = ({
                       "rounded-sm shadow-sm",
                       zoom === 1
                         ? "max-h-full max-w-full object-contain"
-                        : "max-w-none",
+                        : "mx-auto block max-w-none",
                       one.page && "bg-white",
                     )}
                     onLoad={measured(one)}

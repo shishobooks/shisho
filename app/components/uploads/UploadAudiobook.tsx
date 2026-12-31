@@ -481,6 +481,7 @@ export const AudiobookRows = ({
   audiobook,
   editable,
   added,
+  label,
   metadata,
 }: {
   upload: UploadResponse;
@@ -489,6 +490,8 @@ export const AudiobookRows = ({
   editable: boolean;
   /** Shown on an audiobook added before the rest of its row's files. */
   added?: boolean;
+  /** Its format, numbered when the Book has two of it. */
+  label?: string;
   /**
    * How it gets its metadata, or what came of it, from its first Track,
    * with a label that tells it apart from the Book's other audiobooks.
@@ -531,7 +534,7 @@ export const AudiobookRows = ({
           metadata && "flex-wrap @min-[40rem]:flex-nowrap @min-[40rem]:gap-x-3",
         )}
       >
-        <TypeBadge type={audiobook.file_type} />
+        <TypeBadge label={label} type={audiobook.file_type} />
         <span className="min-w-0 flex-1 wrap-anywhere">
           {single ? (
             <AddedFileName file={files[0]} name={own[0]} />

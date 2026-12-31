@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
@@ -414,6 +415,15 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 			}
 		}
 	}
+	// A PDF named like a supplement moved into a Book with a main file
+	// that isn't a PDF is one of its supplements, as it would be had it
+	// been grouped there.
+	joinsBook := !separate && r.hasNonPDFMain(to)
+	for _, f := range moving {
+		if !separate && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
+			joinsBook = true
+		}
+	}
 	for _, f := range moving {
 		f.UploadBookID, f.UpdatedAt = &to.ID, s.now()
 		if f.ID == ready {
@@ -424,6 +434,9 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 			f.Supplement = true
 		case separate:
 			f.Supplement = false
+		case joinsBook && mainType(f) == models.FileTypePDF &&
+			fileutils.LooksLikePDFSupplement(f.Name, s.cfg.PDFSupplementFilenames):
+			f.Supplement = true
 		}
 		if _, err := tx.NewUpdate().Model(f).Column("upload_book_id", "status", "problem", "supplement", "updated_at").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)

@@ -486,6 +486,45 @@ func TestUpload_LooseSupplementPDFMadeMainStaysMain(t *testing.T) {
 	assert.False(t, file(t, resp, "Supplement.pdf").Supplement)
 }
 
+func TestUpload_SupplementPDFMovedIntoABookBecomesOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	// Named like a supplement, but of another title, so it's a Book of its
+	// own until the user moves it.
+	sources := []source{
+		{path: dune(t, src)},
+		{path: testgen.GeneratePDF(t, src, "Supplement.pdf", testgen.PDFOptions{Title: "Workbook"})},
+		{path: testgen.GeneratePDF(t, src, "Bonus.pdf", testgen.PDFOptions{Title: "Extras"})},
+		{path: testgen.GeneratePDF(t, src, "Atlas.pdf", testgen.PDFOptions{Title: "Atlas"})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	duneBook := book(t, resp, "Dune")
+	s := file(t, resp, "Supplement.pdf")
+	require.NotEqual(t, duneBook.ID, *s.UploadBookID)
+	require.False(t, s.Supplement)
+
+	resp = f.move(resp, s.ID, uploads.MovePayload{UploadBookID: &duneBook.ID})
+	s = file(t, resp, "Supplement.pdf")
+	assert.Equal(t, duneBook.ID, *s.UploadBookID)
+	assert.True(t, s.Supplement)
+
+	// Moving a whole Book does the same.
+	bonus := file(t, resp, "Bonus.pdf")
+	resp = f.moveBook(resp, *bonus.UploadBookID, uploads.MoveBookPayload{UploadBookID: &duneBook.ID})
+	assert.True(t, file(t, resp, "Bonus.pdf").Supplement)
+
+	// One moved into a Book of PDFs alone has nothing to be a supplement
+	// of, and a PDF named like a book stays a main file.
+	resp = f.move(resp, file(t, resp, "Bonus.pdf").ID, uploads.MovePayload{Separate: true})
+	require.False(t, file(t, resp, "Bonus.pdf").Supplement)
+	atlas := file(t, resp, "Atlas.pdf")
+	resp = f.move(resp, file(t, resp, "Bonus.pdf").ID, uploads.MovePayload{UploadBookID: atlas.UploadBookID})
+	assert.False(t, file(t, resp, "Bonus.pdf").Supplement)
+	resp = f.move(resp, atlas.ID, uploads.MovePayload{UploadBookID: &duneBook.ID})
+	assert.False(t, file(t, resp, "Atlas.pdf").Supplement)
+}
+
 func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})

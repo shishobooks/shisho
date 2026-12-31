@@ -20,6 +20,7 @@ import CoverViewer, {
 } from "@/components/library/CoverViewer";
 import { pluginFailureReason } from "@/components/library/identify-utils";
 import { ConfidenceBadge } from "@/components/library/IdentifySearch";
+import PillList from "@/components/library/PillList";
 import QueryError from "@/components/library/QueryError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -459,6 +460,7 @@ export const ReviewRow = ({
         <div className="space-y-3 rounded-b-lg border-t bg-muted/30 p-3 sm:p-4">
           {views.map((v) => (
             <FileCompare
+              book={book}
               canReview={canReview}
               key={v.match.upload_file_id}
               onCover={(images, start) =>
@@ -1061,15 +1063,65 @@ const LongValue = ({ text }: { text: string }) => {
   );
 };
 
+/**
+ * A field's value in a File's table as the site shows it elsewhere: pills
+ * for genres, tags, and identifiers, a link by its host for a URL.
+ */
+const ChangeValue = ({
+  field,
+  text,
+  items,
+}: {
+  field: string;
+  text?: string;
+  items?: string[];
+}) => {
+  if (items) {
+    return items.length > 0 ? (
+      <PillList
+        items={items.map((name, i) => ({
+          key: `${i}-${name}`,
+          to: null,
+          name,
+        }))}
+      />
+    ) : (
+      "None"
+    );
+  }
+  if (!text) return "None";
+  if (field === "url") {
+    let host = text;
+    try {
+      host = new URL(text).host.replace(/^www\./, "");
+    } catch {
+      // Not a URL the browser can parse: show it as it is.
+    }
+    return (
+      <a
+        className="underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground"
+        href={text}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {host}
+      </a>
+    );
+  }
+  return <LongValue text={text} />;
+};
+
 /** One File's changes, each beside what it holds now, its cover first. */
 const FileCompare = ({
   upload,
+  book,
   view,
   canReview,
   onCover,
   onMore,
 }: {
   upload: UploadResponse;
+  book: UploadBookResponse;
   view: FileView;
   canReview: boolean;
   onCover: (images: CoverViewerImage[], start: number) => void;
@@ -1127,6 +1179,9 @@ const FileCompare = ({
             {resultOf(match) ? "Review this file" : "Search for this file"}
           </Button>
         )}
+        <span className={cn("shrink-0", skipped && "ml-auto")}>
+          <FileMenu book={book} upload={upload} view={view} />
+        </span>
       </div>
       {skipped || !view.payload ? (
         <p className="border-t px-3 py-2 text-muted-foreground">
@@ -1202,10 +1257,18 @@ const FileCompare = ({
                   {c.label}
                 </th>
                 <td className={cn(cell, "text-muted-foreground wrap-anywhere")}>
-                  <LongValue text={("from" in c && c.from) || "None"} />
+                  <ChangeValue
+                    field={c.key}
+                    items={"fromItems" in c ? c.fromItems : undefined}
+                    text={"from" in c ? c.from : undefined}
+                  />
                 </td>
                 <td className={cn(cell, "font-medium wrap-anywhere")}>
-                  <LongValue text={c.to || "None"} />
+                  <ChangeValue
+                    field={c.key}
+                    items={"toItems" in c ? c.toItems : undefined}
+                    text={c.to}
+                  />
                 </td>
               </tr>
             ))}
