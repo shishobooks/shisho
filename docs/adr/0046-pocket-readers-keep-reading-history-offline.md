@@ -32,11 +32,17 @@ The Pocket reader syncs when going to sleep and checks for a newer place on waki
 
 ## When the Kobo gets there first
 
-If the user reads on the Kobo before the Pocket reader gets online, the latest Reading Position by corrected time of reading wins, even if it is earlier in the File. By default, the reader asks before moving to a newer position and ignores older ones. The user can change each choice separately. A change that arrives after the user has started turning pages never moves them without asking.
+If the user reads on the Kobo before the Pocket reader gets online, the latest Reading Position by corrected time of reading wins, even if it is earlier in the File. By default, the reader asks before moving to a newer position and ignores older ones. The user can change each choice separately. Even with automatic jumps enabled, the reader asks first if the times tie, the match is uncertain, a local move is pending or the user navigated while waiting.
 
-The Pocket reader records individual page visits so Shisho can group them into Reading Sessions as it does for KOReader. A smaller screen holds less text, so the reader uses a shorter idle limit than the KOReader plugin. By default, visits under three seconds contribute nothing and longer visits count for up to 90 active seconds each. Reading backward or reading a single page before sleep counts too.
+The Pocket reader records individual page visits so Shisho can group them into Reading Sessions as it does for KOReader. By default, visits under three seconds contribute nothing and longer visits count for up to 90 active seconds each. The reader lets the user adjust both limits. Reading backward or reading a single page before sleep counts too.
 
-Shisho counts each visit once and splits its active time across the local days when it happened, even if the Pocket reader retries the upload or the Kobo's Reading Position wins. The same applies to sideloaded copies. As with KOReader, Shisho can hold the history of an Unrecognized book until the user links it, then carry only the percentage across editions (ADR 0017).
+Shisho counts each visit once and splits its active time across the local days when it happened, even if the Pocket reader retries the upload or the Kobo's Reading Position wins.
+
+## Sideloaded copies
+
+The first account syncs ongoing activity for sideloaded copies by default. Ask before including each additional account and separately before sending history from before pairing.
+
+Send history to participating accounts that recognize the copy or have it linked. Wait for all participating accounts to answer before reporting an Unrecognized book. Shisho can then hold its history until the user links it. Across unverified editions, carry only the percentage (ADR 0017).
 
 ## Finishing
 
