@@ -31,6 +31,9 @@ type review struct {
 	// user is the Upload's, nil when it's gone.
 	user         *models.User
 	libraryNames map[int]string
+	// coverAspects are each Library's cover setting, which orders a
+	// Book's files (detailsOrder).
+	coverAspects map[int]string
 	supported    func(fileType string) bool
 	// audiobooks are the audiobook Files the Upload proposes, and
 	// libraryAudio the audiobook Files of the Books in libraries its Books
@@ -59,6 +62,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		matchLibrary: map[int]int{},
 		unreachable:  map[int]bool{},
 		libraryNames: map[int]string{},
+		coverAspects: map[int]string{},
 		supported:    s.importer.UploadFileTypeSupported,
 	}
 	for _, f := range files {
@@ -109,11 +113,12 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		return nil, err
 	}
 	var libs []*models.Library
-	if err := db.NewSelect().Model(&libs).Column("id", "name").Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(&libs).Column("id", "name", "cover_aspect_ratio").Scan(ctx); err != nil {
 		return nil, errors.WithStack(err)
 	}
 	for _, l := range libs {
 		r.libraryNames[l.ID] = l.Name
+		r.coverAspects[l.ID] = l.CoverAspectRatio
 	}
 	return r, nil
 }

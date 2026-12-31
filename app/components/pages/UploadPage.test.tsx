@@ -109,6 +109,7 @@ const book = (
   blocked: null,
   target_lost: false,
   metadata: "identify",
+  details_file_id: null,
   ...overrides,
 });
 
@@ -238,6 +239,7 @@ const renderPage = ({
   state,
   search = "?library=1",
   get,
+  post,
 }: {
   upload: UploadResponse | null;
   uploadOptions?: UploadOptionsResponse;
@@ -245,6 +247,8 @@ const renderPage = ({
   search?: string;
   /** Answers another GET the page makes. */
   get?: (path: string) => unknown;
+  /** Answers a POST that returns something other than the Upload. */
+  post?: (path: string) => unknown;
   answer?: (path: string, replace: (next: UploadResponse) => void) => void;
 }) => {
   let current = upload;
@@ -256,6 +260,8 @@ const renderPage = ({
         return current ?? undefined;
       }
       if (method === "GET" && get) return get(path);
+      const posted = method === "POST" ? post?.(path) : undefined;
+      if (posted !== undefined) return posted;
       if (path === "/plugins/search") return { results: [] };
       answer?.(path, (next) => {
         current = next;
@@ -2798,7 +2804,9 @@ describe("UploadPage metadata", () => {
     expect(screen.getByText("Searching for 1 file")).toBeInTheDocument();
     // Adding waits for the searches, so no match is missed.
     expect(screen.getByRole("button", { name: "Add 1 book" })).toBeDisabled();
-    expect(screen.getByText("Sets the book's details")).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Sets the book's details" }),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Back/ }));
     await flush();
@@ -2943,15 +2951,187 @@ describe("UploadPage metadata", () => {
     });
     await flush();
 
+    expect(screen.getByText("1 of 2 books reviewed")).toBeInTheDocument();
+    expect(screen.getByText("1 weak match to review")).toBeInTheDocument();
+    const reviewed = document.getElementById("upload-book-1")!;
+    expect(reviewed).toHaveClass("border-green-600/50");
+    expect(within(reviewed).getByText("Reviewed")).toBeInTheDocument();
+    const weakBook = document.getElementById("upload-book-2")!;
+    expect(weakBook).toHaveClass("border-amber-500/60");
+    expect(within(weakBook).getByText("Weak match")).toBeInTheDocument();
+  });
+
+  // A Book of an EPUB whose match is accepted, and a PDF nothing was
+  // found for.
+  const epubAndPdf = () => {
+    const found = {
+      title: "Dune",
+      plugin_scope: "local",
+      plugin_id: "alpha",
+      plugin_name: "Alpha",
+      confidence: 0.95,
+      confidence_threshold: 0.85,
+    } as PluginSearchResult;
+    const matchOf = (
+      id: number,
+      overrides: Partial<UploadMatchResponse>,
+    ): UploadMatchResponse => ({
+      id,
+      updated_at: "",
+      upload_file_id: id,
+      library_id: 1,
+      sets_book: false,
+      joins: false,
+      status: "found",
+      error: null,
+      reviewed: false,
+      skipped: false,
+      upload_book_id: 1,
+      preview_file_id: -id,
+      search: { query: "Dune" },
+      results: { results: [], total_plugins: 1 },
+      picked: null,
+      draft: null,
+      ...overrides,
+    });
+    return {
+      found,
+      upload: {
+        ...uploadOf(
+          [book(1, { title: "Dune" })],
+          [
+            file(1, { upload_book_id: 1, name: "Dune.epub" }),
+            file(2, { upload_book_id: 1, name: "Dune.pdf", file_type: "pdf" }),
+          ],
+        ),
+        reviewing: true,
+        needs_review: true,
+      },
+      matches: [
+        matchOf(1, {
+          sets_book: true,
+          reviewed: true,
+          results: { results: [found], total_plugins: 1 },
+        }),
+        matchOf(2, {}),
+      ],
+      preview: {
+        id: 0,
+        title: "Dune",
+        files: [
+          { id: -1, file_type: "epub", filepath: "/books/Dune/Dune.epub" },
+          { id: -2, file_type: "pdf", filepath: "/books/Dune/Dune.pdf" },
+        ],
+      },
+    };
+  };
+
+  it("starts Review on the first file not accepted, found or not, and keeps its search", async () => {
+    const { found, upload, matches, preview } = epubAndPdf();
+    const { user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? matches
+          : path === "/uploads/current/books/1/preview"
+            ? preview
+            : undefined,
+      post: (path) =>
+        path === "/uploads/current/matches/2/search"
+          ? {
+              results: [{ ...found, title: "Dune Messiah" }],
+              total_plugins: 1,
+            }
+          : undefined,
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Review Dune" }));
+    await flush();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/2 of 2/)).toBeInTheDocument();
+    const query = within(dialog).getByRole("textbox", {
+      name: "Search by title, author, or ISBN",
+    });
+    expect(query).toHaveValue("Dune");
+
+    await user.clear(query);
+    await user.type(query, "Dune Messiah");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    await flush();
+    await user.click(
+      within(dialog).getByRole("button", { name: /Dune Messiah/ }),
+    );
+    await flush();
     expect(
-      screen.getByText("Including 1 weak match. Review it before adding."),
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Accept",
+      }),
     ).toBeInTheDocument();
-    expect(document.getElementById("upload-book-1")).not.toHaveClass(
-      "border-l-amber-500",
+
+    // Back to the search, as the user left it.
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Back" }),
     );
-    expect(document.getElementById("upload-book-2")).toHaveClass(
-      "border-l-amber-500",
+    await flush();
+    expect(
+      within(screen.getByRole("dialog")).getByRole("textbox", {
+        name: "Search by title, author, or ISBN",
+      }),
+    ).toHaveValue("Dune Messiah");
+  });
+
+  it("has another file set the book's details from its menu", async () => {
+    const { upload, matches, preview } = epubAndPdf();
+    const { request, user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? matches
+          : path === "/uploads/current/books/1/preview"
+            ? preview
+            : undefined,
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "More for the PDF" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Use for the book's details" }),
     );
+    await flush();
+    expect(writes(request)).toEqual([
+      [
+        "POST",
+        "/uploads/current/books/1/details-file",
+        { upload_id: 3, revision: 5, file_id: 2 },
+      ],
+    ]);
+
+    // The file that sets them already does.
+    await user.click(screen.getByRole("button", { name: "More for the EPUB" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Use for the book's details" }),
+    ).toBeNull();
+  });
+
+  it("lists a Book's files as the review does, the one that sets its details first", async () => {
+    const upload = uploadOf(
+      [book(1, { title: "Dune" })],
+      [
+        file(1, { upload_book_id: 1, name: "Dune.pdf", file_type: "pdf" }),
+        file(2, { upload_book_id: 1, name: "Dune.epub" }),
+      ],
+    );
+    const { user } = renderPage({ upload });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+    const names = screen
+      .getAllByText(/^Dune\.(pdf|epub)$/)
+      .map((el) => el.textContent);
+    expect(names).toEqual(["Dune.epub", "Dune.pdf"]);
   });
 
   it("says every file keeps its own metadata once the matches are skipped", async () => {
@@ -2997,8 +3177,10 @@ describe("UploadPage metadata", () => {
     expect(screen.queryByText("Applied as each book is added")).toBeNull();
     // Said once, by the row, not again by its file.
     expect(screen.getAllByText("Keeps its own metadata")).toHaveLength(1);
-    expect(screen.getByText("Skipped")).toBeInTheDocument();
-    expect(screen.queryByText("Sets the book's details")).toBeNull();
+    expect(screen.getByText("Not identified")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: "Sets the book's details" }),
+    ).toBeNull();
 
     await user.click(
       screen.getAllByRole("button", { name: "Use the matches" })[0],

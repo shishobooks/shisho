@@ -166,6 +166,10 @@ type UploadBook struct {
 	// Metadata is how its Files get their metadata once it's added, unless
 	// a File has its own.
 	Metadata string `bun:",nullzero,notnull,default:'identify'" json:"metadata" tstype:"UploadMetadataMode"`
+	// DetailsFileID is the file whose match the user chose to set the
+	// Book's details, an audiobook's first Track for it. Null leaves it to
+	// Shisho, which picks the file the Book's cover would come from.
+	DetailsFileID *int `json:"details_file_id" tstype:"number | null,required"`
 }
 
 // UploadFile is one file of an Upload: while the Upload is open, a file
@@ -327,8 +331,8 @@ type UploadMetadata struct {
 	UploadID     int       `bun:",nullzero" json:"-"`
 	UploadBookID int       `bun:",nullzero" json:"upload_book_id"`
 	FileID       int       `bun:",nullzero" json:"file_id"`
-	// Position is its turn within its Book: Files to identify first, and
-	// ebooks before audiobooks.
+	// Position is its turn within its Book: Files to identify first, then
+	// in the order the review listed them.
 	Position int    `bun:",notnull" json:"position"`
 	Mode     string `bun:",nullzero" json:"mode" tstype:"UploadMetadataMode"`
 	State    string `bun:",nullzero" json:"state" tstype:"UploadMetadataState"`

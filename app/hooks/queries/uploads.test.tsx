@@ -7,7 +7,9 @@ import {
   invalidateCurrentUpload,
   useAddUploadBooks,
   useCurrentUpload,
+  useEndUploadReview,
   useSkipUploadMatches,
+  useStartUploadReview,
   useUploadBookPreview,
   useUploadMatches,
   useUploadMatchResults,
@@ -53,6 +55,7 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
       target_lost: false,
       takes_copies: status === "review",
       metadata: "identify",
+      details_file_id: null,
     },
   ],
   files: [],
@@ -222,13 +225,75 @@ describe("The review's Book previews", () => {
     });
     expect(previews).toBe(1);
 
-    // Another tab changed it.
+    // Another tab kept a match, which counts a revision and changes no
+    // Book.
     server = { ...server, revision: server.revision + 1 };
     await act(async () => {
       void invalidateCurrentUpload(client);
       await vi.advanceTimersByTimeAsync(10);
     });
+    expect(previews).toBe(1);
+
+    // Another tab changed a Book.
+    server = {
+      ...server,
+      revision: server.revision + 1,
+      books: server.books.map((b) => ({ ...b, title: "Children of Dune" })),
+    };
+    await act(async () => {
+      void invalidateCurrentUpload(client);
+      await vi.advanceTimersByTimeAsync(10);
+    });
     expect(previews).toBe(2);
+  });
+
+  it("are kept going back to the files and on to the review when nothing changed", async () => {
+    let server: UploadResponse = {
+      ...uploadWith("review"),
+      reviewing: true,
+    };
+    let previews = 0;
+    vi.spyOn(API, "request").mockImplementation(async (method, path) => {
+      if (method === "GET" && path === "/uploads/current") return server;
+      if (method === "GET" && path === "/uploads/current/books/1/preview") {
+        previews++;
+        return { id: 0, title: "Dune", files: [] };
+      }
+      if (method === "POST" && path === "/uploads/current/arrange") {
+        server = { ...server, revision: server.revision + 1, reviewing: false };
+        return server;
+      }
+      if (method === "POST" && path === "/uploads/current/review") {
+        server = { ...server, revision: server.revision + 1, reviewing: true };
+        return server;
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        current: useCurrentUpload(),
+        preview: useUploadBookPreview(1),
+        back: useEndUploadReview(),
+        review: useStartUploadReview(),
+      }),
+      { wrapper },
+    );
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(previews).toBe(1);
+
+    await act(async () => {
+      await result.current.back.mutateAsync();
+      await result.current.review.mutateAsync();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current.preview.data?.title).toBe("Dune");
+    expect(previews).toBe(1);
   });
 
   it("has the matches current before a change in the review settles", async () => {

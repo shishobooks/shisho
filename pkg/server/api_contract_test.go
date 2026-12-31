@@ -935,6 +935,18 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found",
 		},
 		{
+			name:   "choosing the details file of a book the upload doesn't have",
+			method: http.MethodPost, path: "/api/uploads/current/books/999999/details-file",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"file_id":null}`, upload.ID, upload.Revision),
+			status: http.StatusNotFound, code: "not_found",
+		},
+		{
+			name:   "choosing the details file with an id below one",
+			method: http.MethodPost, path: "/api/uploads/current/books/999999/details-file",
+			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"file_id":0}`, upload.ID, upload.Revision),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
 			name:   "choosing metadata for a file the upload doesn't have",
 			method: http.MethodPost, path: "/api/uploads/current/files/999999/metadata",
 			body:   fmt.Sprintf(`{"upload_id":%d,"revision":%d,"metadata":"automatic"}`, upload.ID, upload.Revision),

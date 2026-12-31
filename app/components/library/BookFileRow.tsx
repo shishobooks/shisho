@@ -23,7 +23,7 @@ import {
   fileTrackCount,
 } from "@/components/files/fileFacts";
 import { ClearPositionMenuItem } from "@/components/library/ClearPositionDialog";
-import CoverImage from "@/components/library/CoverImage";
+import CoverViewer from "@/components/library/CoverViewer";
 import DetailsDialog, {
   type DetailRow,
 } from "@/components/library/DetailsDialog";
@@ -34,13 +34,6 @@ import ProgressRing from "@/components/library/ProgressRing";
 import TextLink from "@/components/library/TextLink";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -540,35 +533,19 @@ const BookFileRow = ({
         })}
         title={name}
       />
-      {coverUrl && (
-        <Dialog onOpenChange={setCoverOpen} open={coverOpen}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="break-words">{name}</DialogTitle>
-            </DialogHeader>
-            <DialogBody>
-              <div
-                className={cn(
-                  "mx-auto w-full overflow-hidden rounded-md border border-border bg-muted",
-                  isAudiobookFileType(file.file_type)
-                    ? "aspect-square"
-                    : "aspect-[2/3] max-w-xs",
-                )}
-              >
-                <CoverImage
-                  alt={image?.isPage ? `${name} first page` : `${name} cover`}
-                  className={cn(
-                    "size-full",
-                    image?.isPage ? "bg-white object-contain" : "object-cover",
-                  )}
-                  key={coverUrl}
-                  src={coverUrl}
-                  thumbnailUrl={image?.thumbnailUrl}
-                />
-              </div>
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
+      {coverUrl && coverOpen && (
+        <CoverViewer
+          images={[
+            {
+              label: "Cover",
+              src: coverUrl,
+              alt: image?.isPage ? `${name} first page` : `${name} cover`,
+              page: image?.isPage,
+            },
+          ]}
+          onOpenChange={setCoverOpen}
+          title={name}
+        />
       )}
     </div>
   );

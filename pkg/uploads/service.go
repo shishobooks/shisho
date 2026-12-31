@@ -377,8 +377,11 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	}
 	for _, b := range r.books {
 		question, asking := r.question(b)
+		// A choice that no longer stands isn't shown as one.
+		shown := *b
+		shown.DetailsFileID = r.chosenDetails(b)
 		resp.Books = append(resp.Books, UploadBookResponse{
-			UploadBook:  *b,
+			UploadBook:  shown,
 			Question:    question,
 			Asking:      asking,
 			LeftOut:     r.bookLeftOut(b),

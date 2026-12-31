@@ -18,9 +18,9 @@ import (
 // added (matches.go). When a Book is added, each File it made is listed:
 // the match the user took is applied to one to identify, and an automatic
 // one is filled in with the result a Scan would pick. Within a Book, Files
-// to identify go first and ebooks before audiobooks, and an automatic File
-// waits for those before it, so it searches with the corrected title and
-// authors.
+// to identify go first, then in the order the review listed them
+// (detailsOrder), and an automatic File waits for those before it, so it
+// searches with the corrected title and authors.
 
 // ErrCantIdentify is a user who can't read or edit Books choosing
 // Identify. CantIdentifyError says which permission is missing.
@@ -199,13 +199,13 @@ func (s *Service) SetFileMetadata(ctx context.Context, user *models.User, fileID
 // outcomes, or waiting to be filled in automatically in its turn within
 // the Book. A user who can't edit Books gets Automatic. Tracks that joined
 // a File already in the library aren't listed: that File's metadata is
-// set.
-func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, leads, joined map[int]bool, outcomes map[int]matchOutcome) error {
+// set. order is the Book's detailsOrder.
+func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.User, book *models.UploadBook, newBook bool, files []*models.UploadFile, leads, joined map[int]bool, outcomes map[int]matchOutcome, order func(a, b *models.UploadFile) int) error {
 	type entry struct {
-		fileID   int
-		mode     string
-		audio    bool
-		position int
+		fileID int
+		mode   string
+		// lead is the upload file the File is made of that stands for it.
+		lead *models.UploadFile
 	}
 	var entries []entry
 	// The Tracks of an audiobook make one File, which gets the choice of
@@ -226,9 +226,11 @@ func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.Use
 		if !canIdentify(user) {
 			mode = models.UploadMetadataAutomatic
 		}
-		entries = append(entries, entry{fileID: *f.FileID, mode: mode, audio: isAudio(f), position: f.Position})
+		entries = append(entries, entry{fileID: *f.FileID, mode: mode, lead: choiceOf[*f.FileID]})
 	}
-	// Files to identify first, then ebooks before audiobooks.
+	// Files to identify first, so an automatic File searches with what
+	// their matches gave the Book, then in the Book's detailsOrder, as the
+	// review listed them: the first to identify set the Book's details.
 	slices.SortStableFunc(entries, func(a, b entry) int {
 		if (a.mode == models.UploadMetadataIdentify) != (b.mode == models.UploadMetadataIdentify) {
 			if a.mode == models.UploadMetadataIdentify {
@@ -236,13 +238,7 @@ func (s *Service) queueMetadata(ctx context.Context, tx bun.Tx, user *models.Use
 			}
 			return 1
 		}
-		if a.audio != b.audio {
-			if !a.audio {
-				return -1
-			}
-			return 1
-		}
-		return a.position - b.position
+		return order(a.lead, b.lead)
 	})
 	now := s.now()
 	rows := make([]*models.UploadMetadata, 0, len(entries))

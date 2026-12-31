@@ -68,10 +68,12 @@ import {
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
+  audiobookCoversFirst,
   audiobookOf,
   audiobooksOf,
   bookLibraryId,
   bookMetadataChoice,
+  byDetailsOrder,
   describeAdding,
   includedFiles,
   isLeftOut,
@@ -86,6 +88,7 @@ import {
 } from "@/components/uploads/uploadReview";
 import { ReviewBar, ReviewList } from "@/components/uploads/UploadReviewStep";
 import { useBook } from "@/hooks/queries/books";
+import { useUserLibrary } from "@/hooks/queries/libraries";
 import {
   useAddUploadBooks,
   useAnswerUploadCopy,
@@ -732,10 +735,23 @@ const BookRow = ({
   // A new Book in a library the user can no longer add to has nothing to
   // choose about its metadata until it has another, which the row says.
   const noLibrary = inReview && !target && book.library_id !== null && !library;
-  // Main files first, as on the Book.
+  // Main files first, as on the Book, in the order the review lists them:
+  // the one that sets the Book's details first.
   const rows = members
-    .flatMap((m) => includedFiles(upload, m.id).map((file) => ({ file, m })))
+    .flatMap((m) =>
+      includedFiles(upload, m.id)
+        .sort(byDetailsOrder(m.details_file_id))
+        .map((file) => ({ file, m })),
+    )
     .sort((a, b) => Number(a.file.supplement) - Number(b.file.supplement));
+  const coverAspect = useUserLibrary(addedTo ?? undefined).data
+    ?.cover_aspect_ratio;
+  const chosen = members.flatMap((m) =>
+    m.details_file_id === null ? [] : [m.details_file_id],
+  );
+  const audiobooksFirst = chosen.length
+    ? chosen.some((id) => !!audiobookOf(upload, id))
+    : audiobookCoversFirst(coverAspect);
   const files = rows.map((r) => r.file);
   const types = [...new Set(files.filter((f) => !f.supplement).map(addedType))];
   // In review, the size of what's still to add, beside the files of Books
@@ -766,6 +782,19 @@ const BookRow = ({
         upload={upload}
       />
     );
+  const audiobookRows = members.flatMap((m) =>
+    audiobooksOf(upload, m.id).map((a) => (
+      <AudiobookRows
+        added={m.status === "added" && !added}
+        audiobook={a}
+        book={m}
+        editable={m.status === "review"}
+        key={`audiobook-${a.id}`}
+        metadata={column && ((first, label) => metadataFor(m, first, label))}
+        upload={upload}
+      />
+    )),
+  );
   return (
     <div className="scroll-mt-44" id={`upload-book-${book.id}`}>
       <div
@@ -988,7 +1017,9 @@ const BookRow = ({
       </div>
       {open && (
         <div>
-          {/* An audiobook's files show under it, after the other main files. */}
+          {/* An audiobook's files show under it, the audiobooks before or
+              after the other main files as the review lists them. */}
+          {audiobooksFirst && audiobookRows}
           {rows
             .filter(
               ({ file: f }) => !f.supplement && !audiobookOf(upload, f.id),
@@ -1004,21 +1035,7 @@ const BookRow = ({
                 upload={upload}
               />
             ))}
-          {members.flatMap((m) =>
-            audiobooksOf(upload, m.id).map((a) => (
-              <AudiobookRows
-                added={m.status === "added" && !added}
-                audiobook={a}
-                book={m}
-                editable={m.status === "review"}
-                key={`audiobook-${a.id}`}
-                metadata={
-                  column && ((first, label) => metadataFor(m, first, label))
-                }
-                upload={upload}
-              />
-            )),
-          )}
+          {!audiobooksFirst && audiobookRows}
           {rows
             .filter(({ file: f }) => f.supplement)
             .map(({ file: f, m }) => (

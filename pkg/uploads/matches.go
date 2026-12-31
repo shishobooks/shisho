@@ -87,10 +87,9 @@ func (r *review) reviewReady() bool {
 
 // matchUnits are the Files the user goes through Identify for: those of
 // the Books that can be added chosen for Identify, in a Library with a
-// plugin to search. Within a Book, ebooks and comics come first, then each
-// audiobook, as they're added, and the first sets the Book's fields when
-// it's a new Book. Tracks that join a File already in a library have no
-// match: that File's metadata is set.
+// plugin to search. Within a Book they're in detailsOrder, and the first
+// sets the Book's fields when it's a new Book. Tracks that join a File
+// already in a library have no match: that File's metadata is set.
 func (r *review) matchUnits(identifies map[int]bool) []matchUnit {
 	if !canIdentify(r.user) {
 		return nil
@@ -117,6 +116,8 @@ func (r *review) matchUnits(identifies map[int]bool) []matchUnit {
 			}
 			own = append(own, matchUnit{files: tracks})
 		}
+		order := r.detailsOrder(b)
+		slices.SortStableFunc(own, func(x, y matchUnit) int { return order(x.first(), y.first()) })
 		for i := range own {
 			own[i].book = b
 			own[i].library = r.libraryOf(b)
@@ -466,24 +467,36 @@ func (s *Service) buildMatches(ctx context.Context, upload *models.Upload) ([]Up
 		}
 		resp = append(resp, m)
 	}
-	// In the order of the Books and the Files they're made of.
-	position := map[int]int{}
-	for _, f := range files {
-		position[f.ID] = f.Position
+	// In the order of the Books, and within each, in detailsOrder: the one
+	// that sets the Book's details, the user's choice or not, first.
+	aspects, err := coverAspects(ctx, s.db)
+	if err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(resp, func(a, b UploadMatchResponse) int {
 		if a.UploadBookID != b.UploadBookID {
 			return a.UploadBookID - b.UploadBookID
 		}
-		if a.SetsBook != b.SetsBook {
-			if a.SetsBook {
-				return -1
-			}
-			return 1
-		}
-		return position[a.UploadFileID] - position[b.UploadFileID]
+		return byDetails(a.UploadMatch, b.UploadMatch, byID, aspects[a.LibraryID])
 	})
 	return resp, nil
+}
+
+// byDetails orders two matches of a Book in detailsOrder, by the files
+// they're for: the one that sets the Book's details first, which is the
+// one the user chose when they chose one.
+func byDetails(a, b models.UploadMatch, files map[int]*models.UploadFile, coverAspectRatio string) int {
+	if a.SetsBook != b.SetsBook {
+		if a.SetsBook {
+			return -1
+		}
+		return 1
+	}
+	fa, fb := files[a.UploadFileID], files[b.UploadFileID]
+	if fa == nil || fb == nil {
+		return 0
+	}
+	return detailsOrder(coverAspectRatio, nil)(fa, fb)
 }
 
 func matchResponse(row *models.UploadMatch, bookID int) (UploadMatchResponse, error) {
@@ -973,7 +986,7 @@ type matchOutcome struct {
 // came of each File's match by the library File's id. One that fails to
 // apply leaves the File as it came, and the Book stays added. allSkipped
 // is whether the user skipped every match.
-func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*models.UploadFile, bookID int, allSkipped bool) (map[int]matchOutcome, error) {
+func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*models.UploadFile, bookID int, coverAspectRatio string, allSkipped bool) (map[int]matchOutcome, error) {
 	ids := make([]int, 0, len(files))
 	byID := map[int]*models.UploadFile{}
 	for _, f := range files {
@@ -985,13 +998,7 @@ func (s *Service) applyMatches(ctx context.Context, user *models.User, files []*
 		return nil, errors.WithStack(err)
 	}
 	slices.SortStableFunc(rows, func(a, b *models.UploadMatch) int {
-		if a.SetsBook != b.SetsBook {
-			if a.SetsBook {
-				return -1
-			}
-			return 1
-		}
-		return byID[a.UploadFileID].Position - byID[b.UploadFileID].Position
+		return byDetails(*a, *b, byID, coverAspectRatio)
 	})
 	out := map[int]matchOutcome{}
 	for _, row := range rows {

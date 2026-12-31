@@ -126,6 +126,14 @@ type RolePayload struct {
 	Supplement    bool `json:"supplement"`
 }
 
+// DetailsFilePayload chooses the file whose match sets a Book's details:
+// one of its main files, an audiobook by its first Track. Null leaves it to
+// Shisho.
+type DetailsFilePayload struct {
+	ChangePayload `tstype:",extends"`
+	FileID        *int `json:"file_id" validate:"omitempty,min=1" tstype:"number | null,required"`
+}
+
 // What Shisho asks about a Book: whether it's the Book it found in the
 // Library the Book is going to, or in another the user can access.
 const (

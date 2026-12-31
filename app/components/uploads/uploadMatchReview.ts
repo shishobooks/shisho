@@ -160,11 +160,132 @@ const shortValue = (value: unknown): string => {
   return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 };
 
+// What a File holds now for a field outside the headline ones.
+const restFrom = (
+  key: string,
+  book: Book,
+  file: File | undefined,
+  current: ReturnType<typeof currentValues>,
+): string | undefined => {
+  switch (key) {
+    case "description":
+      return book.description || undefined;
+    case "narrators":
+      return current.narrators.join(", ") || undefined;
+    case "genres":
+      return current.genres.join(", ") || undefined;
+    case "tags":
+      return current.tags.join(", ") || undefined;
+    case "identifiers":
+      return current.identifiers.map((i) => i.value).join(", ") || undefined;
+    case "publisher":
+      return file?.publisher?.name || undefined;
+    case "release_date":
+      return file?.release_date?.split("T")[0] || undefined;
+    case "url":
+      return file?.url || undefined;
+    case "language":
+      return file?.language || undefined;
+    case "abridged":
+      return file?.abridged == null ? undefined : yesNo(file.abridged);
+  }
+  return undefined;
+};
+
+const yesNo = (value: unknown) => (value ? "Yes" : "No");
+
+// The fields shown by name in a Book's list; the rest are counted.
+const HEADLINE = new Set(["title", "subtitle", "authors", "series", "cover"]);
+
+/**
+ * Every change one File's match makes, in the order the payload lists
+ * them, each with what the File or its Book holds now. The cover is one
+ * change whether it comes from a URL or a page.
+ */
+export const fileChanges = (
+  book: Book,
+  match: UploadMatchResponse,
+  payload: PluginApplyPayload,
+  coverUrl: (match: UploadMatchResponse, payload: PluginApplyPayload) => string,
+): MatchChange[] => {
+  const file = findFile(book, match.preview_file_id);
+  const current = currentValues(book, file);
+  const fields = payload.fields as Record<string, unknown>;
+  const out: MatchChange[] = [];
+  let cover = false;
+  for (const key of Object.keys(fields)) {
+    const value = fields[key];
+    switch (key) {
+      case "title":
+        out.push({ key, label: "Title", from: book.title, to: `${value}` });
+        break;
+      case "subtitle":
+        out.push({
+          key,
+          label: "Subtitle",
+          from: book.subtitle || undefined,
+          to: `${value}`,
+        });
+        break;
+      case "authors":
+        out.push({
+          key,
+          label: "Authors",
+          from: names(current.authors) || undefined,
+          to: names(value),
+        });
+        break;
+      case "series":
+        out.push({
+          key,
+          label: "Series",
+          from:
+            seriesText(
+              current.series.map((s) => ({
+                name: s.name,
+                number: s.number === "" ? undefined : Number(s.number),
+              })),
+            ) || undefined,
+          to: seriesText(value),
+        });
+        break;
+      case "cover_url":
+      case "cover_page":
+        if (cover) break;
+        cover = true;
+        out.push({
+          key: "cover",
+          label: "Cover",
+          to: coverUrl(match, payload),
+        });
+        break;
+      default: {
+        const from = restFrom(key, book, file, current);
+        out.push({
+          key,
+          label: humanizeField(key),
+          from: from === undefined ? undefined : shortValue(from),
+          to: key === "abridged" ? yesNo(value) : shortValue(value),
+        });
+      }
+    }
+  }
+  if (payload.file_name !== undefined) {
+    out.push({
+      key: "file_name",
+      label: "File name",
+      from: file?.name || undefined,
+      to: payload.file_name,
+    });
+  }
+  return out;
+};
+
 /**
  * What a Book's matches change that matters most, in the order shown: its
  * title, subtitle, authors, series, and cover, the rest only counted, or
- * the first two of the rest when it has none of those. A colon in a title
- * is part of it, never a subtitle.
+ * the first two of the rest when it has none of those but the cover. A
+ * colon in a title is part of it, never a subtitle.
  */
 export const summarizeChanges = (
   book: Book,
@@ -181,68 +302,47 @@ export const summarizeChanges = (
     (a, b) => Number(b.match.sets_book) - Number(a.match.sets_book),
   );
   for (const { match, payload } of ordered) {
-    const file = findFile(book, match.preview_file_id);
-    const current = currentValues(book, file);
-    const fields = payload.fields as Record<string, unknown>;
-    for (const key of Object.keys(fields)) {
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const value = fields[key];
-      switch (key) {
-        case "title":
-          shown.push({ key, label: "Title", from: book.title, to: `${value}` });
-          break;
-        case "subtitle":
-          shown.push({
-            key,
-            label: "Subtitle",
-            from: book.subtitle || undefined,
-            to: `${value}`,
-          });
-          break;
-        case "authors":
-          shown.push({
-            key,
-            label: "Authors",
-            from: names(current.authors) || undefined,
-            to: names(value),
-          });
-          break;
-        case "series":
-          shown.push({
-            key,
-            label: "Series",
-            from:
-              seriesText(
-                current.series.map((s) => ({
-                  name: s.name,
-                  number: s.number === "" ? undefined : Number(s.number),
-                })),
-              ) || undefined,
-            to: seriesText(value),
-          });
-          break;
-        case "cover_url":
-        case "cover_page":
-          shown.push({
-            key: "cover",
-            label: "Cover",
-            to: coverUrl(match, payload),
-          });
-          break;
-        default:
-          rest.push({
-            key,
-            label: humanizeField(key),
-            to: shortValue(value),
-          });
+    for (const change of fileChanges(book, match, payload, coverUrl)) {
+      // Each File's new name counts, as each File gets its own.
+      if (change.key === "file_name") {
+        more++;
+        continue;
       }
+      if (seen.has(change.key)) continue;
+      seen.add(change.key);
+      (HEADLINE.has(change.key) ? shown : rest).push(change);
     }
-    if (payload.file_name !== undefined) more++;
   }
-  const named = shown.length === 0 ? rest.slice(0, 2) : [];
+  const named = shown.every((c) => c.key === "cover") ? rest.slice(0, 2) : [];
   return {
     shown: [...shown, ...named],
     more: more + rest.length - named.length,
   };
+};
+
+/** How far a Book's matches have been gone through. */
+export type ReviewStatus = "none" | "todo" | "partly" | "reviewed";
+
+/**
+ * How far a Book's matches have been gone through: those it takes, each
+ * accepted or not. A Book whose every File keeps its own metadata has none.
+ */
+export const reviewStatus = (
+  matches: UploadMatchResponse[],
+  allSkipped: boolean,
+): { status: ReviewStatus; reviewed: number; total: number } => {
+  const open = matches.filter(
+    (m) => !skips(m, allSkipped) && m.status !== "searching",
+  );
+  const total = open.length;
+  const reviewed = open.filter((m) => m.reviewed).length;
+  const status: ReviewStatus =
+    total === 0
+      ? "none"
+      : reviewed === total
+        ? "reviewed"
+        : reviewed > 0
+          ? "partly"
+          : "todo";
+  return { status, reviewed, total };
 };

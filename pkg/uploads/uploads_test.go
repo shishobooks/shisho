@@ -765,6 +765,7 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, "/api/uploads/current/books/1/remove", at(resp)},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", fileID), at(resp)},
 		{http.MethodPost, "/api/uploads/current/books/1/answer", uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerNew, MatchBookID: 1}},
+		{http.MethodPost, "/api/uploads/current/books/1/details-file", uploads.DetailsFilePayload{ChangePayload: at(resp), FileID: &fileID}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/copy", fileID), uploads.CopyAnswerPayload{ChangePayload: at(resp), Answer: models.UploadCopyAnswerAdd}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", fileID), uploads.MovePayload{ChangePayload: at(resp), Separate: true}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/role", fileID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true}},
@@ -887,7 +888,7 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 35)
+	require.Len(t, routes, 36)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {

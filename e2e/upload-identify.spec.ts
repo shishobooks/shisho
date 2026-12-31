@@ -91,7 +91,10 @@ test.describe("Identifying uploaded books", () => {
     await expect(
       page.getByRole("heading", { name: "Review the metadata" }),
     ).toBeVisible();
-    await expect(page.getByText("Fixture Title")).toBeVisible();
+    // The Book as its match would add it.
+    await expect(
+      page.getByRole("heading", { name: "Fixture Title", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Add 1 book", exact: true }).click();
 
     await expect(

@@ -147,6 +147,13 @@ interface IdentifyReviewFormProps {
   onApply?: (draft: IdentifyDraft) => Promise<void>;
   /** Says which File this is, in place of the count of the Book's Files. */
   fileCaption?: React.ReactNode;
+  /** Shown under the header, as a switcher between a Book's Files. */
+  aboveReview?: React.ReactNode;
+  /**
+   * What the submit button says in place of "Apply", as an Upload's
+   * "Accept", which keeps the choice even when it changes nothing.
+   */
+  submitLabel?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +350,8 @@ export function IdentifyReviewForm({
   onApplied,
   onApply,
   fileCaption,
+  aboveReview,
+  submitLabel,
 }: IdentifyReviewFormProps) {
   const filePageUrl = useFilePageUrl();
   // Prefixes the ids that link each FieldRow label to its control.
@@ -1095,6 +1104,8 @@ export function IdentifyReviewForm({
           {pluginDisplayName}
         </span>
       </Header>
+
+      {aboveReview}
 
       {/* Select-all bar — sits outside the scroll body so there is no gap
           between the dialog header and this bar. */}
@@ -2066,7 +2077,7 @@ export function IdentifyReviewForm({
           <Button
             disabled={
               applying ||
-              totalChanges === 0 ||
+              (totalChanges === 0 && !submitLabel) ||
               titleValidationError !== undefined ||
               seriesValidationError !== undefined ||
               genresPending ||
@@ -2084,6 +2095,8 @@ export function IdentifyReviewForm({
                 <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                 Applying…
               </>
+            ) : submitLabel ? (
+              submitLabel
             ) : totalChanges === 0 ? (
               "Apply changes"
             ) : (

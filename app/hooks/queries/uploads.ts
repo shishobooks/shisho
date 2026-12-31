@@ -94,15 +94,13 @@ export const ADD_BOOKS = ["uploads", "add"];
 /** Changing what a match takes, which Add waits for. */
 export const MATCH_CHANGES = ["uploads", "matches"];
 
-// What only the review step shows.
-const REVIEW_QUERIES = [[QueryKey.UploadMatches], [QueryKey.UploadBookPreview]];
+/** Drops the matches the review step showed, for it to load afresh. */
+const forgetMatches = (queryClient: QueryClient) =>
+  queryClient.removeQueries({ queryKey: [QueryKey.UploadMatches] });
 
-/** Drops what the review step showed, for it to load afresh next time. */
-const forgetReview = (queryClient: QueryClient) => {
-  for (const queryKey of REVIEW_QUERIES) {
-    queryClient.removeQueries({ queryKey });
-  }
-};
+/** Drops each Book's preview, which a change to the Upload makes stale. */
+const forgetPreviews = (queryClient: QueryClient) =>
+  queryClient.removeQueries({ queryKey: [QueryKey.UploadBookPreview] });
 
 const cachedUpload = (queryClient: QueryClient) =>
   queryClient.getQueryData<UploadResponse | null>([QueryKey.CurrentUpload]);
@@ -113,13 +111,22 @@ const adding = (queryClient: QueryClient, upload: UploadResponse) =>
   queryClient.isMutating({ mutationKey: ADD_BOOKS }) > 0 ||
   upload.books.some((b) => b.status === "queued" || b.status === "adding");
 
-// What adding a Book makes changes with a change the user made, which
-// counts a revision, or with a File it joins being filled in.
+// What a Book's preview is worked out from: its Books, Files, and the Books
+// they join, and a File it joins being filled in. Each change counts a
+// revision, going back to the files and on to the review too, so the
+// revision alone would drop previews nothing changed.
+const previewInputs = (upload: UploadResponse) =>
+  JSON.stringify([
+    upload.id,
+    upload.books,
+    upload.files,
+    upload.audiobooks,
+    upload.library_books,
+    upload.outcomes,
+  ]);
+
 const sameForPreviews = (before: UploadResponse, after: UploadResponse) =>
-  before.id === after.id &&
-  before.revision === after.revision &&
-  before.outcomes.map((o) => `${o.file_id}:${o.state}`).join() ===
-    after.outcomes.map((o) => `${o.file_id}:${o.state}`).join();
+  previewInputs(before) === previewInputs(after);
 
 /**
  * Has what the review shows follow the Upload, now in the cache, from what
@@ -135,18 +142,22 @@ const reviewFollows = async (
 ) => {
   const after = cachedUpload(queryClient);
   if (!after) return;
+  const previewsKept = !!before && sameForPreviews(before, after);
   if (!after.reviewing) {
     // Dropped while arranging, so going back to the review never shows
-    // ones from before a change.
-    forgetReview(queryClient);
+    // ones from before a change. Previews nothing changed are kept, as
+    // working them out parses every file of each Book.
+    forgetMatches(queryClient);
+    if (!previewsKept) forgetPreviews(queryClient);
     return;
   }
-  if (before && sameForPreviews(before, after)) return;
   const refetchType = adding(queryClient, after) ? "none" : "active";
-  void queryClient.invalidateQueries({
-    queryKey: [QueryKey.UploadBookPreview],
-    refetchType,
-  });
+  if (!previewsKept) {
+    void queryClient.invalidateQueries({
+      queryKey: [QueryKey.UploadBookPreview],
+      refetchType,
+    });
+  }
   if (matches) {
     await queryClient.invalidateQueries({
       queryKey: [QueryKey.UploadMatches],
@@ -164,7 +175,7 @@ export const invalidateCurrentUpload = async (queryClient: QueryClient) => {
   const before = cachedUpload(queryClient);
   let matches: Promise<void> | undefined;
   if (before && !before.reviewing) {
-    forgetReview(queryClient);
+    forgetMatches(queryClient);
   } else {
     matches = queryClient.invalidateQueries({
       queryKey: [QueryKey.UploadMatches],
@@ -674,3 +685,16 @@ export const useFinishUpload = () =>
 
 export const useDiscardUpload = () =>
   useEndUpload("DELETE", "/uploads/current");
+
+/**
+ * Chooses the file whose match sets a Book's details, an audiobook by its
+ * first Track, or leaves it to Shisho with null.
+ */
+export const useSetUploadDetailsFile = () =>
+  useUploadChange<{ bookId: number; fileId: number | null }>(
+    ({ bookId, fileId }, at) =>
+      API.request("POST", `/uploads/current/books/${bookId}/details-file`, {
+        ...at,
+        file_id: fileId,
+      }),
+  );

@@ -152,8 +152,9 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 	}
 
 	req := PreviewRequest{}
-	var folder string
+	var folder, aspect string
 	if target != nil {
+		aspect = target.Library.CoverAspectRatio
 		req.LibraryID, req.TargetBookID = target.LibraryID, target.ID
 		if folder, _, err = targetFolder(target); err != nil {
 			return PreviewRequest{}, err
@@ -164,7 +165,7 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		if err != nil {
 			return PreviewRequest{}, err
 		}
-		req.LibraryID = lib.ID
+		req.LibraryID, aspect = lib.ID, lib.CoverAspectRatio
 		// The folder adding would make: the first free name.
 		folder, req.ReadFolderAs, err = s.freeFolder(ctx, libPath.Filepath, &adding, files, func(dir string) (bool, error) {
 			_, err := os.Lstat(dir)
@@ -190,7 +191,7 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		}
 		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final, UpdatedAt: f.UpdatedAt}, nil
 	}
-	ebooks, audio, supplements := importOrder(files, plans)
+	ebooks, audio, supplements := importOrder(files, plans, detailsOrder(aspect, adding.DetailsFileID))
 	for _, f := range ebooks {
 		t, err := track(f)
 		if err != nil {

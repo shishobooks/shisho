@@ -14,6 +14,7 @@ import {
 } from "@/types";
 
 import {
+  fileChanges,
   isWeak,
   resultOf,
   sameResult,
@@ -266,6 +267,91 @@ describe("upload matches", () => {
       { key: "description", label: "Description", to: "A desert planet" },
     ]);
     expect(summary.more).toBe(1);
+  });
+
+  it("names the first changes when only the cover of the main fields changes", () => {
+    const summary = summarizeChanges(
+      preview(),
+      [
+        {
+          match: match(),
+          payload: {
+            book_id: 0,
+            fields: {
+              cover_url: "https://covers.example/dune.jpg",
+              publisher: "Ace",
+              description: "A desert planet",
+              page_count: 412,
+            },
+            plugin_scope: "local",
+            plugin_id: "alpha",
+          },
+        },
+      ],
+      (_, payload) => `${(payload.fields as { cover_url: string }).cover_url}`,
+    );
+    expect(summary.shown.map((c) => c.key)).toEqual([
+      "cover",
+      "publisher",
+      "description",
+    ]);
+    expect(summary.more).toBe(1);
+  });
+
+  it("lists every change one file's match makes beside what the file holds now", () => {
+    const book = preview({
+      description: "An old blurb",
+      files: [
+        file({
+          name: "Dune",
+          publisher: { id: 1, name: "Chilton" } as File["publisher"],
+          release_date: "1965-08-01T00:00:00Z",
+        }),
+      ],
+    });
+    const changes = fileChanges(
+      book,
+      match(),
+      {
+        book_id: 0,
+        fields: {
+          title: "Dune",
+          cover_page: 0,
+          publisher: "Ace",
+          release_date: "1990-09-01",
+          description: "A desert planet",
+          abridged: false,
+        },
+        file_name: "Dune (Ace)",
+        plugin_scope: "local",
+        plugin_id: "alpha",
+      },
+      () => "/page/0",
+    );
+    expect(changes).toEqual([
+      {
+        key: "title",
+        label: "Title",
+        from: "Dune: Deluxe Edition",
+        to: "Dune",
+      },
+      { key: "cover", label: "Cover", to: "/page/0" },
+      { key: "publisher", label: "Publisher", from: "Chilton", to: "Ace" },
+      {
+        key: "release_date",
+        label: "Release date",
+        from: "1965-08-01",
+        to: "1990-09-01",
+      },
+      {
+        key: "description",
+        label: "Description",
+        from: "An old blurb",
+        to: "A desert planet",
+      },
+      { key: "abridged", label: "Abridged", to: "No" },
+      { key: "file_name", label: "File name", from: "Dune", to: "Dune (Ace)" },
+    ]);
   });
 
   it("takes no match while every match is skipped", async () => {
