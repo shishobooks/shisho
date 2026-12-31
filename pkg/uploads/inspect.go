@@ -314,10 +314,18 @@ func hashFile(path string) (string, error) {
 // Books the user hasn't answered.
 func (s *Service) regroup(ctx context.Context, db bun.IDB, upload *models.Upload, user *models.User) error {
 	if upload.BookID != nil {
+		r, err := s.loadReview(ctx, db, upload)
+		if err != nil {
+			return err
+		}
+		before := pdfSupplementsBefore(r)
 		if err := s.groupIntoBook(ctx, db, upload, *upload.BookID); err != nil {
 			return err
 		}
-		return s.assignAudiobooks(ctx, db, upload)
+		if err := s.assignAudiobooks(ctx, db, upload); err != nil {
+			return err
+		}
+		return s.demotePDFSupplements(ctx, db, upload, before, map[int]bool{})
 	}
 	// Audio files make audiobooks first, which join Books whole.
 	if err := s.assignAudiobooks(ctx, db, upload); err != nil {
@@ -442,7 +450,7 @@ func (r *review) hasNonPDFMain(b *models.UploadBook) bool {
 		return true
 	}
 	for _, f := range r.byBook[b.ID] {
-		if inBook(f) && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
+		if inBook(f) && !leftOut(f) && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
 			return true
 		}
 	}

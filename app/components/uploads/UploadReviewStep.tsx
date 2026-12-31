@@ -295,7 +295,7 @@ const ReviewProgress = ({
         value={(100 * done) / total}
       />
       <span className="text-xs text-muted-foreground tabular-nums">
-        {done} of {formatCount(total, "book")} reviewed
+        {done.toLocaleString()} of {formatCount(total, "book")} reviewed
       </span>
       {weak > 0 && (
         <span className="text-xs text-amber-700 dark:text-amber-400">

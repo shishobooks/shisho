@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog";
 import {
   usePluginIdentifierTypes,
   usePluginOrder,
@@ -39,7 +40,7 @@ import {
   type UploadMatchResponse,
 } from "@/types";
 
-import { resultOf, sameResult } from "./uploadMatchReview";
+import { resultOf, sameResult, skips } from "./uploadMatchReview";
 
 /** A search the user ran again, and what it found. */
 type SearchedAgain = { search: MatchSearch; results: PluginSearchResponse };
@@ -74,12 +75,15 @@ export const UploadIdentifyDialog = ({
   matches,
   labels,
   start,
+  allSkipped,
   onOpenChange,
 }: {
   book: Book;
   matches: UploadMatchResponse[];
   labels: Map<number, string>;
   start: number;
+  /** Whether the user skipped every match of the Upload. */
+  allSkipped: boolean;
   onOpenChange: (open: boolean) => void;
 }) => {
   const [fileId, setFileId] = useState(start);
@@ -95,6 +99,11 @@ export const UploadIdentifyDialog = ({
   const [from, setFrom] = useState<SearchedAgain>();
   const [searches, setSearches] = useState<Record<number, SearchState>>({});
   const [hasChanges, setHasChanges] = useState(false);
+  // The File the user asked to go to while their changes to this one
+  // aren't kept, until they say whether to drop them.
+  const [leavingFor, setLeavingFor] = useState<UploadMatchResponse | null>(
+    null,
+  );
   const save = useSaveUploadMatch();
 
   if (!match) return null;
@@ -122,6 +131,11 @@ export const UploadIdentifyDialog = ({
     setStep(r ? "review" : "search");
     setHasChanges(false);
   };
+  const goTo = (m: UploadMatchResponse) => {
+    if (m.upload_file_id === match.upload_file_id) return;
+    if (step === "review" && hasChanges) setLeavingFor(m);
+    else open(m);
+  };
 
   // The form reports a failure and stays open.
   const keep = (draft: IdentifyDraft) =>
@@ -142,93 +156,111 @@ export const UploadIdentifyDialog = ({
   const after = [
     ...matches.slice(position + 1),
     ...matches.slice(0, position),
-  ].find((m) => !m.reviewed && !m.skipped);
+  ].find((m) => !m.reviewed && !skips(m, allSkipped));
 
   const switcher =
     matches.length > 1 ? (
       <FileSwitcher
         current={match}
+        disabled={save.isPending}
         labels={labels}
         matches={matches}
-        onFile={open}
+        onFile={goTo}
       />
     ) : null;
 
   return (
-    <FormDialog
-      hasChanges={step === "review" && hasChanges}
-      onOpenChange={onOpenChange}
-      open
-    >
-      <DialogContent className="max-w-3xl overflow-x-hidden [&>*]:min-w-0">
-        {step === "search" ? (
-          <UploadIdentifySearch
-            book={book}
-            label={subtitle}
-            match={match}
-            onClose={() => onOpenChange(false)}
-            onSearchChange={setSearch}
-            onSelect={(r, searched) => {
-              setResult(r);
-              setFrom(searched);
-              setStep("review");
-            }}
-            search={search}
-            selected={result}
-            switcher={switcher}
-          />
-        ) : (
-          result && (
-            <IdentifyReviewForm
-              aboveReview={
-                switcher && (
-                  <div className="shrink-0 border-b px-5 py-2.5">
-                    {switcher}
-                  </div>
-                )
-              }
+    <>
+      <FormDialog
+        hasChanges={step === "review" && hasChanges}
+        onOpenChange={onOpenChange}
+        open
+      >
+        <DialogContent className="max-w-3xl overflow-x-hidden [&>*]:min-w-0">
+          {step === "search" ? (
+            <UploadIdentifySearch
               book={book}
-              bookFieldsOff={!match.sets_book}
-              draft={
-                match.picked && sameResult(match.picked, result)
-                  ? ((match.draft ?? undefined) as IdentifyDraft | undefined)
-                  : undefined
-              }
-              fileCaption={subtitle}
-              fileId={match.preview_file_id}
-              key={`${match.upload_file_id}-${result.plugin_id}-${result.title}`}
-              onApplied={() => {
-                setHasChanges(false);
-                if (after) open(after);
-                else onOpenChange(false);
-              }}
-              onApply={keep}
-              onBack={() => {
-                setHasChanges(false);
-                setStep("search");
-              }}
+              label={subtitle}
+              match={match}
               onClose={() => onOpenChange(false)}
-              onHasChangesChange={setHasChanges}
-              result={result}
-              submitLabel="Accept"
+              onSearchChange={setSearch}
+              onSelect={(r, searched) => {
+                setResult(r);
+                setFrom(searched);
+                setStep("review");
+              }}
+              search={search}
+              selected={result}
+              switcher={switcher}
             />
-          )
-        )}
-      </DialogContent>
-    </FormDialog>
+          ) : (
+            result && (
+              <IdentifyReviewForm
+                aboveReview={
+                  switcher && (
+                    <div className="shrink-0 border-b px-5 py-2.5">
+                      {switcher}
+                    </div>
+                  )
+                }
+                allowUnchanged
+                book={book}
+                bookFieldsOff={!match.sets_book}
+                draft={
+                  match.picked && sameResult(match.picked, result)
+                    ? ((match.draft ?? undefined) as IdentifyDraft | undefined)
+                    : undefined
+                }
+                fileCaption={subtitle}
+                fileId={match.preview_file_id}
+                key={`${match.upload_file_id}-${result.plugin_id}-${result.title}`}
+                onApplied={() => {
+                  setHasChanges(false);
+                  if (after) open(after);
+                  else onOpenChange(false);
+                }}
+                onApply={keep}
+                onBack={() => {
+                  setHasChanges(false);
+                  setStep("search");
+                }}
+                onClose={() => onOpenChange(false)}
+                onHasChangesChange={setHasChanges}
+                result={result}
+                submitLabel="Accept"
+              />
+            )
+          )}
+        </DialogContent>
+      </FormDialog>
+      <UnsavedChangesDialog
+        onDiscard={() => {
+          const to = leavingFor;
+          setLeavingFor(null);
+          if (to) open(to);
+        }}
+        onStay={() => setLeavingFor(null)}
+        open={leavingFor !== null}
+      />
+    </>
   );
 };
 
-/** The Book's Files, to go from one to another, each marked once accepted. */
+/**
+ * The Book's Files, to go from one to another, each marked once accepted,
+ * and none while a choice is being kept.
+ */
 const FileSwitcher = ({
   matches,
   current,
   labels,
+  disabled,
   onFile,
 }: {
   matches: UploadMatchResponse[];
   current: UploadMatchResponse;
   labels: Map<number, string>;
+  disabled: boolean;
   onFile: (match: UploadMatchResponse) => void;
 }) => (
   <div aria-label="Files" className="flex flex-wrap gap-1.5" role="group">
@@ -238,6 +270,7 @@ const FileSwitcher = ({
         <Button
           aria-pressed={on}
           className={cn(!resultOf(m) && !on && "border-dashed")}
+          disabled={disabled}
           key={m.upload_file_id}
           onClick={() => onFile(m)}
           size="sm"

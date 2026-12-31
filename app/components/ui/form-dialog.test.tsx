@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -77,6 +78,37 @@ describe("FormDialog", () => {
 
     // Should close directly without showing confirmation
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("closes only a dialog opened inside it from that dialog's X", async () => {
+    const user = createUser();
+    const onOpenChange = vi.fn();
+    const onInnerOpenChange = vi.fn();
+
+    render(
+      <FormDialog open={true} onOpenChange={onOpenChange} hasChanges={true}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Test Dialog</DialogTitle>
+            <DialogDescription>Test dialog description.</DialogDescription>
+          </DialogHeader>
+          <Dialog open onOpenChange={onInnerOpenChange}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Inner Dialog</DialogTitle>
+                <DialogDescription>A viewer inside the form.</DialogDescription>
+              </DialogHeader>
+            </DialogContent>
+          </Dialog>
+        </DialogContent>
+      </FormDialog>,
+    );
+
+    const inner = screen.getByRole("dialog", { name: "Inner Dialog" });
+    await user.click(within(inner).getByRole("button", { name: /close/i }));
+
+    expect(onInnerOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("should show UnsavedChangesDialog when pressing ESC with hasChanges", async () => {

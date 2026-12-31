@@ -43,6 +43,7 @@ func TestUpload_TheFileTheCoverComesFromSetsTheBooksDetails(t *testing.T) {
 	epub, pdf := file(t, resp, "Dune.epub").ID, file(t, resp, "Dune.pdf").ID
 	matches := f.matches()
 	assert.Equal(t, []int{epub, pdf}, matchIDs(matches), "listed in the order they set the Book's details")
+	assert.Equal(t, []int{epub, pdf}, book(t, resp, "Dune").DetailsOrder)
 	assert.True(t, matches[0].SetsBook)
 	assert.False(t, matches[1].SetsBook)
 
@@ -69,6 +70,7 @@ func TestUpload_AnAudiobookSetsTheDetailsWhereCoversComeFromAudiobooks(t *testin
 	require.Len(t, resp.Books, 1)
 	matches := f.matches()
 	assert.Equal(t, []int{file(t, resp, "01 Dune.mp3").ID, file(t, resp, "Dune.epub").ID}, matchIDs(matches))
+	assert.Equal(t, matchIDs(matches), resp.Books[0].DetailsOrder)
 	assert.True(t, matches[0].SetsBook)
 	assert.False(t, matches[1].SetsBook)
 }
@@ -101,6 +103,7 @@ func TestUpload_ChoosingTheFileThatSetsTheBooksDetails(t *testing.T) {
 	assert.Equal(t, pdf, *b.DetailsFileID)
 	matches := f.matches()
 	assert.Equal(t, []int{pdf, epub}, matchIDs(matches))
+	assert.Equal(t, []int{pdf, epub}, book(t, resp, "Dune").DetailsOrder)
 	assert.True(t, matches[0].SetsBook)
 	assert.False(t, matches[0].Reviewed, "made for the file's own details only")
 	assert.False(t, matches[1].SetsBook)

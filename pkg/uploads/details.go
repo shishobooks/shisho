@@ -3,6 +3,7 @@ package uploads
 import (
 	"cmp"
 	"context"
+	"slices"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -64,10 +65,8 @@ func (r *review) chosenDetails(b *models.UploadBook) *int {
 	if b.DetailsFileID == nil {
 		return nil
 	}
-	for _, f := range r.detailsFiles(b) {
-		if f.ID == *b.DetailsFileID {
-			return b.DetailsFileID
-		}
+	if slices.ContainsFunc(r.detailsFiles(b), func(f *models.UploadFile) bool { return f.ID == *b.DetailsFileID }) {
+		return b.DetailsFileID
 	}
 	return nil
 }
@@ -104,11 +103,7 @@ func (s *Service) SetDetailsFile(ctx context.Context, user *models.User, bookID 
 			if err != nil {
 				return err
 			}
-			ok := false
-			for _, f := range r.detailsFiles(book) {
-				ok = ok || f.ID == *payload.FileID
-			}
-			if !ok {
+			if !slices.ContainsFunc(r.detailsFiles(book), func(f *models.UploadFile) bool { return f.ID == *payload.FileID }) {
 				return ErrNotDetailsFile
 			}
 		}

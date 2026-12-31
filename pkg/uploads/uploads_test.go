@@ -499,10 +499,10 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 	// So does a file added to the Book later.
 	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-	later := source{path: testgen.GeneratePDF(t, t.TempDir(), "Extras.pdf", testgen.PDFOptions{PageCount: 5})}
+	later := source{path: testgen.GeneratePDF(t, t.TempDir(), "Large Print.pdf", testgen.PDFOptions{PageCount: 5})}
 	info, err := os.Stat(later.path)
 	require.NoError(t, err)
-	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{BookID: &books[0].ID, Files: []uploads.CreateUploadFile{{Name: "Extras.pdf", Size: info.Size()}}})
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{BookID: &books[0].ID, Files: []uploads.CreateUploadFile{{Name: "Large Print.pdf", Size: info.Size()}}})
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	f.sendAll(decode[uploads.UploadResponse](t, rec), later)
 	f.add()

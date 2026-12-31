@@ -15,13 +15,16 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import CoverImage from "@/components/library/CoverImage";
 import CoverViewer, {
   type CoverViewerImage,
 } from "@/components/library/CoverViewer";
 import { pluginFailureReason } from "@/components/library/identify-utils";
 import { ConfidenceBadge } from "@/components/library/IdentifySearch";
+import LoadingSpinner from "@/components/library/LoadingSpinner";
 import PillList from "@/components/library/PillList";
 import QueryError from "@/components/library/QueryError";
+import TruncatedText from "@/components/library/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -82,6 +85,7 @@ import {
   includedFiles,
   libraryBook,
   libraryBookId,
+  mainUnits,
 } from "./uploadReview";
 
 type PageUrl = ReturnType<typeof useFilePageUrl>;
@@ -157,7 +161,9 @@ const useChanges = (
       cancelled = true;
     };
   }, [book, matches, pageUrl, allSkipped, typeName]);
-  return changes;
+  // None once there's nothing to work them out from, as when the Book has
+  // no match left.
+  return book ? changes : undefined;
 };
 
 const findPreviewFile = (book: Book, match: UploadMatchResponse) =>
@@ -237,16 +243,25 @@ const useFileViews = ({
       };
     });
     // The Book's cover once added: the library's pick among its main
-    // Files, counting one its match gives a cover as having one.
-    const lead = selectCoverFile(
-      (preview?.files ?? []).map((f) => {
-        const view = views.find((v) => v.file?.id === f.id);
-        return view?.newCover
-          ? { ...f, cover_image_filename: f.cover_image_filename || "new" }
-          : f;
-      }),
-      aspect,
-    );
+    // Files, counting one its match gives a cover as having one. Of two
+    // Files of one type, it picks the one added first: the library's by
+    // id, then the new ones, whose ids are below zero here, in the order
+    // the preview lists them, which is the order they're added in.
+    const files = preview?.files ?? [];
+    const top = Math.max(0, ...files.map((f) => f.id));
+    const ranked: File[] = files.map((f, i) => {
+      const view = views.find((v) => v.file?.id === f.id);
+      return {
+        ...f,
+        id: f.id > 0 ? f.id : top + 1 + i,
+        cover_image_filename:
+          view?.newCover && !f.cover_image_filename
+            ? "new"
+            : f.cover_image_filename,
+      };
+    });
+    const pick = selectCoverFile(ranked, aspect);
+    const lead = pick ? files[ranked.indexOf(pick)] : undefined;
     const leadView = views.find((v) => v.file?.id === lead?.id);
     const cover = leadView
       ? {
@@ -323,13 +338,23 @@ export const ReviewRow = ({
   const next =
     matches.find((m) => !m.reviewed && !skips(m, allSkipped)) ?? matches[0];
   const canReview = !searching && !!preview.data && !adding;
-  // The Book as it will be added; the change lines say what it was.
+  // The Book as it will be added; the change lines say what it was. With
+  // no change, it's as its preview has it, named after the file that sets
+  // its details, as Add names it.
   const titleChange = changes?.shown.find((c) => c.key === "title");
   const authorsChange = changes?.shown.find((c) => c.key === "authors");
-  const title = titleChange?.to || (target?.title ?? book.title);
+  const now = preview.data;
+  const title = titleChange?.to || (target?.title ?? now?.title ?? book.title);
   const authors =
     authorsChange?.to ||
-    [...new Set(target?.authors ?? book.authors)].join(", ");
+    [
+      ...new Set(
+        target?.authors ??
+          (now?.authors
+            ? now.authors.flatMap((a) => (a.person ? [a.person.name] : []))
+            : book.authors),
+      ),
+    ].join(", ");
   // A library without metadata plugins fills in nothing.
   const automatic =
     !!library?.identifies &&
@@ -343,7 +368,7 @@ export const ReviewRow = ({
     <article
       aria-label={title}
       className={cn(
-        "rounded-lg border bg-card",
+        "rounded-md border bg-card",
         status === "reviewed"
           ? "border-green-600/50"
           : weak
@@ -424,6 +449,11 @@ export const ReviewRow = ({
             searching={searching}
             upload={upload}
           />
+          {automatic && matches.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Its files on Automatic are filled in when added
+            </p>
+          )}
           {preview.error && !preview.data && (
             <QueryError fallback="Failed to load the book" query={preview} />
           )}
@@ -458,7 +488,7 @@ export const ReviewRow = ({
         </div>
       </div>
       {expanded && (
-        <div className="space-y-3 rounded-b-lg border-t bg-muted/30 p-3 sm:p-4">
+        <div className="space-y-3 rounded-b-md border-t bg-muted/30 p-3 sm:p-4">
           {views.map((v) => (
             <FileCompare
               book={book}
@@ -484,6 +514,7 @@ export const ReviewRow = ({
       )}
       {preview.data && opening !== null && (
         <UploadIdentifyDialog
+          allSkipped={allSkipped}
           book={preview.data}
           labels={labels}
           matches={matches}
@@ -513,17 +544,23 @@ const BookCover = ({
 }) => (
   // One width for every card, a square cover shorter, so titles line up.
   <div className="relative w-16 shrink-0 sm:w-[5.35rem]">
-    <Thumb
-      className={cn(
-        "w-full",
-        cover?.square ? "aspect-square" : "aspect-[2/3]",
-        loading && "animate-pulse",
-      )}
-      label={cover?.isNew ? "new cover" : "cover"}
-      onOpen={onOpen}
-      page={cover?.page}
-      src={cover?.src}
-    />
+    {loading ? (
+      <div className="flex aspect-[2/3] w-full items-center justify-center rounded-sm border bg-muted">
+        <LoadingSpinner className="py-0" />
+      </div>
+    ) : (
+      <Thumb
+        className={cn(
+          "w-full",
+          cover?.square ? "aspect-square" : "aspect-[2/3]",
+        )}
+        label={cover?.isNew ? "new cover" : "cover"}
+        onOpen={onOpen}
+        page={cover?.page}
+        src={cover?.src}
+        stored={!cover?.isNew}
+      />
+    )}
     {cover?.isNew && (
       <span className="pointer-events-none absolute top-1 left-1 rounded bg-background/90 px-1 text-[10px] font-medium shadow-sm">
         New
@@ -538,6 +575,7 @@ const Thumb = ({
   label,
   page,
   muted,
+  stored,
   className,
   onOpen,
 }: {
@@ -545,6 +583,8 @@ const Thumb = ({
   label: string;
   page?: boolean;
   muted?: boolean;
+  /** A cover the server keeps, asked for as a thumbnail its box's size. */
+  stored?: boolean;
   className: string;
   onOpen: (src: string) => void;
 }) =>
@@ -559,14 +599,23 @@ const Thumb = ({
       onClick={() => onOpen(src)}
       variant="unstyled"
     >
-      <img
-        alt=""
-        className={cn(
-          "size-full",
-          page ? "bg-white object-contain" : "object-cover",
-        )}
-        src={src}
-      />
+      {stored ? (
+        <CoverImage
+          alt=""
+          className="size-full object-cover"
+          key={src}
+          src={src}
+        />
+      ) : (
+        <img
+          alt=""
+          className={cn(
+            "size-full",
+            page ? "bg-white object-contain" : "object-cover",
+          )}
+          src={src}
+        />
+      )}
     </Button>
   ) : (
     <span
@@ -844,9 +893,9 @@ const FileLine = ({
             Weak
           </span>
         )}
-        <span className="truncate text-muted-foreground">
+        <TruncatedText className="truncate text-muted-foreground">
           {result.plugin_name}
-        </span>
+        </TruncatedText>
       </span>
     );
   }
@@ -924,19 +973,12 @@ const FileMenu = ({
   const setDetails = useSetUploadDetailsFile();
   const { match } = view;
   const file = fileOf(upload, match);
-  const main = includedFiles(upload, book.id).filter((f) => !f.supplement);
-  const units = new Set(
-    main.map((f) =>
-      f.upload_audiobook_id === null
-        ? `file-${f.id}`
-        : `audiobook-${f.upload_audiobook_id}`,
-    ),
-  );
+  const units = mainUnits(upload, book.id);
   const canSupplement =
-    units.size > 1 &&
+    units.length > 1 &&
     !!file &&
     file.upload_audiobook_id === null &&
-    main.some((f) => f.id === file.id && f.can_be_main);
+    units.some((u) => u.files.some((f) => f.id === file.id && f.can_be_main));
   const canSkip = !upload.matches_skipped;
   // A Book that joins one in a library keeps that Book's details.
   const canLead =
@@ -1166,9 +1208,9 @@ const FileCompare = ({
         >
           {view.label}
         </Badge>
-        <span className="truncate font-medium">
+        <TruncatedText className="truncate font-medium">
           {fileOf(upload, match)?.name}
-        </span>
+        </TruncatedText>
         <FileMarks match={match} skipped={skipped} />
         {!skipped && (
           <Button
@@ -1230,6 +1272,7 @@ const FileCompare = ({
                   muted={!!view.newCover}
                   onOpen={() => onCover(images, 0)}
                   src={view.currentCover}
+                  stored
                 />
               </td>
               <td className={cell}>

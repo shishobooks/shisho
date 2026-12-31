@@ -7,7 +7,14 @@ import { cn } from "@/libraries/utils";
 
 const Pill = ({ to, children }: { to: string | null; children: ReactNode }) => {
   const badge = (
-    <Badge className={cn(to && "hover:bg-secondary/70")} variant="secondary">
+    // A long one, as an identifier, wraps inside its column.
+    <Badge
+      className={cn(
+        "max-w-full whitespace-normal wrap-anywhere",
+        to && "hover:bg-secondary/70",
+      )}
+      variant="secondary"
+    >
       {children}
     </Badge>
   );

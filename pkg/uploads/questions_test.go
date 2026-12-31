@@ -525,6 +525,93 @@ func TestUpload_SupplementPDFMovedIntoABookBecomesOne(t *testing.T) {
 	assert.False(t, file(t, resp, "Atlas.pdf").Supplement)
 }
 
+func TestUpload_SupplementPDFAddedToALibraryBookBecomesOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	seeded := f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	path := testgen.GeneratePDF(t, t.TempDir(), "Supplement.pdf", testgen.PDFOptions{Title: "Workbook"})
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	// From "Add files" on the Book's page.
+	rec := f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{BookID: &seeded.ID, Files: []uploads.CreateUploadFile{{Name: "Supplement.pdf", Size: info.Size()}}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	resp := f.sendAll(decode[uploads.UploadResponse](t, rec), source{path: path})
+	assert.True(t, file(t, resp, "Supplement.pdf").Supplement)
+}
+
+func TestUpload_SupplementPDFOfABookSaidToBeALibraryBookBecomesOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	f.seed(filepath.Join(f.libDir, "Dune"), "Dune", func(dir string) { dune(t, dir) })
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{Title: "Dune", Author: "Frank Herbert"})},
+		{path: supplementPDF(t, src)},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	b := book(t, resp, "Dune")
+	require.NotNil(t, b.MatchBookID)
+	// A Book of PDFs alone has nothing for it to be a supplement of.
+	require.False(t, file(t, resp, "Supplement.pdf").Supplement)
+
+	resp = f.answer(resp, b.ID, models.UploadBookAnswerExisting)
+	assert.True(t, file(t, resp, "Supplement.pdf").Supplement)
+	assert.False(t, file(t, resp, "Dune.pdf").Supplement)
+}
+
+func TestUpload_SupplementPDFMadeMainStaysMainWhenItsBookMoves(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src)},
+		{path: supplementPDF(t, src)},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	s := file(t, resp, "Supplement.pdf")
+	require.True(t, s.Supplement)
+	resp = f.change(fmt.Sprintf("/files/%d/role", s.ID), uploads.RolePayload{ChangePayload: at(resp), Supplement: false})
+
+	neuromancer := book(t, resp, "Neuromancer")
+	resp = f.moveBook(resp, *s.UploadBookID, uploads.MoveBookPayload{UploadBookID: &neuromancer.ID})
+	s = file(t, resp, "Supplement.pdf")
+	assert.Equal(t, neuromancer.ID, *s.UploadBookID)
+	assert.False(t, s.Supplement)
+}
+
+func TestUpload_LeftOutCopyIsNoMainFileForASupplementPDF(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{notOrganized: true})
+	seedDir := filepath.Join(f.libDir, "Dune")
+	f.seed(seedDir, "Dune", func(dir string) { dune(t, dir) })
+	src := t.TempDir()
+	// An exact copy of the library's EPUB, left out, beside PDFs alone.
+	copied := filepath.Join(src, "Dune.epub")
+	data, err := os.ReadFile(filepath.Join(seedDir, "Dune.epub"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(copied, data, 0o644))
+	sources := []source{
+		{path: copied},
+		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{Title: "Dune", Author: "Frank Herbert"})},
+		{path: supplementPDF(t, src)},
+	}
+	resp := f.create(sources...)
+	resp = f.sendAll(resp, sources[:2]...)
+	epub := file(t, resp, "Dune.epub")
+	require.True(t, epub.AskingCopy)
+	resp = f.answerCopy(resp, epub.ID, models.UploadCopyAnswerLeaveOut)
+	b := bookByID(t, resp, *file(t, resp, "Dune.pdf").UploadBookID)
+	require.Equal(t, b.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	resp = f.answer(resp, b.ID, models.UploadBookAnswerNew)
+
+	// Arriving after, it joins a Book whose one main file is a PDF, which
+	// it can't be a supplement of.
+	resp = f.sendAll(resp, sources[2])
+	require.Equal(t, b.ID, *file(t, resp, "Supplement.pdf").UploadBookID)
+	assert.False(t, file(t, resp, "Supplement.pdf").Supplement)
+}
+
 func TestUpload_FolderFilesArrivingAfterTheirBookIsAddedJoinIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})
@@ -1600,6 +1687,35 @@ func TestUpload_AsksAgainWhenTheChosenBookIsLost(t *testing.T) {
 	assert.Equal(t, 1, resp.QuestionsLeft)
 }
 
+func TestUpload_MovesNothingIntoAnAddedBookTheUserLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	annex := f.addLibrary("Annex", false)
+	f.user = f.insertUser("both", models.RoleLibrarian, &f.lib.ID)
+	_, err := f.db.NewInsert().Model(&models.UserLibraryAccess{UserID: f.user.ID, LibraryID: &annex.ID}).Exec(f.ctx)
+	require.NoError(t, err)
+	src := t.TempDir()
+	sources := []source{
+		{path: dune(t, src)},
+		{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+	}
+	duneBook := book(t, f.sendAll(f.create(sources...), sources[0]), "Dune")
+	f.patch(fmt.Sprintf("/books/%d", duneBook.ID), uploads.SetDestinationPayload{ChangePayload: at(f.current()), LibraryID: annex.ID, LibraryPathID: annex.LibraryPaths[0].ID})
+	f.addArriving("Neuromancer.epub")
+	resp := f.sendAll(f.current(), sources[1])
+	require.Equal(t, models.UploadBookStatusAdded, bookByID(t, resp, duneBook.ID).Status)
+
+	_, err = f.db.NewDelete().Model((*models.UserLibraryAccess)(nil)).Where("user_id = ?", f.user.ID).Where("library_id = ?", annex.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	resp = f.current()
+	path := fmt.Sprintf("/api/uploads/current/files/%d/move", file(t, resp, "Neuromancer.epub").ID)
+	rec := f.do(f.user, http.MethodPost, path, uploads.MovePayload{ChangePayload: at(resp), UploadBookID: &duneBook.ID})
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	path = fmt.Sprintf("/api/uploads/current/books/%d/move", *file(t, resp, "Neuromancer.epub").UploadBookID)
+	rec = f.do(f.user, http.MethodPost, path, uploads.MoveBookPayload{ChangePayload: at(resp), UploadBookID: &duneBook.ID})
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
 func TestUpload_AsksAboutTheBookItsCopyIsIn(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{notOrganized: true})
@@ -1735,9 +1851,11 @@ func TestUpload_MovesEveryFileOfABookIntoAnother(t *testing.T) {
 	rec = f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/books/%d/move", duneBook.ID), uploads.MoveBookPayload{ChangePayload: at(resp), UploadBookID: &neuromancer.ID, BookID: &seeded.ID})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 
-	// Into itself changes nothing.
+	// Into itself changes nothing, not even the revision.
+	before := resp.Revision
 	resp = f.moveBook(resp, duneBook.ID, uploads.MoveBookPayload{UploadBookID: &duneBook.ID})
 	assert.Equal(t, duneBook.ID, *file(t, resp, "Dune.epub").UploadBookID)
+	assert.Equal(t, before, resp.Revision)
 
 	// Every file of Dune goes to Neuromancer's Book, its Tracks together,
 	// and the supplement stays one.

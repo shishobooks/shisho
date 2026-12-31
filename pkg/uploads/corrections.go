@@ -51,6 +51,11 @@ func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, pay
 		if *book.MatchBookID != payload.MatchBookID {
 			return ErrStale
 		}
+		r, err := s.loadReview(ctx, tx, upload)
+		if err != nil {
+			return err
+		}
+		before := pdfSupplementsBefore(r)
 		book.Answer, book.UpdatedAt = &payload.Answer, s.now()
 		book.TargetBookID = nil
 		if payload.Answer == models.UploadBookAnswerExisting {
@@ -72,8 +77,12 @@ func (s *Service) Answer(ctx context.Context, user *models.User, bookID int, pay
 		// An answer is the user's own: a Book that couldn't be added for
 		// a question that's now answered says nothing more.
 		book.Error = nil
-		_, err = tx.NewUpdate().Model(book).Column("answer", "target_book_id", "error", "updated_at").WherePK().Exec(ctx)
-		return errors.WithStack(err)
+		if _, err := tx.NewUpdate().Model(book).Column("answer", "target_book_id", "error", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		// Joining a library's Book, its PDFs named like supplements are
+		// supplements, as a scan of that Book's folder would make them.
+		return s.demotePDFSupplements(ctx, tx, upload, before, map[int]bool{})
 	})
 	return s.afterChange(ctx, user, resp, err, []int{bookID})
 }
@@ -266,7 +275,7 @@ func (s *Service) Move(ctx context.Context, user *models.User, fileID int, paylo
 			return err
 		}
 		if from != nil && from.ID == to.ID {
-			return nil
+			return errUnchanged
 		}
 
 		// An audiobook's Track moves with the rest of its Tracks.
@@ -315,7 +324,7 @@ func (s *Service) MoveBook(ctx context.Context, user *models.User, bookID int, p
 			return err
 		}
 		if from.ID == to.ID {
-			return nil
+			return errUnchanged
 		}
 		// Every file it has, an audiobook's Tracks in play order.
 		var moving []*models.UploadFile
@@ -376,8 +385,9 @@ func (s *Service) moveTarget(ctx context.Context, tx bun.Tx, upload *models.Uplo
 	case models.UploadBookStatusReview:
 		return to, nil
 	case models.UploadBookStatusAdded:
-		if to.BookID == nil {
-			// The Book it became was deleted since.
+		if to.BookID == nil || r.unreachable[*to.BookID] {
+			// The Book it became was deleted since, or is in a library the
+			// user can no longer reach.
 			return nil, ErrLibraryBookNotFound
 		}
 		// Added already: the files go to the Book it became.
@@ -417,7 +427,10 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 	}
 	// A PDF named like a supplement moved into a Book with a main file
 	// that isn't a PDF is one of its supplements, as it would be had it
-	// been grouped there.
+	// been grouped there. One that's a main file of a Book that already
+	// has such a file is one only because the user made it one, which
+	// holds wherever it goes.
+	madeMain := from != nil && r.hasNonPDFMain(from)
 	joinsBook := !separate && r.hasNonPDFMain(to)
 	for _, f := range moving {
 		if !separate && !f.Supplement && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
@@ -434,7 +447,7 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 			f.Supplement = true
 		case separate:
 			f.Supplement = false
-		case joinsBook && mainType(f) == models.FileTypePDF &&
+		case joinsBook && !madeMain && mainType(f) == models.FileTypePDF &&
 			fileutils.LooksLikePDFSupplement(f.Name, s.cfg.PDFSupplementFilenames):
 			f.Supplement = true
 		}

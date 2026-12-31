@@ -1376,6 +1376,32 @@ describe("BookDetailBody file rows", () => {
     expect(within(dialog).getByAltText("Deluxe cover")).toBeInTheDocument();
   });
 
+  it("shows a coverless comic's first page large, as a thumbnail", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          {
+            ...epub,
+            file_type: "cbz",
+            display_name: "Saga",
+            cover_image_filename: undefined,
+            page_count: 20,
+          },
+        ],
+      } as Book,
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "View first page of Saga" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Saga" });
+    expect(
+      within(dialog).getByAltText("Saga first page").getAttribute("src"),
+    ).toMatch(/[?&]size=\d+/);
+  });
+
   it("offers no cover view for a file without a cover", () => {
     renderBody();
 

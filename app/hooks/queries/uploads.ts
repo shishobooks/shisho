@@ -378,7 +378,10 @@ export const useMoveUploadBook = () =>
     }),
   );
 
-/** Makes a file a supplement of its Book, or a main file. */
+/**
+ * Makes a file a supplement of its Book, or a main file, which changes
+ * whether it has a match.
+ */
 export const useSetUploadFileRole = () =>
   useUploadChange<{ fileId: number; supplement: boolean }>(
     ({ fileId, supplement }, at) =>
@@ -386,6 +389,8 @@ export const useSetUploadFileRole = () =>
         ...at,
         supplement,
       }),
+    undefined,
+    MATCH_CHANGES,
   );
 
 /** Makes each Track of an audiobook a File of its own. */
@@ -713,4 +718,6 @@ export const useSetUploadDetailsFile = () =>
         ...at,
         file_id: fileId,
       }),
+    undefined,
+    MATCH_CHANGES,
   );

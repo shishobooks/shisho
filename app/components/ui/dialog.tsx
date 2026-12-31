@@ -35,8 +35,16 @@ const Dialog = ({
     };
   }, []);
 
+  // A dialog opened inside a FormDialog closes itself from its X, never the
+  // form around it, which provides its own context again inside.
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props} />
+    <FormDialogContext.Provider value={null}>
+      <DialogPrimitive.Root
+        open={open}
+        onOpenChange={onOpenChange}
+        {...props}
+      />
+    </FormDialogContext.Provider>
   );
 };
 

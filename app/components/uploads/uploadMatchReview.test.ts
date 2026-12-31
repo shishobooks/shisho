@@ -242,6 +242,65 @@ describe("upload matches", () => {
     expect(summary.more).toBe(1);
   });
 
+  it("shows a comic's series volume and range as the book page does", () => {
+    const book = preview();
+    const comic = { ...book, files: [{ ...book.files![0], file_type: "cbz" }] };
+    const [series] = fileChanges(
+      comic as Book,
+      match(),
+      {
+        book_id: 0,
+        fields: {
+          series: [
+            {
+              name: "Saga",
+              number: 1,
+              series_number_end: 3,
+              series_number_unit: "volume",
+            },
+          ],
+        },
+        plugin_scope: "local",
+        plugin_id: "alpha",
+      },
+      () => "",
+    );
+    expect(series).toMatchObject({ key: "series", to: "Saga Vol. 1-3" });
+  });
+
+  it("shows the Book's fields as Add leaves them, the later file's last", () => {
+    const payload = (fields: Record<string, unknown>) => ({
+      book_id: 0,
+      fields,
+      plugin_scope: "local",
+      plugin_id: "alpha",
+    });
+    const summary = summarizeChanges(
+      preview(),
+      [
+        // Listed before the file that sets the Book's details, which Add
+        // applies first.
+        {
+          match: match({ upload_file_id: 2, sets_book: false }),
+          payload: payload({ title: "Dune (Ace)", publisher: "Ace" }),
+        },
+        {
+          match: match(),
+          payload: payload({ title: "Dune", publisher: "Chilton" }),
+        },
+      ],
+      () => "",
+    );
+    expect(summary.shown).toEqual([
+      {
+        key: "title",
+        label: "Title",
+        from: "Dune: Deluxe Edition",
+        to: "Dune (Ace)",
+      },
+    ]);
+  });
+
   it("names the first changes when none of the main fields change", () => {
     const summary = summarizeChanges(
       preview(),

@@ -67,6 +67,7 @@ import {
   formatYear,
   getFilename,
 } from "@/utils/format";
+import { pageThumbnailSize } from "@/utils/pageUrl";
 import { getReadingAction } from "@/utils/readingAction";
 import { formatProgress } from "@/utils/readingStatus";
 
@@ -290,6 +291,7 @@ const BookFileRow = ({
   const isListen = readingAction === "listen";
   const image = useFileImage(file, getCoverUrl);
   const coverUrl = image?.url ?? null;
+  const viewerSize = pageThumbnailSize(1024);
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3 sm:flex-nowrap">
       {/* A fixed slot, so names line up whatever each cover's shape. */}
@@ -538,7 +540,10 @@ const BookFileRow = ({
           images={[
             {
               label: "Cover",
-              src: coverUrl,
+              // A page as large as the viewer shows it, not the whole page
+              // only the readers load.
+              src:
+                (viewerSize && image?.thumbnailUrl?.(viewerSize)) || coverUrl,
               alt: image?.isPage ? `${name} first page` : `${name} cover`,
               page: image?.isPage,
             },

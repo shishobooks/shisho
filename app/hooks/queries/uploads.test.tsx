@@ -56,6 +56,7 @@ const uploadWith = (status: UploadBookStatus): UploadResponse => ({
       takes_copies: status === "review",
       metadata: "identify",
       details_file_id: null,
+      details_order: [],
     },
   ],
   files: [],

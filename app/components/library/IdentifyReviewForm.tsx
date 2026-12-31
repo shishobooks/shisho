@@ -151,11 +151,13 @@ interface IdentifyReviewFormProps {
   fileCaption?: React.ReactNode;
   /** Shown under the header, as a switcher between a Book's Files. */
   aboveReview?: React.ReactNode;
-  /**
-   * What the submit button says in place of "Apply", as an Upload's
-   * "Accept", which keeps the choice even when it changes nothing.
-   */
+  /** What the submit button says in place of "Apply", as an Upload's "Accept". */
   submitLabel?: string;
+  /**
+   * Whether it can be submitted when it changes nothing, as an Upload's
+   * Accept, which keeps the choice of a match all the same.
+   */
+  allowUnchanged?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -354,6 +356,7 @@ export function IdentifyReviewForm({
   fileCaption,
   aboveReview,
   submitLabel,
+  allowUnchanged = false,
 }: IdentifyReviewFormProps) {
   const filePageUrl = useFilePageUrl();
   // Prefixes the ids that link each FieldRow label to its control.
@@ -2118,7 +2121,7 @@ export function IdentifyReviewForm({
           <Button
             disabled={
               applying ||
-              (totalChanges === 0 && !submitLabel) ||
+              (totalChanges === 0 && !allowUnchanged) ||
               titleValidationError !== undefined ||
               seriesValidationError !== undefined ||
               genresPending ||

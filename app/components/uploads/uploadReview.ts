@@ -12,7 +12,6 @@ import type {
   UploadResponse,
   UploadTrackSlot,
 } from "@/types";
-import { coverRank } from "@/utils/fileTypes";
 import { fileTypeLabel, formatCount, formatList } from "@/utils/format";
 
 /**
@@ -480,19 +479,3 @@ export const fileLabels = (
   }
   return labels;
 };
-
-/**
- * Orders a Book's main files as the server picks the one that sets its
- * details (pkg/uploads/details.go): the one the user chose, then by the
- * rank covers are picked by, then as they arrived.
- */
-export const byDetailsOrder =
-  (chosen: number | null) => (a: UploadFileResponse, b: UploadFileResponse) =>
-    Number(b.id === chosen) - Number(a.id === chosen) ||
-    coverRank(addedType(a) ?? "") - coverRank(addedType(b) ?? "") ||
-    a.position - b.position;
-
-/** Whether a Library takes a Book's cover from an audiobook first. */
-export const audiobookCoversFirst = (coverAspectRatio: string | undefined) =>
-  coverAspectRatio === "audiobook" ||
-  coverAspectRatio === "audiobook_fallback_book";

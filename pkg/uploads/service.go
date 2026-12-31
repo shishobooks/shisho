@@ -381,16 +381,23 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		// A choice that no longer stands isn't shown as one.
 		shown := *b
 		shown.DetailsFileID = r.chosenDetails(b)
+		details := r.detailsFiles(b)
+		slices.SortStableFunc(details, r.detailsOrder(b))
+		order := make([]int, 0, len(details))
+		for _, f := range details {
+			order = append(order, f.ID)
+		}
 		resp.Books = append(resp.Books, UploadBookResponse{
-			UploadBook:  shown,
-			Question:    question,
-			Asking:      asking,
-			LeftOut:     r.bookLeftOut(b),
-			Converting:  r.converting(b),
-			Blocked:     r.blocked(b),
-			Addable:     r.addable(b),
-			TargetLost:  b.Status == models.UploadBookStatusReview && r.targetLost(b),
-			TakesCopies: r.takesCopies(b),
+			UploadBook:   shown,
+			Question:     question,
+			Asking:       asking,
+			LeftOut:      r.bookLeftOut(b),
+			Converting:   r.converting(b),
+			Blocked:      r.blocked(b),
+			Addable:      r.addable(b),
+			TargetLost:   b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			TakesCopies:  r.takesCopies(b),
+			DetailsOrder: order,
 		})
 		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {

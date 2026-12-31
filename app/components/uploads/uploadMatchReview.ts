@@ -5,8 +5,10 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import {
   currentValues,
+  fieldScope,
   findFile,
   reviewPayload,
+  type FieldKey,
   type IdentifyDraft,
 } from "@/components/library/identify-review";
 import { bestMatch } from "@/components/library/identify-utils";
@@ -18,6 +20,7 @@ import type {
   Book,
   File,
   PluginApplyPayload,
+  SeriesNumberUnit,
   TakenMatch,
   UploadMatchResponse,
 } from "@/types";
@@ -28,7 +31,7 @@ import {
   formatMetadataFieldLabel,
   METADATA_FIELD_LABELS,
 } from "@/utils/format";
-import { formatSeriesNumber } from "@/utils/seriesNumber";
+import { seriesNumberLabel } from "@/utils/seriesNumber";
 
 /** The result a File's match uses: the one picked, else the best. */
 export const resultOf = (
@@ -182,13 +185,26 @@ const nameItems = (list: unknown): string[] =>
       )
     : [];
 
-const seriesText = (list: unknown) =>
+// As the book page shows a series: its number, a range, or a comic's
+// volume or chapter.
+const seriesText = (list: unknown, fileType?: string) =>
   Array.isArray(list)
     ? list
-        .map((s: { name: string; number?: number }) =>
-          s.number != null
-            ? `${s.name} #${formatSeriesNumber(s.number, null, null, null)}`
-            : s.name,
+        .map(
+          (s: {
+            name: string;
+            number?: number;
+            series_number_end?: number;
+            series_number_unit?: SeriesNumberUnit;
+          }) => {
+            const number = seriesNumberLabel(
+              s.number,
+              s.series_number_end,
+              s.series_number_unit,
+              fileType,
+            );
+            return number ? `${s.name} ${number}` : s.name;
+          },
         )
         .join(", ")
     : "";
@@ -304,9 +320,13 @@ export const fileChanges = (
               current.series.map((s) => ({
                 name: s.name,
                 number: s.number === "" ? undefined : Number(s.number),
+                series_number_end:
+                  s.numberEnd === "" ? undefined : Number(s.numberEnd),
+                series_number_unit: s.unit === "" ? undefined : s.unit,
               })),
+              file?.file_type,
             ) || undefined,
-          to: seriesText(value),
+          to: seriesText(value, file?.file_type),
         });
         break;
       case "identifiers":
@@ -374,10 +394,10 @@ export const summarizeChanges = (
 ) => {
   const shown: MatchChange[] = [];
   const rest: MatchChange[] = [];
-  const seen = new Set<string>();
   let more = 0;
-  // The File that sets the Book's details first, so its value is the one
-  // shown for a field two Files change.
+  // In the order Add applies them: the File that sets the Book's details
+  // first, so a later File whose Book fields are ticked has the Book's
+  // last word on them. A field of the File's own shows the first File's.
   const ordered = [...payloads].sort(
     (a, b) => Number(b.match.sets_book) - Number(a.match.sets_book),
   );
@@ -394,9 +414,10 @@ export const summarizeChanges = (
         more++;
         continue;
       }
-      if (seen.has(change.key)) continue;
-      seen.add(change.key);
-      (HEADLINE.has(change.key) ? shown : rest).push(change);
+      const list = HEADLINE.has(change.key) ? shown : rest;
+      const at = list.findIndex((c) => c.key === change.key);
+      if (at < 0) list.push(change);
+      else if (fieldScope(change.key as FieldKey) === "book") list[at] = change;
     }
   }
   const named = shown.every((c) => c.key === "cover") ? rest.slice(0, 2) : [];
