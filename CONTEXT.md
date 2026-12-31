@@ -187,6 +187,10 @@ _Avoid_: public link, guest link, share (alone, which is ambiguous with list sha
 A grant of a **List** to a named user at a permission level (viewer, editor, manager). It never grants library access and requires the recipient to log in.
 _Avoid_: share (alone)
 
+**Annotation Share**:
+A grant of one user's **Annotations** in one **Book**, those made before it and after, to one named user, who sees them, marked with who made them, but can't change them. The recipient sees them only while they can reach the Book's library, since it never grants library access, and can hide one person's Annotations in a Book. **Unlinked Annotations** are never shared. Revoking it hides them again.
+_Avoid_: share (alone), shared highlights (an Annotation Share also covers Bookmarks)
+
 ### Accounts
 
 **Invite Link**:
@@ -235,9 +239,21 @@ _Avoid_: manga mode, RTL mode
 Where one user is within one **File**: a location in the text for a **Reflowable** File, a page for a **Page-based** one, a time for an audiobook, along with how far through the File that is. It belongs to the File, so a Book's ebook and audiobook each keep their own. One from a linked **Unrecognized book** is only how far through, with no location (ADR 0017).
 _Avoid_: progress (alone), bookmark, location
 
+**Annotation**:
+A **Bookmark** or a **Highlight**: something one user marked in one **File** to come back to. It belongs to the File it was made in, and every copy delivered of that File, such as a KePub made from an EPUB, shares it; another File of the same **Book**, such as a different edition, doesn't show it in the reader. It is private to the user unless they share the Book's Annotations through an **Annotation Share**. When its File is deleted, a Highlight, or a Bookmark with a note, becomes an **Unlinked Annotation**; a Bookmark with no note goes with the File, unless a note for it arrives later. Making, moving, or opening one in Shisho's readers, and syncing one, never moves the user's **Reading Position**, finishes a **Read-through**, or counts as reading time.
+_Avoid_: mark, clipping (a clipping is what an export or another app's file holds, not what Shisho keeps), note (alone, which in the reader also means a footnote)
+
 **Bookmark**:
-A moment in one audiobook **File** that one user marked to come back to, with an optional note. Private to the user, and kept until they delete it. A File can have many, unlike its single **Reading Position**.
-_Avoid_: clip, marker, highlight (a highlight marks text, not a moment)
+An **Annotation** at one point in a **File**: a moment in an audiobook, a place in the text of a **Reflowable** File, or a page of a **Page-based** one, with an optional note. A File can have many, unlike its single **Reading Position**. A note with no text marked is a Bookmark.
+_Avoid_: clip, marker, highlight (a highlight marks a passage, not a point)
+
+**Highlight**:
+An **Annotation** on a passage of text in a **Reflowable** File, from where it starts to where it ends, with a color and an optional note. It keeps the text it marks, so it still reads sensibly where the passage can no longer be found.
+_Avoid_: quote, clipping, underline (a style some readers draw it in)
+
+**Unlinked Annotation**:
+An **Annotation** whose **File** was deleted. It keeps its text, or its page or moment, its note and color, its chapter, and its Book's title and authors, and stays until the user links it to a File or deletes it. Linking places it by its text, page, or moment, and one whose passage can't be found stays listed in that File without being drawn. Shisho links it on its own only to a File whose content is identical to the one it was made in (for a **Reflowable** File, the same text); otherwise it only suggests.
+_Avoid_: orphaned highlight, detached annotation
 
 **Reading Session**:
 One stretch of time a user spent reading or listening to a **File**, from when it started to when it ended, and how far through the File it began and finished. Its time is how long the user actually spent, which can be less than the span when they paused within it or when the reader caps the time counted on one page. One from a **History Import** may know only the day it happened, not the time of day, and one whose book has no File in Shisho has no File. It belongs to at most one **Read-through**, normally the one underway at the time; time spent in a Book with none underway, such as looking something up in a finished one or a **Reference** one, still counts toward reading time.
@@ -287,9 +303,10 @@ _Avoid_: sample library, fixtures (those are test data)
 - A user has one set of default **Delivery Rules**, which follow Shisho's built-in rules until edited; a **Device** follows them, follows its Device type's preset, or has its own, except a **Shisho app** Device, which has none
 - An admin creates many **Invite Links**; an **Invite Link** adds at most one user
 - A **Book** has many **Share Links**; a **Share Link** belongs to exactly one **Book** and is created by one user
+- A user has at most one **Annotation Share** per **Book** and recipient; an **Annotation Share** covers one user's **Annotations** in one Book
 - An **Upload** belongs to one user, and its **Books** may go to several **Libraries**
 - A user has at most one **Reading Status** and one **Rating** per **Book**, many **Read-throughs** per Book (at most one underway, and none underway while the Book is **Reference**), and one **To Read** queue
-- A user has at most one **Reading Position** per **File**, and many **Bookmarks** per audiobook File
+- A user has at most one **Reading Position** per **File**, and many **Annotations** per File (**Highlights** only in a **Reflowable** one)
 - A **Read-through** belongs to at most one **Book**; one that belongs to none is an **Unlinked Read-through**
 - A **Read-through** has many **Reading Sessions**, each on at most one **File**; a **Reading Session** belongs to at most one Read-through
 - A **Resource** (series, person, genre, tag, publisher) has many **Aliases**
