@@ -98,6 +98,9 @@ _Avoid_: primary cover, default cover, canonical cover
 One reading app on one piece of hardware, however it connects to Shisho. A Kobo running both Kobo's own reader and KOReader is two Devices, while Kobo's reader syncing and also using the eReader browser is one Device with two connections. A Device belongs to one user, and its Device type (such as Kobo or Kindle) limits the File Types it can receive and supplies preset **Delivery Rules**. A **Shisho app** Device is the exception: its Device type sets no limit on File Types, it has no Delivery Rules, and it always covers every Library its user can access.
 _Avoid_: client, connection, API key (the credential is part of the Device, not the Device itself)
 
+**Pocket reader**:
+A dedicated e-reader small enough to carry in a pocket, such as an EEGOREAD A4. Each reading app on it, whether Shisho's own or another such as CrossPoint or CrossInk, counts as one **Device** even when it connects separately to download Books and sync reading history.
+
 **KOReader plugin**:
 Shisho's add-on for KOReader. It signs into a Shisho server as a KOReader **Device**, and into several servers at once as a separate Device on each. It keeps that server's reading record: **Reading Positions**, **Reading Sessions** as KOReader timed them, Read-through outcomes, and **Ratings**. It holds them on the device while offline and sends them when it next connects. It replaces KOReader's built-in progress sync, which Shisho still accepts from a KOReader Device without the plugin.
 _Avoid_: Shisho plugin, sync plugin (a plugin in Shisho runs on the server)
