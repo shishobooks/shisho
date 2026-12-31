@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32s3)
+set(EXTRA_COMPONENT_DIRS /sdk)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+idf_build_set_property(COMPILE_DEFINITIONS "FREEINK_DEVICE_EEGO_A4=1" APPEND)
+idf_build_set_property(COMPILE_DEFINITIONS "EINK_DISPLAY_SINGLE_BUFFER_MODE=1" APPEND)
+project(pages)
+idf_component_get_property(sdk_target sdk COMPONENT_LIB)
+# RAM builds use the panel default without linking the SDK NVS history.
+get_target_property(srcs ${sdk_target} SOURCES)
+list(FILTER srcs EXCLUDE REGEX "/UcVcom.cpp$")
+set_property(TARGET ${sdk_target} PROPERTY SOURCES "${srcs}")
+# IDF omits these in pure RAM mode but its SPI master references both.
+idf_component_get_property(mm_target esp_mm COMPONENT_LIB)
+target_sources(${mm_target} PRIVATE "$ENV{IDF_PATH}/components/esp_mm/esp_cache_msync.c")
+idf_component_get_property(hal_target hal COMPONENT_LIB)
+target_sources(${hal_target} PRIVATE "$ENV{IDF_PATH}/components/hal/cache_hal.c")

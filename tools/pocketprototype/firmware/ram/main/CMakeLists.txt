@@ -1,0 +1,18 @@
+if("$ENV{A4_TOUCH}" STREQUAL "ON")
+    idf_component_register(SRCS "../../native/main/panel.cpp" INCLUDE_DIRS "/out" EMBED_FILES "/out/touch.bin"
+                           REQUIRES esp_driver_i2c esp_driver_gpio esp_system esp_timer)
+    return()
+endif()
+if("$ENV{A4_STALL}" STREQUAL "ON")
+    idf_component_register(SRCS "stall.cpp" REQUIRES esp_system)
+    return()
+endif()
+if("$ENV{A4_SIGNED}" STREQUAL "ON")
+    idf_component_register(SRCS "signed.cpp" INCLUDE_DIRS "../../native/main" REQUIRES mbedtls esp_system esp_timer)
+    return()
+endif()
+idf_component_register(SRCS "probe.cpp" INCLUDE_DIRS "../../../common"
+                       REQUIRES esp_driver_i2c esp_driver_gpio esp_system)
+if(A4_RECOVERY)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE A4_RECOVERY=1)
+endif()

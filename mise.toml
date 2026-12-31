@@ -183,6 +183,136 @@ run = "mkdir -p ./tmp && pnpm e2e:chromium"
 description = "Run E2E tests in Firefox"
 run = "mkdir -p ./tmp && pnpm e2e:firefox"
 
+[tasks.pocket]
+description = "Open the experimental pocket reader (mise pocket -- --help for controls)"
+run = "bash tools/pocketprototype/desktop/run.sh"
+
+[tasks."pocket:a4"]
+description = "Cross-compile and verify the local ESP32-S3 diagnostic image in Docker (never flashes)"
+run = "bash tools/pocketprototype/firmware/build.sh"
+
+[tasks."pocket:a4:native"]
+description = "Build and scan the QEMU or unconfirmed USB probe without connecting to the A4"
+run = "bash tools/pocketprototype/firmware/native/build.sh"
+
+[tasks."test:pocket:boot"]
+description = "Exercise the backed-up A4 bootloader in private ESP32-S3 emulation"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+: "${SHISHO_A4_BACKUP:?Set SHISHO_A4_BACKUP to the absolute directory containing both private stock reads}"
+bash tools/pocketprototype/firmware/native/build.sh
+bash tools/pocketprototype/firmware/native/build.sh trial
+bash tools/pocketprototype/firmware/native/build.sh update
+bash tools/pocketprototype/firmware/native/build.sh https
+bash tools/pocketprototype/firmware/native/build.sh wifi
+bash tools/pocketprototype/firmware/native/build.sh panel
+bash tools/pocketprototype/firmware/native/build.sh live
+./scripts/go-check.sh test -count=1 -tags pocketqemu -v -run '^(TestA4Boot|TestWiFiOrigin|TestUpgradeOrigin)$' ./tools/pocketprototype/preflight
+"""
+
+[tasks."pocket:a4:ram"]
+description = "Build and check the temporary A4 bus probe without connecting to a device"
+run = "bash tools/pocketprototype/firmware/ram/build.sh"
+
+[tasks."pocket:a4:pages"]
+description = "Build a RAM-only A4 panel test from desktop captures or a TrueType font and text"
+run = "bash tools/pocketprototype/firmware/pages/build.sh"
+
+[tasks."pocket:a4:card"]
+description = "Build the read-only SD and external RAM trial for the frontlit A4"
+run = "bash tools/pocketprototype/firmware/card/build.sh"
+
+[tasks."pocket:a4:trip"]
+description = "Build the private, SD-writing A4 trial locally (never flashes)"
+run = "bash tools/pocketprototype/firmware/trip/build.sh"
+
+[tasks."pocket:a4:handoff"]
+description = "Check A4 visits and positions against a temporary loopback Shisho server"
+env = { TZ = "America/Chicago", CI = "true" }
+run = "bash tools/pocketprototype/firmware/card/handoff.sh"
+
+[tasks."pocket:a4:check-text"]
+description = "Check the A4 serial log against a separate FreeType render of the passage"
+run = "bash tools/pocketprototype/firmware/pages/check-text.sh"
+
+[tasks."pocket:a4:tools"]
+description = "Prepare a local esptool environment without connecting to a reader"
+run = """
+mise exec python@3.12.15 -- python -m venv tmp/pocket/serial-tools
+tmp/pocket/serial-tools/bin/python -m pip install --disable-pip-version-check -q 'esptool==5.7.0'
+tmp/pocket/serial-tools/bin/esptool version
+"""
+
+[tasks."pocket:a4:verify"]
+description = "Check two A4 flash backups offline, optionally comparing a partition table and application"
+run = "go run ./tools/pocketprototype/preflight"
+
+[tasks."pocket:receiver"]
+description = "Receive synthetic A4 visits on an isolated test LAN (--ip required)"
+run = "go run ./tools/pocketprototype/receiver"
+
+[tasks."test:pocket:ble"]
+description = "Compile the ESP32-S3 BLE HID host example and page-turn bindings without flashing"
+run = "bash tools/pocketprototype/firmware/ble-check.sh"
+
+[tasks."test:pocket:a4"]
+description = "Exercise the backup verifier, firmware trial policy and synthetic visit receiver on the host"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+mkdir -p tmp/pocket
+c++ -std=c++17 -Wall -Wextra -Werror pocket/firmware/a4/touch_test.cpp -o tmp/pocket/touch-test
+tmp/pocket/touch-test
+c++ -std=c++17 -Wall -Wextra -Werror pocket/firmware/a4/press_test.cpp -o tmp/pocket/press-test
+tmp/pocket/press-test
+c++ -std=c++17 -Wall -Wextra -Werror pocket/firmware/a4/pixels_test.cpp -o tmp/pocket/pixels-test
+tmp/pocket/pixels-test
+c++ -std=c++17 -Wall -Wextra -Werror -Itools/pocketprototype/firmware/pages tools/pocketprototype/firmware/host_test.cpp -o tmp/pocket/trial-test
+tmp/pocket/trial-test
+c++ -std=c++17 -Wall -Wextra -Werror -Itools/pocketprototype/common tools/pocketprototype/firmware/trip/test.cpp -o tmp/pocket/trip-test
+tmp/pocket/trip-test
+./scripts/go-check.sh test -count=1 -v ./tools/pocketprototype/receiver ./tools/pocketprototype/preflight ./tools/pocketprototype/firmware/card/fixture
+"""
+
+[tasks."test:pocket"]
+description = "Build the desktop pocket reader and drive it headlessly"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+bash tools/pocketprototype/desktop/run.sh --build
+./scripts/go-check.sh test -tags pocket -count=1 -v ./tools/pocketprototype ./tools/pocketprototype/delivery
+"""
+
+[tasks."test:pocket:dictionary"]
+description = "Run the StarDict checks with KOReader’s GCIDE download"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+bash tools/pocketprototype/desktop/dictionary.sh
+./scripts/go-check.sh test -tags pocket -run "Test(StarDict|KOReaderDictionary)" -count=1 -v ./tools/pocketprototype
+"""
+
+[tasks."test:pocket:books"]
+description = "Download and render twelve Project Gutenberg EPUBs and check passage translation"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+bash tools/pocketprototype/desktop/books.sh
+./scripts/go-check.sh test -tags pocketbooks -count=1 -v ./tools/pocketprototype/delivery
+"""
+
+[tasks."test:pocket:compat"]
+description = "Run the CrossPoint and CrossInk sync clients against a temporary Shisho server"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+bash tools/pocketprototype/protocol/build.sh
+./scripts/go-check.sh test -tags koreaderharness,pocketfirmware -run '^TestPocketFirmware$' -count=1 -v ./tools/koreaderharness
+"""
+
+[tasks."test:pocket:sync"]
+description = "Run the pocket reader and KOReader against a temporary Shisho server (needs Docker)"
+env = { TZ = "America/Chicago", CI = "true" }
+run = """
+bash tools/pocketprototype/desktop/run.sh --build
+./scripts/go-check.sh test -tags pocket,koreaderharness -run '^TestPocket' -count=1 -v ./tools/koreaderharness
+"""
+
 [tasks.koreader]
 description = "Drive a real, headless KOReader in Docker against a running Shisho (mise koreader help)"
 run = "go run ./tools/koreaderharness"

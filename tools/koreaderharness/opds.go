@@ -30,6 +30,10 @@ type opdsLink struct {
 // findAcquisition walks an OPDS catalog, as a person browsing would, for the
 // first book whose title contains title, and returns its download URL.
 func findAcquisition(ctx context.Context, server, username, password, title string) (string, error) {
+	return findAcquisitionWithClient(ctx, http.DefaultClient, server, username, password, title)
+}
+
+func findAcquisitionWithClient(ctx context.Context, client *http.Client, server, username, password, title string) (string, error) {
 	seen := map[string]bool{}
 	queue := []string{strings.TrimRight(server, "/") + "/opds/v1/catalog"}
 	want := strings.ToLower(title)
@@ -41,7 +45,7 @@ func findAcquisition(ctx context.Context, server, username, password, title stri
 		}
 		seen[current] = true
 
-		feed, err := fetchFeed(ctx, current, username, password)
+		feed, err := fetchFeed(ctx, client, current, username, password)
 		if err != nil {
 			return "", err
 		}
@@ -78,13 +82,13 @@ func findAcquisition(ctx context.Context, server, username, password, title stri
 	return "", errors.Errorf("no book titled %q in the catalog", title)
 }
 
-func fetchFeed(ctx context.Context, feedURL, username, password string) (*opdsFeed, error) {
+func fetchFeed(ctx context.Context, client *http.Client, feedURL, username, password string) (*opdsFeed, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	req.SetBasicAuth(username, password)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

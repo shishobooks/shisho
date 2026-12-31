@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32s3)
+set(EXTRA_COMPONENT_DIRS /sdk)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+idf_build_set_property(COMPILE_DEFINITIONS "FREEINK_DEVICE_EEGO_A4=1" APPEND)
+idf_build_set_property(COMPILE_DEFINITIONS "EINK_DISPLAY_SINGLE_BUFFER_MODE=1" APPEND)
+project(shisho-a4)
+# The pinned SDK's UC8279C driver reads the VCOM history through nvs.h.
+idf_component_get_property(sdk_target sdk COMPONENT_LIB)
+target_link_libraries(${sdk_target} PRIVATE idf::nvs_flash)

@@ -66,6 +66,11 @@ type scenario struct {
 
 func newScenario(t *testing.T) *scenario {
 	t.Helper()
+	return newScenarioAt(t, "0.0.0.0:0")
+}
+
+func newScenarioAt(t *testing.T, address string) *scenario {
+	t.Helper()
 	ctx := logger.New().WithContext(context.Background())
 	db := testdb.NewShared(t)
 	base := t.TempDir()
@@ -98,7 +103,7 @@ func newScenario(t *testing.T) *scenario {
 	srv, err := server.New(cfg, db, w, pluginService, pluginManager, broker, cache, cbz, pdf, nil)
 	require.NoError(t, err)
 
-	listener, err := net.Listen("tcp", "0.0.0.0:0")
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	require.NoError(t, err)
 	serve := func(l net.Listener) { _ = srv.Serve(l) }
 	go serve(listener)
@@ -156,7 +161,7 @@ func (s *scenario) down() {
 // up has the server answer again, at the same address.
 func (s *scenario) up() {
 	s.t.Helper()
-	listener, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", s.listener.Addr().(*net.TCPAddr).Port))
+	listener, err := (&net.ListenConfig{}).Listen(s.ctx, "tcp", s.listener.Addr().String())
 	require.NoError(s.t, err)
 	s.listener = listener
 	go s.serve(listener)
@@ -165,7 +170,9 @@ func (s *scenario) up() {
 
 func (s *scenario) getStatus(path string) int {
 	s.t.Helper()
-	resp, err := http.Get(s.url + path)
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.url+path, nil)
+	require.NoError(s.t, err)
+	resp, err := http.DefaultClient.Do(req)
 	require.NoError(s.t, err)
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)

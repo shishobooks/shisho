@@ -1,0 +1,30 @@
+if("$ENV{A4_MODE}" STREQUAL "live")
+    set(probe live.cpp)
+    set(network esp_wifi esp_http_client esp_netif esp_event lwip)
+elseif("$ENV{A4_MODE}" STREQUAL "wifi")
+    set(probe wifi.cpp)
+    set(network esp_wifi esp_http_client esp_netif esp_event lwip)
+elseif("$ENV{A4_MODE}" STREQUAL "panel")
+    set(probe panel.cpp)
+    set(network esp_driver_i2c)
+    set(assets touch.bin)
+elseif(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
+    set(probe trial.cpp)
+elseif("$ENV{A4_MODE}" STREQUAL "https")
+    set(probe https.cpp)
+    set(network esp_eth esp_http_client esp_netif esp_event)
+else()
+    set(probe main.cpp)
+endif()
+idf_component_register(SRCS "${probe}" "banks.cpp" "panel/bus/EpdBus.cpp"
+    "panel/driver/Uc8279cA4Driver.cpp" "ArduinoCompat.cpp"
+    EMBED_FILES ${assets}
+    INCLUDE_DIRS "." "panel" "include"
+    REQUIRES app_update esp_partition esp_driver_gpio esp_driver_spi esp_timer esp_pm mbedtls ${network})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE FREEINK_DEVICE_EEGO_A4=1 EINK_DISPLAY_SINGLE_BUFFER_MODE=1)
+
+if("$ENV{A4_MODE}" STREQUAL "live")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE SHISHO_LIVE=1)
+elseif(NOT CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE SHISHO_EMULATOR=1)
+endif()
