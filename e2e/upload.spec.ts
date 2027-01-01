@@ -2,10 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { expect, getApiBaseURL, request, test } from "./fixtures";
+import { clearPlugins, seedPlugin } from "./plugin-helpers";
 
 const username = "uploadadmin";
 const password = "password123";
 
+// The fixture enricher proposes "Fixture Title" for any EPUB, so the
+// uploaded Book, left on Identify, shows that match on the review step, and
+// adding it applies it.
 test.describe("Uploading books", () => {
   let libraryId: number;
   let bookFile: string;
@@ -14,10 +18,12 @@ test.describe("Uploading books", () => {
     const api = await request.newContext({
       baseURL: getApiBaseURL(browser.browserType().name()),
     });
+    await clearPlugins(api);
     await api.delete("/api/test/ereader");
     await api.delete("/api/test/users");
     await api.post("/api/test/users", { data: { username, password } });
     await api.post("/api/auth/login", { data: { username, password } });
+    await seedPlugin(api, { scope: "test", id: "fixture" });
 
     const folder = async (title: string) => {
       const resp = await api.post("/api/test/media-folder", {
@@ -54,12 +60,13 @@ test.describe("Uploading books", () => {
       });
     }
     await api.delete(`/api/libraries/${libraryId}`);
+    await clearPlugins(api);
     await api.delete("/api/test/ereader");
     await api.delete("/api/test/users");
     await api.dispose();
   });
 
-  test("adds a dropped book after a reload partway through its transfer", async ({
+  test("identifies a dropped book after a reload partway through its transfer", async ({
     page,
   }) => {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
@@ -121,22 +128,37 @@ test.describe("Uploading books", () => {
     ).toBeVisible();
     await page.getByLabel("Files to upload").setInputFiles(bookFile);
 
-    const add = page.getByRole("button", { name: "Add 1 book", exact: true });
-    await expect(add).toBeVisible();
     await expect(
       page.getByRole("combobox", { name: "Library for Carried Over" }),
     ).toHaveText(/Uploads Library/);
-    await add.click();
+    // Identify is where a first Upload starts.
+    await expect(
+      page.getByRole("combobox", { name: "Metadata for Carried Over" }),
+    ).toHaveText(/Identify/);
+    await page.getByRole("button", { name: "Review metadata" }).click();
+
+    // Nothing is added until the review ends.
+    await expect(
+      page.getByRole("heading", { name: "Review the metadata" }),
+    ).toBeVisible();
+    // The Book as its match would add it.
+    await expect(
+      page.getByRole("heading", { name: "Fixture Title", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Add 1 book", exact: true }).click();
 
     await expect(
       page.getByRole("heading", { name: "Upload complete" }),
     ).toBeVisible();
-    await page.getByRole("link", { name: "Carried Over", exact: true }).click();
+    await expect(page.getByText("Identified", { exact: true })).toBeVisible();
+    await page
+      .getByRole("link", { name: "Fixture Title", exact: true })
+      .click();
     await expect(page).toHaveURL(
       new RegExp(`/libraries/${libraryId}/books/\\d+$`),
     );
     await expect(
-      page.getByRole("heading", { name: "Carried Over", exact: true }),
+      page.getByRole("heading", { name: "Fixture Title", exact: true }),
     ).toBeVisible();
 
     // Done ends the Upload and goes back to the library it started from.

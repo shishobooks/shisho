@@ -37,7 +37,7 @@ import {
   takenMatches,
   takesMatch,
 } from "./uploadMatchReview";
-import { describeAdding, fileOf } from "./uploadReview";
+import { describeAdding, filledFiles, matchFileName } from "./uploadReview";
 import { ReviewRow } from "./UploadReviewRow";
 
 /** The Books an Add adds: those in the review that can be added. */
@@ -60,6 +60,12 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
   const books = booksToAdd(upload);
   const searching = matches?.filter((m) => m.status === "searching").length;
   const allSkipped = upload.matches_skipped;
+  // Files on Automatic are filled in whatever matches are skipped.
+  const automatic = books.some((b) =>
+    filledFiles(upload, b.id).some(
+      (f) => (f.metadata ?? b.metadata) === "automatic",
+    ),
+  );
   const taken = matches?.filter((m) => takesMatch(m, allSkipped)) ?? [];
   // Weak ones not gone through yet, which the user is asked to review.
   const weak = taken.filter((m) => {
@@ -82,7 +88,7 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
           queryClient,
           now.matches,
           pageUrl,
-          (m) => fileOf(upload, m)?.name ?? "A file",
+          (m) => matchFileName(upload, m) ?? "A file",
           now.skipped,
         );
         if ("error" in out) throw new UnappliedMatch(out.error);
@@ -116,7 +122,9 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
           <>
             <span className="font-medium">
               {allSkipped
-                ? "Every file keeps its own metadata"
+                ? automatic
+                  ? "No matches to apply"
+                  : "Keeping every file's metadata"
                 : `${formatCount(taken.length, "match", "matches")} to apply`}
             </span>
             {!allSkipped && (

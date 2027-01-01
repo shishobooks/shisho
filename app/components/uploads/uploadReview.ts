@@ -28,13 +28,12 @@ export const isLeftOut = (f: UploadFileResponse) =>
  */
 export const includedFiles = (upload: UploadResponse, bookId: number) =>
   upload.files.filter(
-    (f) =>
-      f.upload_book_id === bookId &&
-      (f.status === "ready" ||
-        f.status === "converting" ||
-        f.status === "added") &&
-      !isLeftOut(f),
+    (f) => f.upload_book_id === bookId && arrived(f) && !isLeftOut(f),
   );
+
+// Arrived, being converted, or added.
+const arrived = (f: UploadFileResponse) =>
+  f.status === "ready" || f.status === "converting" || f.status === "added";
 
 /** The library's Book with id, as the Upload knows it. */
 export const libraryBook = (
@@ -146,10 +145,21 @@ export const audiobookOf = (upload: UploadResponse, fileId: number) =>
 
 /** Whether an audiobook's files join, or joined, a File in the library. */
 export const joinsLibraryFile = (audiobook: UploadAudiobookResponse) =>
-  audiobook.joined !== null ||
-  (audiobook.join !== null &&
-    audiobook.answer === "tracks" &&
-    !audiobook.asking_join);
+  audiobook.joined !== null || audiobook.joins;
+
+/**
+ * Whether a file is a Track joining, or that joined, an audiobook in the
+ * library, which keeps that File's metadata: nothing fills it in.
+ */
+export const joinsLibraryAudiobook = (
+  upload: UploadResponse,
+  file: UploadFileResponse,
+) => {
+  const audiobook = upload.audiobooks.find(
+    (a) => a.id === file.upload_audiobook_id,
+  );
+  return !!audiobook && joinsLibraryFile(audiobook);
+};
 
 /**
  * Whether an audiobook of `count` files is shown as that one file, as a Scan
@@ -183,34 +193,118 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
 
 /**
  * Where each Track of a Book's audiobooks is, by file id: among all of
- * them, so those split from one keep the disc folders that tell them apart.
+ * them, so those split from one keep the disc folders that tell them
+ * apart, and those left out as copies too, so leaving one out changes no
+ * Track's name.
  */
 export const audiobookPaths = (
   upload: UploadResponse,
   bookId: number,
 ): Map<number, string> => {
-  const byId = new Map(upload.files.map((f) => [f.id, f]));
-  const included = new Set(includedFiles(upload, bookId).map((f) => f.id));
-  const tracks = audiobooksOf(upload, bookId).flatMap((a) =>
-    a.file_ids.flatMap((id) => {
-      const f = byId.get(id);
-      return f && included.has(id) ? [f] : [];
-    }),
+  const tracks = upload.files.filter(
+    (f) =>
+      f.upload_book_id === bookId &&
+      f.upload_audiobook_id !== null &&
+      arrived(f),
   );
   const paths = trackPaths(tracks);
   return new Map(tracks.map((f, i) => [f.id, paths[i]]));
 };
 
-/** An Upload's file as a row of a Track order list. */
-export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => {
-  const name = f.converted_name ?? f.name;
-  return {
-    key: `file:${f.id}`,
-    path: f.folder ? `${f.folder}/${name}` : name,
-    title: f.track_title,
-    durationSeconds: f.duration_seconds,
+/**
+ * Names Tracks wherever the page shows them, from questions to results,
+ * as audiobookPaths places them. Each Book's names are worked out once,
+ * for lists of many.
+ */
+const trackNamer = (upload: UploadResponse) => {
+  const books = new Map<number, Map<number, string>>();
+  return (file: UploadFileResponse): string => {
+    const own = file.converted_name ?? file.name;
+    const bookId = file.upload_book_id;
+    if (bookId === null) return own;
+    let paths = books.get(bookId);
+    if (!paths) {
+      paths = audiobookPaths(upload, bookId);
+      books.set(bookId, paths);
+    }
+    return paths.get(file.id) ?? own;
   };
 };
+
+/** A Track's name, as trackNamer names it. */
+export const trackName = (
+  upload: UploadResponse,
+  file: UploadFileResponse,
+): string => trackNamer(upload)(file);
+
+/** Tracks named as trackName names them, so a list reads as the table. */
+export const trackNames = (
+  upload: UploadResponse,
+  files: UploadFileResponse[],
+): string[] => {
+  const name = trackNamer(upload);
+  return files.map((f) => name(f));
+};
+
+/**
+ * An audiobook's Tracks named as the page lists them: where they went, or
+ * go, in the library File they join, else as trackNames names them.
+ */
+export const audiobookTrackNames = (
+  upload: UploadResponse,
+  audiobook: UploadAudiobookResponse,
+  files: UploadFileResponse[],
+): string[] => {
+  const names = trackNames(upload, files);
+  const places = new Map(audiobook.file_ids.map((id, at) => [id, at]));
+  return files.map((f, i) => {
+    const at = places.get(f.id) ?? -1;
+    return (
+      audiobook.joined?.paths[at] ??
+      (audiobook.joins ? audiobook.join_paths[at] : undefined) ??
+      names[i]
+    );
+  });
+};
+
+/**
+ * An audiobook named by one of its Tracks and how many more it has, as
+ * "01 Dune.mp3 and 11 more Tracks".
+ */
+export const audiobookTitle = (name: string, tracks: number) =>
+  tracks > 1 ? `${name} and ${formatCount(tracks - 1, "more Track")}` : name;
+
+/**
+ * A Book's main files whose metadata is filled in, an audiobook by its
+ * first Track in play order, whose choice the server takes for all of
+ * them. Not Tracks joining an audiobook in the library, which keep that
+ * File's metadata.
+ */
+export const filledFiles = (upload: UploadResponse, bookId: number) => {
+  const files = includedFiles(upload, bookId);
+  const included = new Set(files.map((f) => f.id));
+  const inAudiobook = new Set<number>();
+  const leads = new Set<number>();
+  for (const a of audiobooksOf(upload, bookId)) {
+    for (const id of a.file_ids) inAudiobook.add(id);
+    const lead = a.file_ids.find((id) => included.has(id));
+    if (lead !== undefined && !joinsLibraryFile(a)) leads.add(lead);
+  }
+  return files.filter(
+    (f) => !f.supplement && (!inAudiobook.has(f.id) || leads.has(f.id)),
+  );
+};
+
+/** An Upload's file as a row of a Track order list, named `name`. */
+export const fileTrackRow = (
+  f: UploadFileResponse,
+  name: string,
+): TrackOrderRow => ({
+  key: `file:${f.id}`,
+  path: name,
+  title: f.track_title,
+  durationSeconds: f.duration_seconds,
+});
 
 /**
  * Where an audiobook's Tracks go among the library File's it could join,
@@ -235,8 +329,7 @@ export const joinRows = (
     // Where it would go in the Book's folder, beside the File's own.
     const path = audiobook.join_paths[audiobook.file_ids.indexOf(f.id)];
     rows.set(`file:${f.id}`, {
-      ...fileTrackRow(f),
-      ...(path ? { path } : {}),
+      ...fileTrackRow(f, path ?? trackName(upload, f)),
       tag: "New",
     });
   }
@@ -369,7 +462,7 @@ const COUNTED: Record<UploadMetadataResponse["state"], [string, string]> = {
   no_match: ["with no match found", "with no match found"],
   failed: ["couldn't be filled in", "couldn't be filled in"],
   accepted: ["identified", "identified"],
-  skipped: ["kept its own metadata", "kept their own metadata"],
+  skipped: ["kept the file's metadata", "kept the files' metadata"],
 };
 
 /**
@@ -396,8 +489,8 @@ export const bookMetadataChoice = (
   upload: UploadResponse,
   book: UploadBookResponse,
 ) =>
-  includedFiles(upload, book.id).some(
-    (f) => !f.supplement && f.metadata !== null && f.metadata !== book.metadata,
+  filledFiles(upload, book.id).some(
+    (f) => f.metadata !== null && f.metadata !== book.metadata,
   )
     ? undefined
     : book.metadata;
@@ -415,6 +508,22 @@ export const matchOfFile = (
 /** The upload file a match is for. */
 export const fileOf = (upload: UploadResponse, match: UploadMatchResponse) =>
   upload.files.find((f) => f.id === match.upload_file_id);
+
+/**
+ * The name of the file a match is for, as the table names it: an
+ * audiobook by its first Track.
+ */
+export const matchFileName = (
+  upload: UploadResponse,
+  match: UploadMatchResponse,
+) => {
+  const file = fileOf(upload, match);
+  if (!file) return undefined;
+  const audiobook = audiobookOf(upload, file.id);
+  return audiobook
+    ? audiobookTitle(trackName(upload, file), audiobook.file_ids.length)
+    : (file.converted_name ?? file.name);
+};
 
 /**
  * A Book's main files as it adds them, each a File or an audiobook's

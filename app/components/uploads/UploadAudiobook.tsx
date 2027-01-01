@@ -53,13 +53,16 @@ import {
 } from "@/components/uploads/UploadMetadata";
 import {
   audiobookFiles,
-  audiobookPaths,
   audiobooksOf,
+  audiobookTitle,
+  audiobookTrackNames,
   fileTrackRow,
   includedFiles,
   moveTo,
   otherBooks,
   shownAsFile,
+  trackName,
+  trackNames,
 } from "@/components/uploads/uploadReview";
 import {
   useCombineUploadAudiobooks,
@@ -106,7 +109,9 @@ const ReorderDialog = ({
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) => {
   const order = useOrderUploadAudiobook();
-  const rows = audiobookFiles(upload, audiobook).map(fileTrackRow);
+  const files = audiobookFiles(upload, audiobook);
+  const names = audiobookTrackNames(upload, audiobook, files);
+  const rows = files.map((f, i) => fileTrackRow(f, names[i]));
   // The same rows until the Tracks or their order change, as an Upload
   // update for a file still arriving leaves them.
   const rowsKey = rows
@@ -144,6 +149,10 @@ const ReorderDialog = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, serverRows]);
   const hasChanges = orderKey(ordered) !== orderKey(listed);
+  // In the order the user put them, each as the Upload has it now, as its
+  // name once a Track joining the library's File moves.
+  const current = new Map(rows.map((r) => [r.key, r]));
+  const shown = ordered.map((r) => current.get(r.key) ?? r);
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
   const saving = order.isPending;
   const save = async () => {
@@ -186,7 +195,7 @@ const ReorderDialog = ({
           <TrackOrderList
             disabled={saving}
             onReorder={setOrdered}
-            rows={ordered}
+            rows={shown}
           />
         </DialogBody>
         <DialogFooter>
@@ -212,15 +221,11 @@ const ReorderDialog = ({
 const audiobookName = (
   upload: UploadResponse,
   audiobook: UploadAudiobookResponse,
-  paths: Map<number, string>,
 ) => {
   const files = audiobookFiles(upload, audiobook);
-  const first = files[0]
-    ? (paths.get(files[0].id) ?? files[0].name)
+  return files[0]
+    ? audiobookTitle(trackName(upload, files[0]), files.length)
     : "audiobook";
-  return files.length > 1
-    ? `${first} and ${formatCount(files.length - 1, "more Track")}`
-    : first;
 };
 
 const AudiobookMenu = ({
@@ -269,11 +274,10 @@ const AudiobookMenu = ({
     toastRequestError(err, `Failed to ${action}`);
   // Named by its Tracks, to tell it from the Book's other audiobooks, or
   // as a file when it's shown as one.
-  const paths = audiobookPaths(upload, book.id);
   const name =
     single && first
-      ? (paths.get(first.id) ?? first.name)
-      : `the audiobook of ${audiobookName(upload, audiobook, paths)}`;
+      ? trackName(upload, first)
+      : `the audiobook of ${audiobookName(upload, audiobook)}`;
   const what = single ? "file" : "audiobook";
   // A Book keeps a main file, unless its files join a library's Book.
   const canLeaveBook = anotherMain || book.target_book_id !== null;
@@ -342,7 +346,7 @@ const AudiobookMenu = ({
               <Combine />
               {others.length === 1
                 ? "Combine with the other audiobook"
-                : `Combine with ${audiobookName(upload, other, paths)}`}
+                : `Combine with ${audiobookName(upload, other)}`}
             </DropdownMenuItem>
           ))}
           {first && canLeaveBook && (
@@ -413,10 +417,13 @@ const TrackMenu = ({
   upload,
   book,
   file,
+  name,
 }: {
   upload: UploadResponse;
   book: UploadBookResponse;
   file: UploadFileResponse;
+  /** The Track as the list names it, which can repeat a file name. */
+  name: string;
 }) => {
   const setRole = useSetUploadFileRole();
   const removeFile = useRemoveUploadFile();
@@ -429,11 +436,7 @@ const TrackMenu = ({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          aria-label={`More for ${file.name}`}
-          size="icon-sm"
-          variant="ghost"
-        >
+        <Button aria-label={`More for ${name}`} size="icon-sm" variant="ghost">
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
@@ -505,23 +508,11 @@ export const AudiobookRows = ({
   if (files.length === 0) return null;
   const size = files.reduce((n, f) => n + (f.converted_size ?? f.size), 0);
   const seconds = files.reduce((n, f) => n + (f.duration_seconds ?? 0), 0);
-  const joining =
-    audiobook.join !== null &&
-    audiobook.answer === "tracks" &&
-    !audiobook.asking_join;
-  const { joined } = audiobook;
-  // Where they are, or go, in the library Book's folder once they join its
-  // File, else their own folders where names repeat.
-  const paths = audiobookPaths(upload, book.id);
-  const own = files.map((f) => paths.get(f.id) ?? f.name);
-  const pathOf = (f: UploadFileResponse, i: number) => {
-    const at = audiobook.file_ids.indexOf(f.id);
-    return (
-      joined?.paths[at] ??
-      (joining ? audiobook.join_paths[at] : undefined) ??
-      own[i]
-    );
-  };
+  const { joined, joins: joining } = audiobook;
+  // Their own names, with the folders that tell them apart, and where they
+  // are, or go, in the library Book's folder once they join its File.
+  const own = trackNames(upload, files);
+  const paths = audiobookTrackNames(upload, audiobook, files);
   const single = shownAsFile(audiobook, files.length);
   // Numbered by their places in the library's File, once they joined it.
   const place = (f: UploadFileResponse, i: number) =>
@@ -605,7 +596,7 @@ export const AudiobookRows = ({
                 {place(f, i).toLocaleString()}
               </span>
               <span className="min-w-0 flex-1 wrap-anywhere">
-                {pathOf(f, i)}
+                {paths[i]}
                 {f.track_title && (
                   <span className="block text-muted-foreground">
                     {f.track_title}
@@ -620,7 +611,14 @@ export const AudiobookRows = ({
               <span className="text-muted-foreground tabular-nums">
                 {formatFileSize(f.converted_size ?? f.size)}
               </span>
-              {editable && <TrackMenu book={book} file={f} upload={upload} />}
+              {editable && (
+                <TrackMenu
+                  book={book}
+                  file={f}
+                  name={paths[i]}
+                  upload={upload}
+                />
+              )}
             </li>
           ))}
         </ol>

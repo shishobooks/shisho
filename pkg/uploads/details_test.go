@@ -211,3 +211,28 @@ func TestUpload_AChosenAudiobookStillSetsTheDetailsWhenItsTracksAreReordered(t *
 	assert.True(t, metadataOf(t, resp, libraryFile(t, resp, "02 Dune.mp3")).SetsBook)
 	assert.False(t, metadataOf(t, resp, libraryFile(t, resp, "Dune.epub")).SetsBook)
 }
+
+// Split after its Tracks were reordered, a chosen audiobook's first Track
+// is the File that goes on setting the details, not the Track first chosen.
+func TestUpload_AChosenAudiobookSplitAfterReorderingKeepsItsFirstTrackChosen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", nil, false)
+	src := t.TempDir()
+	sources := append([]source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}, audiobook(t, src, "", 2)...)
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	one, two := file(t, resp, "01 Dune.mp3").ID, file(t, resp, "02 Dune.mp3").ID
+	resp = f.chooseDetails(resp, book(t, resp, "Dune").ID, &one)
+
+	ab := audiobookOf(t, resp, "01 Dune.mp3")
+	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{two, one}})
+	resp = f.audiobookChange(ab.ID, "split", at(resp))
+	b := book(t, resp, "Dune")
+	require.NotNil(t, b.DetailsFileID)
+	assert.Equal(t, two, *b.DetailsFileID, "the Track that was first is the one chosen")
+	assert.Equal(t, two, b.DetailsOrder[0])
+
+	resp = f.addTaking()
+	assert.True(t, metadataOf(t, resp, libraryFile(t, resp, "02 Dune.mp3")).SetsBook)
+	assert.False(t, metadataOf(t, resp, libraryFile(t, resp, "01 Dune.mp3")).SetsBook)
+}

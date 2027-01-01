@@ -19,6 +19,7 @@ import {
   addedType,
   audiobookFiles,
   audiobookOf,
+  audiobookTitle,
   fileTrackRow,
   includedFiles,
   isLibraryTrackRow,
@@ -27,6 +28,8 @@ import {
   keySlot,
   libraryBook,
   shownAsFile,
+  trackName,
+  trackNames,
   type Question,
 } from "@/components/uploads/uploadReview";
 import {
@@ -219,9 +222,10 @@ const CopyQuestion = ({
           Add another copy?
         </>
       }
+      // Named by the Track it's asked of, which a Leave it out keeps.
       title={
-        wholeAudiobook
-          ? `${file.name} and ${formatCount(tracks - 1, "more Track")}`
+        audiobook
+          ? audiobookTitle(trackName(upload, file), tracks)
           : (file.converted_name ?? file.name)
       }
       types={[addedType(file)]}
@@ -368,14 +372,18 @@ const BookQuestion = ({
   );
 };
 
-// The rows as the server has them, kept as the user orders them until the
-// server's change, as when a Track arrives or another answer saves.
+// The rows as the server has them now, in the order the user put them
+// until the server's order changes, as when a Track arrives or another
+// answer saves.
 const useRows = (rows: TrackOrderRow[]) => {
   const key = rows.map((r) => r.key).join(",");
-  const [state, setState] = useState({ key, rows });
-  if (state.key !== key) setState({ key, rows });
-  const ordered = state.key === key ? state.rows : rows;
-  const setOrdered = (next: TrackOrderRow[]) => setState({ key, rows: next });
+  const [state, setState] = useState({ key, order: rows.map((r) => r.key) });
+  if (state.key !== key) setState({ key, order: rows.map((r) => r.key) });
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const ordered =
+    state.key === key ? state.order.flatMap((k) => byKey.get(k) ?? []) : rows;
+  const setOrdered = (next: TrackOrderRow[]) =>
+    setState({ key, order: next.map((r) => r.key) });
   return [ordered, setOrdered] as const;
 };
 
@@ -389,7 +397,10 @@ const OrderQuestion = ({
   const order = useOrderUploadAudiobook();
   const { audiobook, book } = question;
   const files = audiobookFiles(upload, audiobook);
-  const [rows, setRows] = useRows(files.map(fileTrackRow));
+  const names = trackNames(upload, files);
+  const [rows, setRows] = useRows(
+    files.map((f, i) => fileTrackRow(f, names[i])),
+  );
   return (
     <QuestionRow
       answered={audiobook.asking_order ? null : "Order checked"}

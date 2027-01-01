@@ -81,14 +81,13 @@ import {
   type ReviewStatus,
 } from "./uploadMatchReview";
 import {
-  audiobookOf,
   fileLabels,
   fileOf,
-  includedFiles,
-  joinsLibraryFile,
+  filledFiles,
   libraryBook,
   libraryBookId,
   mainUnits,
+  matchFileName,
 } from "./uploadReview";
 
 type PageUrl = ReturnType<typeof useFilePageUrl>;
@@ -384,14 +383,9 @@ export const ReviewRow = ({
   // joining a library's File.
   const automatic =
     !!library?.identifies &&
-    includedFiles(upload, book.id).some((f) => {
-      const audiobook = audiobookOf(upload, f.id);
-      return (
-        !f.supplement &&
-        !(audiobook && joinsLibraryFile(audiobook)) &&
-        (f.metadata ?? book.metadata) === "automatic"
-      );
-    });
+    filledFiles(upload, book.id).some(
+      (f) => (f.metadata ?? book.metadata) === "automatic",
+    );
   const openReview = (fileId?: number) =>
     setOpening(fileId ?? next?.upload_file_id ?? null);
 
@@ -475,6 +469,7 @@ export const ReviewRow = ({
             automatic={automatic}
             canReview={canReview}
             changes={changes}
+            files={mainUnits(upload, book.id).length}
             loading={loading || (matches.length > 0 && !changes)}
             matches={matches}
             onMore={() => openReview()}
@@ -483,7 +478,7 @@ export const ReviewRow = ({
           />
           {automatic && matches.length > 0 && (
             <p className="text-xs text-muted-foreground">
-              Its files on Automatic are filled in when added
+              Files on Automatic are filled in when added
             </p>
           )}
           {preview.error && !preview.data && (
@@ -753,6 +748,7 @@ const ChangesSummary = ({
   searching,
   automatic,
   canReview,
+  files,
   onMore,
 }: {
   upload: UploadResponse;
@@ -762,8 +758,12 @@ const ChangesSummary = ({
   searching: boolean;
   automatic: boolean;
   canReview: boolean;
+  /** How many main files the Book adds, an audiobook as one. */
+  files: number;
   onMore: () => void;
 }) => {
+  const keeps = (n: number) =>
+    n > 1 ? "Keeps the files' metadata" : "Keeps the file's metadata";
   const note = (text: string) => (
     <p className="text-xs text-muted-foreground">{text}</p>
   );
@@ -777,13 +777,12 @@ const ChangesSummary = ({
   }
   if (matches.length === 0) {
     return note(
-      automatic
-        ? "Filled in automatically when added"
-        : "Keeps its own metadata",
+      automatic ? "Filled in automatically when added" : keeps(files),
     );
   }
+  // Those on Automatic are still filled in, which a note below says.
   if (matches.every((m) => skips(m, upload.matches_skipped))) {
-    return note("Keeps its own metadata");
+    return note(keeps(matches.length));
   }
   if (!matches.some((m) => !!resultOf(m))) {
     const failed = matches.some(
@@ -938,7 +937,7 @@ const FileLine = ({
     <div className="flex min-w-0 items-center gap-2 py-1 text-xs">
       <Badge
         className="min-w-12 shrink-0 justify-center font-mono text-[10px]"
-        title={fileOf(upload, match)?.name}
+        title={matchFileName(upload, match)}
         variant="outline"
       >
         {view.label}
@@ -1067,7 +1066,7 @@ const FileMenu = ({
               )
             }
           >
-            Make it a supplement
+            Make supplement
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
@@ -1249,7 +1248,7 @@ const FileCompare = ({
           {view.label}
         </Badge>
         <TruncatedText className="truncate font-medium">
-          {fileOf(upload, match)?.name}
+          {matchFileName(upload, match)}
         </TruncatedText>
         <FileMarks match={match} skipped={skipped} />
         {!skipped && (
@@ -1269,7 +1268,7 @@ const FileCompare = ({
       {skipped || !view.payload ? (
         <p className="border-t px-3 py-2 text-muted-foreground">
           {skipped
-            ? "Not identified, so it keeps its own metadata"
+            ? "Not identified, so the file's metadata is kept"
             : resultOf(match)
               ? "Matches what it already has"
               : "No match"}
