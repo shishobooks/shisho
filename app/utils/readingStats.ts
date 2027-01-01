@@ -63,6 +63,7 @@ const SOURCE_LABELS: Record<ReadingSource, string> = {
   koreader: "KOReader",
   shisho_app: "Shisho app reader",
   audible: "Audible",
+  crosspoint: "CrossPoint/CrossInk",
 };
 const PLAYER_LABELS: Partial<Record<ReadingSource, string>> = {
   web_reader: "Shisho web player",

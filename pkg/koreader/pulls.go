@@ -143,7 +143,7 @@ func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, docu
 	}
 	if previous != nil && ownPlace && previous.FileID == fileID && previous.Percentage != nil &&
 		percentage > *previous.Percentage && at.After(previous.PulledAt) && at.Sub(previous.PulledAt) <= syncGapWindow {
-		_, err := s.readingService.RecordEstimatedSession(ctx, userID, fileID, models.ReadingSourceKOReader, reading.SessionInput{
+		_, err := s.readingService.RecordEstimatedSession(ctx, userID, fileID, models.ReadingSourceCrossPoint, reading.SessionInput{
 			StartedAt: previous.PulledAt, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,
 		})
 		if err != nil {

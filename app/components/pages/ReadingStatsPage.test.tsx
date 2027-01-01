@@ -589,6 +589,28 @@ describe("ReadingStatsPage", () => {
     expect(screen.queryByText(/breakdowns leave out/)).toBeNull();
   });
 
+  it("notes that CrossPoint and CrossInk time is estimated", async () => {
+    renderPage({
+      stats: (year) => ({
+        ...busyStats(year),
+        places: [
+          {
+            source: "crosspoint",
+            device_id: null,
+            device_name: null,
+            reading_seconds: 600,
+            listening_seconds: 0,
+          },
+        ],
+      }),
+    });
+    await screen.findByText("Did Not Finish");
+    expect(screen.getByText("CrossPoint/CrossInk")).toBeInTheDocument();
+    expect(screen.getByText(/CrossPoint, CrossInk/)).toHaveTextContent(
+      /time from them is estimated/,
+    );
+  });
+
   it("notes that device time is estimated only when there is some", async () => {
     renderPage({
       stats: (year) => ({

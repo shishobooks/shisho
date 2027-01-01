@@ -192,7 +192,7 @@ func TestCrossPoint_SyncsEstimateTheTimeBetween(t *testing.T) {
 	sessions := f.sessions(file)
 	require.Len(t, sessions, 1)
 	assert.False(t, sessions[0].Measured)
-	assert.Equal(t, models.ReadingSourceKOReader, sessions[0].Source)
+	assert.Equal(t, models.ReadingSourceCrossPoint, sessions[0].Source)
 	assert.Equal(t, a4.ID, *sessions[0].SourceDeviceID)
 	assert.InDelta(t, (20 * time.Minute).Seconds(), sessions[0].EndedAt.Sub(sessions[0].StartedAt).Seconds(), 5)
 	assert.InDelta(t, 0.3, sessions[0].StartPercentage, 1e-9)

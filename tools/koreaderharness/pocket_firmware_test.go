@@ -297,6 +297,7 @@ func TestPocketFirmware(t *testing.T) {
 	require.Len(t, estimated, 3)
 	for _, session := range estimated {
 		assert.False(t, session.Measured)
+		assert.Equal(t, models.ReadingSourceCrossPoint, session.Source)
 		assert.Equal(t, a4.ID, *session.SourceDeviceID)
 	}
 	assert.InDelta(t, at30.Percentage, estimated[0].StartPercentage, 0.0001)

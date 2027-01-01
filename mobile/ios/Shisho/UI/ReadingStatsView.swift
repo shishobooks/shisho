@@ -1228,6 +1228,7 @@ enum StatsText {
             case .kobo: (reader, player) = ("Kobo", nil)
             case .koreader: (reader, player) = ("KOReader", nil)
             case .audible: (reader, player) = ("Audible", nil)
+            case .crosspoint: (reader, player) = ("CrossPoint/CrossInk", nil)
             case .unknown(let raw): (reader, player) = (raw, nil)
             }
             guard let player else {

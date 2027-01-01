@@ -82,6 +82,13 @@ describe("sessionSourceLabel", () => {
         measured: false,
       }),
     ).toBe("KOReader (estimated)");
+    expect(
+      sessionSourceLabel({
+        source: "crosspoint",
+        kind: "reading",
+        measured: false,
+      }),
+    ).toBe("CrossPoint/CrossInk (estimated)");
   });
 
   it("names the Shisho app's reader and player apart", () => {

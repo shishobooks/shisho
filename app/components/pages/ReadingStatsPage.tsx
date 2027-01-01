@@ -641,12 +641,15 @@ const ReadingStatsPage = () => {
           <TabsContent value="overview">
             {renderBody()}
             {stats?.places.some(
-              (place) => place.source === "kobo" || place.source === "koreader",
+              (place) =>
+                place.source === "kobo" ||
+                place.source === "koreader" ||
+                place.source === "crosspoint",
             ) && (
               <p className="mt-6 text-xs text-muted-foreground">
-                Kobo, and KOReader without the KOReader plugin, don't time your
-                reading the way Shisho's web reader and player do, so time from
-                them is estimated.
+                Kobo, CrossPoint, CrossInk, and KOReader without the KOReader
+                plugin don't time your reading the way Shisho's web reader and
+                player do, so time from them is estimated.
               </p>
             )}
           </TabsContent>
