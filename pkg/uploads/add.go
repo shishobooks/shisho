@@ -398,7 +398,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		opts.ReadFolderAs = readFolderAs
 		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
-	order := detailsOrder(lib.CoverAspectRatio, detailsChoice(book.DetailsFileID, plans))
+	order := metadataOrder(user, book, detailsOrder(lib.CoverAspectRatio, detailsChoice(book.DetailsFileID, plans)))
 	ebooks, audio, supplements, audioFirst := importOrder(files, plans, order)
 	addEbooks := func() error {
 		for _, f := range ebooks {
@@ -600,7 +600,7 @@ func (s *Service) keptOriginals(ctx context.Context, files []*models.UploadFile)
 
 // importOrder is the order a Book's files are imported in: its ebooks and
 // comics, and its audiobooks with each one's Tracks in the order they
-// play, each in the Book's detailsOrder (order), then supplements. The
+// play, each in the Book's metadataOrder (order), then supplements. The
 // first file imported names the Book, so audioFirst says an audiobook
 // sets its details, and the audiobooks go before the ebooks. An audiobook
 // whose Tracks join a library's File isn't among them: they join it once

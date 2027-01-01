@@ -1953,15 +1953,17 @@ func TestUpload_MovingIntoABookWhoseLeadLeftKeepsItsDetails(t *testing.T) {
 	sources := []source{
 		{path: testgen.GeneratePDF(t, src, "Atlas.pdf", testgen.PDFOptions{Title: "Atlas", Author: "Ann Author"})},
 		{path: testgen.GenerateEPUB(t, src, "Atlas.epub", testgen.EPUBOptions{Title: "Atlas", Authors: []string{"Ann Author"}})},
-		{path: testgen.GeneratePDF(t, src, "Dune.pdf", testgen.PDFOptions{Title: "Dune", Author: "Frank Herbert"})},
 		{path: testgen.GenerateEPUB(t, src, "Emma.epub", testgen.EPUBOptions{Title: "Emma", Authors: []string{"Jane Austen"}})},
 	}
 	resp := f.sendAll(f.create(sources...), sources...)
 	atlas := *file(t, resp, "Atlas.epub").UploadBookID
 	require.Equal(t, atlas, *file(t, resp, "Atlas.pdf").UploadBookID)
-	// Dune's PDF moved in pins the EPUB, which then goes off on its own.
-	resp = f.move(resp, file(t, resp, "Dune.pdf").ID, uploads.MovePayload{UploadBookID: &atlas})
-	resp = f.move(resp, file(t, resp, "Atlas.epub").ID, uploads.MovePayload{Separate: true})
+	// The EPUB, chosen, goes off on its own.
+	epub := file(t, resp, "Atlas.epub").ID
+	resp = f.chooseDetails(resp, atlas, &epub)
+	require.Equal(t, &epub, bookByID(t, resp, atlas).DetailsFileID)
+	resp = f.move(resp, epub, uploads.MovePayload{Separate: true})
+	require.Nil(t, bookByID(t, resp, atlas).DetailsFileID)
 
 	resp = f.moveBook(resp, *file(t, resp, "Emma.epub").UploadBookID, uploads.MoveBookPayload{UploadBookID: &atlas})
 	assert.Equal(t, file(t, resp, "Atlas.pdf").ID, bookByID(t, resp, atlas).DetailsOrder[0])
@@ -2024,4 +2026,26 @@ func TestUpload_MovingInFilesThatDontLeadChoosesNothing(t *testing.T) {
 	dune := book(t, resp, "Dune")
 	resp = f.move(resp, file(t, resp, "Atlas.pdf").ID, uploads.MovePayload{UploadBookID: &dune.ID})
 	assert.Nil(t, bookByID(t, resp, dune.ID).DetailsFileID)
+}
+
+// A file to identify sets its Book's details before an automatic one, so
+// adding imports it first, as the review lists it, even where ebook
+// covers come first.
+func TestUpload_AFileToIdentifyNamesTheBookBeforeAnAutomaticOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := append(audiobook(t, src, "", 2),
+		source{path: testgen.GenerateEPUB(t, src, "Arrakis.epub", testgen.EPUBOptions{Title: "Arrakis", Authors: []string{"Ann Author"}})})
+	resp := f.sendAll(f.create(sources...), sources...)
+	dune := *file(t, resp, "01 Dune.mp3").UploadBookID
+	epub := file(t, resp, "Arrakis.epub").ID
+	resp = f.change(fmt.Sprintf("/files/%d/metadata", epub), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: ptrTo(models.UploadMetadataAutomatic)})
+	resp = f.moveBook(resp, *file(t, resp, "Arrakis.epub").UploadBookID, uploads.MoveBookPayload{UploadBookID: &dune})
+	require.Equal(t, file(t, resp, "01 Dune.mp3").ID, bookByID(t, resp, dune).DetailsOrder[0])
+
+	assert.Equal(t, "Dune", f.preview(dune).Title)
+	f.review(resp)
+	resp = f.addTaking()
+	assert.Equal(t, "Dune", f.libraryBook(*bookByID(t, resp, dune).BookID).Title)
 }

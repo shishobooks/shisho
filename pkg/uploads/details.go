@@ -65,11 +65,12 @@ func (r *review) detailsFiles(b *models.UploadBook) []*models.UploadFile {
 
 // metadataOrder orders a Book's main files as their metadata is filled in
 // once it's added: those to identify first, the first of which sets the
-// Book's details, then in detailsOrder, as queueMetadata takes them.
-func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFile) int {
-	order := r.detailsOrder(b)
+// Book's details, then in detailsOrder (order), as queueMetadata takes
+// them. The review lists them in this order, and adding imports them in
+// it, so the first names the Book.
+func metadataOrder(user *models.User, b *models.UploadBook, order func(x, y *models.UploadFile) int) func(x, y *models.UploadFile) int {
 	identifies := func(f *models.UploadFile) bool {
-		return canIdentify(r.user) && effectiveChoice(b, f) == models.UploadMetadataIdentify
+		return canIdentify(user) && effectiveChoice(b, f) == models.UploadMetadataIdentify
 	}
 	return func(x, y *models.UploadFile) int {
 		if ix, iy := identifies(x), identifies(y); ix != iy {
@@ -80,6 +81,11 @@ func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFil
 		}
 		return order(x, y)
 	}
+}
+
+// metadataOrder is metadataOrder for one of the review's Books.
+func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFile) int {
+	return metadataOrder(r.user, b, r.detailsOrder(b))
 }
 
 // chosenDetails is the file chosen to set a Book's details, by the user

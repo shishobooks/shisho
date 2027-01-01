@@ -191,7 +191,7 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		}
 		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final, UpdatedAt: f.UpdatedAt}, nil
 	}
-	ebooks, audio, supplements, audioFirst := importOrder(files, plans, detailsOrder(aspect, detailsChoice(adding.DetailsFileID, plans)))
+	ebooks, audio, supplements, audioFirst := importOrder(files, plans, metadataOrder(user, &adding, detailsOrder(aspect, detailsChoice(adding.DetailsFileID, plans))))
 	// Each file's path is taken in the order adding places them, so names
 	// are numbered past the same files'.
 	addEbooks := func() error {
