@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { Role } from "@/types";
+import * as models from "@/types/generated/models";
 
-import { samePermissions, sortRoles } from "./roles";
+import { BUILT_IN_ROLE_ORDER, samePermissions, sortRoles } from "./roles";
 
 const makeRole = (id: number, name: string, is_system = false): Role => ({
   id,
@@ -14,16 +15,56 @@ const makeRole = (id: number, name: string, is_system = false): Role => ({
 });
 
 describe("sortRoles", () => {
-  it("sorts system roles in correct order: admin, editor, viewer", () => {
+  it("sorts system roles from most to least access", () => {
     const roles = [
       makeRole(1, "Viewer", true),
       makeRole(2, "Admin", true),
       makeRole(3, "Editor", true),
+      makeRole(4, "Librarian", true),
     ];
 
     const sorted = sortRoles(roles);
 
-    expect(sorted.map((r) => r.name)).toEqual(["Admin", "Editor", "Viewer"]);
+    expect(sorted.map((r) => r.name)).toEqual([
+      "Admin",
+      "Librarian",
+      "Editor",
+      "Viewer",
+    ]);
+  });
+
+  it("gives every built-in role a deliberate place", () => {
+    const builtIn = Object.entries(models)
+      .filter(([name]) => /^Role[A-Z]/.test(name))
+      .map(([, value]) => value);
+
+    expect([...BUILT_IN_ROLE_ORDER].sort()).toEqual([...builtIn].sort());
+    // sortRoles lowercases the role's name before looking it up.
+    for (const name of BUILT_IN_ROLE_ORDER) {
+      expect(name).toBe(name.toLowerCase());
+    }
+  });
+
+  it("sorts a custom role named like a built-in one with the custom roles", () => {
+    // A custom "Editor" made before the built-in editor role existed was
+    // never renamed, so both can be in the list.
+    const roles = [
+      makeRole(1, "Admin", true),
+      makeRole(2, "Editor"),
+      makeRole(3, "Viewer", true),
+      makeRole(4, "Alpha Role"),
+      makeRole(5, "editor", true),
+    ];
+
+    const sorted = sortRoles(roles);
+
+    expect(sorted.map((r) => r.name)).toEqual([
+      "Admin",
+      "editor",
+      "Viewer",
+      "Alpha Role",
+      "Editor",
+    ]);
   });
 
   it("is case-insensitive for system role names", () => {
