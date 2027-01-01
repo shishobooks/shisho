@@ -1,5 +1,5 @@
 import { Check, Copy, NotebookPen, Trash2 } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -157,6 +157,21 @@ export function HighlightPopover({
 }: HighlightPopoverProps) {
   const shown = chosen ?? (highlights.length === 1 ? highlights[0] : null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // Focus on its own color, not the first: a ring on another would look
+  // like a second color chosen.
+  const focusOwn = () => {
+    const own = contentRef.current?.querySelector<HTMLElement>(
+      '[aria-pressed="true"]',
+    );
+    own?.focus();
+    return own != null;
+  };
+  // Choosing one of overlapping Highlights takes away the button that had
+  // focus, so focus goes to the chosen one's color.
+  const chosenId = chosen?.id;
+  useEffect(() => {
+    if (chosenId != null) focusOwn();
+  }, [chosenId]);
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
       {rect && <Anchor rect={rect} />}
@@ -164,15 +179,8 @@ export function HighlightPopover({
         aria-label="Highlight"
         className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3"
         collisionPadding={16}
-        // Focus on its own color, not the first: a ring on another would
-        // look like a second color chosen.
         onOpenAutoFocus={(e) => {
-          const own = contentRef.current?.querySelector<HTMLElement>(
-            '[aria-pressed="true"]',
-          );
-          if (!own) return;
-          e.preventDefault();
-          own.focus();
+          if (focusOwn()) e.preventDefault();
         }}
         ref={contentRef}
       >

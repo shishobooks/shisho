@@ -60,7 +60,8 @@ func timeChapter(list []*models.Chapter, seconds float64) *string {
 			continue
 		}
 		start := *ch.StartTimestampMs
-		if float64(start) <= seconds*1000 && start >= best {
+		// In seconds, as the player compares them.
+		if float64(start)/1000 <= seconds && start >= best {
 			best, title = start, &ch.Title
 		}
 	}
@@ -151,15 +152,13 @@ func (c *copies) open(ctx context.Context, copyType string) *reflowable.Book {
 // as an estimate. An audiobook Bookmark is given the chapter playing at
 // its time, from the File's chapters as they are now, so it follows a
 // chapter edit. Nothing stored changes because of a placement.
-func (svc *Service) Respond(ctx context.Context, file *File, annotations []*models.Annotation) []*AnnotationResponse {
+func (svc *Service) Respond(ctx context.Context, file *File, annotations []*models.Annotation) ([]*AnnotationResponse, error) {
 	c := &copies{file: file, books: map[string]*reflowable.Book{}, failed: map[string]bool{}}
 	var chapters []*models.Chapter
 	if models.IsAudiobookFileType(file.FileType) && len(annotations) > 0 {
 		var err error
 		if chapters, err = svc.chapters(ctx, file.ID); err != nil {
-			logger.FromContext(ctx).Warn("bookmarks listed without chapters: the chapters couldn't be read", logger.Data{
-				"file_id": file.ID, "error": err.Error(),
-			})
+			return nil, err
 		}
 	}
 	out := make([]*AnnotationResponse, 0, len(annotations))
@@ -170,7 +169,16 @@ func (svc *Service) Respond(ctx context.Context, file *File, annotations []*mode
 		}
 		out = append(out, r)
 	}
-	return out
+	return out, nil
+}
+
+// RespondOne is Respond for one Annotation.
+func (svc *Service) RespondOne(ctx context.Context, file *File, annotation *models.Annotation) (*AnnotationResponse, error) {
+	out, err := svc.Respond(ctx, file, []*models.Annotation{annotation})
+	if err != nil {
+		return nil, err
+	}
+	return out[0], nil
 }
 
 func (c *copies) respond(ctx context.Context, a *models.Annotation) *AnnotationResponse {

@@ -171,11 +171,11 @@ func TestQAFixturesWriteAudiobooksOfSeveralFiles(t *testing.T) {
 	assert.NotEmpty(t, scratch, "the MP3 generator's scratch files go in the fixtures' scratch folder")
 }
 
-// The QA server's MOBI, for checking what the web reader offers in one: a
-// .mobi the scan reads its title, author, and three chapters from.
 // flowRef is a link to a MOBI's flow, numbered in base 32 from 1.
 var flowRef = regexp.MustCompile(`kindle:flow:([0-9A-Va-v]+)`)
 
+// The QA server's MOBI, for checking what the web reader offers in one: a
+// .mobi the scan reads its title, author, and three chapters from.
 func TestQAFixturesWriteAMOBINovel(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

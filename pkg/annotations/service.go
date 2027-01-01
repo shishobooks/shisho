@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/bookmarks"
@@ -415,18 +417,32 @@ func (svc *Service) place(ctx context.Context, file *File, annotation *models.An
 	return nil
 }
 
-// wholeWords cuts a Bookmark's text back to its last whole word, moving the
-// rest into the text after it, so the list never shows half a word and the
-// two still read together as the book does, for Find.
+// wholeWords cuts a Bookmark's text back to its last whole word where it
+// would end inside one, moving the rest into the text after it, so the list
+// never shows half a word and the two still read together as the book
+// does, for Find. Writing without spaces between words, and a cut that
+// would lose more than half the text, keep the text as it is.
 func wholeWords(text, after string) (string, string) {
 	cut := len(text)
-	if after != "" && !strings.HasPrefix(after, " ") {
-		if i := strings.LastIndexByte(text, ' '); i > 0 {
+	last, _ := utf8.DecodeLastRuneInString(text)
+	next, _ := utf8.DecodeRuneInString(after)
+	if inSpacedWord(last) && inSpacedWord(next) {
+		if i := strings.LastIndexByte(text, ' '); i > len(text)/2 {
 			cut = i
 		}
 	}
 	kept := strings.TrimRight(text[:cut], " ")
 	return kept, text[len(kept):] + after
+}
+
+// inSpacedWord reports whether r is part of a word in writing that puts
+// spaces between words.
+func inSpacedWord(r rune) bool {
+	if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		return false
+	}
+	return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao,
+		unicode.Khmer, unicode.Myanmar)
 }
 
 // RetrieveFor returns userID's Annotation id, or sql.ErrNoRows when userID
@@ -652,7 +668,11 @@ func (svc *Service) ListForBook(ctx context.Context, userID, bookID int) ([]*Boo
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, &BookFileAnnotations{FileID: f.ID, FileType: f.FileType, Annotations: svc.Respond(ctx, f, list)})
+		annotations, err := svc.Respond(ctx, f, list)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &BookFileAnnotations{FileID: f.ID, FileType: f.FileType, Annotations: annotations})
 	}
 	return out, nil
 }

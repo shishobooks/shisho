@@ -668,6 +668,22 @@ func TestServerFaultsAre500(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	})
 
+	t.Run("audiobook chapter lookup", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		audiobook := f.addFile(models.FileTypeM4B, filepath.Join(f.dir, "novel.m4b"), nil)
+		user := f.user("reader")
+		a := newAPI(t, f.db, user)
+		_, err := f.db.ExecContext(ctx,
+			`INSERT INTO annotations (user_id, file_id, kind, source, seconds) VALUES (?, ?, 'bookmark', 'web', 12.5)`,
+			user.ID, audiobook.ID)
+		require.NoError(t, err)
+		_, err = f.db.ExecContext(ctx, `DROP TABLE chapters`)
+		require.NoError(t, err)
+		rec := a.do(http.MethodGet, fmt.Sprintf("/books/%d/annotations", f.book.ID), nil)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	})
+
 	t.Run("file lookup", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

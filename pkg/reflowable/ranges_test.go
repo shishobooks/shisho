@@ -192,6 +192,14 @@ func TestPassageReadsBlocksApart(t *testing.T) {
 	gulls := Range{Start: find(t, book, 0, "The gulls").Start, End: find(t, book, 0, "quiet").End}
 	text, _, _ = book.Passage(gulls, 0)
 	assert.Equal(t, "The gulls were quiet", text, "a line break reads as a space")
+
+	// A passage made where the text had a real space there ends before the
+	// block after it, not in it.
+	joined, _ := openDocs(t, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>Alpha</p><p>Beta</p></body></html>`)
+	found, ok = joined.Find("Alpha ", "", "Beta")
+	require.True(t, ok)
+	assert.Equal(t, find(t, joined, 0, "Alpha").Start, found.Start)
+	assert.Equal(t, find(t, joined, 0, "Beta").Start, found.End)
 }
 
 // A passage is found again by its text and the text around it only where

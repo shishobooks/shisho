@@ -64,7 +64,13 @@ export const newClientId = () =>
   globalThis.crypto?.randomUUID?.() ??
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-// What an Annotation is called in a control's name.
+// How much of an Annotation's text its name holds.
+const NAME_WORDS = 6;
+const NAME_LENGTH = 40;
+
+// What an Annotation is called in a control's name: its opening words,
+// trailing off where they're cut, and always for a Bookmark, as a list shows
+// it.
 export const annotationName = (annotation: AnnotationResponse) => {
   if (annotation.page != null) {
     return `bookmark on page ${(annotation.page + 1).toLocaleString()}`;
@@ -72,8 +78,11 @@ export const annotationName = (annotation: AnnotationResponse) => {
   const kind = isHighlight(annotation) ? "highlight" : "bookmark";
   const text = annotation.text?.trim();
   if (!text) return kind;
-  const words = text.split(/\s+/).slice(0, 6).join(" ");
-  return `${kind} "${words}${text.length > words.length ? "…" : ""}"`;
+  let words = text.split(/\s+/).slice(0, NAME_WORDS).join(" ");
+  const chars = Array.from(words);
+  if (chars.length > NAME_LENGTH) words = chars.slice(0, NAME_LENGTH).join("");
+  const cut = words.length < text.replace(/\s+/g, " ").length;
+  return `${kind} "${words}${cut || kind === "bookmark" ? "…" : ""}"`;
 };
 
 // A box on screen, in this page's coordinates.
@@ -134,7 +143,8 @@ export const textBoundRange = (range: Range): Range => {
 };
 
 // The elements a reader lays out apart from the text beside them, as the
-// server reads a passage (blockElements in pkg/reflowable).
+// server reads a passage (blockElements in pkg/reflowable), and a line
+// break.
 const BLOCKS = new Set([
   "address",
   "article",
@@ -143,13 +153,21 @@ const BLOCKS = new Set([
   "body",
   "br",
   "caption",
+  "center",
+  "col",
+  "colgroup",
   "dd",
+  "details",
+  "dialog",
+  "dir",
   "div",
   "dl",
   "dt",
+  "fieldset",
   "figcaption",
   "figure",
   "footer",
+  "form",
   "h1",
   "h2",
   "h3",
@@ -157,66 +175,98 @@ const BLOCKS = new Set([
   "h5",
   "h6",
   "header",
+  "hgroup",
   "hr",
+  "html",
+  "legend",
   "li",
   "main",
+  "menu",
   "nav",
   "ol",
   "p",
   "pre",
   "section",
+  "summary",
   "table",
+  "tbody",
   "td",
+  "tfoot",
   "th",
+  "thead",
   "tr",
   "ul",
 ]);
 
+const isBlock = (n: Node) =>
+  n.nodeType === Node.ELEMENT_NODE &&
+  BLOCKS.has((n as Element).localName.toLowerCase());
+
 // The block text belongs to, so two texts in different blocks read apart.
 const blockOf = (node: Node) => {
   for (let n = node.parentNode; n; n = n.parentNode) {
-    if (n.nodeType === Node.ELEMENT_NODE) {
-      const name = (n as Element).localName.toLowerCase();
-      if (BLOCKS.has(name)) return n;
-    }
+    if (isBlock(n)) return n;
   }
   return null;
 };
 
 // The text a Bookmark at range's start is listed by, for a File the server
-// can't read: up to max characters, blocks read apart as the reader shows
-// them, stopping at a whole word.
+// can't read: up to max characters from there, blocks read apart as the
+// reader shows them, stopping at a whole word. It reads on past range's end,
+// which can fall inside a word at the page's edge.
 export const bookmarkText = (range: Range, max: number): string => {
   const doc = range.startContainer.ownerDocument;
-  if (!doc) return "";
+  const root = doc?.body ?? doc?.documentElement;
+  if (!doc || !root) return "";
+  const from = doc.createRange();
+  from.setStart(range.startContainer, range.startOffset);
+  from.setEnd(root, root.childNodes.length);
   const walker = doc.createTreeWalker(
-    range.commonAncestorContainer,
+    root,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
   );
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    walker.currentNode = range.startContainer;
+  }
   let text = "";
   let block: Node | null | undefined;
-  for (let n = walker.currentNode; n; n = walker.nextNode()!) {
-    if (!range.intersectsNode(n)) continue;
+  for (let n: Node | null = walker.currentNode; n; n = walker.nextNode()) {
+    if (!from.intersectsNode(n)) continue;
     if (n.nodeType === Node.ELEMENT_NODE) {
-      // A line break is a break of its own.
-      if ((n as Element).localName.toLowerCase() === "br") text += " ";
+      // A block starts apart from the text before it, even one with no
+      // text, as a rule or a line break.
+      if (isBlock(n)) text += " ";
       continue;
     }
     const node = n as Text;
     const start = node === range.startContainer ? range.startOffset : 0;
-    const end = node === range.endContainer ? range.endOffset : node.length;
     const here = blockOf(node);
+    // And the text after a block ends is apart from it.
     if (block !== undefined && here !== block) text += " ";
     block = here;
-    text += node.data.slice(start, end);
+    text += node.data.slice(start);
     if (text.length > max * 2) break;
   }
   const collapsed = text.replace(/\s+/g, " ").trim();
   if (collapsed.length <= max) return collapsed;
-  const cut = collapsed.slice(0, max + 1);
-  const space = cut.lastIndexOf(" ");
-  return (space > 0 ? cut.slice(0, space) : cut.slice(0, max)).trimEnd();
+  const head = collapsed.slice(0, max);
+  if (inSpacedWord(head[head.length - 1]) && inSpacedWord(collapsed[max])) {
+    // Inside a word: back to the last whole one, unless that loses more
+    // than half the text.
+    const space = head.lastIndexOf(" ");
+    if (space > max / 2) return head.slice(0, space).trimEnd();
+  }
+  return head.trimEnd();
 };
+
+// Whether c is part of a word in writing that puts spaces between words,
+// as the server cuts a Bookmark's text (wholeWords in pkg/annotations).
+const inSpacedWord = (c: string | undefined) =>
+  c != null &&
+  /[\p{L}\p{N}]/u.test(c) &&
+  !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(
+    c,
+  );
 
 // An Annotation's text as a list shows it: a Bookmark's is the start of what
 // follows its place, so it trails off.

@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { AnnotationResponse } from "@/types";
 
-import { annotationText, bookmarkText, textBoundRange } from "./annotations";
+import {
+  annotationName,
+  annotationText,
+  bookmarkText,
+  textBoundRange,
+} from "./annotations";
 
 describe("textBoundRange", () => {
   const doc = () => {
@@ -53,6 +58,88 @@ describe("bookmarkText", () => {
       "Chapter One The sea was calm. The gulls were quiet.",
     );
     expect(bookmarkText(range, 24)).toBe("Chapter One The sea was");
+  });
+
+  // What's on screen can end inside a word, as a hyphenated one at the
+  // page's edge; the text goes on to the word's end.
+  it("reads on past the range to a whole word", () => {
+    const d = document.implementation.createHTMLDocument("t");
+    d.body.innerHTML = "<p>The sea was calm.</p>";
+    const text = d.querySelector("p")!.firstChild!;
+    const range = d.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 14);
+
+    expect(bookmarkText(range, 120)).toBe("The sea was calm.");
+  });
+
+  it("reads apart blocks with no text and every block the server does", () => {
+    const d = document.implementation.createHTMLDocument("t");
+    d.body.innerHTML = "<div>Before<hr/>After<center>Title</center>Loose</div>";
+    const range = d.createRange();
+    range.selectNodeContents(d.body);
+
+    expect(bookmarkText(range, 120)).toBe("Before After Title Loose");
+  });
+});
+
+describe("bookmarkText's whole words", () => {
+  const textOf = (html: string, max: number) => {
+    const d = document.implementation.createHTMLDocument("t");
+    d.body.innerHTML = html;
+    const range = d.createRange();
+    range.selectNodeContents(d.body);
+    return bookmarkText(range, max);
+  };
+
+  it("keeps a whole word before punctuation", () => {
+    expect(textOf("<p>Nobody spoke. The sea</p>", 12)).toBe("Nobody spoke");
+  });
+
+  it("keeps writing without spaces as it is", () => {
+    expect(
+      textOf("<h1>第一章</h1><p>彼は海を見ていた。波は静かだった</p>", 12),
+    ).toBe("第一章 彼は海を見ていた");
+  });
+
+  it("keeps most of the text when one word is most of it", () => {
+    expect(
+      textOf("<p>A Pneumonoultramicroscopicsilicovolcanoconiosis</p>", 20),
+    ).toBe("A Pneumonoultramicro");
+  });
+});
+
+describe("annotationName", () => {
+  const annotation = (fields: Partial<AnnotationResponse>) =>
+    ({
+      kind: "bookmark",
+      text: null,
+      page: null,
+      ...fields,
+    }) as AnnotationResponse;
+
+  it("names a Bookmark by its opening words, trailing off", () => {
+    expect(annotationName(annotation({ text: "The sea was" }))).toBe(
+      'bookmark "The sea was…"',
+    );
+    expect(
+      annotationName(
+        annotation({ text: "The sea was calm that night, and the gulls" }),
+      ),
+    ).toBe('bookmark "The sea was calm that night,…"');
+  });
+
+  it("names a Highlight by its words, trailing off only when cut", () => {
+    expect(
+      annotationName(annotation({ kind: "highlight", text: "The sea." })),
+    ).toBe('highlight "The sea."');
+  });
+
+  it("keeps a name short for text without spaces", () => {
+    const name = annotationName(
+      annotation({ kind: "highlight", text: "海".repeat(200) }),
+    );
+    expect(name).toBe(`highlight "${"海".repeat(40)}…"`);
   });
 });
 

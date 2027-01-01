@@ -109,9 +109,13 @@ func (h *handler) list(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	annotations, err := h.annotationService.Respond(ctx, file, list)
+	if err != nil {
+		return err
+	}
 	return errors.WithStack(c.JSON(http.StatusOK, FileAnnotationsResponse{
 		Highlights:  HighlightsOffered(file.FileType),
-		Annotations: h.annotationService.Respond(ctx, file, list),
+		Annotations: annotations,
 	}))
 }
 
@@ -149,7 +153,11 @@ func (h *handler) create(c echo.Context) error {
 	if created {
 		status = http.StatusCreated
 	}
-	return errors.WithStack(c.JSON(status, h.annotationService.Respond(ctx, file, []*models.Annotation{annotation})[0]))
+	out, err := h.annotationService.RespondOne(ctx, file, annotation)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(status, out))
 }
 
 func (h *handler) update(c echo.Context) error {
@@ -180,7 +188,11 @@ func (h *handler) update(c echo.Context) error {
 	if err != nil {
 		return rejection(err)
 	}
-	return errors.WithStack(c.JSON(http.StatusOK, h.annotationService.Respond(ctx, file, []*models.Annotation{annotation})[0]))
+	out, err := h.annotationService.RespondOne(ctx, file, annotation)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, out))
 }
 
 func (h *handler) delete(c echo.Context) error {

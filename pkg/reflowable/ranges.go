@@ -205,6 +205,15 @@ func (c collapsed) startIndex(offset int) int {
 	return i
 }
 
+// endOffset is where c's character k ends in the item's text. The space a
+// block's start reads takes up none of it.
+func (c collapsed) endOffset(k int) int {
+	if k+1 < len(c.at) && c.at[k+1] == c.at[k] {
+		return c.at[k]
+	}
+	return c.at[k] + 1
+}
+
 // collapseItem is spine item i's text collapsed, with its blocks apart.
 func (b *Book) collapseItem(i int) collapsed {
 	it := b.items[i]
@@ -313,7 +322,7 @@ func (b *Book) Find(text, before, after string) (Range, bool) {
 			}
 			found = Range{
 				Start: b.place(i, c.at[at+textStart], true),
-				End:   b.place(i, c.at[at+textEnd-1]+1, true),
+				End:   b.place(i, c.endOffset(at+textEnd-1), true),
 			}
 		}
 	}
