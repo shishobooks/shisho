@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/mediafile"
@@ -429,4 +430,27 @@ func TestCheckCoverURL_KeepsTokensOutOfItsReason(t *testing.T) {
 		require.Error(t, err, raw)
 		assert.NotContains(t, err.Error(), "secret", raw)
 	}
+}
+
+func TestCoverRequestError_KeepsARedirectsTokenOut(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Go can't parse this Location, and quotes it whole in the error.
+		w.Header().Set("Location", "/bad%zz?token=secret")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+
+	client := newPluginHTTPClient([]string{testServerHost(srv)}, 5*time.Second)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/cover.jpg", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.Contains(t, redactURLError(err).Error(), "secret", "the client's error quotes the Location header")
+
+	assert.NotContains(t, coverRequestError(err), "secret")
+	assert.NotEmpty(t, coverRequestError(err))
 }

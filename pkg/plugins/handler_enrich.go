@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -318,6 +319,29 @@ func checkCoverURL(rawURL string, allowedDomains []string) error {
 	return errors.Wrap(validateDomain(parsedURL.Host, allowedDomains), "cover URL domain not in plugin's httpAccess.domains")
 }
 
+// coverRequestError says why a cover request failed without quoting a URL.
+// The client's errors can hold a redirect's Location header whole, token and
+// all, where redactURLError can't reach it.
+func coverRequestError(err error) string {
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var opErr *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, errDomainNotAllowed):
+		return errDomainNotAllowed.Error()
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timed out"
+	case errors.As(err, &dnsErr):
+		return "DNS lookup failed"
+	case errors.As(err, &opErr):
+		return opErr.Op + " failed"
+	default:
+		return "request failed"
+	}
+}
+
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.
 // Returns true if the download succeeded, false otherwise. Skips if CoverData is already set (precedence rule).
 // The URL's domain (and any redirect domains) must be in the plugin's httpAccess.domains allowlist,
@@ -337,12 +361,12 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 	client := newPluginHTTPClient(allowedDomains, 30*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, md.CoverURL, nil)
 	if err != nil {
-		log.Warn("failed to create cover download request", logger.Data{"url": logURL, "error": redactURLError(err).Error()})
+		log.Warn("failed to create cover download request", logger.Data{"url": logURL, "error": coverRequestError(err)})
 		return false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Warn("failed to download cover from URL", logger.Data{"url": logURL, "error": redactURLError(err).Error()})
+		log.Warn("failed to download cover from URL", logger.Data{"url": logURL, "error": coverRequestError(err)})
 		return false
 	}
 	defer resp.Body.Close()
