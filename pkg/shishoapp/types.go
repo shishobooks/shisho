@@ -55,6 +55,15 @@ type SignInPayload struct {
 	// a field it doesn't know; a pointer, so the apps leave it out
 	// otherwise.
 	EarlierCredentials *[]string `json:"earlier_credentials,omitempty" validate:"omitempty,max=16,dive,max=256"`
+	// NewPassword replaces a temporary password an admin gave the user,
+	// which signs in only once it's replaced (the 403
+	// password_reset_required), so the user signs in from the app without
+	// visiting the web. Password is the temporary one. It's refused when no
+	// reset is due, except that a new password that's already the password
+	// signs in, so the app can resend a request whose answer it never got.
+	// Sent only to a server listing CapabilityPasswordReset; a pointer, so
+	// the apps leave it out otherwise.
+	NewPassword *string `json:"new_password,omitempty" validate:"omitnil,min=8,max=1024"`
 }
 
 // SignInResponse is what the installation keeps for the account: the

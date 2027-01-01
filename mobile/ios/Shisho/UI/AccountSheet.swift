@@ -45,6 +45,9 @@ struct AccountSheet: View {
                 }
             }
             .background(Theme.background)
+            // The sheet's own, the system's gray, shows wherever the
+            // content's doesn't reach, as along the bottom on some phones.
+            .presentationBackground(Theme.background)
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -498,6 +501,7 @@ struct DiagnosticsSheet: View {
             }
             .padding(20)
             .background(Theme.background)
+            .presentationBackground(Theme.background)
             .navigationTitle("Diagnostics")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -613,6 +617,7 @@ private struct AddAddressSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(Theme.background)
+            .presentationBackground(Theme.background)
             .navigationTitle("Add Address")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

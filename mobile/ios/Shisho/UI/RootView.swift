@@ -18,8 +18,12 @@ struct RootView: View {
                     .accessibilityHidden(model.reader != nil)
                     .environment(\.coveredByReader, model.reader != nil)
             } else {
-                SignInView()
-                    .transition(.opacity)
+                // A stack, for the page a temporary password moves on to.
+                NavigationStack {
+                    SignInView()
+                }
+                .tint(Theme.primary)
+                .transition(.opacity)
             }
             // Over everything, as a full-screen cover would be, but not one:
             // iOS 26 leaves a sheet with detents, as the reader's contents
@@ -68,6 +72,7 @@ struct RootView: View {
             }
             .tint(Theme.primary)
             .presentationDragIndicator(.visible)
+            .presentationBackground(Theme.background)
         }
         // Last, so every sheet presented from here inherits it too.
         .environment(\.screenSizeClass, sizeClass)

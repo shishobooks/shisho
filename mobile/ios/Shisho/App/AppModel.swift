@@ -930,14 +930,21 @@ final class AppModel {
         /// The address is a new one of an account on this device, for the
         /// same user, which is offered the address instead of signing in.
         case offersAddress(AddressOffer)
+        /// The password is a temporary one an admin set, which signs in only
+        /// once it's replaced: the screen asks for a new one and signs in
+        /// again with it (`PasswordReset`).
+        case needsNewPassword
     }
 
     /// Signs in, and downloads the catalog. Throws a message to show. At an
     /// address an account on this device doesn't have, of that account's
     /// server and for its username, it offers the address to that account
-    /// instead, unless offeringAddress is false.
+    /// instead, unless offeringAddress is false. A newPassword replaces a
+    /// temporary password, which the sign-in that answered
+    /// `.needsNewPassword` asked for.
     @discardableResult
-    func signIn(server: String, username: String, password: String, offeringAddress: Bool = true) async throws -> SignInOutcome {
+    func signIn(server: String, username: String, password: String, newPassword: String? = nil,
+                offeringAddress: Bool = true) async throws -> SignInOutcome {
         let address: ServerAddress
         do {
             address = try ServerAddress(server)
@@ -973,12 +980,20 @@ final class AppModel {
                 earlier = await earlierCredentials(from: info.instanceId, at: address.url, asking: client)
             }
             response = try await client.signIn(username: username, password: password, deviceName: Installation.deviceName,
-                                               earlierCredentials: earlier.map(\.credential))
+                                               earlierCredentials: earlier.map(\.credential), newPassword: newPassword)
+        } catch APIError.passwordResetRequired where newPassword == nil {
+            let offered: Bool
+            do {
+                offered = try await offersPasswordReset(client)
+            } catch let error as APIError {
+                throw signInError(error)
+            }
+            guard offered else {
+                throw SignInError(message: Messages.signIn(.passwordResetRequired))
+            }
+            return .needsNewPassword
         } catch let error as APIError {
-            throw SignInError(
-                message: Messages.signIn(error), offersUpdate: Messages.isAppTooOld(error),
-                offersSettings: error == .localNetworkDenied, retriesWhenActive: Messages.isUnreachable(error)
-            )
+            throw signInError(error)
         }
         await beginAccountChange()
         do {
@@ -1045,6 +1060,25 @@ final class AppModel {
               info.capabilities.contains(EarlierCredentials.capability)
         else { return [] }
         return earlier
+    }
+
+    /// The server takes a new password at sign-in (`PasswordReset`). One
+    /// from before has the user change it on the web. The server lists the
+    /// capabilities of the protocol it's asked in, so it's asked in the
+    /// newest both accept, which the sign-in spoke unless it couldn't read
+    /// the server info and fell back to protocol 1. A server that can't be
+    /// asked says why, rather than being taken for one from before.
+    private func offersPasswordReset(_ client: APIClient) async throws -> Bool {
+        let info = try await client.serverInfo()
+        client.speak(AppProtocol.choose(serverMin: info.protocolMin, serverMax: info.protocolMax))
+        return try await client.serverInfo().capabilities.contains(PasswordReset.capability)
+    }
+
+    private func signInError(_ error: APIError) -> SignInError {
+        SignInError(
+            message: Messages.signIn(error), offersUpdate: Messages.isAppTooOld(error),
+            offersSettings: error == .localNetworkDenied, retriesWhenActive: Messages.isUnreachable(error)
+        )
     }
 
     /// Ends a sign-in that won't open its account by signing its credential
@@ -1936,7 +1970,7 @@ enum Messages {
         case .wrongPassword:
             return String(localized: "Wrong username or password.")
         case .passwordResetRequired:
-            return String(localized: "Your password has to be changed before you can sign in. Sign in on the web to change it, then try again.")
+            return String(localized: "Your password has to be changed before you can sign in, and this server's Shisho is too old to change it in the app. Sign in on the web to change it, then try again.")
         case .noAccess:
             return String(localized: "Your account can't read Books on this server. Ask the server's owner for access.")
         case .signedOut:

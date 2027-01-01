@@ -156,6 +156,22 @@ func (h *handler) signIn(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 	user, err := h.auth.Authenticate(ctx, payload.Username, payload.Password)
+	// The new password signed in, so it's the password already.
+	signedInWithNew := false
+	var refused *errcodes.Error
+	if payload.NewPassword != nil && errors.As(err, &refused) && refused.HTTPCode == http.StatusUnauthorized {
+		// An earlier try can replace the temporary password with no answer
+		// reaching the app, as when the response is lost, so the app's
+		// retry signs in with the new password it sent, which is the
+		// password now.
+		replaced, replacedErr := h.auth.Authenticate(ctx, payload.Username, *payload.NewPassword)
+		switch {
+		case replacedErr == nil && !replaced.MustChangePassword:
+			user, err, signedInWithNew = replaced, nil, true
+		case replacedErr != nil && !errors.As(replacedErr, &refused):
+			return replacedErr
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -163,13 +179,27 @@ func (h *handler) signIn(c echo.Context) error {
 	if !h.contract.accepts(protocol) {
 		return h.contract.refuseProtocol(c, protocol, h.opts.ServerVersion)
 	}
-	// The password signs in only once it's changed, and a Device made now
-	// would outlive the reset.
-	if user.MustChangePassword {
-		return errcodes.PasswordResetRequired()
-	}
+	// Before any password reset, since the app is no use to a user who
+	// can't read Books either way.
 	if !user.HasPermission(models.ResourceBooks, models.OperationRead) {
 		return errcodes.PermissionDenied(models.ResourceBooks, models.OperationRead)
+	}
+	// A temporary password signs in only once it's replaced, and a Device
+	// made now would outlive the reset. The app replaces it here, with the
+	// temporary password as proof, as the web does after signing in.
+	switch {
+	case payload.NewPassword != nil && !user.MustChangePassword:
+		// A new password that's the password already has nothing left to
+		// replace, as on a retry like the one above.
+		if !signedInWithNew && !auth.CheckPassword(*payload.NewPassword, user.PasswordHash) {
+			return errcodes.InvalidState("Your password doesn't need to be changed. Sign in without a new one.")
+		}
+	case payload.NewPassword != nil:
+		if err := h.auth.ReplaceTemporaryPassword(ctx, user, *payload.NewPassword); err != nil {
+			return err
+		}
+	case user.MustChangePassword:
+		return errcodes.PasswordResetRequired()
 	}
 	var earlier []string
 	if payload.EarlierCredentials != nil {

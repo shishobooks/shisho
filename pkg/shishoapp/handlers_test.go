@@ -355,6 +355,117 @@ func TestSignIn_ForcedPasswordResetIsRefused(t *testing.T) {
 
 	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword)})
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, "password_reset_required", errorCode(t, rec))
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM devices`))
+}
+
+// signInWithNewPasswordBody signs in with the temporary password and
+// replaces it with newPassword.
+func signInWithNewPasswordBody(password, newPassword string) string {
+	b, _ := json.Marshal(SignInPayload{
+		Username: "reader", Password: password, NewPassword: &newPassword,
+		InstallationID: "install-1", DeviceName: "iPhone", AppVersion: "1.0.0 (1)",
+	})
+	return string(b)
+}
+
+// A user an admin gave a temporary password replaces it in the app and is
+// signed in, with no visit to the web.
+func TestSignIn_NewPasswordReplacesATemporaryOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	userID := f.addUser()
+	f.exec(`UPDATE users SET must_change_password = TRUE`)
+
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody(testPassword, "a-new-password")})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp SignInResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, AppUser{ID: userID, Username: "reader"}, resp.User)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential})
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM users WHERE must_change_password`))
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword)})
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "the temporary password no longer signs in")
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", "a-new-password")})
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// The new password goes only with the right temporary one, and only when
+// one has to be replaced: it isn't a way to change a password that's fine.
+func TestSignIn_NewPasswordIsRefusedUnlessOneIsDue(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addUser()
+
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody(testPassword, "a-new-password")})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Equal(t, "invalid_state", errorCode(t, rec))
+
+	f.exec(`UPDATE users SET must_change_password = TRUE`)
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody("wrong", "a-new-password")})
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody(testPassword, "short")})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.Equal(t, "validation_error", errorCode(t, rec))
+
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM users WHERE must_change_password`))
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM devices`))
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody(testPassword, "a-new-password")})
+	assert.Equal(t, http.StatusOK, rec.Code, "the temporary password still works")
+}
+
+// The password can change with no answer reaching the app, as when the
+// response is lost or the app can't keep the sign-in, so the app sends the
+// same request again. It signs in with the new password, which has by then
+// replaced the temporary one.
+func TestSignIn_RetryAfterTheNewPasswordTookSignsIn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addUser()
+	f.exec(`UPDATE users SET must_change_password = TRUE`)
+
+	body := signInWithNewPasswordBody(testPassword, "a-new-password")
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: body})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: body})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody("wrong", "wrong-new-password")})
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "neither password is right")
+}
+
+// A temporary password chosen again as the new one, as the web allows, is
+// replaced once, and a retry of the same request signs in with it.
+func TestSignIn_RetryAfterKeepingTheTemporaryPasswordSignsIn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addUser()
+	f.exec(`UPDATE users SET must_change_password = TRUE`)
+
+	body := signInWithNewPasswordBody(testPassword, testPassword)
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: body})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: body})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM users WHERE must_change_password`))
+}
+
+// A user who can't read Books learns that before changing the password,
+// since the app is no use to them either way.
+func TestSignIn_NoAccessIsSaidBeforeAPasswordReset(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addUser()
+	f.exec(`UPDATE users SET must_change_password = TRUE`)
+	f.exec(`DELETE FROM permissions WHERE role_id = 1 AND resource = 'books'`)
+
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInWithNewPasswordBody(testPassword, "a-new-password")})
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.NotEqual(t, "password_reset_required", errorCode(t, rec))
+	assert.Contains(t, rec.Body.String(), "read books")
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM users WHERE must_change_password`))
 }
 
 func TestCredential_RevokedOrDeactivatedIsRefused(t *testing.T) {

@@ -204,10 +204,14 @@ class ApiClient private constructor(
         return info
     }
 
-    suspend fun signIn(username: String, password: String): SignInResponse {
+    /**
+     * Signs in, sending newPassword (PasswordReset) only when there's one,
+     * since a server that doesn't list it refuses the field.
+     */
+    suspend fun signIn(username: String, password: String, newPassword: String? = null): SignInResponse {
         val payload = SignInPayload(
             username = username, password = password, installationId = installation.id,
-            deviceName = installation.deviceName, appVersion = installation.appVersion,
+            deviceName = installation.deviceName, appVersion = installation.appVersion, newPassword = newPassword,
         )
         val body = ShishoJson.encodeToString(SignInPayload.serializer(), payload)
         return try {

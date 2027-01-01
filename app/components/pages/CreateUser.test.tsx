@@ -239,6 +239,8 @@ describe("CreateUser", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Copy username" })).toBeVisible();
     expect(screen.getByText(/choose a new password/)).toBeVisible();
+    // They can set up entirely in the app, so the admin is told so.
+    expect(screen.getByText(/on the web or in the Shisho app/)).toBeVisible();
     // The admin stays here to pass these on instead of landing on the user.
     expect(screen.queryByText("User page")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View user" })).toHaveAttribute(

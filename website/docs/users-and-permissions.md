@@ -102,7 +102,7 @@ When creating or editing a user, choose one of these options under **Library Acc
 User accounts follow these requirements:
 
 - Username is required and must contain 3 to 50 characters. It can hold letters and numbers in any language, plus `.`, `_`, `-`, and `@`, but no spaces or other symbols.
-- Password is required and must contain at least 8 characters.
+- Password is required and must contain at least 8 characters, and at most 72 bytes. Most letters take one byte, but accented letters and emoji take two to four each.
 - Email is optional.
 - Usernames and email addresses must be unique without regard to letter case.
 
@@ -142,7 +142,7 @@ Pending invites are listed at the top of the **Users** tab, where you can copy a
 3. Select a role and configure **Library Access**.
 4. Select **Create User**.
 
-Shisho then shows the address you're using Shisho at and the new username. Give them those and the password you set. If you reach Shisho at an address other devices can't use, such as `localhost`, send the address they should use instead.
+Shisho then shows the address you're using Shisho at and the new username. Give them those and the password you set. They can sign in on the web or in the [Shisho app](./shisho-app.md), and if you required a reset, choose their new password in either. If you reach Shisho at an address other devices can't use, such as `localhost`, send the address they should use instead.
 
 ## Edit Users
 
@@ -152,7 +152,7 @@ Select a username on the **Users** list to edit its username, optional email, ro
 
 Any signed-in user can open the user menu, select **Preferences**, and use **Change Password** under **Password**. A normal self-service change requires the current password.
 
-A user with Users Write permission can open another account under **Administration > Users**, select **Reset Password**, and optionally select **Require user to reset password on next login**. A user marked for forced reset must choose a new password before continuing in Shisho.
+A user with Users Write permission can open another account under **Administration > Users**, select **Reset Password**, and optionally select **Require user to reset password on next login**. A user marked for forced reset must choose a new password before continuing in Shisho, whether they sign in on the web or in the [Shisho app](./shisho-app.md#sign-in).
 
 ## Getting Started
 

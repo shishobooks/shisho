@@ -12,12 +12,19 @@ import android.text.method.PasswordTransformationMethod
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -101,6 +108,7 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
@@ -114,7 +122,7 @@ import com.shishobooks.shisho.core.Account
 import com.shishobooks.shisho.core.ApiError
 import kotlinx.coroutines.launch
 
-private enum class Field { Server, Username, Password }
+private enum class Field { Server, Username, Password, NewPassword, Confirmation }
 
 /** Signs in to a server, or with adding, to another one beside those signed in to. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,6 +134,11 @@ fun SignInScreen(adding: Boolean = false) {
     var username by rememberSaveable(signedOut?.id) { mutableStateOf(signedOut?.username.orEmpty()) }
     // Never in saved state, which Android keeps on disk.
     var password by remember(signedOut?.id) { mutableStateOf("") }
+    // The password is a temporary one, so the form asks for a new one
+    // instead (PasswordReset).
+    val choosingNewPassword = model.choosingNewPassword
+    var newPassword by remember(signedOut?.id) { mutableStateOf("") }
+    var confirmation by remember(signedOut?.id) { mutableStateOf("") }
     val busy = model.signingIn
     val problem = model.signInProblem
     var focused by remember { mutableStateOf<Field?>(null) }
@@ -135,7 +148,14 @@ fun SignInScreen(adding: Boolean = false) {
     val haptics = LocalHapticFeedback.current
     // Read when called, not when composed: the password field's Return can
     // hold a submit from an earlier composition.
-    fun canSubmit() = !model.signingIn && server.isNotEmpty() && username.isNotEmpty() && password.isNotEmpty()
+    // On the new password page the sign-in is the model's pending one,
+    // whatever the sign-in form's fields hold.
+    fun canSubmit() = !model.signingIn &&
+        if (model.choosingNewPassword) {
+            newPassword.isNotEmpty() && confirmation.isNotEmpty()
+        } else {
+            server.isNotEmpty() && username.isNotEmpty() && password.isNotEmpty()
+        }
     val scope = rememberCoroutineScope()
     // A focused EditText that leaves leaves the keyboard up, over the
     // screen that replaces this one once signed in.
@@ -143,13 +163,15 @@ fun SignInScreen(adding: Boolean = false) {
     // The model's count of sign-ins when this screen's went in, kept as the
     // phone turns.
     val submittedAt = rememberSaveable { mutableIntStateOf(-1) }
+    // This screen's sign-in went in, and the screen is on its way out.
+    fun signedIn() = submittedAt.intValue >= 0 && model.signIns > submittedAt.intValue
     DisposableEffect(host) {
         onDispose {
             host.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(host.windowToken, 0)
             // Signed in: autofill hears the form went in, so a password
             // manager offers to save it, which it otherwise waits for the
             // activity to finish to do.
-            if (submittedAt.intValue >= 0 && model.signIns > submittedAt.intValue) {
+            if (signedIn()) {
                 host.context.getSystemService(AutofillManager::class.java)?.commit()
             }
         }
@@ -159,7 +181,52 @@ fun SignInScreen(adding: Boolean = false) {
     fun submit() {
         if (!canSubmit()) return
         submittedAt.intValue = model.signIns
-        model.signIn(server, username, password)
+        if (model.choosingNewPassword) {
+            model.replaceTemporaryPassword(newPassword, confirmation)
+        } else {
+            model.signIn(server, username, password)
+        }
+    }
+
+    // Leaves the new password page for the sign-in form, to fix the server
+    // or username, or sign in as someone else: the temporary password is
+    // typed again. Not once the new password has gone, as the sign-in it
+    // finishes can't be left half done.
+    var leftNewPassword by remember { mutableStateOf(false) }
+    fun backToSignIn() {
+        if (model.signingIn) return
+        model.leaveNewPassword()
+        password = ""
+        leftNewPassword = true
+    }
+
+    // The system's back from the new password page is its bar's Back.
+    BackHandler(enabled = choosingNewPassword, onBack = ::backToSignIn)
+
+    // Asked for a new password, the screen moves on to its page; back from
+    // it, to the password, once that field is on the form again.
+    LaunchedEffect(choosingNewPassword) {
+        if (choosingNewPassword) {
+            // Emptied as the form goes, or autofill takes it going for a
+            // sign-in and offers to save the temporary password. It's typed
+            // again on coming back.
+            password = ""
+            requesters.getValue(Field.NewPassword).requestFocus()
+        } else {
+            // However else the page ended, as when Add Server goes back to
+            // its form for an account signed out underneath it, what was
+            // typed on it goes, so another account's page starts empty.
+            // Not once signed in: autofill commits as the screen goes, and
+            // saves the new password only if the fields still hold it.
+            if (!signedIn()) {
+                newPassword = ""
+                confirmation = ""
+            }
+            if (leftNewPassword) {
+                leftNewPassword = false
+                requesters.getValue(Field.Password).requestFocus()
+            }
+        }
     }
 
     // Once for each, not again when the phone turns.
@@ -169,126 +236,173 @@ fun SignInScreen(adding: Boolean = false) {
         felt = problem
     }
 
-    Column(Modifier.fillMaxSize().background(Theme.background).background(glow())) {
-        if (adding) {
-            CenterAlignedTopAppBar(
-                title = { Text(text(R.string.add_server), style = Type.headline.semibold) },
-                navigationIcon = { BarButton(Lucide.X, text(R.string.cancel), model::closeAddAccount, Modifier.testTag("signin.cancel")) },
-                windowInsets = topBarInsets(),
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            )
-        }
-        val insets = WindowInsets.safeDrawing.only(if (adding) WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical)
-        // Centered, except on a phone's Add Server, which sits under its bar.
-        val centered = Theme.tablet || !adding
-        Column(Modifier.weight(1f).windowInsetsPadding(insets)) {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val height = maxHeight
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(
-                        Modifier
-                            .widthIn(max = 460.dp)
-                            .then(if (centered) Modifier.heightIn(min = height) else Modifier)
-                            .padding(horizontal = 24.dp)
-                            .padding(top = if (adding) 8.dp else 64.dp, bottom = if (adding) 32.dp else 24.dp),
-                        Arrangement.spacedBy(26.dp, if (centered) Alignment.CenterVertically else Alignment.Top),
-                        Alignment.CenterHorizontally,
-                    ) {
-                        if (adding) {
-                            Text(text(R.string.add_server_hint), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
-                        } else {
-                            Brand()
-                            // Kept with an error under the form, so the account can still
-                            // be removed when signing in to it fails.
-                            if (signedOut != null) {
-                                // Or the account goes from this device, as from the Account sheet.
-                                val remove: @Composable () -> Unit = {
-                                    RemoveLink(enabled = !busy) { scope.launch { removal = AccountRemoval(signedOut, model.unsentChanges(signedOut)) } }
-                                }
-                                if (model.serverReplacedAccountId == signedOut.id) {
-                                    NoticeCard(
-                                        text(R.string.server_replaced_notice, signedOut.serverNameInText, signedOut.username), Lucide.Server,
-                                        Modifier.testTag("signin.serverReplaced"), Theme.primary, remove,
-                                    )
-                                } else {
-                                    NoticeCard(
-                                        text(R.string.signed_out_notice, signedOut.username, signedOut.serverNameInText), Lucide.UserX,
-                                        Modifier.testTag("signin.signedOut"), Theme.primary, remove,
-                                    )
+    // The new password page slides in over the form, and back out, as a page
+    // pushed onto a stack does.
+    AnimatedContent(
+        choosingNewPassword, Modifier.fillMaxSize().background(Theme.background).background(glow()),
+        transitionSpec = {
+            if (targetState) {
+                slideInHorizontally(pageSlide) { it / 4 } + fadeIn(tween(220)) togetherWith slideOutHorizontally(pageSlide) { -it / 8 } + fadeOut(tween(160))
+            } else {
+                slideInHorizontally(pageSlide) { -it / 8 } + fadeIn(tween(220)) togetherWith slideOutHorizontally(pageSlide) { it / 4 } + fadeOut(tween(160))
+            }
+        },
+        label = "page",
+    ) { newPasswordPage ->
+        // The fields on the page this draws, in order, for the keyboard bar. It
+        // differs from the model's choosingNewPassword while a page slides out.
+        val fields = if (newPasswordPage) listOf(Field.NewPassword, Field.Confirmation) else listOf(Field.Server, Field.Username, Field.Password)
+        Column(Modifier.fillMaxSize()) {
+            if (newPasswordPage) {
+                CenterAlignedTopAppBar(
+                    title = {},
+                    // Gone while the new password is sent, as on iOS: the
+                    // sign-in it finishes can't be left half done.
+                    navigationIcon = { if (!busy) BarButton(Lucide.ChevronLeft, text(R.string.back), ::backToSignIn, Modifier.testTag("signin.back")) },
+                    windowInsets = topBarInsets(),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                )
+            } else if (adding) {
+                CenterAlignedTopAppBar(
+                    title = { Text(text(R.string.add_server), style = Type.headline.semibold) },
+                    navigationIcon = { BarButton(Lucide.X, text(R.string.cancel), model::closeAddAccount, Modifier.testTag("signin.cancel")) },
+                    windowInsets = topBarInsets(),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                )
+            }
+            val underBar = adding || newPasswordPage
+            val insets = WindowInsets.safeDrawing.only(if (underBar) WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical)
+            // Centered, except on a phone's page under a bar.
+            val centered = Theme.tablet || !underBar
+            Column(Modifier.weight(1f).windowInsetsPadding(insets)) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val height = maxHeight
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 460.dp)
+                                .then(if (centered) Modifier.heightIn(min = height) else Modifier)
+                                .padding(horizontal = 24.dp)
+                                .padding(top = if (underBar) 8.dp else 64.dp, bottom = if (underBar) 32.dp else 24.dp),
+                            Arrangement.spacedBy(26.dp, if (centered) Alignment.CenterVertically else Alignment.Top),
+                            Alignment.CenterHorizontally,
+                        ) {
+                            if (newPasswordPage) {
+                                PasswordResetHeading(model.newPasswordUsername ?: username)
+                            } else if (adding) {
+                                Text(text(R.string.add_server_hint), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
+                            } else {
+                                Brand()
+                                // Kept with an error under the form, so the account can still
+                                // be removed when signing in to it fails.
+                                if (signedOut != null) {
+                                    // Or the account goes from this device, as from the Account sheet.
+                                    val remove: @Composable () -> Unit = {
+                                        RemoveLink(enabled = !busy) { scope.launch { removal = AccountRemoval(signedOut, model.unsentChanges(signedOut)) } }
+                                    }
+                                    if (model.serverReplacedAccountId == signedOut.id) {
+                                        NoticeCard(
+                                            text(R.string.server_replaced_notice, signedOut.serverNameInText, signedOut.username), Lucide.Server,
+                                            Modifier.testTag("signin.serverReplaced"), Theme.primary, remove,
+                                        )
+                                    } else {
+                                        NoticeCard(
+                                            text(R.string.signed_out_notice, signedOut.username, signedOut.serverNameInText), Lucide.UserX,
+                                            Modifier.testTag("signin.signedOut"), Theme.primary, remove,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             fun focusOf(field: Field): (Boolean) -> Unit = { has -> if (has) focused = field else if (focused == field) focused = null }
-                            Input(
-                                Field.Server, text(R.string.server), Lucide.Server, server, { server = it }, "signin.server",
-                                requesters.getValue(Field.Server), focused == Field.Server, focusOf(Field.Server),
-                                spoken = text(R.string.server_address), placeholder = text(R.string.server_example), made = { views[Field.Server] = it },
-                            ) { requesters.getValue(Field.Username).requestFocus() }
-                            Input(
-                                Field.Username, text(R.string.username), Lucide.User, username, { username = it }, "signin.username",
-                                requesters.getValue(Field.Username), focused == Field.Username, focusOf(Field.Username),
-                                placeholder = text(R.string.username), made = { views[Field.Username] = it },
-                            ) { requesters.getValue(Field.Password).requestFocus() }
-                            Input(
-                                Field.Password, text(R.string.password), Lucide.Lock, password, { password = it }, "signin.password",
-                                requesters.getValue(Field.Password), focused == Field.Password, focusOf(Field.Password),
-                                placeholder = text(R.string.password), made = { views[Field.Password] = it }, onNext = ::submit,
-                            )
-                        }
-                        var last by remember { mutableStateOf<SignInProblem?>(null) }
-                        if (problem != null) last = problem
-                        AnimatedVisibility(problem != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                            val shown = last ?: return@AnimatedVisibility
-                            val appTooOld = shown is SignInProblem.Refused && shown.error is ApiError.AppTooOld
-                            NoticeCard(
-                                resources().message(shown), Lucide.TriangleAlert, Modifier.testTag("signin.error"), Theme.destructive,
-                                action = if (appTooOld) ({ UpdateAppLink() }) else null,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            PrimaryButton(::submit, Modifier.testTag("signin.submit"), enabled = canSubmit()) {
-                                if (busy) {
-                                    val signingIn = text(R.string.signing_in)
-                                    CircularProgressIndicator(
-                                        Modifier.size(22.dp).semantics { contentDescription = signingIn }, color = Theme.primaryForeground, strokeWidth = 2.5.dp,
+                            if (newPasswordPage) {
+                                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Input(
+                                            Field.NewPassword, text(R.string.new_password), Lucide.Lock, newPassword, { newPassword = it }, "signin.newPassword",
+                                            requesters.getValue(Field.NewPassword), focused == Field.NewPassword, focusOf(Field.NewPassword),
+                                            placeholder = text(R.string.new_password_placeholder), made = { views[Field.NewPassword] = it },
+                                        ) { requesters.getValue(Field.Confirmation).requestFocus() }
+                                        Text(text(R.string.new_password_hint), color = Theme.mutedForeground, style = Type.footnote)
+                                    }
+                                    Input(
+                                        Field.Confirmation, text(R.string.confirm_new_password), Lucide.Lock, confirmation, { confirmation = it }, "signin.confirmPassword",
+                                        requesters.getValue(Field.Confirmation), focused == Field.Confirmation, focusOf(Field.Confirmation),
+                                        placeholder = text(R.string.confirm_new_password_placeholder), made = { views[Field.Confirmation] = it }, onNext = ::submit,
                                     )
-                                } else {
-                                    Text(text(R.string.sign_in))
+                                }
+                            } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Input(
+                                    Field.Server, text(R.string.server), Lucide.Server, server, { server = it }, "signin.server",
+                                    requesters.getValue(Field.Server), focused == Field.Server, focusOf(Field.Server),
+                                    spoken = text(R.string.server_address), placeholder = text(R.string.server_example), made = { views[Field.Server] = it },
+                                ) { requesters.getValue(Field.Username).requestFocus() }
+                                Input(
+                                    Field.Username, text(R.string.username), Lucide.User, username, { username = it }, "signin.username",
+                                    requesters.getValue(Field.Username), focused == Field.Username, focusOf(Field.Username),
+                                    placeholder = text(R.string.username), made = { views[Field.Username] = it },
+                                ) { requesters.getValue(Field.Password).requestFocus() }
+                                Input(
+                                    Field.Password, text(R.string.password), Lucide.Lock, password, { password = it }, "signin.password",
+                                    requesters.getValue(Field.Password), focused == Field.Password, focusOf(Field.Password),
+                                    placeholder = text(R.string.password), made = { views[Field.Password] = it }, onNext = ::submit,
+                                )
+                            }
+                            var last by remember { mutableStateOf<SignInProblem?>(null) }
+                            if (problem != null) last = problem
+                            AnimatedVisibility(problem != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                                val shown = last ?: return@AnimatedVisibility
+                                val appTooOld = shown is SignInProblem.Refused && shown.error is ApiError.AppTooOld
+                                NoticeCard(
+                                    resources().message(shown), Lucide.TriangleAlert, Modifier.testTag("signin.error"), Theme.destructive,
+                                    action = if (appTooOld) ({ UpdateAppLink() }) else null,
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                PrimaryButton(::submit, Modifier.testTag(if (newPasswordPage) "signin.changePassword" else "signin.submit"), enabled = canSubmit()) {
+                                    if (busy) {
+                                        val signingIn = text(if (newPasswordPage) R.string.changing_password else R.string.signing_in)
+                                        CircularProgressIndicator(
+                                            Modifier.size(22.dp).semantics { contentDescription = signingIn }, color = Theme.primaryForeground, strokeWidth = 2.5.dp,
+                                        )
+                                    } else {
+                                        Text(text(if (newPasswordPage) R.string.change_password else R.string.sign_in))
+                                    }
+                                }
+                                if (!newPasswordPage) {
+                                    Text(text(R.string.sign_in_hint), color = Theme.mutedForeground, style = Type.footnote, textAlign = TextAlign.Center)
                                 }
                             }
-                            Text(text(R.string.sign_in_hint), color = Theme.mutedForeground, style = Type.footnote, textAlign = TextAlign.Center)
-                        }
-                        // Not while a sign-in is under way, whose answer would
-                        // open its account over the one picked.
-                        if (!adding) {
-                            OtherAccounts(enabled = !busy) { account ->
-                                scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) }
+                            // Not while a sign-in is under way, whose answer would
+                            // open its account over the one picked.
+                            if (!adding && !newPasswordPage) {
+                                OtherAccounts(enabled = !busy) { account ->
+                                    scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) }
+                                }
                             }
                         }
                     }
                 }
-            }
-            removal?.let { RemoveAccountDialog(it) { removal = null } }
-            model.addressOffer?.let { offer ->
-                AddressOfferDialog(offer) {
-                    model.dismissAddressOffer()
-                    submittedAt.intValue = model.signIns
-                    model.signIn(server, username, password, offersAddress = false)
+                removal?.let { RemoveAccountDialog(it) { removal = null } }
+                model.addressOffer?.let { offer ->
+                    AddressOfferDialog(offer) {
+                        model.dismissAddressOffer()
+                        submittedAt.intValue = model.signIns
+                        model.signIn(server, username, password, offersAddress = false)
+                    }
                 }
-            }
-            if (focused != null) {
-                KeyboardBar(
-                    first = focused == Field.entries.first(), last = focused == Field.entries.last(),
-                    move = { step -> focused?.let { Field.entries.getOrNull(it.ordinal + step) }?.let { requesters.getValue(it).requestFocus() } },
-                    done = {
-                        views.values.firstOrNull { it.hasFocus() }?.let { field ->
-                            field.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
-                            field.clearFocus()
-                        }
-                        focus.clearFocus()
-                    },
-                )
+                if (focused != null) {
+                    KeyboardBar(
+                        first = focused == fields.first(), last = focused == fields.last(),
+                        move = { step -> focused?.let { fields.getOrNull(fields.indexOf(it) + step) }?.let { requesters.getValue(it).requestFocus() } },
+                        done = {
+                            views.values.firstOrNull { it.hasFocus() }?.let { field ->
+                                field.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
+                                field.clearFocus()
+                            }
+                            focus.clearFocus()
+                        },
+                    )
+                }
             }
         }
     }
@@ -454,6 +568,15 @@ private fun NativeField(
                         transformationMethod = HiddenPassword
                         imeOptions = EditorInfo.IME_ACTION_GO
                         setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
+                        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                    }
+                    // A password manager offers to make one, and to save it
+                    // once the form goes in.
+                    Field.NewPassword, Field.Confirmation -> {
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        transformationMethod = HiddenPassword
+                        imeOptions = if (field == Field.NewPassword) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_GO
+                        setAutofillHints(NEW_PASSWORD_HINT)
                         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                     }
                 }
@@ -643,6 +766,24 @@ fun Wordmark(size: Dp, modifier: Modifier = Modifier, showsMark: Boolean = true)
     }
 }
 
+/** androidx.autofill's HintConstants.AUTOFILL_HINT_NEW_PASSWORD, which View has no constant for. */
+private const val NEW_PASSWORD_HINT = "newPassword"
+
+/**
+ * Says why the form asks for a new password, as the web's Password Reset
+ * Required page does.
+ */
+@Composable
+private fun PasswordResetHeading(username: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text(R.string.password_reset_title), Modifier.testTag("signin.passwordReset").semantics { heading() },
+            Theme.foreground, style = Type.title3.semibold, textAlign = TextAlign.Center,
+        )
+        Text(text(R.string.password_reset_message, username), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
+    }
+}
+
 /**
  * An EditText that autofill can be kept out of: the server's address, which
  * password managers would otherwise guess is the username.
@@ -652,6 +793,9 @@ private class SignInEditText(context: Context) : EditText(context) {
 
     override fun getAutofillType() = if (fillable) super.getAutofillType() else View.AUTOFILL_TYPE_NONE
 }
+
+/** How a page slides, as MainTabs' pages do. */
+private val pageSlide = tween<IntOffset>(300, easing = FastOutSlowInEasing)
 
 /**
  * A password's dots, a dot for each character from the first, without the

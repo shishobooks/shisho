@@ -7,6 +7,11 @@ struct SignInView: View {
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
+    /// The signed-out account's details are in the fields (onAppear).
+    @State private var filledIn = false
+    /// The sign-in found the password to be a temporary one, so the
+    /// screen moves on to a page that asks for a new one.
+    @State private var pendingReset: PendingPasswordReset?
     @State private var busy = false
     @State private var error: SignInError?
     @State private var failures = 0
@@ -19,177 +24,108 @@ struct SignInView: View {
     /// opens as a sheet that can be cancelled.
     var addingAccount = false
 
-    private enum Field: CaseIterable { case server, username, password }
+    private enum Field { case server, username, password }
 
-    /// The keyboard bar's height and a margin under the focused field.
-    private static let keyboardBarClearance: CGFloat = 64
+    /// The fields on the form, in order, for the keyboard bar.
+    private let fields: [Field] = [.server, .username, .password]
 
     private var canSubmit: Bool {
         !busy && !server.isEmpty && !username.isEmpty && !password.isEmpty
     }
 
     var body: some View {
-        ScrollViewReader { scroller in
-            GeometryReader { proxy in
-                ScrollView {
-                    VStack(spacing: 28) {
-                        if !addingAccount {
-                            brand
-                                .padding(.top, 48)
-                        }
-
-                        if addingAccount {
-                            Text("Sign in to another server, or as someone else on this one. Switch between them in Account.")
-                                .font(.geist(.subheadline))
-                                .foregroundStyle(Theme.mutedForeground)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 16)
-                        } else if let account = model.signedOutAccount, model.serverReplacedAccountID == account.id {
-                            // Kept with an error under the form, so the
-                            // account can still be removed when signing in
-                            // to it fails.
-                            NoticeCard(
-                                text: String(localized: "The server at \(account.serverNameInText) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
-                                icon: .server,
-                                tint: Theme.primary
-                            ) { removeLink(account) }
-                            .accessibilityIdentifier("signin.serverReplaced")
-                        } else if let account = model.signedOutAccount {
-                            NoticeCard(
-                                text: String(localized: "This device was signed out of \(account.username) on \(account.serverNameInText). Sign in again to keep syncing. Everything on this device is still here."),
-                                icon: .userX,
-                                tint: Theme.primary
-                            ) { removeLink(account) }
-                            .accessibilityIdentifier("signin.signedOut")
-                        }
-
-                        VStack(spacing: 16) {
-                            LabeledInput(label: "Server", icon: .server, focused: focus == .server) {
-                                // Verbatim: a LocalizedStringKey reads Markdown,
-                                // which can draw a bare address as a blue link.
-                                TextField(text: $server, prompt: Text(verbatim: "https://shisho.example.com")) {
-                                    Text("Server address")
-                                }
-                                .textContentType(.URL)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .submitLabel(.next)
-                                .focused($focus, equals: .server)
-                                .onSubmit { focus = .username }
-                                .accessibilityLabel("Server address")
-                                .accessibilityIdentifier("signin.server")
-                            }
-                            .id(Field.server)
-                            LabeledInput(label: "Username", icon: .user, focused: focus == .username) {
-                                TextField("Username", text: $username)
-                                    .textContentType(.username)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .submitLabel(.next)
-                                    .focused($focus, equals: .username)
-                                    .onSubmit { focus = .password }
-                                    .accessibilityIdentifier("signin.username")
-                            }
-                            .id(Field.username)
-                            LabeledInput(label: "Password", icon: .lock, focused: focus == .password) {
-                                SecureField("Password", text: $password)
-                                    .textContentType(.password)
-                                    .submitLabel(.go)
-                                    .focused($focus, equals: .password)
-                                    .onSubmit(submit)
-                                    .accessibilityIdentifier("signin.password")
-                            }
-                            .id(Field.password)
-                        }
-
-                        if let error {
-                            NoticeCard(text: error.message, icon: .triangleAlert, tint: Theme.destructive) {
-                                if error.offersUpdate {
-                                    UpdateAppLink()
-                                }
-                                if error.offersSettings {
-                                    SettingsLink()
-                                }
-                            }
-                            .accessibilityIdentifier("signin.error")
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
-                        VStack(spacing: 14) {
-                            Button(action: submit) {
-                                ZStack {
-                                    Text("Sign In").opacity(busy ? 0 : 1)
-                                    if busy {
-                                        ProgressView()
-                                            .tint(Theme.primaryForeground)
-                                            .accessibilityLabel("Signing in")
-                                    }
-                                }
-                            }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(!canSubmit)
-                            .accessibilityIdentifier("signin.submit")
-
-                            Text("Use the same username and password as on the web. The server's address is the one you open in a browser.")
-                                .font(.geist(.footnote))
-                                .foregroundStyle(Theme.mutedForeground)
-                                .multilineTextAlignment(.center)
-                        }
-
-                        if !addingAccount {
-                            // Not while a sign-in is under way, whose answer
-                            // would open its account over the one picked.
-                            OtherAccounts(remove: askToRemove)
-                                .disabled(busy)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 32)
-                    .frame(maxWidth: 460)
-                    .frame(maxWidth: .infinity)
-                    // Centered on an iPad's tall screen, where the form at the
-                    // top leaves most of the screen empty under it. A phone's
-                    // form nearly fills it, so it stays at the top.
-                    .frame(minHeight: sizeClass == .regular ? proxy.size.height : nil)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: error?.message)
+        FormScrollView(focus: focus) { size in
+            VStack(spacing: 28) {
+                if !addingAccount {
+                    brand
+                        .padding(.top, 48)
                 }
-                .scrollDismissesKeyboard(.interactively)
-                // The bar of Previous, Next, and Done floats over the keyboard on
-                // iOS 26 rather than being part of it, so the room the keyboard
-                // takes doesn't count it: the focused field is kept above it too.
-                .safeAreaPadding(.bottom, focus == nil ? 0 : Self.keyboardBarClearance)
-                .onChange(of: focus) { _, field in
-                    guard let field else { return }
-                    // After the keyboard and the room above it have settled.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(50))
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            scroller.scrollTo(field, anchor: UnitPoint(x: 0.5, y: 0.9))
+
+                if addingAccount {
+                    Text("Sign in to another server, or as someone else on this one. Switch between them in Account.")
+                        .font(.geist(.subheadline))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 16)
+                } else if let account = model.signedOutAccount, model.serverReplacedAccountID == account.id {
+                    // Kept with an error under the form, so the
+                    // account can still be removed when signing in
+                    // to it fails.
+                    NoticeCard(
+                        text: String(localized: "The server at \(account.serverNameInText) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
+                        icon: .server,
+                        tint: Theme.primary
+                    ) { removeLink(account) }
+                    .accessibilityIdentifier("signin.serverReplaced")
+                } else if let account = model.signedOutAccount {
+                    NoticeCard(
+                        text: String(localized: "This device was signed out of \(account.username) on \(account.serverNameInText). Sign in again to keep syncing. Everything on this device is still here."),
+                        icon: .userX,
+                        tint: Theme.primary
+                    ) { removeLink(account) }
+                    .accessibilityIdentifier("signin.signedOut")
+                }
+
+                signInFields
+
+                if let error {
+                    NoticeCard(text: error.message, icon: .triangleAlert, tint: Theme.destructive) {
+                        if error.offersUpdate {
+                            UpdateAppLink()
+                        }
+                        if error.offersSettings {
+                            SettingsLink()
                         }
                     }
+                    .accessibilityIdentifier("signin.error")
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                VStack(spacing: 14) {
+                    Button(action: submit) {
+                        ZStack {
+                            Text("Sign In").opacity(busy ? 0 : 1)
+                            if busy {
+                                ProgressView()
+                                    .tint(Theme.primaryForeground)
+                                    .accessibilityLabel("Signing in")
+                            }
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("signin.submit")
+
+                    Text("Use your Shisho username and password. The server's address is the one you open in a browser, or the one the server's owner sent you.")
+                        .font(.geist(.footnote))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .multilineTextAlignment(.center)
+                }
+
+                if !addingAccount {
+                    // Not while a sign-in is under way, whose answer
+                    // would open its account over the one picked.
+                    OtherAccounts(remove: askToRemove)
+                        .disabled(busy)
                 }
             }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity)
+            // Centered on an iPad's tall screen, where the form at the
+            // top leaves most of the screen empty under it. A phone's
+            // form nearly fills it, so it stays at the top.
+            .frame(minHeight: sizeClass == .regular ? size.height : nil)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: error?.message)
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Button { moveFocus(by: -1) } label: { Icon(.chevronUp, relativeTo: nil) }
-                    .disabled(focus == Field.allCases.first)
-                    .accessibilityLabel("Previous field")
-                    .accessibilityIdentifier("keyboard.previous")
-                Button { moveFocus(by: 1) } label: { Icon(.chevronDown, relativeTo: nil) }
-                    .disabled(focus == Field.allCases.last)
-                    .accessibilityLabel("Next field")
-                    .accessibilityIdentifier("keyboard.next")
-                Spacer()
-                if #available(iOS 26, *) {
-                    Button(role: .confirm) { focus = nil }
-                        .accessibilityIdentifier("keyboard.done")
-                } else {
-                    Button("Done") { focus = nil }
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("keyboard.done")
-                }
+        .toolbar { KeyboardBar(fields: fields, focus: $focus) }
+        // The sign-in screen has no bar of its own; Add Server's is its
+        // sheet's, with Cancel. A page it moves on to has one for Back.
+        .toolbar(addingAccount ? .automatic : .hidden, for: .navigationBar)
+        .navigationDestination(isPresented: Binding(get: { pendingReset != nil }, set: { if !$0 { backFromNewPassword() } })) {
+            if let pendingReset {
+                NewPasswordView(reset: pendingReset)
             }
         }
         // A sign-in that couldn't get through while iOS asked for the Local
@@ -199,9 +135,13 @@ struct SignInView: View {
                 submit()
             }
         }
-        .background(backdrop)
+        .signInBackdrop()
         .sensoryFeedback(.error, trigger: failures)
+        // Once: coming back from the new password page shows the form
+        // again, with whatever was typed in it.
         .onAppear {
+            guard !filledIn else { return }
+            filledIn = true
             if let account = model.signedOutAccount {
                 server = account.addresses.first?.absoluteString ?? ""
                 username = account.username
@@ -215,6 +155,7 @@ struct SignInView: View {
             server = model.signedOutAccount?.addresses.first?.absoluteString ?? ""
             username = model.signedOutAccount?.username ?? ""
             password = ""
+            pendingReset = nil
             error = nil
         }
         .confirmingRemoval($removal)
@@ -234,6 +175,48 @@ struct SignInView: View {
                 .accessibilityIdentifier("signin.addAddress.cancel")
         } message: { offer in
             Text("\(offer.account.username) is already on this device for this server. Adding the address lets it use this one too, without signing in again.")
+        }
+    }
+
+    private var signInFields: some View {
+        VStack(spacing: 16) {
+            LabeledInput(label: "Server", icon: .server, focused: focus == .server) {
+                // Verbatim: a LocalizedStringKey reads Markdown,
+                // which can draw a bare address as a blue link.
+                TextField(text: $server, prompt: Text(verbatim: "https://shisho.example.com")) {
+                    Text("Server address")
+                }
+                .textContentType(.URL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+                .focused($focus, equals: .server)
+                .onSubmit { focus = .username }
+                .accessibilityLabel("Server address")
+                .accessibilityIdentifier("signin.server")
+            }
+            .id(Field.server)
+            LabeledInput(label: "Username", icon: .user, focused: focus == .username) {
+                TextField("Username", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .focused($focus, equals: .username)
+                    .onSubmit { focus = .password }
+                    .accessibilityIdentifier("signin.username")
+            }
+            .id(Field.username)
+            LabeledInput(label: "Password", icon: .lock, focused: focus == .password) {
+                SecureField("Password", text: $password)
+                    .textContentType(.password)
+                    .submitLabel(.go)
+                    .focused($focus, equals: .password)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("signin.password")
+            }
+            .id(Field.password)
         }
     }
 
@@ -258,8 +241,7 @@ struct SignInView: View {
                 .font(.geist(.subheadline, weight: .semibold))
         }
         .foregroundStyle(Theme.destructive)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .noticeAction()
         .disabled(busy)
         .accessibilityIdentifier("signin.remove")
     }
@@ -288,22 +270,15 @@ struct SignInView: View {
         }
     }
 
-    /// A soft glow of the primary color behind the brand.
-    private var backdrop: some View {
-        ZStack(alignment: .top) {
-            Theme.background
-            RadialGradient(colors: [Theme.primary.opacity(0.16), .clear], center: .top, startRadius: 0, endRadius: 420)
-                .frame(height: 520)
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-
-    private func moveFocus(by step: Int) {
-        guard let focus, let index = Field.allCases.firstIndex(of: focus) else { return }
-        let next = index + step
-        if Field.allCases.indices.contains(next) {
-            self.focus = Field.allCases[next]
+    /// Back from the new password page, to fix the server or username, or
+    /// sign in as someone else: the temporary password is typed again.
+    private func backFromNewPassword() {
+        pendingReset = nil
+        error = nil
+        // Once the page has gone: focus given while it slides away is lost.
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            focus = .password
         }
     }
 
@@ -315,12 +290,25 @@ struct SignInView: View {
         guard canSubmit else { return }
         busy = true
         error = nil
+        // As sent, so the new password goes to the same server and username
+        // even if the fields change while it's underway.
+        let attempt = PendingPasswordReset(server: server, username: username, password: password)
         Task {
             do {
-                let outcome = try await model.signIn(server: server, username: username, password: password,
+                let outcome = try await model.signIn(server: attempt.server, username: attempt.username, password: attempt.password,
                                                      offeringAddress: offeringAddress)
-                if case .offersAddress(let offer) = outcome {
+                switch outcome {
+                case .offersAddress(let offer):
                     addressOffer = offer
+                case .needsNewPassword:
+                    focus = nil
+                    // Emptied before the form goes, or iOS takes it going
+                    // for a sign-in and offers to save the temporary
+                    // password. It's typed again on coming back.
+                    password = ""
+                    pendingReset = attempt
+                case .signedIn:
+                    break
                 }
             } catch let signInError as SignInError {
                 error = signInError

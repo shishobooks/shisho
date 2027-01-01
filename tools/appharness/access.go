@@ -45,6 +45,31 @@ func setReaderAccess(ctx context.Context, path string, access bool) error {
 	return errors.WithStack(tx.Commit())
 }
 
+// setReaderPassword gives the reader password, as an admin would on the web.
+// A temporary one signs in only once it's replaced, which the app does at
+// sign-in from a server that lists the capability. The hash is cheap, as
+// cheapenPasswords makes it.
+func setReaderPassword(ctx context.Context, path, password string, temporary bool) error {
+	hash, err := cheapPasswordHash(password)
+	if err != nil {
+		return err
+	}
+	db, err := openServerDB(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	result, err := db.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = ? WHERE username = ?`,
+		hash, temporary, readerUsername)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return errors.Errorf("set %s's password: no such user", readerUsername)
+	}
+	return nil
+}
+
 // cheapenPasswords re-hashes the given accounts' passwords, by username, at
 // bcrypt's lowest cost, in the server's database. The server reads the cost
 // from the hash, so signing in still checks the password, but in a

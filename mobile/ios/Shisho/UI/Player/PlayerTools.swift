@@ -306,6 +306,7 @@ struct PlayerListSheet: View {
             }
         }
         .background(Theme.background)
+        .presentationBackground(Theme.background)
         .tint(Theme.primary)
         .observing(model.session?.store, id: player.file?.fileID, into: $bookmarks) { [fileID = player.file?.fileID ?? 0] db in
             try CatalogStore.bookmarks(db, fileID: fileID)

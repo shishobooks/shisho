@@ -12,13 +12,13 @@ The app can't sign in to a server in [Demo Mode](./demo.md), including the publi
 
 ## Sign In
 
-In the app, enter the server's address and the same username and password you use on the web. The address is the one you open in a browser, such as `https://shisho.example.com`.
+In the app, enter the server's address and your Shisho username and password. The address is the one you open in a browser, such as `https://shisho.example.com`, or the one the server's owner sent you.
 
 An account can have several addresses, such as one on your home network and one for away from home, listed under **Account > Addresses**. The app uses the first address in that list that answers as the same server, so put the home address first.
 
 Signing in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings, or its make and model when it has none. Signing out keeps the Device, marked **Signed out**, and signing in again on the same phone or tablet takes it back. A Device with no reading history is deleted instead. On iPhone and iPad, signing in after deleting and reinstalling the app takes the Device back too; on Android, only when you signed out before deleting the app.
 
-A user who must change their password signs in on the web first: the app refuses the sign-in until the password is changed. The role needs Books Read.
+A user with a temporary password, such as one an admin set when [adding them](./users-and-permissions.md#set-a-password), chooses a new one in the app as they sign in, so they never need the web. The role needs Books Read.
 
 After signing in, the app downloads a copy of every library you can access, which takes a while for a large library. If the download stops partway, such as when the phone goes offline, it carries on at the next sync.
 

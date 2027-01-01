@@ -286,7 +286,9 @@ struct NoticeCard<Action: View>: View {
             Icon(icon, size: 19)
                 .foregroundStyle(tint)
                 .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 8) {
+            // No spacing: an action's tap target (`noticeAction`) makes room
+            // over its label.
+            VStack(alignment: .leading, spacing: 0) {
                 Text(text)
                     .font(.geist(.subheadline))
                     .foregroundStyle(Theme.foreground)
@@ -317,6 +319,7 @@ struct UpdateAppLink: View {
             Label("Update the app", icon: .arrowUpRight)
                 .font(.geist(.subheadline, weight: .semibold))
         }
+        .noticeAction()
         .accessibilityIdentifier("update.link")
     }
 }
@@ -328,7 +331,20 @@ struct SettingsLink: View {
             Label("Open Settings", icon: .arrowUpRight)
                 .font(.geist(.subheadline, weight: .semibold))
         }
+        .noticeAction()
         .accessibilityIdentifier("settings.link")
+    }
+}
+
+extension View {
+    /// An action in a `NoticeCard`, under its text: a tap target 44 tall,
+    /// whose room under the label reaches into the card's padding, so the
+    /// card has as much space under the label as over its text. Android's
+    /// `NoticeCard` does the same.
+    func noticeAction() -> some View {
+        frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .padding(.bottom, -12)
     }
 }
 

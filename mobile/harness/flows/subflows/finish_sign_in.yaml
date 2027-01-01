@@ -1,10 +1,12 @@
 # Waits until a sign-in submitted on the sign-in screen finishes, and if it
-# failed, types every field again and submits once more. Not a flow of its
-# own.
+# failed, types every field again and submits once more. With NEW_PASSWORD,
+# the password is a temporary one, and it goes on to replace it. Not a flow
+# of its own.
 appId: ${APP_ID}
 ---
-# Signed in once the sign-in screen goes. A CI runner short of CPU can take
-# most of a minute to answer, so this waits well past the usual 30 s.
+# The sign-in screen goes once signed in, or, for a temporary password, once
+# it asks for a new one. A CI runner short of CPU can take most of a minute
+# to answer, so this waits well past the usual 30 s.
 - extendedWaitUntil:
     notVisible:
       id: signin.server
@@ -75,6 +77,12 @@ appId: ${APP_ID}
           optional: true
 - assertNotVisible:
     id: signin.server
+# A temporary password leads to choosing a new one, NEW_PASSWORD, which
+# then signs in.
+- runFlow:
+    when:
+      true: ${typeof NEW_PASSWORD !== 'undefined' && NEW_PASSWORD !== ''}
+    file: choose_new_password.yaml
 # The app opens on Home; the flows start from the Library.
 - runFlow:
     file: tap_until.yaml

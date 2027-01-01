@@ -4,11 +4,13 @@
 # so its library is empty. Signed out, it stays in the list until it's
 # removed from the device. Once the last account is signed out of, the
 # sign-in screen lists it, which is the only way left to sign in to it
-# again or remove it. An account made primary opens at each launch.
+# again or remove it. An account made primary opens at each launch. The
+# second account signs in with a temporary password, replacing it in the app.
 appId: ${APP_ID}
 name: Switch between accounts
 tags:
   - release-check
+  - capability:password_reset
 ---
 - runScript:
     file: scripts/go_online.js
@@ -45,11 +47,88 @@ tags:
           notVisible:
             id: account.button
           timeout: 30000
+# An admin gave the second account a temporary password. A server that
+# takes a new one at sign-in has the app ask for it and sign in with it, so
+# a new user gets set up with no visit to the web. One from before has the
+# app say to change it on the web. Either way the reader then has the
+# password it was seeded with again, hashed cheaply as the harness seeds it,
+# rather than at the full cost the server gives a new one, which later
+# sign-ins as the reader would pay.
+- runScript:
+    file: scripts/reader_password.js
+    env:
+      CONTROL: ${CONTROL}
+      TEMPORARY: harness-temporary
 - runFlow:
-    file: subflows/sign_in.yaml
+    when:
+      true: ${OFFERS_PASSWORD_RESET == 'true'}
+    commands:
+      - runFlow:
+          file: subflows/sign_in.yaml
+          env:
+            USERNAME: ${READER_USERNAME}
+            PASSWORD: harness-temporary
+            NEW_PASSWORD: ${READER_PASSWORD}
+      - runScript:
+          file: scripts/reader_password.js
+          env:
+            CONTROL: ${CONTROL}
+- runFlow:
+    when:
+      true: ${OFFERS_PASSWORD_RESET != 'true'}
     env:
       USERNAME: ${READER_USERNAME}
-      PASSWORD: ${READER_PASSWORD}
+      PASSWORD: harness-temporary
+    commands:
+      # Typed with Return between the fields, which takes seconds, where
+      # subflows/type_sign_in.yaml's checks of the focus take minutes on
+      # this sheet, so that's only for typing again.
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: signin.server
+            UNTIL_ID: keyboard.previous
+      - inputText: ${SERVER}
+      - pressKey: Enter
+      - inputText: ${USERNAME}
+      - pressKey: Enter
+      - inputText: ${PASSWORD}
+      - pressKey: Enter
+      # A stall can drop typed text, which shows as another error, so every
+      # field is typed again while this one hasn't shown.
+      - extendedWaitUntil:
+          visible:
+            text: ".*on the web.*"
+          timeout: 90000
+          optional: true
+      - repeat:
+          while:
+            notVisible:
+              text: ".*on the web.*"
+          times: 3
+          commands:
+            - runFlow: subflows/type_sign_in.yaml
+            - pressKey: Enter
+            - extendedWaitUntil:
+                visible:
+                  text: ".*on the web.*"
+                timeout: 90000
+                optional: true
+      - assertVisible:
+          text: ".*on the web.*"
+      - runScript:
+          file: scripts/reader_password.js
+          env:
+            CONTROL: ${CONTROL}
+      - runFlow:
+          file: subflows/type_sign_in.yaml
+          env:
+            PASSWORD: ${READER_PASSWORD}
+      - pressKey: Enter
+      - runFlow:
+          file: subflows/finish_sign_in.yaml
+          env:
+            PASSWORD: ${READER_PASSWORD}
 - extendedWaitUntil:
     visible: No Books yet
     timeout: 30000
