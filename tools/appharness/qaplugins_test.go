@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/plugins"
@@ -58,16 +60,39 @@ func TestQAPluginsLoadAndReturnTheirFixedResults(t *testing.T) {
 	assert.Empty(t, search("qa-alpha", "Unknown", "/library/Unknown/book.epub").Results)
 }
 
-// Every Book the QA plugins have a result for is one the QA server seeds.
+// Every Book the QA plugins have a result for is one the QA server seeds or
+// a sample file to upload.
 func TestQAPluginsKnowOnlySeededBooks(t *testing.T) {
 	t.Parallel()
 	seeded := map[string]bool{}
 	for _, f := range append(append([]Fixture{}, fixtures...), qaFixtures...) {
 		seeded[f.Title] = true
 	}
+	for _, title := range uploadSampleTitles {
+		seeded[title] = true
+	}
 	for _, p := range qaPlugins() {
 		for title := range p.results {
-			assert.True(t, seeded[title], "%s has a result for %q, which the QA server doesn't seed", p.name, title)
+			assert.True(t, seeded[title], "%s has a result for %q, which the QA server doesn't seed or offer to upload", p.name, title)
 		}
+	}
+}
+
+// Every sample title names a file or folder in the sample folder, so the
+// list can't drift from what's written.
+func TestUploadSampleTitlesAreWritten(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, writeUploadSamples(t.Context(), dir, "", 1024))
+	var names []string
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, path)
+		}
+		return err
+	}))
+	all := strings.Join(names, "\n")
+	for _, title := range uploadSampleTitles {
+		assert.Contains(t, all, title)
 	}
 }

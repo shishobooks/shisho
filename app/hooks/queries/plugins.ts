@@ -733,6 +733,27 @@ export interface PluginSearchParams {
 //
 // `run` is part of the key so a caller can make a search with the same
 // parameters a new query rather than a refetch of the old one.
+/** Searches every metadata plugin Identify would, as Identify does. */
+export const searchPlugins = (
+  params: PluginSearchParams,
+  signal?: AbortSignal,
+) => {
+  const payload: PluginSearchPayload = {
+    query: params.query,
+    book_id: params.bookId,
+    file_id: params.fileId,
+    author: params.author || undefined,
+    identifiers: params.identifiers?.length ? params.identifiers : undefined,
+  };
+  return API.request<PluginSearchResponse>(
+    "POST",
+    "/plugins/search",
+    payload,
+    null,
+    signal,
+  );
+};
+
 export const usePluginSearch = (params: PluginSearchParams | null, run = 0) => {
   return useQuery<PluginSearchResponse, ShishoAPIError>({
     enabled: usePluginRouteEnabled(
@@ -740,24 +761,9 @@ export const usePluginSearch = (params: PluginSearchParams | null, run = 0) => {
       Boolean(params && params.query),
     ),
     queryKey: [PluginSearchQueryKey, params, run],
-    queryFn: ({ signal }) => {
-      // params is non-null here because the query is disabled otherwise.
-      const p = params as PluginSearchParams;
-      const payload: PluginSearchPayload = {
-        query: p.query,
-        book_id: p.bookId,
-        file_id: p.fileId,
-        author: p.author || undefined,
-        identifiers: p.identifiers?.length ? p.identifiers : undefined,
-      };
-      return API.request<PluginSearchResponse>(
-        "POST",
-        "/plugins/search",
-        payload,
-        null,
-        signal,
-      );
-    },
+    // params is non-null here because the query is disabled otherwise.
+    queryFn: ({ signal }) =>
+      searchPlugins(params as PluginSearchParams, signal),
     placeholderData: keepPreviousData,
     // Results name the library's entities as they were when searched, so a
     // rename or Alias edit makes them stale. The entity mutations invalidate

@@ -449,6 +449,22 @@ func (c *ThumbnailCache) resize(ctx context.Context, path string, size int, aspe
 		return nil, errors.WithStack(err)
 	}
 	defer f.Close()
+	return c.resizeFrom(ctx, f, size, aspect)
+}
+
+// Resize makes a thumbnail of an image held in memory, as the cache makes
+// one of a cover, sharing its limit on resizes at once but keeping nothing.
+// It's for images that aren't stored as a cover yet, such as the cover an
+// Upload's file would give its File. ErrUnsupportedThumbnail means the
+// image can't be resized and is served as it is.
+func (c *ThumbnailCache) Resize(ctx context.Context, data []byte, size int, aspect string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return c.resizeFrom(ctx, bytes.NewReader(data), size, aspect)
+}
+
+func (c *ThumbnailCache) resizeFrom(ctx context.Context, f io.ReadSeeker, size int, aspect string) ([]byte, error) {
 	cfg, format, err := image.DecodeConfig(f)
 	if err != nil {
 		return nil, errors.Wrap(ErrUnsupportedThumbnail, err.Error())

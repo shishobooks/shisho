@@ -16,6 +16,13 @@ const (
 	CoverAspectRatioAudiobookFallbackBook = "audiobook_fallback_book"
 )
 
+// AudiobookCoversFirst reports whether a Library with coverAspectRatio
+// takes a Book's cover from an audiobook before an ebook. Any other value
+// puts ebooks first.
+func AudiobookCoversFirst(coverAspectRatio string) bool {
+	return coverAspectRatio == CoverAspectRatioAudiobook || coverAspectRatio == CoverAspectRatioAudiobookFallbackBook
+}
+
 type Library struct {
 	bun.BaseModel `bun:"table:libraries,alias:l" tstype:"-"`
 

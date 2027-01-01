@@ -23,7 +23,7 @@ import { BOOK_COUNT_RESOURCE_SORT } from "@/libraries/resourceSort";
 import { cn } from "@/libraries/utils";
 import type { SeriesResponse } from "@/types";
 import { isCoverLoaded, markCoverLoaded } from "@/utils/coverCache";
-import { seriesCoverUrl } from "@/utils/coverUrl";
+import { hasCover, seriesCoverUrl } from "@/utils/coverUrl";
 import { formatCount } from "@/utils/format";
 
 // For series, we don't have access to the underlying files, so we use the
@@ -55,6 +55,7 @@ export const SeriesCard = ({
   isAudiobook,
 }: SeriesCardProps) => {
   const coverUrl = seriesCoverUrl(seriesItem);
+  const withCover = hasCover(seriesItem);
   const [coverLoaded, setCoverLoaded] = useState(() => isCoverLoaded(coverUrl));
   const [coverError, setCoverError] = useState(false);
   const bookCount = seriesItem.book_count ?? 0;
@@ -77,14 +78,14 @@ export const SeriesCard = ({
       >
         <div className={cn("relative", aspectClass)}>
           {/* Placeholder shown until image loads or on error */}
-          {(!coverLoaded || coverError) && (
+          {(!withCover || !coverLoaded || coverError) && (
             <CoverPlaceholder
               className={cn("absolute inset-0 rounded-sm border border-border")}
               variant={isAudiobook ? "audiobook" : "book"}
             />
           )}
           {/* Image hidden until loaded, removed on error */}
-          {!coverError && (
+          {withCover && !coverError && (
             <CoverImage
               alt={`${seriesItem.name} Cover`}
               className={cn(

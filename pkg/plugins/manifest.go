@@ -151,6 +151,15 @@ type HTTPAccessCap struct {
 	Domains     []string `json:"domains"`
 }
 
+// HTTPDomains are the domains the plugin's manifest lets it reach, none
+// without httpAccess.
+func (m *Manifest) HTTPDomains() []string {
+	if m.Capabilities.HTTPAccess == nil {
+		return nil
+	}
+	return m.Capabilities.HTTPAccess.Domains
+}
+
 type FileAccessCap struct {
 	Level       string `json:"level"` // "read" or "readwrite"
 	Description string `json:"description"`

@@ -9,6 +9,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.serialization.KSerializer
+import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
@@ -227,6 +228,14 @@ fun calendarBooks(db: Db, ids: Collection<Long>): Map<Long, BookSummary> = bookS
  * Overview places this device's reading; the device's own before any copy.
  */
 fun calendarZone(db: Db): ZoneId = zoneOrNull(statsZone(db)) ?: ZoneId.systemDefault()
+
+/**
+ * This year in the time zone the server dates reading in (calendarZone),
+ * which is the year Reading Stats open on, as the web picks it. The phone's
+ * own year can be another near New Year, and this device's reading would
+ * then count in a year the Overview doesn't show.
+ */
+fun thisYear(db: Db, now: Instant = Instant.now()): Int = now.atZone(calendarZone(db)).year
 
 /** The time zone the newest copy of Reading Stats names, as the server wrote it, or null before any copy. */
 internal fun statsZone(db: Db): String? = newestStats(db)?.timeZone?.ifEmpty { null }

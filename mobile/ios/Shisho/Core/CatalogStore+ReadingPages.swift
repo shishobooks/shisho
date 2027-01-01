@@ -348,6 +348,11 @@ extension CatalogStore {
         }
     }
 
+    /// This year as the server dates reading (CatalogStore.thisYear).
+    func thisYear() throws -> Int {
+        try pool.read { try CatalogStore.thisYear($0) }
+    }
+
     /// The ranges with a copy, for fetching each again after a sync.
     func statsRanges() throws -> [Int?] {
         try pool.read { db in

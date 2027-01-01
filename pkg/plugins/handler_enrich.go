@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,28 +46,55 @@ func (h *handler) searchMetadata(c echo.Context) error {
 		return err
 	}
 
-	// Get enricher runtimes available for manual invocation using the book's library
-	runtimes, err := h.manager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, book.LibraryID)
+	// Select the target file. resolveTargetFile prefers an explicitly pinned
+	// FileID, otherwise falls back to the first FileRoleMain. Supplements
+	// never represent the book, so feeding their hints to enrichers (or
+	// scoping the read-only sandbox to a supplement's path) would mislead
+	// enrichment for books like an M4B + supplement-PDF where the supplement
+	// could land first in book.Files.
+	targetFile := resolveTargetFile(book.Files, payload.FileID)
+
+	response, err := h.search(ctx, book.LibraryID, IdentifySearch{
+		Query:       payload.Query,
+		Author:      payload.Author,
+		Identifiers: payload.Identifiers,
+	}, targetFile)
 	if err != nil {
-		return errors.WithStack(err)
+		return err
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
+// IdentifySearch is what Identify searches the metadata plugins for.
+type IdentifySearch struct {
+	Query       string
+	Author      string
+	Identifiers []mediafile.ParsedIdentifier
+}
+
+// search runs search() across the enricher plugins a Library has for
+// manual invocation, with targetFile's hints when there is one, and
+// aggregates the results.
+func (h *handler) search(ctx context.Context, libraryID int, params IdentifySearch, targetFile *models.File) (*PluginSearchResponse, error) {
+	runtimes, err := h.manager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		return nil, errors.WithStack(err)
 	}
 	if len(runtimes) == 0 {
-		return c.JSON(http.StatusOK, PluginSearchResponse{
-			Results:      []EnrichSearchResult{},
-			TotalPlugins: 0,
-		})
+		return &PluginSearchResponse{Results: []EnrichSearchResult{}}, nil
 	}
 
 	// Build flat search context from payload
 	searchCtx := map[string]interface{}{
-		"query": payload.Query,
+		"query": params.Query,
 	}
-	if payload.Author != "" {
-		searchCtx["author"] = payload.Author
+	if params.Author != "" {
+		searchCtx["author"] = params.Author
 	}
-	if len(payload.Identifiers) > 0 {
-		ids := make([]map[string]interface{}, len(payload.Identifiers))
-		for i, id := range payload.Identifiers {
+	if len(params.Identifiers) > 0 {
+		ids := make([]map[string]interface{}, len(params.Identifiers))
+		for i, id := range params.Identifiers {
 			ids[i] = map[string]interface{}{
 				"type":  id.Type,
 				"value": id.Value,
@@ -74,14 +102,6 @@ func (h *handler) searchMetadata(c echo.Context) error {
 		}
 		searchCtx["identifiers"] = ids
 	}
-
-	// Select the target file. resolveTargetFile prefers an explicitly pinned
-	// FileID, otherwise falls back to the first FileRoleMain — supplements
-	// never represent the book, so feeding their hints to enrichers (or
-	// scoping the read-only sandbox to a supplement's path) would mislead
-	// enrichment for books like an M4B + supplement-PDF where the supplement
-	// could land first in book.Files.
-	targetFile := resolveTargetFile(book.Files, payload.FileID)
 
 	// Add file hints from the target file (non-modifiable context)
 	var fileType string
@@ -103,7 +123,7 @@ func (h *handler) searchMetadata(c echo.Context) error {
 			return nil
 		}
 		declaredFields := manifest.Capabilities.MetadataEnricher.Fields
-		effectiveSettings, fErr := h.service.GetEffectiveFieldSettings(ctx, book.LibraryID, rt.Scope(), rt.PluginID(), declaredFields)
+		effectiveSettings, fErr := h.service.GetEffectiveFieldSettings(ctx, libraryID, rt.Scope(), rt.PluginID(), declaredFields)
 		if fErr != nil {
 			return nil
 		}
@@ -118,12 +138,11 @@ func (h *handler) searchMetadata(c echo.Context) error {
 
 	response := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
 	canonicalizeSearchResultIdentifiers(response.Results)
-	h.setScanThresholds(ctx, book.LibraryID, response.Results, log)
-	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, response.Results); err != nil {
-		return err
+	h.setScanThresholds(ctx, libraryID, response.Results, log)
+	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, libraryID, response.Results); err != nil {
+		return nil, err
 	}
-
-	return c.JSON(http.StatusOK, response)
+	return &response, nil
 }
 
 // setScanThresholds gives each result the confidence threshold scans apply to
@@ -255,7 +274,20 @@ func aggregateEnricherSearches[T enricherRuntime](
 		}
 
 		df := disabledFields(ctx, rt)
+		// A cover applying the result couldn't download isn't offered,
+		// logged once a search for the plugin rather than for each result.
+		dropped := 0
+		var reason error
 		for _, md := range resp.Results {
+			if md.CoverURL != "" {
+				if err := checkCoverURL(md.CoverURL, manifest.HTTPDomains()); err != nil {
+					if dropped == 0 {
+						reason = errors.Wrapf(err, "%s", redactURL(md.CoverURL))
+					}
+					dropped++
+					md.CoverURL = ""
+				}
+			}
 			response.Results = append(response.Results, EnrichSearchResult{
 				ParsedMetadata: md,
 				PluginScope:    md.PluginScope,
@@ -264,9 +296,50 @@ func aggregateEnricherSearches[T enricherRuntime](
 				DisabledFields: df,
 			})
 		}
+		if dropped > 0 {
+			log.Warn("dropped the cover URLs of search results the plugin can't download", LogData(rt.Scope(), rt.PluginID(), logger.Data{"count": dropped, "first": reason.Error()}))
+		}
 	}
 	mediafile.SortByConfidence(response.Results, func(r EnrichSearchResult) *float64 { return r.Confidence })
 	return response
+}
+
+// checkCoverURL reports why DownloadCoverFromURL would refuse a cover URL
+// before fetching it: one that isn't http or https, or whose host isn't in
+// the plugin's httpAccess.domains.
+func checkCoverURL(rawURL string, allowedDomains []string) error {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		// The error repeats the URL, which can carry a token.
+		return errors.Wrap(redactURLError(err), "failed to parse cover URL")
+	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return errors.Errorf("cover URL uses unsupported scheme %q", parsedURL.Scheme)
+	}
+	return errors.Wrap(validateDomain(parsedURL.Host, allowedDomains), "cover URL domain not in plugin's httpAccess.domains")
+}
+
+// coverRequestError says why a cover request failed without quoting a URL.
+// The client's errors can hold a redirect's Location header whole, token and
+// all, where redactURLError can't reach it.
+func coverRequestError(err error) string {
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	var opErr *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, errDomainNotAllowed):
+		return errDomainNotAllowed.Error()
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timed out"
+	case errors.As(err, &dnsErr):
+		return "DNS lookup failed"
+	case errors.As(err, &opErr):
+		return opErr.Op + " failed"
+	default:
+		return "request failed"
+	}
 }
 
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.
@@ -277,31 +350,23 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 	if len(md.CoverData) > 0 || md.CoverURL == "" {
 		return false
 	}
+	// Logged without the credentials, query, or fragment a token can be in.
+	logURL := redactURL(md.CoverURL)
 
-	// Validate the cover URL domain against the plugin's allowed domains
-	parsedURL, err := url.Parse(md.CoverURL)
-	if err != nil {
-		log.Warn("failed to parse cover URL", logger.Data{"url": md.CoverURL, "error": err.Error()})
-		return false
-	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		log.Warn("cover URL uses unsupported scheme", logger.Data{"url": md.CoverURL, "scheme": parsedURL.Scheme})
-		return false
-	}
-	if err := validateDomain(parsedURL.Host, allowedDomains); err != nil {
-		log.Warn("cover URL domain not in plugin's httpAccess.domains", logger.Data{"url": md.CoverURL, "error": err.Error()})
+	if err := checkCoverURL(md.CoverURL, allowedDomains); err != nil {
+		log.Warn("cover URL can't be downloaded", logger.Data{"url": logURL, "error": err.Error()})
 		return false
 	}
 
 	client := newPluginHTTPClient(allowedDomains, 30*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, md.CoverURL, nil)
 	if err != nil {
-		log.Warn("failed to create cover download request", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to create cover download request", logger.Data{"url": logURL, "error": coverRequestError(err)})
 		return false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Warn("failed to download cover from URL", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to download cover from URL", logger.Data{"url": logURL, "error": coverRequestError(err)})
 		return false
 	}
 	defer resp.Body.Close()
@@ -315,7 +380,7 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 	}
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(contentType, "image/") {
 		log.Warn("cover URL returned non-image response", logger.Data{
-			"url":          md.CoverURL,
+			"url":          logURL,
 			"status":       resp.StatusCode,
 			"content_type": contentType,
 		})
@@ -324,7 +389,7 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10 MB max
 	if err != nil {
-		log.Warn("failed to read cover response body", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to read cover response body", logger.Data{"url": logURL, "error": err.Error()})
 		return false
 	}
 

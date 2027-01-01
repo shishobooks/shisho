@@ -1,9 +1,12 @@
 package uploads
 
 import (
+	"encoding/json"
 	"time"
 
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 )
 
 // CreateUploadPayload lists the files the browser is about to send, so the
@@ -75,6 +78,14 @@ type MovePayload struct {
 	Separate      bool `json:"separate,omitempty"`
 }
 
+// MoveBookPayload names where every file of a Book in the review goes:
+// another of the Upload's Books or a Book in a library.
+type MoveBookPayload struct {
+	ChangePayload `tstype:",extends"`
+	UploadBookID  *int `json:"upload_book_id,omitempty" tstype:"number"`
+	BookID        *int `json:"book_id,omitempty" tstype:"number"`
+}
+
 // CombineAudiobooksPayload names the audiobooks whose Tracks join one, of
 // the same Book and File Type.
 type CombineAudiobooksPayload struct {
@@ -123,6 +134,14 @@ type RolePayload struct {
 	Supplement    bool `json:"supplement"`
 }
 
+// DetailsFilePayload chooses the file whose match sets a Book's details:
+// one of its main files, an audiobook by its first Track. Null leaves it to
+// Shisho.
+type DetailsFilePayload struct {
+	ChangePayload `tstype:",extends"`
+	FileID        *int `json:"file_id" validate:"omitempty,min=1" tstype:"number | null,required"`
+}
+
 // What Shisho asks about a Book: whether it's the Book it found in the
 // Library the Book is going to, or in another the user can access.
 const (
@@ -142,6 +161,15 @@ type UploadResponse struct {
 	// LibraryBooks are the Books in libraries that the Upload's questions
 	// are about and its files are going to.
 	LibraryBooks []UploadLibraryBook `json:"library_books"`
+	// Outcomes are the Files its Books made once added, and how each got
+	// its metadata: the match the user took, or filled in automatically.
+	Outcomes []UploadMetadataResponse `json:"outcomes"`
+	// ReviewReady is true when every file has arrived and been checked and
+	// every question is answered, so the user can go through the matches.
+	ReviewReady bool `json:"review_ready"`
+	// NeedsReview is true when a Book to add has a File to identify, so
+	// the user goes through the matches before adding.
+	NeedsReview bool `json:"needs_review"`
 	// QuestionsLeft counts the questions to answer before Books can be
 	// added.
 	QuestionsLeft int `json:"questions_left"`
@@ -174,12 +202,17 @@ type UploadBookResponse struct {
 	// Addable is true when Add books adds it now.
 	Addable bool `json:"addable"`
 	// TargetLost is true when the Book in a library it was to join is in
-	// one the user can no longer access, so it's added as a new Book.
+	// one the user can no longer access, or was deleted, so it's added as
+	// a new Book.
 	TargetLost bool `json:"target_lost"`
 	// TakesCopies is true when a copy left out of it can still be added: to
 	// it while it's in review, or once it's added, to the library's Book it
 	// became, while the user can reach that Book.
 	TakesCopies bool `json:"takes_copies"`
+	// DetailsOrder is its main files in the order their metadata is filled
+	// in, the first setting its details, each audiobook by its first
+	// Track, as the review and the files it lists go.
+	DetailsOrder []int `json:"details_order"`
 }
 
 // UploadFileResponse is one file of an Upload.
@@ -296,7 +329,110 @@ type UploadDestination struct {
 	// OrganizesFiles is the Library's organize setting, which names and
 	// places the Books added there.
 	OrganizesFiles bool `json:"organizes_files"`
+	// Identifies is true when the Library has a metadata plugin Identify
+	// would search, so there's a choice of how Books added there get their
+	// metadata.
+	Identifies bool `json:"identifies"`
 	// UnavailableReason says why Shisho can't add Books there, null when
 	// it can.
 	UnavailableReason *string `json:"unavailable_reason" tstype:"string | null,required"`
+}
+
+// UploadMetadataResponse is a File an Upload added, and how its metadata
+// is filled in.
+type UploadMetadataResponse struct {
+	models.UploadMetadata `tstype:",extends"`
+	// BookID is the library Book the File is in.
+	BookID int `json:"book_id"`
+}
+
+// SetMetadataPayload chooses how Books get their metadata once added.
+type SetMetadataPayload struct {
+	ChangePayload `tstype:",extends"`
+	Metadata      string `json:"metadata" validate:"required,oneof=identify automatic" tstype:"UploadMetadataMode"`
+}
+
+// SetFileMetadataPayload chooses how one File gets its metadata, or with
+// null, has it follow its Book.
+type SetFileMetadataPayload struct {
+	ChangePayload `tstype:",extends"`
+	Metadata      *string `json:"metadata" validate:"omitempty,oneof=identify automatic" tstype:"UploadMetadataMode | null"`
+}
+
+// UploadMatchResponse is a File of a Book waiting to be added that the
+// user goes through Identify for: what was searched for and found, and
+// what the user chose, which is applied once the Book is added.
+type UploadMatchResponse struct {
+	models.UploadMatch `tstype:",extends"`
+	UploadBookID       int `json:"upload_book_id"`
+	// PreviewFileID is the File's ID in its Book's preview.
+	PreviewFileID int `json:"preview_file_id"`
+	// Search is what was searched for.
+	Search MatchSearch `json:"search"`
+	// Results are what the search found, null until it's done.
+	Results *plugins.PluginSearchResponse `json:"results" tstype:"PluginSearchResponse | null,required"`
+	// Picked is the result the user picked, null for the best one.
+	Picked *plugins.EnrichSearchResult `json:"picked" tstype:"PluginSearchResult | null,required"`
+	// Draft is the review as the user left it, in the browser's own shape,
+	// null before they opened it.
+	Draft json.RawMessage `json:"draft" tstype:"unknown"`
+}
+
+// MatchSearch is what a File's match is searched for with.
+type MatchSearch struct {
+	Query       string                       `json:"query" validate:"required,max=1024"`
+	Author      string                       `json:"author,omitempty" validate:"max=1024"`
+	Identifiers []mediafile.ParsedIdentifier `json:"identifiers,omitempty" validate:"max=100" tstype:"ParsedIdentifier[]"`
+}
+
+// SearchMatchPayload searches again for a File's match, which answers with
+// what it found and keeps nothing. It carries no revision: only that it's
+// this Upload's.
+type SearchMatchPayload struct {
+	UploadID    int `json:"upload_id" validate:"required,min=1"`
+	MatchSearch `tstype:",extends"`
+}
+
+// SaveMatchPayload keeps what the user chose for a File's match.
+type SaveMatchPayload struct {
+	UploadID int `json:"upload_id" validate:"required,min=1"`
+	// Picked is the result the user picked, null for the best one, as the
+	// search gave it.
+	Picked json.RawMessage `json:"picked" tstype:"PluginSearchResult | null"`
+	// Draft is the review as the user left it, in the browser's own shape.
+	Draft json.RawMessage `json:"draft" tstype:"unknown"`
+	// Search and Results are the search the picked result came from, when
+	// the user searched again, which the match keeps in place of what was
+	// found before. Searching again keeps nothing until then.
+	Search  *MatchSearch    `json:"search,omitempty"`
+	Results json.RawMessage `json:"results,omitempty" tstype:"PluginSearchResponse"`
+	// Reviewed is true once the user went through the match and took it.
+	Reviewed bool `json:"reviewed"`
+	// Skipped keeps the File's metadata as it came.
+	Skipped bool `json:"skipped"`
+}
+
+// SkipMatchesPayload skips every match of an Upload, or takes them again.
+type SkipMatchesPayload struct {
+	ChangePayload `tstype:",extends"`
+	Skipped       bool `json:"skipped"`
+}
+
+// AddPayload adds the Upload's Books, applying the matches the user takes
+// once each is added.
+type AddPayload struct {
+	ChangePayload `tstype:",extends"`
+	Matches       []TakenMatch `json:"matches" validate:"max=10000,dive"`
+}
+
+// TakenMatch is a File's match as the user takes it: the fields Identify's
+// review applies, as the apply endpoint takes them.
+type TakenMatch struct {
+	// FileID is the upload file the match is for.
+	FileID      int               `json:"file_id" validate:"required,min=1"`
+	Fields      map[string]any    `json:"fields" validate:"required"`
+	FileName    *string           `json:"file_name,omitempty"`
+	Sources     map[string]string `json:"sources,omitempty" validate:"omitempty,dive,oneof=plugin user" tstype:"SourceIntents"`
+	PluginScope string            `json:"plugin_scope" validate:"required"`
+	PluginID    string            `json:"plugin_id" validate:"required"`
 }

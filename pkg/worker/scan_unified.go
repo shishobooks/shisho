@@ -2868,6 +2868,15 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	if isRootLevelFile {
 		fpBookPath = path
 	}
+	if ui := uploadImportFrom(ctx); ui != nil && ui.readFolderAs != "" && !isRootLevelFile && metadata != nil && strings.TrimSpace(metadata.Title) == "" {
+		// An Upload numbered the Book's folder only to keep it apart, so the
+		// title is read from the name the folder would have had.
+		metadata.Title = deriveInitialTitle(filepath.Join(filepath.Dir(tempBookPath), ui.readFolderAs, filepath.Base(path)), false, nil)
+		if metadata.FieldDataSources == nil {
+			metadata.FieldDataSources = map[string]string{}
+		}
+		metadata.FieldDataSources["title"] = models.DataSourceFilepath
+	}
 	applyFilepathFallbacks(metadata, path, fpBookPath, fileType, isRootLevelFile)
 
 	// Determine book path
@@ -2969,9 +2978,12 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	// pattern + on-disk siblings. Only applies to PDFs in directory-based
 	// books — root-level PDFs always stay main here. Root-level supplement
 	// linking is handled later in the function via discoverRootLevelSupplements
-	// (basename-prefix matching against the main file).
+	// (basename-prefix matching against the main file). An Upload adding
+	// files has already chosen which are supplements, and adds those as
+	// supplements itself, so a file it adds as a main file stays one.
 	classifyAsSupplement := false
-	if fileType == models.FileTypePDF && !isRootLevelFile && looksLikePDFSupplement(filepath.Base(path), w.config.PDFSupplementFilenames) {
+	if fileType == models.FileTypePDF && !isRootLevelFile && uploadImportFrom(ctx) == nil &&
+		looksLikePDFSupplement(filepath.Base(path), w.config.PDFSupplementFilenames) {
 		// Reuse-existing-book optimization: if a book row already lives at
 		// this bookPath, another file in this directory was already imported.
 		// scanFileCreateNew only runs for files not yet in the DB, so the
@@ -3669,15 +3681,9 @@ func (w *Worker) extractAndSaveCover(
 
 	// No cover on disk — fall back to whatever the parser extracted from
 	// the file itself.
-	if metadata == nil || len(metadata.CoverData) == 0 {
+	normalizedData, normalizedMime, coverExt := parsedCover(metadata)
+	if normalizedData == nil {
 		return "", "", false, nil
-	}
-
-	// Normalize the cover image
-	normalizedData, normalizedMime, _ := fileutils.NormalizeImage(metadata.CoverData, metadata.CoverMimeType)
-	coverExt := ".png"
-	if normalizedMime == metadata.CoverMimeType {
-		coverExt = metadata.CoverExtension()
 	}
 
 	// Save cover
@@ -3690,6 +3696,21 @@ func (w *Worker) extractAndSaveCover(
 	}
 
 	return coverFilename, normalizedMime, false, nil
+}
+
+// parsedCover is the cover image a File gets from the cover its parser
+// read, normalized, with its mime type and the extension it's saved under,
+// or nil when the parser read none.
+func parsedCover(metadata *mediafile.ParsedMetadata) (data []byte, mimeType, ext string) {
+	if metadata == nil || len(metadata.CoverData) == 0 {
+		return nil, "", ""
+	}
+	data, mimeType, _ = fileutils.NormalizeImage(metadata.CoverData, metadata.CoverMimeType)
+	ext = ".png"
+	if mimeType == metadata.CoverMimeType {
+		ext = metadata.CoverExtension()
+	}
+	return data, mimeType, ext
 }
 
 // upgradeEnricherCover checks if an enricher provided a cover image that is
@@ -3833,6 +3854,13 @@ func (w *Worker) upgradeEnricherCover(
 // For built-in types, uses the native parsers.
 // For other types, falls back to plugin file parsers if available.
 func (w *Worker) parseFileMetadata(ctx context.Context, path, fileType string) (*mediafile.ParsedMetadata, error) {
+	return w.parseFileMetadataNamed(ctx, path, filepath.Base(path), fileType)
+}
+
+// parseFileMetadataNamed is parseFileMetadata of a file read at path that
+// is to be named name, which a CBZ's series number can come from, as when
+// an Upload's held file is read for the name it would have in a Library.
+func (w *Worker) parseFileMetadataNamed(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error) {
 	var metadata *mediafile.ParsedMetadata
 	var err error
 
@@ -3842,7 +3870,7 @@ func (w *Worker) parseFileMetadata(ctx context.Context, path, fileType string) (
 	case models.FileTypeKePub:
 		metadata, err = epub.ParseKePub(path)
 	case models.FileTypeCBZ:
-		metadata, err = cbz.Parse(path)
+		metadata, err = cbz.ParseNamed(path, name)
 	case models.FileTypeM4B:
 		metadata, err = mp4.Parse(path)
 	case models.FileTypeMP3:
@@ -4045,6 +4073,9 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 			logWarn("enricher search failed", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 				"error": sErr.Error(),
 			}))
+			if outcome := enrichOutcomeFrom(ctx); outcome != nil {
+				outcome.Failures = append(outcome.Failures, pluginLabel(rt)+" failed: "+sErr.Error())
+			}
 			continue
 		}
 		if searchResp == nil || len(searchResp.Results) == 0 {
@@ -4116,16 +4147,17 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 
 		// Download cover from URL if coverData is empty and coverUrl is set
 		if filteredMetadata.CoverURL != "" && len(filteredMetadata.CoverData) == 0 {
-			var allowedDomains []string
-			if rt.Manifest().Capabilities.HTTPAccess != nil {
-				allowedDomains = rt.Manifest().Capabilities.HTTPAccess.Domains
-			}
-			plugins.DownloadCoverFromURL(ctx, filteredMetadata, allowedDomains, log)
+			plugins.DownloadCoverFromURL(ctx, filteredMetadata, rt.Manifest().HTTPDomains(), log)
 		}
 
 		enricherSource := models.PluginDataSource(rt.Scope(), rt.PluginID())
 		mergeEnrichedMetadata(&enrichedMeta, filteredMetadata, enricherSource)
 		enrichedMeta.DataSource = enricherSource
+		if outcome := enrichOutcomeFrom(ctx); outcome != nil {
+			outcome.Applied = true
+			outcome.PluginScope, outcome.PluginID, outcome.PluginName = rt.Scope(), rt.PluginID(), pluginLabel(rt)
+			outcome.Confidence = winner.metadata.Confidence
+		}
 	}
 
 	// Merge file-parsed metadata as fallback and apply page-based cover

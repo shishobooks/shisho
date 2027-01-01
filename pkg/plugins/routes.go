@@ -112,8 +112,10 @@ func RegisterOrderLookupRoutes(g *echo.Group, service *Service) {
 
 // RegisterIdentifyRoutes registers plugin search/apply routes that require books:write permission.
 // These are separate from the admin plugin management routes which require config:write.
-func RegisterIdentifyRoutes(g *echo.Group, service *Service, manager *Manager, ed *EnrichDeps) {
-	h := &handler{service: service, manager: manager}
+// An apply keeps what it finds or creates on db from orphan cleanup until
+// it's linked.
+func RegisterIdentifyRoutes(g *echo.Group, service *Service, manager *Manager, db *bun.DB, ed *EnrichDeps) {
+	h := &handler{service: service, manager: manager, db: db}
 	h.enrich = newEnrichDeps(ed)
 
 	g.POST("/search", h.searchMetadata)

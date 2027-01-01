@@ -30,8 +30,8 @@ var (
 	// ErrAlreadyInstalled marks an install of a scope and id that already
 	// has a row.
 	ErrAlreadyInstalled = errors.New("plugin is already installed")
-	// ErrDirectoryExists marks an install whose directory already exists
-	// without a row, such as a local plugin that was never scanned.
+	// ErrDirectoryExists marks an install of a local plugin whose directory
+	// already exists without a row: one put there and never scanned.
 	ErrDirectoryExists = errors.New("plugin directory already exists")
 	// ErrNotActive marks a reload of a plugin that is not Active.
 	ErrNotActive = errors.New("plugin must be active to reload")
@@ -382,12 +382,17 @@ func (m *Manager) installStaged(ctx context.Context, row *models.Plugin, pkg *st
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	// A directory without a row is not ours to replace: it may be a local
-	// plugin that has not been scanned yet.
-	if _, err := os.Lstat(m.liveDir(row.Scope, row.ID)); err == nil {
-		return ErrDirectoryExists
-	} else if !os.IsNotExist(err) {
-		return errors.Wrap(err, "failed to check the plugin directory")
+	// A local directory without a row is not ours to replace: it may be a
+	// plugin someone put there that has not been scanned yet. Only an
+	// install makes another scope's directory, so one without a row is left
+	// from an install whose row is gone, as after the database is reset,
+	// and swapIn replaces it.
+	if row.Scope == "local" {
+		if _, err := os.Lstat(m.liveDir(row.Scope, row.ID)); err == nil {
+			return ErrDirectoryExists
+		} else if !os.IsNotExist(err) {
+			return errors.Wrap(err, "failed to check the plugin directory")
+		}
 	}
 
 	swap, err := swapIn(m.pluginDir, row.Scope, row.ID, pkg.dir)

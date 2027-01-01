@@ -1034,17 +1034,21 @@ func TestUpload_ATrackChosenTwiceAddedAnywayIsItsOwnAudiobook(t *testing.T) {
 	again := source{path: filepath.Join(src, "B", "01 Dune.mp3"), folder: "B"}
 	require.NoError(t, os.WriteFile(again.path, data, 0o600))
 
-	resp := f.sendAll(f.create(first, again), first, again)
+	f.sendAll(f.create(first, again), first, again)
+	resp := f.add()
+	require.False(t, resp.Pending)
+	// Either copy can be the one added: its Book is first when its file
+	// is inspected first.
 	var keptID, twiceID int
 	for _, fr := range resp.Files {
-		if fr.Folder == "B" {
-			twiceID = fr.ID
-		} else {
+		if fr.Status == models.UploadFileStatusAdded {
 			keptID = fr.ID
+		} else {
+			twiceID = fr.ID
 		}
 	}
-	resp = f.add()
-	require.False(t, resp.Pending)
+	require.NotZero(t, keptID)
+	require.NotZero(t, twiceID)
 	added := uploadFileResp(t, resp, keptID)
 	require.NotNil(t, added.UploadAudiobookID)
 
@@ -1159,6 +1163,12 @@ func TestUpload_AnAudiobookAddedAnywayKeepsItsOrder(t *testing.T) {
 	ab := resp.Audiobooks[0]
 	require.Len(t, ab.FileIDs, 2)
 	one, two := ab.FileIDs[0], ab.FileIDs[1]
+	// Either copy of the first Track can be the one in the audiobook: it's
+	// the one checked first.
+	twiceID := file(t, resp, "Again.mp3").ID
+	if twiceID == one {
+		twiceID = file(t, resp, filepath.Base(sources[1].path)).ID
+	}
 	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{two, one}})
 	resp = f.answerCopy(resp, two, models.UploadCopyAnswerLeaveOut)
 	resp = f.answer(resp, book(t, resp, "Dune").ID, models.UploadBookAnswerExisting)
@@ -1174,7 +1184,7 @@ func TestUpload_AnAudiobookAddedAnywayKeepsItsOrder(t *testing.T) {
 			assert.Equal(t, []int{two, one}, a.FileIDs)
 		}
 	}
-	twice := uploadFileResp(t, resp, file(t, resp, "Again.mp3").ID)
+	twice := uploadFileResp(t, resp, twiceID)
 	assert.NotEqual(t, moved.UploadAudiobookID, twice.UploadAudiobookID)
 }
 

@@ -1858,6 +1858,35 @@ func (svc *Service) BulkCreateBookSeries(ctx context.Context, bookSeries []*mode
 	return errors.WithStack(err)
 }
 
+// NormalizeFileIdentifiers are copies of fileIdentifiers as they're
+// stored: types trimmed, values canonicalized with
+// identifiers.NormalizeValue, and one per File and type, the last, in the
+// place of the first. dropped, when set, is told of each one left out.
+func NormalizeFileIdentifiers(fileIdentifiers []*models.FileIdentifier, dropped func(dropped, kept *models.FileIdentifier)) []*models.FileIdentifier {
+	type key struct {
+		FileID int
+		Type   string
+	}
+	indexByKey := make(map[key]int, len(fileIdentifiers))
+	deduped := make([]*models.FileIdentifier, 0, len(fileIdentifiers))
+	for _, fi := range fileIdentifiers {
+		clone := *fi
+		clone.Type = strings.TrimSpace(fi.Type)
+		clone.Value = identifiers.NormalizeValue(clone.Type, fi.Value)
+		k := key{FileID: clone.FileID, Type: clone.Type}
+		if existingIdx, ok := indexByKey[k]; ok {
+			if dropped != nil {
+				dropped(deduped[existingIdx], &clone)
+			}
+			deduped[existingIdx] = &clone
+			continue
+		}
+		indexByKey[k] = len(deduped)
+		deduped = append(deduped, &clone)
+	}
+	return deduped
+}
+
 // BulkCreateFileIdentifiers creates multiple file identifier records in a
 // single query. Identifier values are canonicalized via
 // identifiers.NormalizeValue before insert. Defensively dedupes by type
@@ -1869,41 +1898,26 @@ func (svc *Service) BulkCreateFileIdentifiers(ctx context.Context, fileIdentifie
 		return nil
 	}
 	log := logger.FromContext(ctx)
-	type key struct {
-		FileID int
-		Type   string
-	}
 	now := time.Now()
-	indexByKey := make(map[key]int, len(fileIdentifiers))
-	deduped := make([]*models.FileIdentifier, 0, len(fileIdentifiers))
-	for _, fi := range fileIdentifiers {
-		clone := *fi
+	deduped := NormalizeFileIdentifiers(fileIdentifiers, func(dropped, kept *models.FileIdentifier) {
+		log.Warn("dropping duplicate file identifier of same type", logger.Data{
+			"file_id":        kept.FileID,
+			"type":           kept.Type,
+			"dropped_value":  dropped.Value,
+			"dropped_source": dropped.Source,
+			"kept_value":     kept.Value,
+			"kept_source":    kept.Source,
+		})
+	})
+	for _, fi := range deduped {
 		// Bun inserts a zero time.Time rather than omitting it, so the
 		// column DEFAULT never applies.
-		if clone.CreatedAt.IsZero() {
-			clone.CreatedAt = now
+		if fi.CreatedAt.IsZero() {
+			fi.CreatedAt = now
 		}
-		if clone.UpdatedAt.IsZero() {
-			clone.UpdatedAt = now
+		if fi.UpdatedAt.IsZero() {
+			fi.UpdatedAt = now
 		}
-		clone.Type = strings.TrimSpace(fi.Type)
-		clone.Value = identifiers.NormalizeValue(clone.Type, fi.Value)
-		k := key{FileID: clone.FileID, Type: clone.Type}
-		if existingIdx, ok := indexByKey[k]; ok {
-			dropped := deduped[existingIdx]
-			log.Warn("dropping duplicate file identifier of same type", logger.Data{
-				"file_id":        clone.FileID,
-				"type":           clone.Type,
-				"dropped_value":  dropped.Value,
-				"dropped_source": dropped.Source,
-				"kept_value":     clone.Value,
-				"kept_source":    clone.Source,
-			})
-			deduped[existingIdx] = &clone
-			continue
-		}
-		indexByKey[k] = len(deduped)
-		deduped = append(deduped, &clone)
 	}
 	if len(deduped) == 0 {
 		return nil

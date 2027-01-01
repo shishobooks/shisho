@@ -82,7 +82,7 @@ import {
   combinableFileGroups,
 } from "@/utils/audioGrouping";
 import { getOwnCoverShape } from "@/utils/coverSelection";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel, formatCount, formatDateTime } from "@/utils/format";
 import { anyOf } from "@/utils/permissions";
@@ -235,7 +235,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
 
   const coverUrl = shareLink
     ? shareLink.bookCoverUrl(book)
-    : bookCoverUrl(book);
+    : hasCover(book)
+      ? bookCoverUrl(book)
+      : null;
 
   // The Related panel's content, loaded once for both places it can sit. A
   // recipient gets no panel and the hook sends nothing for one.

@@ -15,6 +15,10 @@ func (s *Service) change(ctx context.Context, user *models.User, at ChangePayloa
 	return s.changeAs(ctx, user, at, false, fn)
 }
 
+// errUnchanged is a change that leaves the Upload as it was, which keeps
+// its revision.
+var errUnchanged = errors.New("nothing to change")
+
 // changeAs is change, recording whether it's an Add, which an Upload needs
 // as its last change to be complete.
 func (s *Service) changeAs(ctx context.Context, user *models.User, at ChangePayload, add bool, fn func(ctx context.Context, tx bun.Tx, upload *models.Upload) error) (UploadResponse, error) {
@@ -47,7 +51,16 @@ func (s *Service) changeAs(ctx context.Context, user *models.User, at ChangePayl
 		_, err := tx.NewUpdate().Model(upload).Column("added_last").WherePK().Exec(ctx)
 		return errors.WithStack(err)
 	})
+	if errors.Is(err, errUnchanged) {
+		return s.buildUploadResponse(ctx, upload)
+	}
 	if err != nil {
+		return UploadResponse{}, err
+	}
+	// On the review step, a change can add, drop, or change what the user
+	// goes through Identify for. Made even if the request ends now, since
+	// the change is kept.
+	if err := s.syncMatches(context.WithoutCancel(ctx), upload); err != nil {
 		return UploadResponse{}, err
 	}
 	s.publish(upload)

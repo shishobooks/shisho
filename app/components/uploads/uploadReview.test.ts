@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
-import { fileTrackRow, keepOwnOrder } from "@/components/uploads/uploadReview";
-import type { UploadFileResponse } from "@/types";
+import {
+  fileTrackRow,
+  keepOwnOrder,
+  mainFileLabels,
+  mainUnits,
+  otherBooks,
+  outcomesSummary,
+} from "@/components/uploads/uploadReview";
+import type {
+  UploadBookResponse,
+  UploadFileResponse,
+  UploadMetadataResponse,
+  UploadResponse,
+} from "@/types";
 
 const row = (key: string): TrackOrderRow => ({
   key,
@@ -45,5 +57,109 @@ describe("fileTrackRow", () => {
       duration_seconds: 5,
     } as UploadFileResponse;
     expect(fileTrackRow(f).path).toBe("Dune/01 Dune.m4b");
+  });
+});
+
+describe("outcomesSummary", () => {
+  let next = 0;
+  const outcome = (state: UploadMetadataResponse["state"], fileId = ++next) =>
+    ({ state, file_id: fileId }) as UploadMetadataResponse;
+
+  it("says a shared outcome once, of every file", () => {
+    expect(outcomesSummary([])).toBeUndefined();
+    expect(outcomesSummary([outcome("accepted")])).toBe("Identified");
+    expect(outcomesSummary([outcome("skipped"), outcome("skipped")])).toBe(
+      "Kept the files' metadata",
+    );
+  });
+
+  it("counts the files of each outcome when they differ", () => {
+    expect(
+      outcomesSummary([
+        outcome("skipped"),
+        outcome("accepted"),
+        outcome("accepted"),
+      ]),
+    ).toBe("1 kept its own metadata, 2 identified");
+  });
+
+  it("counts an audiobook's Tracks as its one File", () => {
+    expect(
+      outcomesSummary([
+        outcome("accepted"),
+        outcome("filled", 99),
+        outcome("filled", 99),
+        outcome("filled", 99),
+      ]),
+    ).toBe("1 identified, 1 filled in automatically");
+  });
+});
+
+describe("mainUnits", () => {
+  const f = (
+    id: number,
+    file_type: string,
+    overrides: Partial<UploadFileResponse> = {},
+  ) =>
+    ({
+      id,
+      file_type,
+      converted_file_type: null,
+      upload_book_id: 1,
+      upload_audiobook_id: null,
+      status: "ready",
+      supplement: false,
+      position: id,
+      ...overrides,
+    }) as UploadFileResponse;
+
+  it("numbers two of a format in the order they were chosen, an audiobook's Tracks as one", () => {
+    const upload = {
+      files: [
+        f(1, "m4b", { position: 5 }),
+        f(2, "epub"),
+        f(3, "mp3", { upload_audiobook_id: 7 }),
+        f(4, "mp3", { upload_audiobook_id: 7 }),
+        f(6, "pdf", { supplement: true }),
+      ],
+      audiobooks: [{ id: 7, file_type: "m4b" }],
+    } as unknown as UploadResponse;
+    expect(mainUnits(upload, 1).map((u) => u.label)).toEqual([
+      "EPUB",
+      "M4B 1",
+      "M4B 2",
+    ]);
+    expect(mainFileLabels(upload, 1)).toEqual(
+      new Map([
+        [2, "EPUB"],
+        [3, "M4B 1"],
+        [4, "M4B 1"],
+        [1, "M4B 2"],
+      ]),
+    );
+  });
+});
+
+describe("otherBooks", () => {
+  const b = (id: number, overrides: Partial<UploadBookResponse> = {}) =>
+    ({
+      id,
+      status: "added",
+      book_id: 40 + id,
+      left_out: false,
+      takes_copies: true,
+      ...overrides,
+    }) as UploadBookResponse;
+
+  it("offers a Book added only while the user can reach the Book it became", () => {
+    const upload = {
+      books: [
+        b(1, { status: "review", book_id: null }),
+        b(2),
+        b(3, { takes_copies: false }),
+        b(4, { book_id: null }),
+      ],
+    } as UploadResponse;
+    expect(otherBooks(upload, 1).map((x) => x.id)).toEqual([2]);
   });
 });

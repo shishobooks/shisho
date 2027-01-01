@@ -3,25 +3,34 @@ package uploads
 import (
 	"context"
 	"net/http"
+	"os"
+	"strconv"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/auth"
+	"github.com/shishobooks/shisho/pkg/cbzpages"
+	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/pdfpages"
 )
 
 type handler struct {
-	service *Service
+	service    *Service
+	thumbnails *covers.ThumbnailCache
 }
 
 // refused maps the service's refusals to what the handlers answer.
 func refused(err error) error {
 	var disabled *DisabledError
+	var cantAdd *addError
 	switch {
 	case errors.As(err, &disabled):
 		return errcodes.InvalidState(disabled.Reason)
+	case errors.As(err, &cantAdd):
+		return errcodes.InvalidState(cantAdd.reason)
 	case errors.Is(err, ErrNoUpload):
 		return errcodes.NotFound("Upload")
 	case errors.Is(err, ErrUploadOpen):
@@ -62,14 +71,30 @@ func refused(err error) error {
 		return errcodes.InvalidState("Shisho can't open this file, so it can only be a supplement.")
 	case errors.Is(err, ErrCantMove):
 		return errcodes.ValidationError("This file can't be moved there.")
+	case errors.Is(err, ErrCantMoveBook):
+		return errcodes.ValidationError("This book's files can't be moved there.")
+	case errors.Is(err, ErrNotDetailsFile):
+		return errcodes.ValidationError("Choose one of this book's main files to set its details.")
 	case errors.Is(err, ErrAudiobookNotFound):
 		return errcodes.NotFound("Upload audiobook")
 	case errors.Is(err, ErrCantCombine):
 		return errcodes.ValidationError("Only audiobooks of one book and file type can be combined.")
 	case errors.Is(err, ErrStillArriving):
 		return errcodes.InvalidState("Some files that could be Tracks of this audiobook are still arriving. Try again once they're in.")
+	case errors.Is(err, ErrCantIdentify):
+		denied := CantIdentifyError{Operation: models.OperationWrite}
+		errors.As(err, &denied)
+		return errcodes.PermissionDenied(models.ResourceBooks, denied.Operation)
+	case errors.Is(err, ErrMatchNotFound):
+		return errcodes.NotFound("Match")
+	case errors.Is(err, ErrNotReady):
+		return errcodes.InvalidState("Wait until every file has arrived, answer every question, and fix or take out each book that can't be added.")
 	case errors.Is(err, ErrTracksTaken):
 		return errcodes.InvalidState("Another audiobook in this upload is already being added as Tracks of that file. Combine the two first.")
+	case errors.Is(err, ErrFilesPending):
+		return errcodes.InvalidState("Some of this book's files are still arriving, being checked, or converting. Try again once they're ready.")
+	case errors.Is(err, ErrNoPages):
+		return errcodes.InvalidState("Only CBZ and PDF files have pages")
 	}
 	return err
 }
@@ -240,7 +265,7 @@ func (h *handler) add(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	params := ChangePayload{}
+	params := AddPayload{}
 	if err := c.Bind(&params); err != nil {
 		return errors.WithStack(err)
 	}
@@ -338,6 +363,24 @@ func (h *handler) moveFile(c echo.Context) error {
 	})
 }
 
+func (h *handler) moveBook(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := MoveBookPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.MoveBook(c.Request().Context(), user, bookID, params)
+	})
+}
+
 func (h *handler) setRole(c echo.Context) error {
 	user, err := auth.RequireUser(c)
 	if err != nil {
@@ -353,6 +396,24 @@ func (h *handler) setRole(c echo.Context) error {
 	}
 	return h.respond(c, func() (UploadResponse, error) {
 		return h.service.SetRole(c.Request().Context(), user, fileID, params)
+	})
+}
+
+func (h *handler) setDetailsFile(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := DetailsFilePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetDetailsFile(c.Request().Context(), user, bookID, params)
 	})
 }
 
@@ -394,4 +455,247 @@ func (h *handler) answerAudiobook(c echo.Context) error {
 
 func (h *handler) removeAudiobook(c echo.Context) error {
 	return audiobookChange(h, c, h.service.RemoveAudiobook)
+}
+
+func (h *handler) setMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SetMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetMetadata(c.Request().Context(), user, params)
+	})
+}
+
+func (h *handler) setBookMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	params := SetMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetBookMetadata(c.Request().Context(), user, bookID, params)
+	})
+}
+
+func (h *handler) setFileMetadata(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SetFileMetadataPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SetFileMetadata(c.Request().Context(), user, fileID, params)
+	})
+}
+
+// startReview goes to the step where the user goes through the matches.
+func (h *handler) startReview(c echo.Context) error {
+	return h.changeWith(c, h.service.StartReview)
+}
+
+// endReview goes back to arranging the Upload.
+func (h *handler) endReview(c echo.Context) error {
+	return h.changeWith(c, h.service.EndReview)
+}
+
+func (h *handler) changeWith(c echo.Context, run func(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error)) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := ChangePayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return run(c.Request().Context(), user, params)
+	})
+}
+
+// matches returns the caller's open Upload's matches.
+func (h *handler) matches(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Matches(c.Request().Context(), user)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// saveMatch keeps what the user chose for a File's match, by the upload
+// file's id.
+func (h *handler) saveMatch(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SaveMatchPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	resp, err := h.service.SaveMatch(c.Request().Context(), user, fileID, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// searchMatch searches again for a File's match, by the upload file's id.
+func (h *handler) searchMatch(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	params := SearchMatchPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	resp, err := h.service.SearchMatch(c.Request().Context(), user, fileID, params)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// skipMatches skips, or takes again, every match of the Upload.
+func (h *handler) skipMatches(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := SkipMatchesPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	return h.respond(c, func() (UploadResponse, error) {
+		return h.service.SkipMatches(c.Request().Context(), user, params)
+	})
+}
+
+// preview returns the Book adding a Book in the review would make.
+func (h *handler) preview(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Upload book")
+	if err != nil {
+		return err
+	}
+	resp, err := h.service.Preview(c.Request().Context(), user, bookID)
+	if err != nil {
+		return refused(err)
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// fileCover serves the cover adding a file would give its File. It's read
+// from the held file on each request, which changes when the file is
+// converted again or the Book changes, so it isn't cached.
+func (h *handler) fileCover(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	// A size asks for a thumbnail, as the library's cover route takes one.
+	size, err := covers.ThumbnailSizeParam(c)
+	if err != nil {
+		return err
+	}
+	aspect, err := covers.ThumbnailAspectParam(c)
+	if err != nil {
+		return err
+	}
+	data, mimeType, err := h.service.FileCover(c.Request().Context(), user, fileID)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errcodes.NotFound("Cover")
+		}
+		return refused(err)
+	}
+	if data == nil {
+		return errcodes.NotFound("Cover")
+	}
+	if size > 0 {
+		thumb, err := h.thumbnails.Resize(c.Request().Context(), data, size, aspect)
+		switch {
+		case err == nil:
+			data, mimeType = thumb, "image/jpeg"
+		case !errors.Is(err, covers.ErrUnsupportedThumbnail):
+			return err
+		}
+	}
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return errors.WithStack(c.Blob(http.StatusOK, mimeType, data))
+}
+
+// filePage serves a page of a CBZ or PDF held for the Upload, as the
+// library's page route serves a File's: a size asks a PDF for a
+// thumbnail, and a CBZ's page is served whole. The held file is the
+// user's own until it's added, so nothing is cached.
+func (h *handler) filePage(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	fileID, err := httputil.ParamID(c, "fileId", "Upload file")
+	if err != nil {
+		return err
+	}
+	page, err := strconv.Atoi(c.Param("page"))
+	if err != nil {
+		return errcodes.ValidationError("Invalid page number")
+	}
+	if page < 0 {
+		return errcodes.NotFound("Page")
+	}
+	size, err := covers.ThumbnailSizeParam(c)
+	if err != nil {
+		return err
+	}
+	data, mimeType, err := h.service.FilePage(c.Request().Context(), user, fileID, page, size)
+	switch {
+	case errors.Is(err, cbzpages.ErrPageOutOfRange) || errors.Is(err, pdfpages.ErrPageOutOfRange):
+		return errcodes.NotFound("Page")
+	case err != nil && errors.Is(err, os.ErrNotExist):
+		return errcodes.NotFound("Page")
+	case err != nil:
+		return refused(err)
+	}
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return errors.WithStack(c.Blob(http.StatusOK, mimeType, data))
 }

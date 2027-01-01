@@ -86,18 +86,13 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 	if opts.Supplement {
 		return w.importUploadedSupplement(ctx, libraryID, path, opts.IntoBookID)
 	}
-	ctx = withUploadImport(ctx, opts.KeepFileIDs, opts.OneOfTracks)
+	ctx = withUploadImport(ctx, uploadImport{oneOfTracks: opts.OneOfTracks, readFolderAs: opts.ReadFolderAs}, opts.KeepFileIDs...)
 	result, err := w.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID, IntoBookID: opts.IntoBookID, SkipPlugins: true}, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	if result == nil || result.File == nil || result.Book == nil {
 		return 0, 0, errors.Errorf("%s wasn't imported", path)
-	}
-	if result.File.FileRole == models.FileRoleSupplement {
-		if err := w.bookService.PromoteSupplementToMain(ctx, result.File.ID); err != nil {
-			return 0, 0, err
-		}
 	}
 	return result.File.ID, result.Book.ID, nil
 }
@@ -113,14 +108,18 @@ type uploadImport struct {
 	// oneOfTracks marks a file imported as one of several Tracks of its
 	// audiobook, which isn't titled as a File of one Track.
 	oneOfTracks bool
+	// readFolderAs is the name the Book's folder would have had, had the
+	// Upload not numbered it to keep it apart from another, which a file
+	// naming no title is titled after.
+	readFolderAs string
 }
 
-func withUploadImport(ctx context.Context, keep []int, oneOfTracks bool) context.Context {
-	ui := &uploadImport{keep: map[int]bool{}, oneOfTracks: oneOfTracks}
+func withUploadImport(ctx context.Context, ui uploadImport, keep ...int) context.Context {
+	ui.keep = map[int]bool{}
 	for _, id := range keep {
 		ui.keep[id] = true
 	}
-	return withBookOrganizeDeferred(context.WithValue(ctx, uploadImportKey{}, ui))
+	return withBookOrganizeDeferred(context.WithValue(ctx, uploadImportKey{}, &ui))
 }
 
 func uploadImportFrom(ctx context.Context) *uploadImport {
@@ -143,7 +142,7 @@ func keptByUpload(ctx context.Context, fileID int) bool {
 // recording beside another of the same narrators, is pinned too, so later
 // Scans keep it (ADR 0035).
 func (w *Worker) ArrangeUploadedAudio(ctx context.Context, bookID int, groups [][]int) error {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	owners := func() (map[int]*models.File, []*models.File, error) {
 		book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
 		if err != nil {
@@ -294,7 +293,7 @@ func scanRegroups(file *models.File, files []*models.File) bool {
 // order, as soon as they're stored and before organizing renames them, and
 // they're returned too.
 func (w *Worker) JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []uploads.TrackSlot, stored func(trackIDs []int) error) ([]int, error) {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if err != nil {
 		return nil, err
@@ -411,7 +410,7 @@ func (w *Worker) unpinIfScanAgrees(ctx context.Context, fileID int) error {
 // it, when grouping is set. A File left with none is scanned, which removes
 // it and, with its last File, the Book.
 func (w *Worker) RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error {
-	ctx = withUploadImport(ctx, nil, false)
+	ctx = withUploadImport(ctx, uploadImport{})
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if errors.Is(err, errcodes.NotFound("File")) {
 		return nil
@@ -814,4 +813,90 @@ func (w *Worker) startUploads() {
 			}
 		}
 	}()
+}
+
+// enrichOutcomeKey marks a context in which an Upload fills in a File's
+// metadata automatically, which records what the enrichers came to.
+type enrichOutcomeKey struct{}
+
+func enrichOutcomeFrom(ctx context.Context) *uploads.EnrichOutcome {
+	outcome, _ := ctx.Value(enrichOutcomeKey{}).(*uploads.EnrichOutcome)
+	return outcome
+}
+
+// pluginLabel is the name a plugin is shown by.
+func pluginLabel(rt *plugins.Runtime) string {
+	if name := rt.Manifest().Name; name != "" {
+		return name
+	}
+	return rt.PluginID()
+}
+
+// IdentifiesInLibrary reports whether a Library has a metadata plugin that
+// Identify would search: one that runs for every new file, or only when
+// identifying.
+func (w *Worker) IdentifiesInLibrary(ctx context.Context, libraryID int) (bool, error) {
+	if w.pluginManager == nil {
+		return false, nil
+	}
+	runtimes, err := w.pluginManager.GetManualRuntimes(ctx, models.PluginHookMetadataEnricher, libraryID)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	return len(runtimes) > 0, nil
+}
+
+// EnrichUploadedFile fills in the metadata of a File an Upload added, with
+// the one plugin result a Scan would pick (ADR 0041), searching with its
+// Book's title and authors as they are now. It goes through the Scan's own
+// path for a File already in the library, so the overwrite rules keep what
+// a plugin or a person gave the Book (ADR 0027), and the Book is organized
+// as a rescan organizes it.
+func (w *Worker) EnrichUploadedFile(ctx context.Context, fileID int) (uploads.EnrichOutcome, error) {
+	outcome := &uploads.EnrichOutcome{}
+	ctx = context.WithValue(ctx, enrichOutcomeKey{}, outcome)
+	result, err := w.scanInternal(ctx, ScanOptions{FileID: fileID}, nil)
+	if err != nil {
+		return *outcome, err
+	}
+	if result != nil && result.Book != nil {
+		book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &result.Book.ID})
+		if err != nil {
+			// Filled in all the same; the monitor may only scan its files
+			// again.
+			logger.FromContext(ctx).Err(err).Warn("failed to load an uploaded book after filling it in", logger.Data{"book_id": result.Book.ID})
+		} else {
+			for _, f := range book.Files {
+				w.ignoreMonitorPath(f.Filepath)
+			}
+		}
+	}
+	return *outcome, nil
+}
+
+// SearchUpload searches a Library's metadata plugins as Identify does, for
+// a File of a Book an Upload hasn't added yet.
+func (w *Worker) SearchUpload(ctx context.Context, libraryID int, params plugins.IdentifySearch, file *models.File) (*plugins.PluginSearchResponse, error) {
+	if w.identify == nil {
+		return &plugins.PluginSearchResponse{Results: []plugins.EnrichSearchResult{}}, nil
+	}
+	return w.identify.Search(ctx, libraryID, params, file)
+}
+
+// ValidateUploadMatch checks a match the user took in an Upload as
+// Identify's apply does.
+func (w *Worker) ValidateUploadMatch(payload *plugins.PluginApplyPayload) error {
+	if w.identify == nil {
+		return errors.New("identify isn't available")
+	}
+	return w.identify.Validate(payload)
+}
+
+// ApplyUploadMatch applies a match the user took in an Upload once its
+// Book is added, as Identify's apply does.
+func (w *Worker) ApplyUploadMatch(ctx context.Context, payload plugins.PluginApplyPayload) ([]string, error) {
+	if w.identify == nil {
+		return nil, errors.New("identify isn't available")
+	}
+	return w.identify.Apply(ctx, payload)
 }

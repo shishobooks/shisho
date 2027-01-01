@@ -41,6 +41,15 @@ export const fileCacheKey = (file: Pick<File, "updated_at">): number =>
   new Date(file.updated_at).getTime();
 
 /**
+ * Whether a book or series has a cover to fetch. The server sends an empty
+ * `cover_cache_key` when none of its files has one, and the cover URL then
+ * only 404s, so show a placeholder without asking.
+ */
+export const hasCover = (
+  source: Pick<CoverSourceBook | CoverSourceSeries, "cover_cache_key">,
+): boolean => !!source.cover_cache_key;
+
+/**
  * The book cover URL, keyed on the backend-computed `cover_cache_key`, which
  * changes only when the file the cover is chosen from changes.
  */
@@ -51,9 +60,23 @@ export const bookCoverUrl = (book: CoverSourceBook): string =>
 export const seriesCoverUrl = (series: CoverSourceSeries): string =>
   `/api/series/${series.id}/cover?v=${series.cover_cache_key}`;
 
-/** The file cover URL, keyed on the file's `updated_at`. */
-export const fileCoverUrl = (file: CoverSourceFile): string =>
-  `/api/books/files/${file.id}/cover?v=${fileCacheKey(file)}`;
+/**
+ * The upload file a File in the preview of an Upload's Book is made of, by
+ * the negative id the preview gives it, or undefined for a library's File.
+ */
+export const previewUploadFileId = (file: Pick<File, "id">) =>
+  file.id < 0 ? -file.id : undefined;
+
+/**
+ * The file cover URL, keyed on the file's `updated_at`. A File in the
+ * preview of an Upload's Book shows the cover of the file held for it.
+ */
+export const fileCoverUrl = (file: CoverSourceFile): string => {
+  const held = previewUploadFileId(file);
+  return held !== undefined
+    ? `/api/uploads/current/files/${held}/cover?v=${fileCacheKey(file)}`
+    : `/api/books/files/${file.id}/cover?v=${fileCacheKey(file)}`;
+};
 
 /**
  * The endpoint a new file cover is POSTed to. It carries no cache key, so

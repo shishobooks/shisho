@@ -1,7 +1,7 @@
 import CoverImage from "@/components/library/CoverImage";
 import { cn } from "@/libraries/utils";
 import type { CoverAspectRatio, PreviewBook, ThumbnailAspect } from "@/types";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 
 // Covers are 56px tall: portrait 2:3 like the gallery's book covers, or
 // square like its audiobook covers. Each later cover sits STEP_PX to the
@@ -65,8 +65,7 @@ const CoverFan = ({ books, libraryCoverAspectRatio }: CoverFanProps) => (
     )}
     {books.slice(0, MAX_COVERS).map((book, index) => {
       const left = index * STEP_PX;
-      // A book with no cover file has no cache key and no cover to serve.
-      if (!book.cover_cache_key) {
+      if (!hasCover(book)) {
         return (
           <Placeholder
             aspect={book.cover_aspect}

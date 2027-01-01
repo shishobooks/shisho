@@ -132,7 +132,7 @@ if (!response.ok) {
 var body = response.json();
 ```
 
-A metadata result's `coverUrl` is also checked against the plugin's allowed HTTP domains when Shisho downloads it.
+A metadata result's `coverUrl` is also checked against the plugin's allowed HTTP domains. A search result whose `coverUrl` isn't allowed is offered without a cover, and the server log names the URL.
 
 ## URL Utilities
 

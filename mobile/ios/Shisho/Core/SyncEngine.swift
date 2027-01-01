@@ -110,17 +110,27 @@ final class SyncEngine: Sendable {
     func fetchStats() async throws {
         var ranges = Set(try store.statsRanges())
         ranges.insert(nil)
-        ranges.insert(Calendar.current.component(.year, from: Date()))
         for year in wantedYears.withLock({ $0 }) { ranges.insert(year) }
         for year in ranges.sorted(by: { ($0 ?? 0) < ($1 ?? 0) }) {
-            let began = Date()
-            let stats = try await client.stats(year: year)
-            try Task.checkCancellation()
-            try store.saveStats(stats, year: year, fetchedAt: began)
-            if let year { _ = wantedYears.withLock { $0.remove(year) } }
+            try await fetchStats(year: year)
+        }
+        // This year as the server dates reading, in the zone the copies
+        // just fetched name, so even the first sync has the year the
+        // Overview opens on.
+        let thisYear = try store.thisYear()
+        if !ranges.contains(thisYear) {
+            try await fetchStats(year: thisYear)
         }
         try await refreshCalendar()
         try store.statsCaughtUp()
+    }
+
+    private func fetchStats(year: Int?) async throws {
+        let began = Date()
+        let stats = try await client.stats(year: year)
+        try Task.checkCancellation()
+        try store.saveStats(stats, year: year, fetchedAt: began)
+        if let year { _ = wantedYears.withLock { $0.remove(year) } }
     }
 
     /// Fetches every copy of Reading Stats' Calendar again once this device

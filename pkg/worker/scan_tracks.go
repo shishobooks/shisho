@@ -1183,20 +1183,31 @@ func tracksModTime(tracks []*models.FileTrack) *time.Time {
 // parseAudioFile reads an audiobook File's metadata from its Tracks, in
 // order, and refreshes what each Track's row says of it.
 func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*models.FileTrack) (*mediafile.ParsedMetadata, error) {
+	return w.parseAudioFileFrom(ctx, fileType, tracks, nil)
+}
+
+// parseAudioFileFrom is parseAudioFile reading each Track from sources,
+// when given, rather than its path, as for an Upload's held files read for
+// the paths they'd have in a Library.
+func (w *Worker) parseAudioFileFrom(ctx context.Context, fileType string, tracks []*models.FileTrack, sources []string) (*mediafile.ParsedMetadata, error) {
 	if len(tracks) == 0 {
 		return nil, errors.New("audiobook File has no Tracks")
 	}
 	parsed := make([]*mediafile.ParsedMetadata, len(tracks))
 	for i, t := range tracks {
-		if stat, err := os.Stat(t.Filepath); err == nil {
+		source := t.Filepath
+		if sources != nil {
+			source = sources[i]
+		}
+		if stat, err := os.Stat(source); err == nil {
 			modTime := stat.ModTime()
 			t.FilesizeBytes = stat.Size()
 			t.FileModifiedAt = &modTime
 		}
-		md := audioPlansFrom(ctx).takeParsed(t.Filepath)
+		md := audioPlansFrom(ctx).takeParsed(source)
 		var err error
 		if md == nil {
-			md, err = w.parseAudioTrack(ctx, t.Filepath, fileType)
+			md, err = w.parseAudioTrack(ctx, source, fileType)
 		}
 		if err != nil {
 			if len(tracks) == 1 {

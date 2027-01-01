@@ -18,12 +18,20 @@ const convertedText = (file: UploadFileResponse) => {
 
 /**
  * A file's name in a Book's files as it'll be added: what it was converted
- * to, then that it's converting, or what it was and what becomes of the
- * original.
+ * to, or `name` when its folder tells it apart, then that it's converting,
+ * or what it was and what becomes of the original.
  */
-export const AddedFileName = ({ file }: { file: UploadFileResponse }) => (
+export const AddedFileName = ({
+  file,
+  name,
+}: {
+  file: UploadFileResponse;
+  name?: string;
+}) => (
   <>
-    <span className="font-medium">{file.converted_name ?? file.name}</span>
+    <span className="font-medium">
+      {name ?? file.converted_name ?? file.name}
+    </span>
     {file.status === "converting" ? (
       <span className="flex items-center gap-1.5 text-muted-foreground">
         <Loader2 aria-hidden="true" className="size-3 animate-spin" />

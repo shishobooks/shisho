@@ -64,21 +64,15 @@ func SelectFile(files []*models.File, coverAspectRatio string) *models.File {
 		return files[0]
 	}
 
-	switch coverAspectRatio {
-	case "audiobook", "audiobook_fallback_book":
-		if len(audiobookFiles) > 0 {
-			return pickFirst(audiobookFiles)
-		}
-		if len(bookFiles) > 0 {
-			return pickFirst(bookFiles)
-		}
-	default: // "book", "book_fallback_audiobook", or any other value
-		if len(bookFiles) > 0 {
-			return pickFirst(bookFiles)
-		}
-		if len(audiobookFiles) > 0 {
-			return pickFirst(audiobookFiles)
-		}
+	first, then := bookFiles, audiobookFiles
+	if models.AudiobookCoversFirst(coverAspectRatio) {
+		first, then = audiobookFiles, bookFiles
+	}
+	if len(first) > 0 {
+		return pickFirst(first)
+	}
+	if len(then) > 0 {
+		return pickFirst(then)
 	}
 	return nil
 }

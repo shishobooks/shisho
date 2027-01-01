@@ -54,7 +54,7 @@ export function IdentifySectionBanner({
             collapsed && "-rotate-90",
           )}
         />
-        <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/90">
+        <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/90">
           {label}
         </span>
         {hint != null && (

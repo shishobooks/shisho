@@ -82,11 +82,38 @@ func (c *Cache) GetThumbnailPage(pdfPath string, fileID int, pageNum int, size i
 
 // renderPage renders a single PDF page to outPath as JPEG: at the configured
 // DPI, or within size pixels on its longest side when size is not 0.
-// Thread safety: concurrent calls are serialized by the pdfium pool (MaxTotal: 1).
 func (c *Cache) renderPage(pdfPath string, pageNum int, outPath string, size int) (string, error) {
+	data, err := RenderPage(pdfPath, pageNum, c.dpi, c.quality, size)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	// Write atomically so a concurrent request's existence check never
+	// serves a partially written page.
+	if err := fileutils.WriteFileAtomic(outPath, data, 0644); err != nil { //nolint:gosec // Cache files need to be readable by the HTTP server
+		return "", err
+	}
+	c.lru.Added(outPath)
+
+	return outPath, nil
+}
+
+// RenderPage renders page pageNum of the PDF at pdfPath, 0-indexed, as a
+// JPEG of quality: at dpi, or within size pixels on its longest side when
+// size is not 0. Nothing is cached, so a file no File is made of yet, as one
+// held for an Upload, can be shown too.
+// Thread safety: concurrent calls are serialized by the pdfium pool (MaxTotal: 1).
+func RenderPage(pdfPath string, pageNum, dpi, quality, size int) ([]byte, error) {
+	if pageNum < 0 {
+		return nil, errors.Wrapf(ErrPageOutOfRange, "page %d", pageNum)
+	}
 	instance, err := pdf.PdfiumInstance(pdf.InteractivePdfiumTimeout)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get pdfium instance")
+		return nil, errors.Wrap(err, "failed to get pdfium instance")
 	}
 	defer instance.Close()
 
@@ -94,7 +121,7 @@ func (c *Cache) renderPage(pdfPath string, pageNum int, outPath string, size int
 		FilePath: &pdfPath,
 	})
 	if err != nil {
-		return "", errors.Wrap(err, "failed to open PDF")
+		return nil, errors.Wrap(err, "failed to open PDF")
 	}
 	defer func() {
 		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{
@@ -107,10 +134,10 @@ func (c *Cache) renderPage(pdfPath string, pageNum int, outPath string, size int
 		Document: doc.Document,
 	})
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get page count")
+		return nil, errors.Wrap(err, "failed to get page count")
 	}
 	if pageNum >= pageCountResp.PageCount {
-		return "", errors.Wrapf(ErrPageOutOfRange, "page %d (0-%d)", pageNum, pageCountResp.PageCount-1)
+		return nil, errors.Wrapf(ErrPageOutOfRange, "page %d (0-%d)", pageNum, pageCountResp.PageCount-1)
 	}
 
 	page := requests.Page{
@@ -128,17 +155,17 @@ func (c *Cache) renderPage(pdfPath string, pageNum int, outPath string, size int
 			Height: size,
 		})
 		if err != nil {
-			return "", errors.Wrap(err, "failed to render page")
+			return nil, errors.Wrap(err, "failed to render page")
 		}
 		defer render.Cleanup()
 		rendered = render.Result.RenderedImage
 	} else {
 		render, err := instance.RenderPageInDPI(&requests.RenderPageInDPI{
-			DPI:  c.dpi,
+			DPI:  dpi,
 			Page: page,
 		})
 		if err != nil {
-			return "", errors.Wrap(err, "failed to render page")
+			return nil, errors.Wrap(err, "failed to render page")
 		}
 		defer render.Cleanup()
 		rendered = render.Result.RenderedImage
@@ -146,22 +173,10 @@ func (c *Cache) renderPage(pdfPath string, pageNum int, outPath string, size int
 
 	// Encode to JPEG
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, rendered, &jpeg.Options{Quality: c.quality}); err != nil {
-		return "", errors.Wrap(err, "failed to encode JPEG")
+	if err := jpeg.Encode(&buf, rendered, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, errors.Wrap(err, "failed to encode JPEG")
 	}
-
-	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
-		return "", errors.WithStack(err)
-	}
-
-	// Write atomically so a concurrent request's existence check never
-	// serves a partially written page.
-	if err := fileutils.WriteFileAtomic(outPath, buf.Bytes(), 0644); err != nil { //nolint:gosec // Cache files need to be readable by the HTTP server
-		return "", err
-	}
-	c.lru.Added(outPath)
-
-	return outPath, nil
+	return buf.Bytes(), nil
 }
 
 // Invalidate removes all cached pages for a file, at every render setting.

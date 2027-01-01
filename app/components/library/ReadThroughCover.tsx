@@ -4,7 +4,7 @@ import CoverImage from "@/components/library/CoverImage";
 import CoverPlaceholder from "@/components/library/CoverPlaceholder";
 import { cn } from "@/libraries/utils";
 import type { ReadingHistoryBook } from "@/types";
-import { bookCoverUrl } from "@/utils/coverUrl";
+import { bookCoverUrl, hasCover } from "@/utils/coverUrl";
 
 // A Read-through's Book cover on Reading History and Reading Stats, or a
 // placeholder when the Book was deleted, is out of reach, or has no cover.
@@ -17,7 +17,7 @@ const ReadThroughCover = ({
   className?: string;
 }) => {
   const [failed, setFailed] = useState(false);
-  const showCover = !!book && !!book.cover_cache_key && !failed;
+  const showCover = !!book && hasCover(book) && !failed;
   return (
     <div
       className={cn(

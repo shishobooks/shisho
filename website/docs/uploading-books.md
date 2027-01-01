@@ -24,7 +24,7 @@ Each book starts in the library you uploaded from, and you can send any book to 
 
 You can put back files you remove, alone or with their book, until you add the rest of the upload or finish it. Removing everything doesn't end the upload, so choose **Finish upload** when you're done.
 
-If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement.
+If Shisho grouped a file wrongly, open the file's menu to move it to another book in the upload or in a library, to make it a separate book, or to switch it between main file and supplement. When Shisho made two books of what is one, open the book's menu and choose **Move files to another book** to move all its files at once.
 
 ### Audiobooks
 
@@ -45,17 +45,34 @@ Books can be added once every question is answered.
 
 ### Supplements
 
-Other files in a book's folder go with it as [supplements](./supplement-files.md), and a PDF follows the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, as in a scan. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
+Other files in a book's folder go with it as [supplements](./supplement-files.md). A PDF named like a supplement under the [PDF Auto-Demotion](./supplement-files.md#pdf-auto-demotion) rule, such as `Supplement.pdf`, becomes a supplement of the book it joins when that book is already in a library or has a main file that isn't a PDF, as a scan would make it. A file Shisho can't open, such as a LIT file, is listed under the files that can't be added, where **Add as supplement** attaches it to a book.
 
 ### Conversions
 
-A file that an [input converter plugin](./plugins/overview.md) handles, such as a CBR with the CBR Converter, is converted before you review it, by the converters of the library its book goes to. If the chosen library has no converter for a file, choose a library that has one.
+A file that an [input converter plugin](./plugins/overview.md) handles, such as a CBR with the CBR Converter, is converted before you review it, by the converters of the library its book goes to. If the chosen library has no converter for a file, choose a library that has one. The other books can be added without it.
 
 The original is kept as a supplement of the book unless the plugin has [Delete originals after converting](./plugins/overview.md#delete-originals-after-converting) on, and no later scan converts it again.
 
+### Metadata
+
+When the library a book goes to has [metadata plugins](./plugins/overview.md), choose under **Metadata** how its files are filled in:
+
+- **Identify** shows each file's best match for you to review before the book is added, as [Identify](./metadata.md#editing-and-identify) does on a book page.
+- **Automatic** applies the match a scan would apply once the book is added, or leaves the file as it is with **No match found** when no result meets its plugin's confidence threshold.
+
+With a role that can't edit books, your books are filled in automatically. A library without metadata plugins offers no choice; edit its books once they're added.
+
+### Review the Metadata
+
+Once every file has arrived and every question is answered, choose **Review metadata** to see what each book's matches change, or **Add books** when no book is on **Identify**. Choose **Review** on a book to check or change its matches in Identify; what you accept there is kept, not yet written. **Skip all** keeps each file's own metadata, and **Use the matches** undoes it, leaving skipped the files you skipped one by one. **Back** returns to the books with your choices kept.
+
+One file of each new book fills in the book's details, such as its title, authors, and series, and the review marks which. To use another file, choose **Use for the book's details** in that file's menu. Its other files, and files added to a book you already have, change only their own details unless you tick the book's.
+
+Adding the books applies every match not skipped, weak ones included, so look over those marked **Weak** first.
+
 ## Add the Books
 
-You can add books as soon as their files arrive, while others are still sending. Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
+Each new book gets a folder of its own in the library you chose, named after its author and title, such as `[Frank Herbert] Dune`. Files added to a book you already have go in that book's folder, or beside its files when it has no folder of its own. Details that a plugin or a person set on the book stay as they are. In a library with **Organize file structure during scans** on, the files are renamed the way scanned books' files are. Otherwise they keep the names they were uploaded with.
 
 ### Discard an Upload
 

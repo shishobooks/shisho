@@ -102,6 +102,8 @@ interface FileEditDialogProps {
   book?: Book;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once a change is saved, not when the dialog closes unchanged. */
+  onSaved?: () => void;
 }
 
 // Extract YYYY-MM-DD from an ISO 8601 date string
@@ -120,6 +122,7 @@ export function FileEditDialog({
   book,
   open,
   onOpenChange,
+  onSaved,
 }: FileEditDialogProps) {
   const filePageUrl = useFilePageUrl();
   const [narrators, setNarrators] = useState<string[]>(
@@ -674,12 +677,15 @@ export function FileEditDialog({
 
     // Only submit if something changed
     let updatedFile: File | undefined;
+    // Whether anything was saved, for onSaved.
+    let saved = false;
     try {
       if (Object.keys(payload).length > 0) {
         updatedFile = await updateFileMutation.mutateAsync({
           id: file.id,
           payload,
         });
+        saved = true;
 
         // The backend canonicalizes the language tag (e.g. "en-us" → "en-US")
         // and the abridged value. Sync local state with the server's response
@@ -703,6 +709,7 @@ export function FileEditDialog({
           id: file.id,
           file: coverFileToSave,
         });
+        saved = true;
         setCoverChangedAt(new Date().toISOString());
         setPendingCoverFile(null);
       } else if (canSetCoverImage && coverLinkToSave) {
@@ -711,11 +718,13 @@ export function FileEditDialog({
         const fetched = await fetchCoverInBrowser(coverLinkToSave);
         if (fetched) {
           await uploadCoverMutation.mutateAsync({ id: file.id, file: fetched });
+          saved = true;
         } else {
           await setCoverFromURLMutation.mutateAsync({
             id: file.id,
             url: coverLinkToSave,
           });
+          saved = true;
         }
         setCoverChangedAt(new Date().toISOString());
         setPendingCoverLink(null);
@@ -735,6 +744,7 @@ export function FileEditDialog({
           id: file.id,
           page: pendingCoverPage,
         });
+        saved = true;
         setCoverChangedAt(new Date().toISOString());
         setPendingCoverPage(null);
       }
@@ -752,6 +762,7 @@ export function FileEditDialog({
           fileId: file.id,
           override: draftReviewOverride ?? null,
         });
+        saved = true;
       }
     } catch (error) {
       // checkStatus already toasted a Demo Mode rejection; keep the draft
@@ -761,6 +772,7 @@ export function FileEditDialog({
       }
       return;
     }
+    if (saved) onSaved?.();
 
     // Reset initial values so hasChanges becomes false, then close via effect.
     // For coverPage, use pendingCoverPage if set, otherwise keep the current

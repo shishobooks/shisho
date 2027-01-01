@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -58,21 +59,34 @@ import { PickBookDialog } from "@/components/uploads/PickBookDialog";
 import { TypeBadge } from "@/components/uploads/TypeBadge";
 import { AudiobookRows } from "@/components/uploads/UploadAudiobook";
 import { UploadDropTarget } from "@/components/uploads/uploadEntry";
+import {
+  MenuSlot,
+  MenuSpace,
+  MetadataCell,
+  MetadataOutcome,
+  MetadataSelect,
+} from "@/components/uploads/UploadMetadata";
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
   audiobookOf,
   audiobooksOf,
+  bookLibraryId,
+  bookMetadataChoice,
   describeAdding,
   includedFiles,
   isLeftOut,
   joinsLibraryBook,
   libraryBook,
   libraryBookId,
+  mainUnits,
+  matchOfFile,
   moveTo,
   otherBooks,
+  outcomesSummary,
   questionsOf,
 } from "@/components/uploads/uploadReview";
+import { ReviewBar, ReviewList } from "@/components/uploads/UploadReviewStep";
 import { useBook } from "@/hooks/queries/books";
 import {
   useAddUploadBooks,
@@ -80,13 +94,18 @@ import {
   useCurrentUpload,
   useDiscardUpload,
   useFinishUpload,
+  useMoveUploadBook,
   useMoveUploadFile,
   useRemoveUploadBook,
   useRemoveUploadFile,
   useRestoreUploadFile,
   useSetUploadBookDestination,
+  useSetUploadBookMetadata,
   useSetUploadDestination,
+  useSetUploadFileMetadata,
   useSetUploadFileRole,
+  useSetUploadMetadata,
+  useStartUploadReview,
   useUploadOptions,
 } from "@/hooks/queries/uploads";
 import { useCan } from "@/hooks/useCan";
@@ -112,6 +131,7 @@ import type {
   UploadBookResponse,
   UploadDestination,
   UploadFileResponse,
+  UploadMetadataMode,
   UploadResponse,
 } from "@/types";
 import { filesFromDrop, filesFromInput } from "@/utils/chosenFiles";
@@ -150,6 +170,7 @@ const DestinationSelect = ({
   label,
   className,
   disabled,
+  several = "Several",
 }: {
   destinations: UploadDestination[];
   libraryId: number | null;
@@ -158,6 +179,8 @@ const DestinationSelect = ({
   label: string;
   className?: string;
   disabled?: boolean;
+  /** What it says with no library chosen. */
+  several?: string;
 }) => {
   // A library's folders are told apart by the end of their paths.
   const tails = useMemo(() => {
@@ -177,6 +200,10 @@ const DestinationSelect = ({
     }
     return out;
   }, [destinations]);
+  // A library the user can no longer add to isn't among them.
+  const known = destinations.some(
+    (d) => d.library_id === libraryId && d.library_path_id === libraryPathId,
+  );
   return (
     <Select
       disabled={disabled}
@@ -186,13 +213,15 @@ const DestinationSelect = ({
         );
         if (d) onChange(d);
       }}
-      value={destinationKey(libraryId, libraryPathId)}
+      value={known ? destinationKey(libraryId, libraryPathId) : ""}
     >
       <SelectTrigger
         aria-label={label}
         className={cn("h-8 gap-2 text-xs", className)}
       >
-        <SelectValue placeholder="Several" />
+        <SelectValue
+          placeholder={libraryId === null ? several : "Choose a library"}
+        />
       </SelectTrigger>
       <SelectContent className="max-w-[calc(100vw-2rem)]">
         {destinations.map((d) => (
@@ -530,12 +559,101 @@ const FileMenu = ({
   );
 };
 
+/**
+ * A Book's own menu: moving all its files into another Book, as when two
+ * Books are one, and taking it out of the Upload.
+ */
+const BookMenu = ({
+  upload,
+  book,
+  title,
+  shared,
+}: {
+  upload: UploadResponse;
+  book: UploadBookResponse;
+  title: string;
+  /** Whether some of the row's files were added already. */
+  shared: boolean;
+}) => {
+  const [moving, setMoving] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const move = useMoveUploadBook();
+  const removeBook = useRemoveUploadBook();
+  const canMove =
+    useCan(ROUTE_PERMISSIONS.libraryBooks) ||
+    otherBooks(upload, book.id).length > 0;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            aria-label={`More for ${title}`}
+            ref={trigger}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
+          {canMove && (
+            <DropdownMenuItem
+              // Opens after the menu closes, so the dialog keeps focus.
+              onSelect={() => setTimeout(() => setMoving(true), 0)}
+            >
+              <FolderInput />
+              Move files to another book
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={() =>
+              removeBook.mutate(book.id, {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to remove the book"),
+              })
+            }
+          >
+            <Trash2 />
+            {shared ? "Remove the files not added yet" : "Remove from upload"}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {moving && (
+        <PickBookDialog
+          action="Move files"
+          books={otherBooks(upload, book.id)}
+          description={`Choose the book the files of ${title} belong to. They join its files, and ${title} is taken out of the upload.`}
+          excludeBookId={book.target_book_id ?? undefined}
+          onOpenChange={setMoving}
+          onPick={(picked) =>
+            move.mutate(
+              { bookId: book.id, to: moveTo(picked) },
+              {
+                onError: (err) =>
+                  toastRequestError(err, "Failed to move the files"),
+              },
+            )
+          }
+          open={moving}
+          returnFocusRef={trigger}
+          title="Move files to another book"
+        />
+      )}
+    </>
+  );
+};
+
 const FileRow = ({
   upload,
   book,
   file,
   editable,
   added,
+  label,
+  metadata,
 }: {
   upload: UploadResponse;
   book: UploadBookResponse;
@@ -543,9 +661,23 @@ const FileRow = ({
   editable: boolean;
   /** Shown on a file added before the rest of its row's files. */
   added?: boolean;
+  /** Its format, numbered when the Book has two of it. */
+  label?: string;
+  /**
+   * How it gets its metadata, or what came of it, in the Metadata column:
+   * undefined when the review shows no column, and null for an empty cell,
+   * as a supplement's.
+   */
+  metadata?: ReactNode;
 }) => (
-  <div className="flex items-center gap-2 border-t bg-background/60 px-3 py-2 text-xs md:px-4 md:pl-14">
-    <TypeBadge type={addedType(file)} />
+  <div
+    className={cn(
+      "flex items-center gap-2 border-t bg-background/60 px-3 py-2 text-xs md:px-4 md:pl-14",
+      metadata !== undefined &&
+        "flex-wrap @min-[40rem]:flex-nowrap @min-[40rem]:gap-x-3",
+    )}
+  >
+    <TypeBadge label={label} type={addedType(file)} />
     <span className="min-w-0 flex-1 wrap-anywhere">
       <AddedFileName file={file} />
     </span>
@@ -564,21 +696,111 @@ const FileRow = ({
         Supplement
       </span>
     )}
-    <span className="text-muted-foreground tabular-nums">
+    {metadata !== undefined && <MetadataCell>{metadata}</MetadataCell>}
+    <span
+      className={cn(
+        "text-muted-foreground tabular-nums",
+        metadata !== undefined && "shrink-0 text-right @min-[40rem]:w-20",
+      )}
+    >
       {formatFileSize(file.converted_size ?? file.size)}
     </span>
-    {editable && <FileMenu book={book} file={file} upload={upload} />}
+    {editable ? (
+      <MenuSlot aligned={metadata !== undefined}>
+        <FileMenu book={book} file={file} upload={upload} />
+      </MenuSlot>
+    ) : (
+      metadata !== undefined && <MenuSpace />
+    )}
   </div>
 );
 
+// What a click on a row's own controls does is theirs, as is one in a
+// menu they open, which React passes up through its portal, and one that
+// ends selecting text.
+const toggleFromRow = (e: MouseEvent<HTMLElement>, toggle: () => void) => {
+  const target = e.target as Element;
+  if (!e.currentTarget.contains(target)) return;
+  if (
+    target.closest("a, button, input, label, select, textarea, [role=combobox]")
+  ) {
+    return;
+  }
+  if (window.getSelection()?.toString()) return;
+  toggle();
+};
+
+// The Files column widens once there's room, so a Book of an ebook and an
+// audiobook with a supplement fits its badges on one line.
 const grid =
-  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_14rem_5rem_2rem]";
+  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_14rem_5rem_2rem] @min-[52rem]:grid-cols-[minmax(0,1fr)_9rem_14rem_5rem_2rem]";
+// With a Metadata column after Library.
+const metadataGrid =
+  "grid items-center gap-x-3 gap-y-1 px-3 py-2.5 md:px-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_6.25rem_11rem_10rem_5rem_2rem] @min-[52rem]:grid-cols-[minmax(0,1fr)_9rem_11rem_10rem_5rem_2rem]";
+
+/** How the Files of a Book or file get their metadata, as the review shows
+ *  it: who can choose, and where Identify can be. */
+type MetadataColumn = {
+  /** Whether the user can choose Identify; others get Automatic. */
+  canIdentify: boolean;
+  /** Whether a library can identify, by id. */
+  identifies: (libraryId: number | null) => boolean;
+};
+
+/** The choice for a file in the review, or what came of it once added. */
+const FileMetadata = ({
+  upload,
+  book,
+  file,
+  column,
+  editable,
+  label = `Metadata for ${file.name}`,
+}: {
+  upload: UploadResponse;
+  book: UploadBookResponse;
+  file: UploadFileResponse;
+  column: MetadataColumn;
+  editable: boolean;
+  label?: string;
+}) => {
+  const setFileMetadata = useSetUploadFileMetadata();
+  const match = matchOfFile(upload, file);
+  if (match) return <MetadataOutcome match={match} />;
+  if (
+    !editable ||
+    file.supplement ||
+    !column.canIdentify ||
+    !column.identifies(bookLibraryId(upload, book))
+  ) {
+    return null;
+  }
+  return (
+    <MetadataSelect
+      className="w-36 min-w-0 px-2 shadow-none hover:bg-muted @min-[40rem]:-ml-[9px] @min-[40rem]:w-full @min-[40rem]:border-transparent"
+      label={label}
+      onChange={(metadata) =>
+        setFileMetadata.mutate(
+          { fileId: file.id, metadata },
+          {
+            onError: (err) =>
+              toastRequestError(
+                err,
+                "Failed to change how the file gets its metadata",
+              ),
+          },
+        )
+      }
+      value={(file.metadata ?? book.metadata) as UploadMetadataMode}
+    />
+  );
+};
 
 const BookRow = ({
   upload,
   book,
   members,
   destinations,
+  column,
 }: {
   upload: UploadResponse;
   /** The Book the row shows the state of and changes. */
@@ -589,15 +811,22 @@ const BookRow = ({
    */
   members: UploadBookResponse[];
   destinations: UploadDestination[];
+  /** Set when the review shows how Books get their metadata. */
+  column?: MetadataColumn;
 }) => {
   const [open, setOpen] = useState(false);
   const setDestination = useSetUploadBookDestination();
-  const removeBook = useRemoveUploadBook();
+  const setBookMetadata = useSetUploadBookMetadata();
   const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
   // Only a Book in the review can change; the rest show how far they've
   // got in the same place.
   const inReview = book.status === "review";
   const added = book.status === "added";
+  // Supplements alone, as ones that arrived after their Book was added,
+  // take no metadata.
+  const supplementsOnly = !includedFiles(upload, book.id).some(
+    (f) => !f.supplement,
+  );
   // The library's Book its files went or go to, when it's one already
   // there.
   const target = libraryBook(upload, libraryBookId(book));
@@ -605,30 +834,116 @@ const BookRow = ({
   const libraryName = target?.library_name ?? library?.library_name;
   // Named as the library's Book its files joined or join.
   const title = target?.title ?? book.title;
-  const authors = target?.authors ?? book.authors;
+  // A person with two roles, as a comic's writer and artist, is named once.
+  const authors = [...new Set(target?.authors ?? book.authors)];
   // Linked only while the user can still reach its library.
   const addedTo = target?.library_id ?? book.library_id;
   const reachable = destinations.some((d) => d.library_id === addedTo);
+  // A new Book in a library the user can no longer add to has nothing to
+  // choose about its metadata until it has another, which the row says.
+  const noLibrary = inReview && !target && book.library_id !== null && !library;
   // Main files first, as on the Book.
   const rows = members
     .flatMap((m) => includedFiles(upload, m.id).map((file) => ({ file, m })))
     .sort((a, b) => Number(a.file.supplement) - Number(b.file.supplement));
   const files = rows.map((r) => r.file);
-  const types = [...new Set(files.filter((f) => !f.supplement).map(addedType))];
+  // Each format once, with how many of it the Book adds; each file's own
+  // label, numbered as the review numbers it, is on its row.
+  const units = members.flatMap((m) => mainUnits(upload, m.id));
+  const typeCounts = new Map<string | null, number>();
+  for (const u of units) {
+    typeCounts.set(u.type, (typeCounts.get(u.type) ?? 0) + 1);
+  }
+  const labels = new Map(
+    units.flatMap((u) => u.files.map((f) => [f.id, u.label] as const)),
+  );
   // In review, the size of what's still to add, beside the files of Books
   // already added to the same library Book.
   const total = files
     .filter((f) => !inReview || f.status !== "added")
     .reduce((sum, f) => sum + (f.converted_size ?? f.size), 0);
   const shared = members.some((m) => m.status === "added");
+  // What came of the metadata of the row's added Files.
+  const outcome = outcomesSummary(
+    files.flatMap((f) => {
+      const match = matchOfFile(upload, f);
+      return match ? [match] : [];
+    }),
+  );
+  const metadataFor = (
+    m: UploadBookResponse,
+    f: UploadFileResponse,
+    label?: string,
+  ) =>
+    column && (
+      <FileMetadata
+        book={m}
+        column={column}
+        editable={m.status === "review"}
+        file={f}
+        label={label}
+        upload={upload}
+      />
+    );
+  // Each Book's main files, an audiobook as one, in the order the review
+  // lists them: the one that sets the Book's details first.
+  const mainRows = members.flatMap((m) => {
+    const place = (ids: number[]) => {
+      const at = ids
+        .map((id) => m.details_order.indexOf(id))
+        .filter((i) => i >= 0);
+      return at.length ? Math.min(...at) : Number.MAX_SAFE_INTEGER;
+    };
+    return [
+      ...audiobooksOf(upload, m.id).map((a) => ({
+        place: place(a.file_ids),
+        row: (
+          <AudiobookRows
+            added={m.status === "added" && !added}
+            audiobook={a}
+            book={m}
+            editable={m.status === "review"}
+            key={`audiobook-${a.id}`}
+            label={a.file_ids.map((id) => labels.get(id)).find(Boolean)}
+            metadata={
+              column && ((first, label) => metadataFor(m, first, label))
+            }
+            upload={upload}
+          />
+        ),
+      })),
+      ...includedFiles(upload, m.id)
+        .filter((f) => !f.supplement && !audiobookOf(upload, f.id))
+        .map((f) => ({
+          place: place([f.id]),
+          row: (
+            <FileRow
+              added={m.status === "added" && !added}
+              book={m}
+              editable={m.status === "review"}
+              file={f}
+              key={f.id}
+              label={labels.get(f.id)}
+              metadata={column && metadataFor(m, f)}
+              upload={upload}
+            />
+          ),
+        })),
+    ]
+      .sort((a, b) => a.place - b.place)
+      .map((r) => r.row);
+  });
   return (
     <div className="scroll-mt-44" id={`upload-book-${book.id}`}>
+      {/* The whole row opens its files; the chevron is the control for
+          the keyboard and screen readers. */}
       <div
         className={cn(
-          grid,
-          "grid-cols-[minmax(0,1fr)_auto] text-sm",
+          column ? metadataGrid : grid,
+          "cursor-pointer grid-cols-[minmax(0,1fr)_auto] text-sm hover:bg-muted/40",
           open && "bg-muted/40",
         )}
+        onClick={(e) => toggleFromRow(e, () => setOpen(!open))}
       >
         <div className="col-span-1 flex min-w-0 items-center gap-2">
           {/* Negative margin widens the target without moving the title. */}
@@ -666,8 +981,8 @@ const BookRow = ({
           </span>
         </div>
         <div className="col-span-2 flex flex-wrap items-center gap-1 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
-          {types.map((type) => (
-            <TypeBadge key={type ?? ""} type={type} />
+          {[...typeCounts].map(([type, count]) => (
+            <TypeBadge count={count} key={type ?? ""} type={type} />
           ))}
           {files.some((f) => f.supplement) && (
             <Paperclip
@@ -729,31 +1044,77 @@ const BookRow = ({
                   },
                 )
               }
+              several="Choose a library"
             />
           )}
         </div>
+        {column && (
+          <div className="col-span-2 flex min-w-0 items-center gap-1 pl-6 text-xs @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
+            {outcome ? (
+              <span className="truncate text-muted-foreground" title={outcome}>
+                {outcome}
+              </span>
+            ) : noLibrary ? null : !column.identifies(
+                target?.library_id ?? book.library_id,
+              ) ? (
+              added && book.book_id && canReadBooks && reachable ? (
+                <Link
+                  className="truncate text-primary hover:underline"
+                  to={`/libraries/${addedTo}/books/${book.book_id}`}
+                >
+                  Edit the book
+                </Link>
+              ) : (
+                <span className="truncate text-muted-foreground">
+                  No metadata plugins
+                </span>
+              )
+            ) : inReview && supplementsOnly ? null : inReview &&
+              column.canIdentify ? (
+              <MetadataSelect
+                className="w-full min-w-0 px-2 shadow-none hover:bg-muted @min-[40rem]:-ml-[9px] @min-[40rem]:border-transparent"
+                label={`Metadata for ${book.title}`}
+                onChange={(metadata) =>
+                  setBookMetadata.mutate(
+                    { bookId: book.id, metadata },
+                    {
+                      onError: (err) =>
+                        toastRequestError(
+                          err,
+                          "Failed to change how the book gets its metadata",
+                        ),
+                    },
+                  )
+                }
+                value={bookMetadataChoice(upload, book)}
+              />
+            ) : inReview ? (
+              <span className="truncate text-muted-foreground">Automatic</span>
+            ) : added ? (
+              // Its Files took nothing to fill in, as Tracks added to an
+              // audiobook already in the library.
+              <span className="truncate text-muted-foreground">
+                Left as it was
+              </span>
+            ) : null}
+          </div>
+        )}
         <div className="hidden text-right text-xs text-muted-foreground tabular-nums @min-[40rem]:block">
           {formatFileSize(total)}
         </div>
-        <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
+        <div
+          className={cn(
+            "col-start-2 row-start-1 justify-self-end",
+            column ? "@min-[40rem]:col-start-6" : "@min-[40rem]:col-start-5",
+          )}
+        >
           {inReview && (
-            <Button
-              aria-label={
-                shared
-                  ? `Remove the files of ${title} not added yet`
-                  : `Remove ${title} from the upload`
-              }
-              onClick={() =>
-                removeBook.mutate(book.id, {
-                  onError: (err) =>
-                    toastRequestError(err, "Failed to remove the book"),
-                })
-              }
-              size="icon-sm"
-              variant="ghost"
-            >
-              <Trash2 />
-            </Button>
+            <BookMenu
+              book={book}
+              shared={shared}
+              title={title}
+              upload={upload}
+            />
           )}
         </div>
         {book.error && (
@@ -786,33 +1147,8 @@ const BookRow = ({
       </div>
       {open && (
         <div>
-          {/* An audiobook's files show under it, after the other main files. */}
-          {rows
-            .filter(
-              ({ file: f }) => !f.supplement && !audiobookOf(upload, f.id),
-            )
-            .map(({ file: f, m }) => (
-              <FileRow
-                added={m.status === "added" && !added}
-                book={m}
-                editable={m.status === "review"}
-                file={f}
-                key={f.id}
-                upload={upload}
-              />
-            ))}
-          {members.flatMap((m) =>
-            audiobooksOf(upload, m.id).map((a) => (
-              <AudiobookRows
-                added={m.status === "added" && !added}
-                audiobook={a}
-                book={m}
-                editable={m.status === "review"}
-                key={`audiobook-${a.id}`}
-                upload={upload}
-              />
-            )),
-          )}
+          {/* An audiobook's files show under it. */}
+          {mainRows}
           {rows
             .filter(({ file: f }) => f.supplement)
             .map(({ file: f, m }) => (
@@ -822,6 +1158,8 @@ const BookRow = ({
                 editable={m.status === "review"}
                 file={f}
                 key={f.id}
+                label={labels.get(f.id)}
+                metadata={column && (f.supplement ? null : metadataFor(m, f))}
                 upload={upload}
               />
             ))}
@@ -837,12 +1175,15 @@ const BookRowsBody = ({
   upload,
   books,
   destinations,
+  column,
 }: {
   upload: UploadResponse;
   books: UploadBookResponse[];
   destinations: UploadDestination[];
+  column?: MetadataColumn;
 }) => {
   const setAll = useSetUploadDestination();
+  const setAllMetadata = useSetUploadMetadata();
   const review = books.filter((b) => b.status === "review");
   // Once none is in the review, the row stays and says where they went,
   // so the table doesn't move as Books are added. Before any Book, it
@@ -887,9 +1228,29 @@ const BookRowsBody = ({
     groups.push([b]);
     if (id !== null) byLibraryBook.set(id, groups[groups.length - 1]);
   }
+  // The Books' choice when they share one; before any Book, the one new
+  // Books start with.
+  const choices = new Set(
+    (review.length > 0 ? review : books).map((b) =>
+      bookMetadataChoice(upload, b),
+    ),
+  );
+  const commonMetadata =
+    books.length === 0
+      ? upload.metadata
+      : choices.size === 1
+        ? [...choices][0]
+        : undefined;
+  const choosing =
+    column?.canIdentify &&
+    (books.length === 0 || review.length > 0) &&
+    (books.length === 0
+      ? destinations.some((d) => d.identifies)
+      : review.some((b) => column.identifies(bookLibraryId(upload, b))));
+  const layout = column ? metadataGrid : grid;
   return (
     <>
-      <div className={cn(grid, "grid-cols-1 gap-y-2 py-3 text-sm")}>
+      <div className={cn(layout, "grid-cols-1 gap-y-2 py-3 text-sm")}>
         <span className="font-medium @min-[40rem]:col-span-2 @min-[40rem]:pl-6">
           {review.length > 0 || books.length === 0
             ? "Set for all"
@@ -898,7 +1259,12 @@ const BookRowsBody = ({
               : "Adding to"}
         </span>
         {went !== null ? (
-          <span className="flex h-9 min-w-0 items-center px-2 text-sm">
+          <span
+            className={cn(
+              "flex h-9 min-w-0 items-center px-2 text-sm",
+              column && "@min-[40rem]:col-span-2",
+            )}
+          >
             <span className="truncate" title={went}>
               {went}
             </span>
@@ -928,16 +1294,37 @@ const BookRowsBody = ({
             }
           />
         )}
+        {column &&
+          went === null &&
+          (choosing ? (
+            <MetadataSelect
+              className="w-full min-w-0 bg-background px-2"
+              label="Metadata for every book"
+              onChange={(metadata) =>
+                setAllMetadata.mutate(metadata, {
+                  onError: (err) =>
+                    toastRequestError(
+                      err,
+                      "Failed to change how the books get their metadata",
+                    ),
+                })
+              }
+              value={commonMetadata}
+            />
+          ) : (
+            <span aria-hidden="true" />
+          ))}
       </div>
       <div
         className={cn(
-          grid,
+          layout,
           "hidden bg-muted/50 text-xs font-medium text-muted-foreground @min-[40rem]:grid",
         )}
       >
         <div className="pl-6">Book</div>
         <div>Files</div>
         <div>Library</div>
+        {column && <div>Metadata</div>}
         <div className="text-right">Size</div>
       </div>
       {books.length > 0 && (
@@ -946,6 +1333,7 @@ const BookRowsBody = ({
             <div key={group[0].id} role="listitem">
               <BookRow
                 book={group.find((m) => m.status !== "added") ?? group[0]}
+                column={column}
                 destinations={destinations}
                 members={group}
                 upload={upload}
@@ -966,31 +1354,56 @@ const BookRows = memo(BookRowsBody);
 const Arriving = ({
   files,
   sending,
+  metadataColumn,
 }: {
   files: UploadFileResponse[];
   sending: Transfer[];
+  /** Whether the Books above have a Metadata column, which rows keep. */
+  metadataColumn: boolean;
 }) => (
   <div aria-label="Still arriving" className="divide-y" role="list">
     {files.map((f) => (
-      <ArrivingRow file={f} key={f.id} local={transferOf(f, sending)} />
+      <ArrivingRow
+        file={f}
+        folderArriving={files.some(
+          (other) =>
+            other.status !== "ready" && topFolder(other) === topFolder(f),
+        )}
+        key={f.id}
+        local={transferOf(f, sending)}
+        metadataColumn={metadataColumn}
+      />
     ))}
   </div>
 );
 
+const topFolder = (f: UploadFileResponse) => f.folder.split("/")[0];
+
 // Memoized: a transfer's progress changes only its own file's row.
 const ArrivingRow = memo(function ArrivingRow({
   file: f,
+  folderArriving,
   local,
+  metadataColumn,
 }: {
   file: UploadFileResponse;
+  /**
+   * Whether another file of its top folder is still arriving. A file
+   * checked once they all have waits for its Book to be added.
+   */
+  folderArriving: boolean;
   local?: Transfer;
+  metadataColumn: boolean;
 }) {
   const removeFile = useRemoveUploadFile();
   const arrived = arrivedWith(f, local);
   const percent = f.size ? Math.round((arrived / f.size) * 100) : 100;
   return (
     <div
-      className={cn(grid, "grid-cols-[minmax(0,1fr)_auto] text-sm")}
+      className={cn(
+        metadataColumn ? metadataGrid : grid,
+        "grid-cols-[minmax(0,1fr)_auto] text-sm",
+      )}
       role="listitem"
     >
       {/* As tall as a Book's title and authors, so the row keeps its
@@ -1011,7 +1424,12 @@ const ArrivingRow = memo(function ArrivingRow({
       <div className="col-span-2 pl-6 @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
         <TypeBadge type={f.file_type} />
       </div>
-      <div className="col-span-2 flex h-8 min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground @min-[40rem]:col-span-1 @min-[40rem]:pl-0">
+      <div
+        className={cn(
+          "col-span-2 flex h-8 min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground @min-[40rem]:pl-0",
+          !metadataColumn && "@min-[40rem]:col-span-1",
+        )}
+      >
         {f.status === "checking" ? (
           <>
             <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
@@ -1019,8 +1437,12 @@ const ArrivingRow = memo(function ArrivingRow({
           </>
         ) : f.status === "ready" ? (
           <>
-            <Clock aria-hidden="true" className="size-3.5" />
-            Waiting for its folder
+            <Clock aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {f.folder && folderArriving
+                ? `Waiting for the other files in ${topFolder(f)}`
+                : "Waiting for its book to be added"}
+            </span>
           </>
         ) : (
           <>
@@ -1038,7 +1460,14 @@ const ArrivingRow = memo(function ArrivingRow({
       <div className="hidden text-right text-xs text-muted-foreground tabular-nums @min-[40rem]:block">
         {formatFileSize(f.size)}
       </div>
-      <div className="col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-5">
+      <div
+        className={cn(
+          "col-start-2 row-start-1 justify-self-end",
+          metadataColumn
+            ? "@min-[40rem]:col-start-6"
+            : "@min-[40rem]:col-start-5",
+        )}
+      >
         <Button
           aria-label={`Remove ${f.name} from the upload`}
           onClick={() =>
@@ -1295,12 +1724,38 @@ const Review = ({
   const sending = useTransfers();
   const send = useSendChosenFiles(libraryId, upload.book_id ?? undefined);
   const add = useAddUploadBooks();
+  const startReview = useStartUploadReview();
   const finish = useFinishUpload();
   const discard = useDiscardUpload();
   const navigate = useNavigate();
   // A library page needs Books Read; without it, Done leaves the user here
   // to start another Upload.
   const canReadBooks = useCan(ROUTE_PERMISSIONS.libraryBooks);
+  // Identify edits Books; without Books Write, every Book is filled in
+  // automatically.
+  // Identify lists the Books it searches for, and applying a match edits
+  // them.
+  const canIdentify = useCan(["books:read", "books:write"]);
+  const hasMatches = upload.outcomes.length > 0;
+  const column = useMemo<MetadataColumn | undefined>(() => {
+    const any = destinations.some((d) => d.identifies);
+    // Shown to those who can choose, or edit what plugins can't fill in,
+    // and to anyone once there's something to say about it.
+    if (!canIdentify && !any && !hasMatches) return undefined;
+    return {
+      canIdentify,
+      // A Book with no library yet goes wherever the user picks.
+      identifies: (libraryId) =>
+        libraryId === null
+          ? any
+          : destinations.some(
+              (d) => d.library_id === libraryId && d.identifies,
+            ),
+    };
+  }, [canIdentify, destinations, hasMatches]);
+  const filling = upload.outcomes.filter(
+    (m) => m.state === "waiting" || m.state === "filling",
+  ).length;
   // The Upload a discard was asked for: the confirmation closes if the
   // page comes to show another.
   const [discarding, setDiscarding] = useState<number | null>(null);
@@ -1325,7 +1780,8 @@ const Review = ({
     );
     return {
       // Files still arriving, being checked, or waiting for the rest of
-      // their folder to say which Book they're in.
+      // their folder to say which Book they're in or for their Book to be
+      // added.
       arriving: upload.files.filter(
         (f) =>
           f.status === "waiting" ||
@@ -1394,6 +1850,18 @@ const Review = ({
   }, [upload]);
   const ready = pending.filter((b) => b.addable);
   const adding = pending.filter((b) => b.status !== "review").length;
+  // Going through the matches before adding, once every file has arrived
+  // and every question is answered (ADR 0040). A question can come back
+  // during the review, as when the Book a Book was to join is deleted, so
+  // the files are shown with it until it's answered.
+  const reviewing =
+    upload.reviewing && adding === 0 && upload.questions_left === 0;
+  // Books that can't be added as they are. The others are added without
+  // them.
+  const stuck =
+    upload.questions_left === 0
+      ? pending.filter((b) => b.status === "review" && !b.addable).length
+      : 0;
   const done = uploadIsDone(upload);
   // Nothing to arrive or add, though what was taken out can still be put
   // back until the user finishes it.
@@ -1440,10 +1908,22 @@ const Review = ({
         </Alert>
       )}
 
-      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+      <div
+        className={cn(
+          "sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4",
+          // On phones the review's summary sits over its buttons.
+          reviewing && "flex-wrap sm:flex-nowrap",
+        )}
+      >
+        {reviewing && <ReviewBar upload={upload} />}
         {/* As tall as the button beside it, so the card keeps its height
             when the button goes. */}
-        <div className="flex min-h-9 min-w-0 grow flex-col justify-center space-y-2">
+        <div
+          className={cn(
+            "flex min-h-9 min-w-0 grow flex-col justify-center space-y-2",
+            reviewing && "hidden",
+          )}
+        >
           {waiting.length > 0 ? (
             <>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -1492,6 +1972,11 @@ const Review = ({
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
                   Checking {formatCount(arriving.length, "file")}
                 </>
+              ) : filling > 0 ? (
+                <>
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                  Filling in {formatCount(filling, "file")}
+                </>
               ) : idle ? (
                 <>
                   {/* Not a success when nothing was added. */}
@@ -1522,6 +2007,12 @@ const Review = ({
                     </Button>
                   )}
                 </>
+              ) : stuck > 0 ? (
+                <span className="font-normal text-amber-700 dark:text-amber-400">
+                  {upload.review_ready
+                    ? `${formatCount(stuck, "book")} can't be added yet. The others can be added without ${stuck === 1 ? "it" : "them"}.`
+                    : "Some books can't be added yet. Fix them or take them out to continue."}
+                </span>
               ) : (
                 <>
                   <Check
@@ -1534,7 +2025,7 @@ const Review = ({
             </div>
           )}
         </div>
-        {idle && (
+        {idle && !reviewing && (
           <Button
             className="shrink-0"
             disabled={finish.isPending}
@@ -1573,7 +2064,7 @@ const Review = ({
             {done ? "Done" : "Finish upload"}
           </Button>
         )}
-        {firstQuestion ? (
+        {reviewing ? null : firstQuestion ? (
           <Button
             className="shrink-0"
             onClick={() => scrollToSection(firstQuestion.id)}
@@ -1582,12 +2073,26 @@ const Review = ({
             {formatCount(upload.questions_left, "question")} left
           </Button>
         ) : (
-          ready.length > 0 && (
+          upload.review_ready &&
+          (upload.needs_review ? (
+            <Button
+              className="shrink-0"
+              disabled={startReview.isPending}
+              onClick={() =>
+                startReview.mutate(undefined, {
+                  onError: (err) =>
+                    toastRequestError(err, "Failed to start the review"),
+                })
+              }
+            >
+              Review metadata
+            </Button>
+          ) : (
             <Button
               className="shrink-0"
               disabled={add.isPending}
               onClick={() =>
-                add.mutate(undefined, {
+                add.mutate([], {
                   onError: (err) =>
                     toastRequestError(err, "Failed to add the books"),
                 })
@@ -1595,17 +2100,21 @@ const Review = ({
             >
               Add {describeAdding(upload, ready)}
             </Button>
-          )
+          ))
         )}
       </div>
 
-      <UploadQuestions
-        libraryName={libraryName}
-        questions={questions}
-        upload={upload}
-      />
+      {reviewing && <ReviewList destinations={destinations} upload={upload} />}
 
-      {(books.length > 0 || arriving.length > 0) && (
+      {!reviewing && (
+        <UploadQuestions
+          libraryName={libraryName}
+          questions={questions}
+          upload={upload}
+        />
+      )}
+
+      {!reviewing && (books.length > 0 || arriving.length > 0) && (
         <section className="@container space-y-3" id="upload-books">
           <h2 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
             {describeAdding(upload, books) || "Books"}
@@ -1625,18 +2134,27 @@ const Review = ({
           <div className="divide-y rounded-md border bg-card">
             <BookRows
               books={books}
+              column={column}
               destinations={destinations}
               upload={upload}
             />
             {arriving.length > 0 && (
-              <Arriving files={arriving} sending={sending} />
+              <Arriving
+                files={arriving}
+                metadataColumn={column !== undefined}
+                sending={sending}
+              />
             )}
           </div>
         </section>
       )}
-      {leftOut.length > 0 && <LeftOut items={leftOut} />}
-      {problems.length > 0 && <Problems items={problems} upload={upload} />}
-      {removed.length > 0 && <Removed canPutBack={!done} items={removed} />}
+      {!reviewing && leftOut.length > 0 && <LeftOut items={leftOut} />}
+      {!reviewing && problems.length > 0 && (
+        <Problems items={problems} upload={upload} />
+      )}
+      {!reviewing && removed.length > 0 && (
+        <Removed canPutBack={!done} items={removed} />
+      )}
 
       <ConfirmDialog
         confirmLabel="Discard upload"

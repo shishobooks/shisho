@@ -31,12 +31,18 @@ type review struct {
 	// user is the Upload's, nil when it's gone.
 	user         *models.User
 	libraryNames map[int]string
+	// coverAspects are each Library's cover setting, which orders a
+	// Book's files (detailsOrder).
+	coverAspects map[int]string
 	supported    func(fileType string) bool
 	// audiobooks are the audiobook Files the Upload proposes, and
 	// libraryAudio the audiobook Files of the Books in libraries its Books
 	// are or join, by Book.
 	audiobooks   []*models.UploadAudiobook
 	libraryAudio map[int][]*models.File
+	// metadata are the Files the Upload added, listed for Identify or to
+	// be filled in automatically.
+	metadata []*models.UploadMetadata
 }
 
 func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upload) (*review, error) {
@@ -56,6 +62,7 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 		matchLibrary: map[int]int{},
 		unreachable:  map[int]bool{},
 		libraryNames: map[int]string{},
+		coverAspects: map[int]string{},
 		supported:    s.importer.UploadFileTypeSupported,
 	}
 	for _, f := range files {
@@ -102,12 +109,16 @@ func (s *Service) loadReview(ctx context.Context, db bun.IDB, upload *models.Upl
 	if r.libraryAudio, err = libraryAudioFiles(ctx, db, matches); err != nil {
 		return nil, err
 	}
+	if r.metadata, err = s.uploadMetadata(ctx, db, upload.ID); err != nil {
+		return nil, err
+	}
 	var libs []*models.Library
-	if err := db.NewSelect().Model(&libs).Column("id", "name").Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(&libs).Column("id", "name", "cover_aspect_ratio").Scan(ctx); err != nil {
 		return nil, errors.WithStack(err)
 	}
 	for _, l := range libs {
 		r.libraryNames[l.ID] = l.Name
+		r.coverAspects[l.ID] = l.CoverAspectRatio
 	}
 	return r, nil
 }
@@ -122,9 +133,13 @@ func (r *review) book(id int) *models.UploadBook {
 }
 
 // targetLost reports whether the Book in a library a Book was to join is
-// in one the user can no longer access, which makes it a new Book.
+// in one the user can no longer access, or was deleted, which clears it,
+// either of which makes it a new Book.
 func (r *review) targetLost(b *models.UploadBook) bool {
-	return b.TargetBookID != nil && r.unreachable[*b.TargetBookID]
+	if b.TargetBookID == nil {
+		return b.Answer != nil && *b.Answer == models.UploadBookAnswerExisting
+	}
+	return r.unreachable[*b.TargetBookID]
 }
 
 // target is the Book in a library a Book's files join, nil for a new Book.
@@ -402,8 +417,14 @@ func (r *review) takesCopies(b *models.UploadBook) bool {
 }
 
 // pending reports whether the Upload has a file to arrive, be checked, or
-// be sorted into a Book, or a Book to add.
+// be sorted into a Book, a Book to add, or a File whose metadata is
+// waiting to be identified or filled in.
 func (r *review) pending() bool {
+	for _, m := range r.metadata {
+		if !models.UploadMetadataSettled(m.State) {
+			return true
+		}
+	}
 	for _, f := range r.files {
 		switch f.Status {
 		case models.UploadFileStatusWaiting, models.UploadFileStatusChecking, models.UploadFileStatusConverting:

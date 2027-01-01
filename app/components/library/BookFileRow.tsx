@@ -23,7 +23,7 @@ import {
   fileTrackCount,
 } from "@/components/files/fileFacts";
 import { ClearPositionMenuItem } from "@/components/library/ClearPositionDialog";
-import CoverImage from "@/components/library/CoverImage";
+import CoverViewer from "@/components/library/CoverViewer";
 import DetailsDialog, {
   type DetailRow,
 } from "@/components/library/DetailsDialog";
@@ -34,13 +34,6 @@ import ProgressRing from "@/components/library/ProgressRing";
 import TextLink from "@/components/library/TextLink";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -74,6 +67,7 @@ import {
   formatYear,
   getFilename,
 } from "@/utils/format";
+import { pageThumbnailSize } from "@/utils/pageUrl";
 import { getReadingAction } from "@/utils/readingAction";
 import { formatProgress } from "@/utils/readingStatus";
 
@@ -284,7 +278,8 @@ const BookFileRow = ({
   isDeletingFile,
 }: BookFileRowProps) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [coverOpen, setCoverOpen] = useState(false);
+  // The cover button, while the viewer it opened is open.
+  const [coverOpen, setCoverOpen] = useState<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // People pages need People Read; without it the names are plain text
   // instead of links to an error page. Publisher pages need only the Books
@@ -293,10 +288,19 @@ const BookFileRow = ({
   const linkPublisher = !isShareLink;
   // fileLabel falls back to the type when the Share Link payload has no name.
   const name = fileLabel(file);
+  // The name with its format, so two files of one name, as a book's EPUB
+  // and PDF, are told apart, unless the name already says it.
+  const typeName = fileTypeLabel(file.file_type);
+  const namedFile =
+    name === typeName ||
+    name.toLowerCase().endsWith(`.${file.file_type.toLowerCase()}`)
+      ? name
+      : `${name} (${typeName})`;
   const readingAction = isShareLink ? null : getReadingAction(file.file_type);
   const isListen = readingAction === "listen";
   const image = useFileImage(file, getCoverUrl);
   const coverUrl = image?.url ?? null;
+  const viewerSize = pageThumbnailSize(1024);
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3 sm:flex-nowrap">
       {/* A fixed slot, so names line up whatever each cover's shape. */}
@@ -305,14 +309,14 @@ const BookFileRow = ({
           <Button
             aria-label={
               image?.isPage
-                ? `View first page of ${name}`
-                : `View cover of ${name}`
+                ? `View first page of ${namedFile}`
+                : `View cover of ${namedFile}`
             }
             className={cn(
               "flex rounded",
               isAudiobookFileType(file.file_type) ? "w-14" : "w-[38px]",
             )}
-            onClick={() => setCoverOpen(true)}
+            onClick={(e) => setCoverOpen(e.currentTarget)}
             variant="unstyled"
           >
             <FileCoverThumbnail
@@ -540,35 +544,23 @@ const BookFileRow = ({
         })}
         title={name}
       />
-      {coverUrl && (
-        <Dialog onOpenChange={setCoverOpen} open={coverOpen}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="break-words">{name}</DialogTitle>
-            </DialogHeader>
-            <DialogBody>
-              <div
-                className={cn(
-                  "mx-auto w-full overflow-hidden rounded-md border border-border bg-muted",
-                  isAudiobookFileType(file.file_type)
-                    ? "aspect-square"
-                    : "aspect-[2/3] max-w-xs",
-                )}
-              >
-                <CoverImage
-                  alt={image?.isPage ? `${name} first page` : `${name} cover`}
-                  className={cn(
-                    "size-full",
-                    image?.isPage ? "bg-white object-contain" : "object-cover",
-                  )}
-                  key={coverUrl}
-                  src={coverUrl}
-                  thumbnailUrl={image?.thumbnailUrl}
-                />
-              </div>
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
+      {coverUrl && coverOpen && (
+        <CoverViewer
+          images={[
+            {
+              label: "Cover",
+              // A page as large as the viewer shows it, not the whole page
+              // only the readers load.
+              src:
+                (viewerSize && image?.thumbnailUrl?.(viewerSize)) || coverUrl,
+              alt: image?.isPage ? `${name} first page` : `${name} cover`,
+              page: image?.isPage,
+            },
+          ]}
+          onOpenChange={(o) => !o && setCoverOpen(null)}
+          opener={coverOpen}
+          title={namedFile}
+        />
       )}
     </div>
   );

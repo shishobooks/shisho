@@ -316,6 +316,13 @@ describe("BookItem cover", () => {
       "/api/books/1/cover?v=10-1704067200&size=512&aspect=book&r=2",
     );
   });
+
+  it("asks for no cover when the book has none", () => {
+    render(
+      wrap(<BookItem book={makeBook({ cover_cache_key: "" })} libraryId="1" />),
+    );
+    expect(screen.queryByAltText("Test Book Cover")).toBeNull();
+  });
 });
 
 describe("BookItem selection mode", () => {

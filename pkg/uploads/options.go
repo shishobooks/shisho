@@ -97,6 +97,10 @@ func (s *Service) destinations(ctx context.Context, user *models.User) ([]Upload
 	}
 	out := []UploadDestination{}
 	for _, lib := range libs {
+		identifies, err := s.importer.IdentifiesInLibrary(ctx, lib.ID)
+		if err != nil {
+			return nil, err
+		}
 		for _, p := range lib.LibraryPaths {
 			out = append(out, UploadDestination{
 				LibraryID:         lib.ID,
@@ -104,6 +108,7 @@ func (s *Service) destinations(ctx context.Context, user *models.User) ([]Upload
 				LibraryPathID:     p.ID,
 				Path:              p.Filepath,
 				OrganizesFiles:    lib.OrganizeFileStructure,
+				Identifies:        identifies,
 				UnavailableReason: pathProblem(p.Filepath),
 			})
 		}

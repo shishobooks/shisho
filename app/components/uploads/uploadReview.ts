@@ -7,10 +7,12 @@ import type {
   UploadBookResponse,
   UploadFileResponse,
   UploadLibraryBook,
+  UploadMatchResponse,
+  UploadMetadataResponse,
   UploadResponse,
   UploadTrackSlot,
 } from "@/types";
-import { formatCount, formatList } from "@/utils/format";
+import { fileTypeLabel, formatCount, formatList } from "@/utils/format";
 
 /**
  * Whether a file is a copy the user chose to leave out. A copy of a library
@@ -67,6 +69,16 @@ export const libraryBookId = (book: UploadBookResponse): number | null =>
   book.target_lost ? null : (book.book_id ?? book.target_book_id);
 
 /**
+ * The library a Book's files go to: that of the library Book they join,
+ * else the one chosen for it.
+ */
+export const bookLibraryId = (
+  upload: UploadResponse,
+  book: UploadBookResponse,
+): number | null =>
+  libraryBook(upload, libraryBookId(book))?.library_id ?? book.library_id;
+
+/**
  * Whether a Book's files join a Book already in a library, rather than
  * making a new one.
  */
@@ -93,13 +105,17 @@ export const describeAdding = (
   ]);
 };
 
-/** The Books of the Upload a file can be moved to. */
+/**
+ * The Books of the Upload a file can be moved to: one added only while the
+ * user can still reach the Book it became.
+ */
 export const otherBooks = (upload: UploadResponse, bookId?: number) =>
   upload.books.filter(
     (b) =>
       b.id !== bookId &&
       !b.left_out &&
-      (b.status === "review" || (b.status === "added" && b.book_id !== null)),
+      (b.status === "review" ||
+        (b.status === "added" && b.book_id !== null && b.takes_copies)),
   );
 
 /** Where a file goes, as a move says it, for the Book the user picked. */
@@ -163,6 +179,26 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
   const name = (f: UploadFileResponse) => f.converted_name ?? f.name;
   if (parts.length === 1) return [name(files[0])];
   return files.map((f, i) => [...parts[i].slice(shared), name(f)].join("/"));
+};
+
+/**
+ * Where each Track of a Book's audiobooks is, by file id: among all of
+ * them, so those split from one keep the disc folders that tell them apart.
+ */
+export const audiobookPaths = (
+  upload: UploadResponse,
+  bookId: number,
+): Map<number, string> => {
+  const byId = new Map(upload.files.map((f) => [f.id, f]));
+  const included = new Set(includedFiles(upload, bookId).map((f) => f.id));
+  const tracks = audiobooksOf(upload, bookId).flatMap((a) =>
+    a.file_ids.flatMap((id) => {
+      const f = byId.get(id);
+      return f && included.has(id) ? [f] : [];
+    }),
+  );
+  const paths = trackPaths(tracks);
+  return new Map(tracks.map((f, i) => [f.id, paths[i]]));
 };
 
 /** An Upload's file as a row of a Track order list. */
@@ -306,4 +342,144 @@ export const questionsOf = (upload: UploadResponse): Question[] => {
     }
   }
   return out;
+};
+
+const OUTCOMES: Record<UploadMetadataResponse["state"], string> = {
+  waiting: "Not filled in yet",
+  filling: "Filling in…",
+  filled: "Filled in automatically",
+  no_match: "No match found",
+  failed: "Couldn't be filled in",
+  accepted: "Identified",
+  skipped: "Kept the file's metadata",
+};
+
+/** What came of filling in a File's metadata, in a few words, said of
+ *  several Files when files is more than one. */
+export const outcomeLabel = (match: UploadMetadataResponse, files = 1) =>
+  match.state === "skipped" && files > 1
+    ? "Kept the files' metadata"
+    : OUTCOMES[match.state];
+
+// The same outcomes, said of a number of Files: one, then several.
+const COUNTED: Record<UploadMetadataResponse["state"], [string, string]> = {
+  waiting: ["not filled in yet", "not filled in yet"],
+  filling: ["filling in", "filling in"],
+  filled: ["filled in automatically", "filled in automatically"],
+  no_match: ["with no match found", "with no match found"],
+  failed: ["couldn't be filled in", "couldn't be filled in"],
+  accepted: ["identified", "identified"],
+  skipped: ["kept its own metadata", "kept their own metadata"],
+};
+
+/**
+ * What came of filling in several Files' metadata, in one phrase: the
+ * outcome when they share one, else how many Files had each.
+ */
+export const outcomesSummary = (outcomes: UploadMetadataResponse[]) => {
+  // An audiobook's Tracks share their File's one outcome.
+  const matches = [...new Map(outcomes.map((m) => [m.file_id, m])).values()];
+  const counts = new Map<UploadMetadataResponse["state"], number>();
+  for (const m of matches) counts.set(m.state, (counts.get(m.state) ?? 0) + 1);
+  if (counts.size === 0) return undefined;
+  if (counts.size === 1) return outcomeLabel(matches[0], matches.length);
+  return [...counts]
+    .map(([state, n]) => `${n} ${COUNTED[state][n === 1 ? 0 : 1]}`)
+    .join(", ");
+};
+
+/**
+ * How a Book in the review gets its metadata: its choice, or undefined when
+ * one of its Files was set otherwise.
+ */
+export const bookMetadataChoice = (
+  upload: UploadResponse,
+  book: UploadBookResponse,
+) =>
+  includedFiles(upload, book.id).some(
+    (f) => !f.supplement && f.metadata !== null && f.metadata !== book.metadata,
+  )
+    ? undefined
+    : book.metadata;
+
+/** The Upload's record of how the library File a file became got its
+ *  metadata. */
+export const matchOfFile = (
+  upload: UploadResponse,
+  file: Pick<UploadFileResponse, "file_id">,
+) =>
+  file.file_id === null
+    ? undefined
+    : upload.outcomes.find((m) => m.file_id === file.file_id);
+
+/** The upload file a match is for. */
+export const fileOf = (upload: UploadResponse, match: UploadMatchResponse) =>
+  upload.files.find((f) => f.id === match.upload_file_id);
+
+/**
+ * A Book's main files as it adds them, each a File or an audiobook's
+ * Tracks, in the order they were chosen, with the label the files step
+ * and the review both show: its format, numbered when the Book has two of
+ * one format.
+ */
+export const mainUnits = (upload: UploadResponse, bookId: number) => {
+  const units = new Map<string, UploadFileResponse[]>();
+  for (const f of includedFiles(upload, bookId)) {
+    if (f.supplement) continue;
+    const key =
+      f.upload_audiobook_id === null
+        ? `file-${f.id}`
+        : `audiobook-${f.upload_audiobook_id}`;
+    units.set(key, [...(units.get(key) ?? []), f]);
+  }
+  const list = [...units.values()]
+    .map((files) => ({
+      files,
+      type: unitType(upload, files[0]),
+      position: Math.min(...files.map((f) => f.position)),
+    }))
+    .sort((a, b) => a.position - b.position);
+  return list.map((unit) => {
+    const same = list.filter((o) => o.type === unit.type);
+    const type = fileTypeLabel(unit.type ?? "");
+    return {
+      files: unit.files,
+      type: unit.type,
+      label: same.length > 1 ? `${type} ${same.indexOf(unit) + 1}` : type,
+    };
+  });
+};
+
+/** The label of each main file of a Book, by its id. */
+export const mainFileLabels = (upload: UploadResponse, bookId: number) =>
+  new Map(
+    mainUnits(upload, bookId).flatMap((u) =>
+      u.files.map((f) => [f.id, u.label] as const),
+    ),
+  );
+
+// What a main file is added as: an audiobook's Tracks as the audiobook.
+const unitType = (upload: UploadResponse, f: UploadFileResponse) =>
+  (f.upload_audiobook_id !== null &&
+    upload.audiobooks.find((a) => a.id === f.upload_audiobook_id)?.file_type) ||
+  addedType(f);
+
+/** The label of each File of a Book in the list, by its match. */
+export const fileLabels = (
+  upload: UploadResponse,
+  matches: UploadMatchResponse[],
+) => {
+  const labels = new Map<number, string>();
+  for (const bookId of new Set(matches.map((m) => m.upload_book_id))) {
+    for (const [id, label] of mainFileLabels(upload, bookId)) {
+      labels.set(id, label);
+    }
+  }
+  for (const m of matches) {
+    const f = fileOf(upload, m);
+    if (!labels.has(m.upload_file_id) && f) {
+      labels.set(m.upload_file_id, fileTypeLabel(addedType(f) ?? ""));
+    }
+  }
+  return labels;
 };

@@ -78,6 +78,12 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 			Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		// What was found for Books never added isn't part of the record.
+		if _, err := tx.NewDelete().Model((*models.UploadMatch)(nil)).
+			Where("upload_id = ?", upload.ID).
+			Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
 		added, err := tx.NewSelect().Model((*models.UploadBook)(nil)).Where("upload_id = ?", upload.ID).Count(ctx)
 		if err != nil {
 			return errors.WithStack(err)
@@ -97,6 +103,7 @@ func (s *Service) end(ctx context.Context, upload *models.Upload) error {
 	for _, f := range dropped {
 		s.removeHeld(f)
 	}
+	s.startFilling(upload.ID)
 	s.publish(upload)
 	return nil
 }
@@ -210,6 +217,64 @@ func (s *Service) recover(ctx context.Context) error {
 		if err := s.reconvert(ctx, upload, bookIDs); err != nil {
 			return err
 		}
+	}
+	// Files that waited for their folder's Book, when Shisho stopped before
+	// the adder placed them.
+	var waiting []int
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).
+		Join("JOIN uploads AS u ON u.id = uf.upload_id").
+		Where("u.status = ?", models.UploadStatusOpen).
+		Where("uf.status = ?", models.UploadFileStatusReady).
+		Where("uf.upload_book_id IS NULL").
+		Distinct().Column("uf.upload_id").
+		Scan(ctx, &waiting)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, uploadID := range waiting {
+		// Read under the lock, so the event names its owner even when a
+		// file checked meanwhile placed the rest.
+		upload := &models.Upload{ID: uploadID}
+		unlock := s.lock(uploadID)
+		err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx)
+		var convert []int
+		if err == nil {
+			convert, err = s.placeWaiting(ctx, upload)
+		}
+		unlock()
+		if err != nil {
+			// The rest are still recovered.
+			logger.FromContext(ctx).Err(err).Error("failed to place uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+			continue
+		}
+		s.publish(upload)
+		if err := s.reconvert(ctx, upload, convert); err != nil {
+			logger.FromContext(ctx).Err(err).Error("failed to convert uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+		}
+	}
+	if err := s.recoverSearches(ctx); err != nil {
+		return err
+	}
+	return s.recoverFilling(ctx)
+}
+
+// recoverSearches searches again for the matches Shisho was searching for
+// when it stopped.
+func (s *Service) recoverSearches(ctx context.Context) error {
+	var searching []int
+	err := s.db.NewSelect().Model((*models.UploadMatch)(nil)).
+		Join("JOIN uploads AS u ON u.id = uma.upload_id").
+		Where("u.status = ?", models.UploadStatusOpen).
+		Where("uma.status = ?", models.UploadMatchStatusSearching).
+		Distinct().Column("uma.upload_id").
+		Scan(ctx, &searching)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	for _, uploadID := range searching {
+		unlock := s.lock(uploadID)
+		s.startSearching(uploadID)
+		unlock()
 	}
 	return nil
 }

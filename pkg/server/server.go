@@ -15,7 +15,6 @@ import (
 	"github.com/robinjoseph08/golib/echo/v4/health"
 	"github.com/robinjoseph08/golib/echo/v4/middleware/recovery"
 	"github.com/robinjoseph08/golib/logger"
-	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/appsettings"
 	"github.com/shishobooks/shisho/pkg/audnexus"
 	"github.com/shishobooks/shisho/pkg/auth"
@@ -446,7 +445,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 		uploadsGroup := e.Group("/uploads")
 		uploadsGroup.Use(authMiddleware.Authenticate)
 		uploadsGroup.Use(authMiddleware.RequirePermission(models.ResourceUploads, models.OperationWrite))
-		uploads.RegisterRoutes(uploadsGroup, w.Uploads())
+		uploads.RegisterRoutes(uploadsGroup, w.Uploads(), svcs.coverCache)
 	}
 
 	// Jobs routes
@@ -515,26 +514,11 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 
 	// Plugin identify routes (editors can search/apply metadata)
 	pluginService := svcs.plugins
-	bookAdapter := books.NewPluginMetadataStore(bookService)
-	pageExtractor := books.NewPluginPageExtractor(svcs.cbzCache, svcs.pdfCache)
-	enrichDeps := &plugins.EnrichDeps{
-		BookStore:       bookAdapter,
-		RelStore:        bookAdapter,
-		IdentStore:      bookAdapter,
-		PersonFinder:    people.NewService(db),
-		GenreFinder:     genres.NewService(db),
-		TagFinder:       tags.NewService(db),
-		PublisherFinder: publishers.NewService(db),
-		SearchIndexer:   search.NewService(db),
-		PageExtractor:   pageExtractor,
-		NameResolver:    aliases.NewService(db),
-
-		DefaultConfidenceThreshold: cfg.EnrichmentConfidenceThreshold,
-	}
+	enrichDeps := worker.IdentifyDeps(cfg, db, bookService, svcs.cbzCache, svcs.pdfCache)
 	pluginIdentifyGroup := e.Group("/plugins")
 	pluginIdentifyGroup.Use(authMiddleware.Authenticate)
 	pluginIdentifyGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
-	plugins.RegisterIdentifyRoutes(pluginIdentifyGroup, pluginService, pm, enrichDeps)
+	plugins.RegisterIdentifyRoutes(pluginIdentifyGroup, pluginService, pm, db, enrichDeps)
 
 	// Identifier types: book and file pages read them for every role, so they
 	// need only books:read. Keep them out of the config:write management group

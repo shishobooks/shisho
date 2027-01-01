@@ -62,10 +62,13 @@ var (
 	ErrLibraryBookNotFound = errors.New("no such book in the user's libraries")
 	ErrCantBeMain          = errors.New("the file can only be a supplement")
 	ErrCantMove            = errors.New("the file can't be moved there")
+	ErrCantMoveBook        = errors.New("the book's files can't be moved there")
 	ErrAudiobookNotFound   = errors.New("no such audiobook in the upload")
 	ErrCantCombine         = errors.New("the audiobooks can't be combined")
 	ErrTracksTaken         = errors.New("another audiobook is already being added to the file")
 	ErrStillArriving       = errors.New("files that could join the audiobook are still arriving")
+	ErrFilesPending        = errors.New("some of the book's files are still arriving, being checked, or converting")
+	ErrNoPages             = errors.New("only CBZ and PDF files have pages")
 	// ErrMislabeled is a file whose contents aren't the type its name
 	// says, such as a .cbz that is really a RAR, which only an input
 	// converter makes a Book's file of.
@@ -81,20 +84,29 @@ func (e *DisabledError) Error() string { return e.Reason }
 // Scan does and imports them through the Scan's own path.
 type Importer interface {
 	Converter
-	// ParseUpload reads a held file's metadata, with the title a Book of it
-	// would get, from name when the metadata has none, and an audio file's
-	// narrators from name when its tags have none. A DRM-protected file
-	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
-	// and any other error means Shisho can't read it.
-	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
-	// UploadFileTypeSupported reports whether Shisho can open a file of
-	// fileType as a Book's file.
-	UploadFileTypeSupported(fileType string) bool
+	AudioImporter
+	MetadataImporter
+	Reader
 	// ImportUpload imports a file placed in a Library, without enrichers,
 	// into the Book opts names or else the one a Scan would put it in. An
 	// audio file joins a File of its folder as a Track, as a Scan groups
 	// them, except the Files opts keeps.
 	ImportUpload(ctx context.Context, libraryID int, path string, opts ImportOptions) (fileID, bookID int, err error)
+	// OrganizeUploadedBook finishes a Book once its files are imported,
+	// organizing it when organize is set.
+	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
+	// RemoveUploadedFile moves an imported file to heldPath and removes
+	// its File, as when its Book can't be finished.
+	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
+	// ClaimUploadFolder keeps Scans and the monitor out of dir until
+	// release is called.
+	ClaimUploadFolder(dir string) (release func())
+}
+
+// AudioImporter is what an Upload needs of the worker to add audiobooks:
+// to group the Tracks of the Files it made, add Tracks to a File already
+// in a library, and take them back.
+type AudioImporter interface {
 	// ArrangeUploadedAudio makes the audiobook Files of a Book hold the
 	// Tracks in groups, by id, each group one File in the order given, and
 	// pins each File a Scan would group or order otherwise.
@@ -105,20 +117,33 @@ type Importer interface {
 	// soon as they're stored, before they're renamed on disk, so taking
 	// them back can find them.
 	JoinUploadedTracks(ctx context.Context, fileID int, listed []int, order []TrackSlot, stored func(trackIDs []int) error) ([]int, error)
-	// OrganizeUploadedBook finishes a Book once its files are imported,
-	// organizing it when organize is set.
-	OrganizeUploadedBook(ctx context.Context, bookID int, organize bool) error
-	// RemoveUploadedFile moves an imported file to heldPath and removes
-	// its File, as when its Book can't be finished.
-	RemoveUploadedFile(ctx context.Context, fileID int, heldPath string) error
 	// RemoveUploadedTracks moves Tracks of a File, by id, to their held
 	// paths and drops them from it, removing the File when none is left.
 	// A File that keeps Tracks gets grouping, when it's set, in the same
 	// change.
 	RemoveUploadedTracks(ctx context.Context, fileID int, held map[int]string, grouping string) error
-	// ClaimUploadFolder keeps Scans and the monitor out of dir until
-	// release is called.
-	ClaimUploadFolder(dir string) (release func())
+}
+
+// Reader is what an Upload needs of the worker to read held files as a
+// Scan reads files in a Library, without changing anything.
+type Reader interface {
+	// ParseUpload reads a held file's metadata, with the title a Book of it
+	// would get, from name when the metadata has none, and an audio file's
+	// narrators from name when its tags have none. A DRM-protected file
+	// returns mediafile.ErrDRMProtected, a mislabeled one ErrMislabeled,
+	// and any other error means Shisho can't read it.
+	ParseUpload(ctx context.Context, path, name, fileType string) (*mediafile.ParsedMetadata, error)
+	// UploadFileTypeSupported reports whether Shisho can open a file of
+	// fileType as a Book's file.
+	UploadFileTypeSupported(fileType string) bool
+	// PreviewUpload is the Book adding req's files would make, or the
+	// library's Book as adding them would leave it, read as importing them
+	// reads them, without writing anything to the database or to disk.
+	PreviewUpload(ctx context.Context, req PreviewRequest) (*models.Book, error)
+	// UploadCover is the cover importing req would give its File fileID,
+	// read into memory, with its mime type. It's nil when the File would
+	// have none.
+	UploadCover(ctx context.Context, req PreviewRequest, fileID int) (data []byte, mimeType string, err error)
 }
 
 // Converter is what an Upload needs of the worker to convert files with a
@@ -158,6 +183,10 @@ type ImportOptions struct {
 	// audiobook, so the Book it makes isn't titled by its own title tag, as
 	// a File of one Track is, but as a Scan titles the whole.
 	OneOfTracks bool
+	// ReadFolderAs is the name the file's Book folder would have had when
+	// it was numbered to keep it apart from another: a file naming no
+	// title is titled after it, not after the numbered folder.
+	ReadFolderAs string
 }
 
 // TrackSlot is one Track of an audiobook File an Upload adds Tracks to:
@@ -192,8 +221,12 @@ type Service struct {
 	placing sync.Mutex
 	// admitting is held while a transfer's space is checked and reserved.
 	admitting sync.Mutex
-	// adding holds the Uploads whose Books are being added.
-	adding sync.Map
+	// adding holds the Uploads whose Books are being added, and filling
+	// those whose Files are being filled in automatically.
+	adding  sync.Map
+	filling sync.Map
+	// searching holds the Uploads whose matches are being searched for.
+	searching sync.Map
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -204,6 +237,9 @@ type Service struct {
 	// beforeImport, when set, is called before each file of a Book is
 	// imported. Tests set it to act partway through adding.
 	beforeImport func(path string)
+	// afterSearch, when set, is called once a match's search is done and
+	// before what it found is kept. Tests set it to act meanwhile.
+	afterSearch func()
 }
 
 // NewService builds the Upload service. importer is the worker.
@@ -330,7 +366,9 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		Files:         make([]UploadFileResponse, 0, len(r.files)),
 		Audiobooks:    []UploadAudiobookResponse{},
 		LibraryBooks:  []UploadLibraryBook{},
+		Outcomes:      []UploadMetadataResponse{},
 		QuestionsLeft: r.questionsLeft(),
+		ReviewReady:   r.reviewReady(),
 		Pending:       r.pending(),
 		Complete:      r.complete(),
 	}
@@ -340,16 +378,26 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 	}
 	for _, b := range r.books {
 		question, asking := r.question(b)
+		// A choice that no longer stands isn't shown as one.
+		shown := *b
+		shown.DetailsFileID = r.chosenDetails(b)
+		details := r.detailsFiles(b)
+		slices.SortStableFunc(details, r.metadataOrder(b))
+		order := make([]int, 0, len(details))
+		for _, f := range details {
+			order = append(order, f.ID)
+		}
 		resp.Books = append(resp.Books, UploadBookResponse{
-			UploadBook:  *b,
-			Question:    question,
-			Asking:      asking,
-			LeftOut:     r.bookLeftOut(b),
-			Converting:  r.converting(b),
-			Blocked:     r.blocked(b),
-			Addable:     r.addable(b),
-			TargetLost:  b.Status == models.UploadBookStatusReview && r.targetLost(b),
-			TakesCopies: r.takesCopies(b),
+			UploadBook:   shown,
+			Question:     question,
+			Asking:       asking,
+			LeftOut:      r.bookLeftOut(b),
+			Converting:   r.converting(b),
+			Blocked:      r.blocked(b),
+			Addable:      r.addable(b),
+			TargetLost:   b.Status == models.UploadBookStatusReview && r.targetLost(b),
+			TakesCopies:  r.takesCopies(b),
+			DetailsOrder: order,
 		})
 		for _, id := range []*int{b.MatchBookID, b.TargetBookID, b.BookID} {
 			if id != nil {
@@ -417,6 +465,34 @@ func (s *Service) buildUploadResponse(ctx context.Context, upload *models.Upload
 		if item, ok := r.audiobookResponse(a); ok {
 			resp.Audiobooks = append(resp.Audiobooks, item)
 		}
+	}
+	if len(r.metadata) > 0 {
+		fileIDs := make([]int, len(r.metadata))
+		for i, m := range r.metadata {
+			fileIDs[i] = m.FileID
+		}
+		var rows []struct {
+			ID     int `bun:"id"`
+			BookID int `bun:"book_id"`
+		}
+		if err := s.db.NewSelect().Model((*models.File)(nil)).Column("id", "book_id").
+			Where("id IN (?)", bun.List(fileIDs)).Scan(ctx, &rows); err != nil {
+			return UploadResponse{}, errors.WithStack(err)
+		}
+		bookOf := map[int]int{}
+		for _, row := range rows {
+			bookOf[row.ID] = row.BookID
+		}
+		for _, m := range r.metadata {
+			resp.Outcomes = append(resp.Outcomes, UploadMetadataResponse{UploadMetadata: *m, BookID: bookOf[m.FileID]})
+		}
+	}
+	if resp.ReviewReady {
+		identifies, err := s.identifyingLibraries(ctx, r)
+		if err != nil {
+			return UploadResponse{}, err
+		}
+		resp.NeedsReview = len(r.matchUnits(identifies)) > 0
 	}
 	list := make([]int, 0, len(ids))
 	for id := range ids {

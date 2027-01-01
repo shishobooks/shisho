@@ -25,6 +25,9 @@ type PDFOptions struct {
 	// security handler, as a store's DRM does (see pdftest.Doc). It can't be
 	// combined with a password.
 	SecurityHandler string
+	// Title and Author, when set, go in the document's /Info dictionary.
+	Title  string
+	Author string
 }
 
 // GeneratePDF writes a minimal valid PDF with the given page count to the
@@ -48,7 +51,7 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 		}
 		return path
 	}
-	if err := writeMinimalPDF(path, pageCount); err != nil {
+	if err := writeMinimalPDF(path, pageCount, opts.Title, opts.Author); err != nil {
 		t.Fatalf("failed to generate pdf %s: %v", path, err)
 	}
 	if opts.UserPassword != "" || opts.OwnerPassword != "" {
@@ -73,9 +76,10 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 }
 
 // writeMinimalPDF constructs a minimal PDF (header, catalog, pages, xref,
-// trailer) with the given number of empty pages. Mirrors the fixture helper
-// used in pkg/pdf tests.
-func writeMinimalPDF(outPath string, pageCount int) error {
+// trailer) with the given number of empty pages, and an /Info dictionary
+// when given a title or an author. Mirrors the fixture helper used in
+// pkg/pdf tests.
+func writeMinimalPDF(outPath string, pageCount int, title, author string) error {
 	var b strings.Builder
 	var offsets []int
 	objNum := 1
@@ -111,6 +115,21 @@ func writeMinimalPDF(outPath string, pageCount int) error {
 		objNum++
 	}
 
+	infoObj := 0
+	if title != "" || author != "" {
+		infoObj = objNum
+		objNum++
+		offsets = append(offsets, b.Len())
+		var info strings.Builder
+		if title != "" {
+			info.WriteString(fmt.Sprintf(" /Title (%s)", title))
+		}
+		if author != "" {
+			info.WriteString(fmt.Sprintf(" /Author (%s)", author))
+		}
+		b.WriteString(fmt.Sprintf("%d 0 obj\n<<%s >>\nendobj\n", infoObj, info.String()))
+	}
+
 	// Xref table
 	xrefOffset := b.Len()
 	b.WriteString("xref\n")
@@ -122,7 +141,11 @@ func writeMinimalPDF(outPath string, pageCount int) error {
 
 	// Trailer
 	b.WriteString("trailer\n")
-	b.WriteString(fmt.Sprintf("<< /Size %d /Root %d 0 R >>\n", objNum, catalogObj))
+	if infoObj != 0 {
+		b.WriteString(fmt.Sprintf("<< /Size %d /Root %d 0 R /Info %d 0 R >>\n", objNum, catalogObj, infoObj))
+	} else {
+		b.WriteString(fmt.Sprintf("<< /Size %d /Root %d 0 R >>\n", objNum, catalogObj))
+	}
 	b.WriteString("startxref\n")
 	b.WriteString(fmt.Sprintf("%d\n", xrefOffset))
 	b.WriteString("%%EOF\n")

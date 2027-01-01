@@ -470,6 +470,8 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 	src := t.TempDir()
 	sources := []source{
 		{path: testgen.GenerateEPUB(t, src, "gibson - neuromancer (retail).epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})},
+		// A PDF names no title, so it's titled after its Book's folder.
+		{path: testgen.GeneratePDF(t, src, "Neuromancer.pdf", testgen.PDFOptions{})},
 	}
 	// A folder of the name the Book would get is taken, with someone's file.
 	taken := filepath.Join(f.libDir, "[William Gibson] Neuromancer")
@@ -482,7 +484,34 @@ func TestUpload_KeepsNamesInLibrariesThatDontOrganize(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		filepath.Join("[William Gibson] Neuromancer", "notes.txt"),
 		filepath.Join("[William Gibson] Neuromancer (2)", "gibson - neuromancer (retail).epub"),
+		filepath.Join("[William Gibson] Neuromancer (2)", "Neuromancer.pdf"),
+		filepath.Join("[William Gibson] Neuromancer (2)", "Neuromancer.pdf.cover.jpg"),
 	}, tree)
+	// The folder is numbered only to keep it apart, so it names the PDF as
+	// the folder it would have had.
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	for _, lf := range books[0].Files {
+		require.NotNil(t, lf.Name, lf.Filepath)
+		assert.Equal(t, "Neuromancer", *lf.Name, lf.Filepath)
+	}
+
+	// So does a file added to the Book later.
+	rec := f.do(f.user, http.MethodPost, "/api/uploads/current/finish", at(f.current()))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	later := source{path: testgen.GeneratePDF(t, t.TempDir(), "Large Print.pdf", testgen.PDFOptions{PageCount: 5})}
+	info, err := os.Stat(later.path)
+	require.NoError(t, err)
+	rec = f.do(f.user, http.MethodPost, "/api/uploads", uploads.CreateUploadPayload{BookID: &books[0].ID, Files: []uploads.CreateUploadFile{{Name: "Large Print.pdf", Size: info.Size()}}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	f.sendAll(decode[uploads.UploadResponse](t, rec), later)
+	f.add()
+	files := f.libraryBook(books[0].ID).Files
+	require.Len(t, files, 3)
+	for _, lf := range files {
+		require.NotNil(t, lf.Name, lf.Filepath)
+		assert.Equal(t, "Neuromancer", *lf.Name, lf.Filepath)
+	}
 }
 
 func TestUpload_ScanWhileAddingNeverImportsTwice(t *testing.T) {
@@ -716,11 +745,16 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", resp.Files[0].ID), at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp = f.current()
-	_, err := f.db.ExecContext(f.ctx, "DROP TABLE upload_books")
+	_, err := f.db.ExecContext(f.ctx, "DROP TABLE upload_matches")
+	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_books")
 	require.NoError(t, err)
 	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_files")
 	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, "DROP TABLE upload_metadata")
+	require.NoError(t, err)
 	fileID := resp.Files[0].ID
+	automatic := models.UploadMetadataAutomatic
 
 	for _, req := range []struct {
 		method, path string
@@ -731,8 +765,10 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, "/api/uploads/current/books/1/remove", at(resp)},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/restore", fileID), at(resp)},
 		{http.MethodPost, "/api/uploads/current/books/1/answer", uploads.AnswerPayload{ChangePayload: at(resp), Answer: models.UploadBookAnswerNew, MatchBookID: 1}},
+		{http.MethodPost, "/api/uploads/current/books/1/details-file", uploads.DetailsFilePayload{ChangePayload: at(resp), FileID: &fileID}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/copy", fileID), uploads.CopyAnswerPayload{ChangePayload: at(resp), Answer: models.UploadCopyAnswerAdd}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/move", fileID), uploads.MovePayload{ChangePayload: at(resp), Separate: true}},
+		{http.MethodPost, "/api/uploads/current/books/1/move", uploads.MoveBookPayload{ChangePayload: at(resp), UploadBookID: &fileID}},
 		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/role", fileID), uploads.RolePayload{ChangePayload: at(resp), Supplement: true}},
 		{http.MethodPost, "/api/uploads/current/destination", uploads.SetDestinationPayload{ChangePayload: at(resp), LibraryID: f.lib.ID, LibraryPathID: f.lib.LibraryPaths[0].ID}},
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/split", at(resp)},
@@ -740,12 +776,28 @@ func TestUpload_StorageFailuresSurface(t *testing.T) {
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: []int{fileID}}},
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerSeparate, JoinFileID: 1}},
 		{http.MethodPost, "/api/uploads/current/audiobooks/1/remove", at(resp)},
+		{http.MethodPost, "/api/uploads/current/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: automatic}},
+		{http.MethodPost, "/api/uploads/current/books/1/metadata", uploads.SetMetadataPayload{ChangePayload: at(resp), Metadata: automatic}},
+		{http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/metadata", fileID), uploads.SetFileMetadataPayload{ChangePayload: at(resp), Metadata: &automatic}},
+		{http.MethodPost, "/api/uploads/current/review", at(resp)},
+		{http.MethodPost, "/api/uploads/current/arrange", at(resp)},
+		{http.MethodGet, "/api/uploads/current/matches", nil},
+		{http.MethodPut, "/api/uploads/current/matches/1", uploads.SaveMatchPayload{UploadID: resp.ID}},
+		{http.MethodPost, "/api/uploads/current/matches/1/search", uploads.SearchMatchPayload{UploadID: resp.ID, MatchSearch: uploads.MatchSearch{Query: "Dune"}}},
 		{http.MethodDelete, "/api/uploads/current", at(resp)},
 	} {
 		rec := f.do(f.user, req.method, req.path, req.body)
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s %s: %s", req.method, req.path, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "internal_server_error", "%s %s", req.method, req.path)
 	}
+
+	// Skipping every match is only for the review, and writes only the
+	// Upload: it fails on what it reads after.
+	_, err = f.db.ExecContext(f.ctx, "UPDATE uploads SET reviewing = TRUE WHERE id = ?", resp.ID)
+	require.NoError(t, err)
+	rec = f.do(f.user, http.MethodPost, "/api/uploads/current/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "internal_server_error")
 }
 
 func TestUpload_ABookThatCantBeAddedStaysWithWhy(t *testing.T) {
@@ -837,11 +889,11 @@ func TestUpload_IsOnlyTheUsersOwn(t *testing.T) {
 			routes = append(routes, route)
 		}
 	}
-	require.Len(t, routes, 23)
+	require.Len(t, routes, 37)
 	for _, role := range []string{models.RoleEditor, models.RoleViewer} {
 		user := f.insertUser(role, role, nil)
 		for _, route := range routes {
-			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID).Replace(route.Path)
+			path := strings.NewReplacer(":bookId", "1", ":fileId", strconv.Itoa(fr.ID), ":audiobookId", "1", ":storageId", fr.StorageID, ":page", "0").Replace(route.Path)
 			assert.Equal(t, http.StatusForbidden, f.do(user, route.Method, path, nil).Code, "%s %s %s", role, route.Method, route.Path)
 		}
 	}
@@ -1073,9 +1125,12 @@ func TestUpload_PutsBackFilesFromEveryState(t *testing.T) {
 	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Broken.epub").ID))
 	assert.Equal(t, models.UploadFileStatusProblem, file(t, restore("Broken.epub"), "Broken.epub").Status)
 
-	// Dune is added without its PDF, which then comes back.
+	// Dune is added without its PDF, which then comes back. Neuromancer,
+	// which hasn't arrived, is out for the Add too.
 	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Dune.pdf").ID))
+	change(fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Neuromancer.epub").ID))
 	dune := book(t, f.add(), "Dune")
+	restore("Neuromancer.epub")
 	require.Equal(t, models.UploadBookStatusAdded, dune.Status)
 	resp = restore("Dune.pdf")
 	pdf := file(t, resp, "Dune.pdf")
@@ -1258,7 +1313,7 @@ func TestUpload_TakingOutTheLastFileLeavesTheUploadOpen(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 }
 
-// A Book added while another is still arriving doesn't complete the
+// A Book added while another is still to arrive doesn't complete the
 // Upload, nor does taking out the other afterwards.
 func TestUpload_TakingOutTheLastBookAfterAnAddLeavesTheUploadOpen(t *testing.T) {
 	t.Parallel()
@@ -1267,39 +1322,12 @@ func TestUpload_TakingOutTheLastBookAfterAnAddLeavesTheUploadOpen(t *testing.T) 
 	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
 	neuromancer := source{path: testgen.GenerateEPUB(t, src, "Neuromancer.epub", testgen.EPUBOptions{Title: "Neuromancer", Authors: []string{"William Gibson"}})}
 	f.sendAll(f.create(dune, neuromancer), dune)
-	resp := f.add()
+	resp := f.addArriving("Neuromancer.epub")
 	assert.Equal(t, models.UploadBookStatusAdded, book(t, resp, "Dune").Status)
 	assert.True(t, resp.Pending)
 	assert.False(t, resp.Complete)
 
 	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Neuromancer.epub").ID), at(resp))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	resp = decode[uploads.UploadResponse](t, rec)
-	assert.False(t, resp.Pending)
-	assert.False(t, resp.Complete)
-}
-
-// What settles after an Add, as a file found damaged once it arrives,
-// doesn't keep the Upload from completing.
-func TestUpload_AnAddCompletesAnUploadOnceTheRestSettles(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, fixtureOptions{})
-	src := t.TempDir()
-	dune := source{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}
-	broken := source{path: writeFile(t, src, "Broken.epub", "this is not a zip")}
-	f.sendAll(f.create(dune, broken), dune)
-	resp := f.add()
-	assert.True(t, resp.Pending)
-	assert.False(t, resp.Complete)
-
-	resp = f.sendAll(f.current(), broken)
-	require.NotNil(t, file(t, resp, "Broken.epub").Problem)
-	assert.False(t, resp.Pending)
-	assert.True(t, resp.Complete)
-
-	// Taking out the damaged file is a change of the user's, which leaves
-	// finishing to them.
-	rec := f.do(f.user, http.MethodPost, fmt.Sprintf("/api/uploads/current/files/%d/remove", file(t, resp, "Broken.epub").ID), at(resp))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp = decode[uploads.UploadResponse](t, rec)
 	assert.False(t, resp.Pending)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -34,17 +35,26 @@ type addError struct {
 
 func (e *addError) Error() string { return e.reason }
 
-// Add adds every Book in the review that can be added now, one at a time
-// in the background, while the rest keep arriving. Nothing is added while
-// a question is unanswered.
-func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayload) (UploadResponse, error) {
-	return s.changeAs(ctx, user, payload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
+// Add adds every Book in the review, one at a time in the background,
+// once every file has arrived and been checked and every question is
+// answered. The matches the user takes are kept, to be applied as each
+// Book is added; a File whose match isn't taken keeps its own metadata.
+func (s *Service) Add(ctx context.Context, user *models.User, payload AddPayload) (UploadResponse, error) {
+	if len(payload.Matches) > 0 {
+		if err := identifyDenied(user); err != nil {
+			return UploadResponse{}, err
+		}
+	}
+	return s.changeAs(ctx, user, payload.ChangePayload, true, func(ctx context.Context, tx bun.Tx, upload *models.Upload) error {
 		r, err := s.loadReview(ctx, tx, upload)
 		if err != nil {
 			return err
 		}
 		if r.questionsLeft() > 0 {
 			return ErrQuestionsOpen
+		}
+		if !r.reviewReady() {
+			return ErrNotReady
 		}
 		var ids []int
 		for _, b := range r.books {
@@ -55,6 +65,9 @@ func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayl
 		if len(ids) == 0 {
 			return ErrNothingReady
 		}
+		if err := s.takeMatches(ctx, tx, upload, payload.Matches); err != nil {
+			return err
+		}
 		_, err = tx.NewUpdate().Model((*models.UploadBook)(nil)).
 			Set("status = ?", models.UploadBookStatusQueued).
 			Set("error = NULL").
@@ -62,6 +75,10 @@ func (s *Service) Add(ctx context.Context, user *models.User, payload ChangePayl
 			Where("id IN (?)", bun.List(ids)).
 			Exec(ctx)
 		if err != nil {
+			return errors.WithStack(err)
+		}
+		upload.Reviewing = false
+		if _, err := tx.NewUpdate().Model(upload).Column("reviewing").WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
 		if _, running := s.adding.LoadOrStore(upload.ID, true); !running {
@@ -127,12 +144,57 @@ func (s *Service) runAdder(ctx context.Context, uploadID int) {
 			}
 		}
 		unlock = s.lock(uploadID)
+		convert, err := s.placeWaiting(ctx, upload)
+		if err != nil {
+			logger.FromContext(ctx).Err(err).Error("failed to place uploaded files that waited for their book", logger.Data{"upload_book_id": book.ID})
+		}
 		if err := s.touch(ctx, s.db, upload, false); err != nil {
 			logger.FromContext(ctx).Err(err).Error("failed to record activity on an upload")
 		}
 		unlock()
 		s.publish(upload)
+		if err := s.reconvert(ctx, upload, convert); err != nil && ctx.Err() == nil {
+			logger.FromContext(ctx).Err(err).Error("failed to convert uploaded files that waited for their book", logger.Data{"upload_id": uploadID})
+		}
 	}
+}
+
+// placeWaiting gives a Book to the files that waited while their Book, or
+// their folder's, was being added. It returns the Books that convertible
+// ones joined, which the caller converts them for once it lets go of the
+// Upload's lock, since they were checked for the Upload's own Library. The
+// caller holds the lock.
+func (s *Service) placeWaiting(ctx context.Context, upload *models.Upload) ([]int, error) {
+	var waiting []int
+	err := s.db.NewSelect().Model((*models.UploadFile)(nil)).Column("id").
+		Where("uf.upload_id = ?", upload.ID).
+		Where("uf.status = ?", models.UploadFileStatusReady).
+		Where("uf.upload_book_id IS NULL").
+		Scan(ctx, &waiting)
+	if err != nil || len(waiting) == 0 {
+		return nil, errors.WithStack(err)
+	}
+	if err := s.db.NewSelect().Model(upload).WherePK().Scan(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	// Nil for an owner since deactivated, whose files are still placed.
+	user, err := s.uploadUser(ctx, upload)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		return s.regroup(ctx, tx, upload, user)
+	}); err != nil {
+		return nil, err
+	}
+	var convert []int
+	err = s.db.NewSelect().Model((*models.UploadFile)(nil)).
+		Distinct().Column("uf.upload_book_id").
+		Where("uf.id IN (?)", bun.List(waiting)).
+		Where("uf.convertible").
+		Where("uf.upload_book_id IS NOT NULL").
+		Scan(ctx, &convert)
+	return convert, errors.WithStack(err)
 }
 
 // placement is one file a Book's file puts in its Library: the file
@@ -195,17 +257,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	if len(files) == 0 {
 		return &addError{reason: "This book has no files left to add."}
 	}
-	// Main files first, so the Book is made of one, and a supplement is
-	// never in the folder an import looks through for them.
-	slices.SortStableFunc(files, func(a, b *models.UploadFile) int {
-		switch {
-		case a.Supplement == b.Supplement:
-			return 0
-		case b.Supplement:
-			return -1
-		}
-		return 1
-	})
+	mainFirst(files)
 
 	if book.TargetBookID == nil && book.Answer != nil && *book.Answer == models.UploadBookAnswerExisting {
 		// Deleted since it was chosen, which clears the choice.
@@ -245,17 +297,8 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	if target != nil {
 		lib = target.Library
 	} else {
-		if book.LibraryID == nil || book.LibraryPathID == nil {
-			return &addError{reason: "Choose where this book goes."}
-		}
 		var libPath *models.LibraryPath
-		lib, libPath, err = s.destination(ctx, user, *book.LibraryID, *book.LibraryPathID)
-		switch {
-		case errors.Is(err, ErrNoLibraryAccess):
-			return &addError{reason: "You can no longer add books to this library."}
-		case errors.Is(err, ErrDestination):
-			return &addError{reason: "This library folder is gone. Choose another."}
-		case err != nil:
+		if lib, libPath, err = s.newBookDestination(ctx, user, book); err != nil {
 			return err
 		}
 		root = libPath.Filepath
@@ -275,9 +318,10 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 	}
 
-	// Each converted file's original is kept beside it, unless its
-	// converter deletes originals.
-	keep := map[int]bool{}
+	keep, err := s.keptOriginals(ctx, files)
+	if err != nil {
+		return err
+	}
 	var size int64
 	for _, f := range files {
 		if f.ConvertedStorageID == nil {
@@ -285,28 +329,17 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			continue
 		}
 		size += *f.ConvertedSize
-		deletes, err := s.importer.DeletesConvertedOriginals(ctx, withOf(f).By)
-		if err != nil {
-			return err
-		}
-		if !deletes {
-			keep[f.ID] = true
+		if keep[f.ID] {
 			size += f.Size
 		}
 	}
 
-	var folder string
+	var folder, readFolderAs string
 	if target != nil {
-		place, err := placeOf(target)
-		if err != nil {
+		if folder, root, err = targetFolder(target); err != nil {
 			return err
 		}
-		// Never outside its Library's folders, as when one was removed
-		// from the Library while its Books stay.
-		if place.rootPath == "" {
-			return &addError{reason: "This book isn't in any of its library's folders."}
-		}
-		folder, root = place.dir, place.rootPath
+		readFolderAs = numberedAs(folder, target)
 	}
 	if reason := pathProblem(root); reason != nil {
 		return &addError{reason: *reason}
@@ -323,7 +356,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 
 	if target == nil {
 		var release func()
-		folder, release, err = s.makeFolder(ctx, root, book, files)
+		folder, readFolderAs, release, err = s.makeFolder(ctx, root, book, files)
 		if err != nil {
 			return err
 		}
@@ -362,21 +395,22 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			s.placing.Lock()
 			defer s.placing.Unlock()
 		}
+		opts.ReadFolderAs = readFolderAs
 		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
-	inAudio := map[int]bool{}
-	for _, p := range plans {
-		for _, f := range p.tracks {
-			inAudio[f.ID] = true
-		}
-	}
-	// Ebooks and comics first, so the Book is named after one, then each
-	// audiobook's Tracks in the order they play, then supplements.
-	for _, f := range files {
-		if !f.Supplement && !inAudio[f.ID] {
+	order := metadataOrder(user, book, detailsOrder(lib.CoverAspectRatio, detailsChoice(book.DetailsFileID, plans)))
+	ebooks, audio, supplements, audioFirst := importOrder(files, plans, order)
+	addEbooks := func() error {
+		for _, f := range ebooks {
 			if err := addOne(f, ImportOptions{}); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+	if !audioFirst {
+		if err := addEbooks(); err != nil {
+			return err
 		}
 	}
 	var recordings []int
@@ -388,10 +422,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 	}
 	var groups [][]int
-	for _, p := range plans {
-		if p.join != nil {
-			continue
-		}
+	for _, p := range audio {
 		// Never a Track of another recording of the Book, nor of an
 		// audiobook added before it.
 		var own, trackIDs []int
@@ -410,6 +441,11 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		recordings = append(recordings, own...)
 		groups = append(groups, trackIDs)
 	}
+	if audioFirst {
+		if err := addEbooks(); err != nil {
+			return err
+		}
+	}
 	if len(groups) > 0 {
 		if err := s.importer.ArrangeUploadedAudio(ctx, bookID, groups); err != nil {
 			return err
@@ -418,16 +454,15 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			return err
 		}
 	}
-	for _, f := range files {
-		if f.Supplement {
-			if err := addOne(f, ImportOptions{}); err != nil {
-				return err
-			}
+	for _, f := range supplements {
+		if err := addOne(f, ImportOptions{}); err != nil {
+			return err
 		}
 	}
 	if err := s.importer.OrganizeUploadedBook(ctx, bookID, lib.OrganizeFileStructure); err != nil {
 		return err
 	}
+	joined := map[int]bool{}
 	for _, p := range plans {
 		if p.join == nil {
 			continue
@@ -435,8 +470,22 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		if err := s.joinTracks(ctx, p, lib, taken, claim); err != nil {
 			return err
 		}
+		for _, f := range p.tracks {
+			joined[f.ID] = true
+		}
 	}
 
+	// The matches the user took, once the Book's files are in it and
+	// organized, so a match that renames it organizes it again.
+	outcomes, err := s.applyMatches(ctx, user, files, bookID, lib.CoverAspectRatio, upload.MatchesSkipped)
+	if err != nil {
+		return err
+	}
+	// Asked before the transaction, which holds the one connection.
+	identifies, err := s.importer.IdentifiesInLibrary(ctx, lib.ID)
+	if err != nil {
+		return err
+	}
 	unlock := s.lock(upload.ID)
 	defer unlock()
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -454,11 +503,25 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 			Set("updated_at = ?", now).
 			Where("id IN (?)", bun.List(ids)).
 			Exec(ctx)
-		return errors.WithStack(err)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if !identifies {
+			// Nothing to choose, so nothing is listed.
+			return nil
+		}
+		// An audiobook's choice is its first Track's in play order, as the
+		// review has it.
+		leads := map[int]bool{}
+		for _, p := range plans {
+			leads[p.tracks[0].ID] = true
+		}
+		return s.queueMetadata(ctx, tx, user, book, target == nil, files, leads, joined, outcomes, order)
 	})
 	if err != nil {
 		return err
 	}
+	s.startFilling(upload.ID)
 	for _, f := range files {
 		if f.ConvertedStorageID != nil && !keep[f.ID] {
 			s.removeHeld(f)
@@ -467,12 +530,112 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 	return nil
 }
 
-// addFile places one file of a Book, and its original when it's a
-// converted file whose original is kept, and imports them into the Book
-// bookID points at, which the first file makes when it's 0. claim protects
-// each path from Scans until the Book is added.
-func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string), opts ImportOptions) error {
-	existing := target != nil
+// targetFolder is the folder files joining a library's Book go in, and the
+// Library path it's in.
+func targetFolder(target *models.Book) (folder, root string, err error) {
+	place, err := placeOf(target)
+	if err != nil {
+		return "", "", err
+	}
+	// Never outside its Library's folders, as when one was removed from the
+	// Library while its Books stay.
+	if place.rootPath == "" {
+		return "", "", &addError{reason: "This book isn't in any of its library's folders."}
+	}
+	return place.dir, place.rootPath, nil
+}
+
+// newBookDestination is the Library and Library path a new Book goes to,
+// or the reason it can't go there.
+func (s *Service) newBookDestination(ctx context.Context, user *models.User, book *models.UploadBook) (*models.Library, *models.LibraryPath, error) {
+	if book.LibraryID == nil || book.LibraryPathID == nil {
+		return nil, nil, &addError{reason: "Choose where this book goes."}
+	}
+	lib, libPath, err := s.destination(ctx, user, *book.LibraryID, *book.LibraryPathID)
+	switch {
+	case errors.Is(err, ErrNoLibraryAccess):
+		return nil, nil, &addError{reason: "You can no longer add books to this library."}
+	case errors.Is(err, ErrDestination):
+		return nil, nil, &addError{reason: "This library folder is gone. Choose another."}
+	case err != nil:
+		return nil, nil, err
+	}
+	return lib, libPath, nil
+}
+
+// mainFirst sorts a Book's files main files first, so the Book is made of
+// one, and a supplement is never in the folder an import looks through for
+// them.
+func mainFirst(files []*models.UploadFile) {
+	slices.SortStableFunc(files, func(a, b *models.UploadFile) int {
+		switch {
+		case a.Supplement == b.Supplement:
+			return 0
+		case b.Supplement:
+			return -1
+		}
+		return 1
+	})
+}
+
+// keptOriginals are the converted files whose originals are kept beside
+// what they were converted to: every one but those whose converter deletes
+// originals.
+func (s *Service) keptOriginals(ctx context.Context, files []*models.UploadFile) (map[int]bool, error) {
+	keep := map[int]bool{}
+	for _, f := range files {
+		if f.ConvertedStorageID == nil {
+			continue
+		}
+		deletes, err := s.importer.DeletesConvertedOriginals(ctx, withOf(f).By)
+		if err != nil {
+			return nil, err
+		}
+		if !deletes {
+			keep[f.ID] = true
+		}
+	}
+	return keep, nil
+}
+
+// importOrder is the order a Book's files are imported in: its ebooks and
+// comics, and its audiobooks with each one's Tracks in the order they
+// play, each in the Book's metadataOrder (order), then supplements. The
+// first file imported names the Book, so audioFirst says an audiobook
+// sets its details, and the audiobooks go before the ebooks. An audiobook
+// whose Tracks join a library's File isn't among them: they join it once
+// the Book is organized. files are main files first, as addBook sorts
+// them.
+func importOrder(files []*models.UploadFile, plans []audioPlan, order func(a, b *models.UploadFile) int) (ebooks []*models.UploadFile, audio []audioPlan, supplements []*models.UploadFile, audioFirst bool) {
+	inAudio := map[int]bool{}
+	for _, p := range plans {
+		for _, f := range p.tracks {
+			inAudio[f.ID] = true
+		}
+		if p.join == nil {
+			audio = append(audio, p)
+		}
+	}
+	for _, f := range files {
+		switch {
+		case f.Supplement:
+			supplements = append(supplements, f)
+		case !inAudio[f.ID]:
+			ebooks = append(ebooks, f)
+		}
+	}
+	slices.SortStableFunc(ebooks, order)
+	slices.SortStableFunc(audio, func(a, b audioPlan) int { return order(a.tracks[0], b.tracks[0]) })
+	audioFirst = len(audio) > 0 && (len(ebooks) == 0 || order(audio[0].tracks[0], ebooks[0]) < 0)
+	return ebooks, audio, supplements, audioFirst
+}
+
+// placedPaths are where f goes in folder, and where its original goes
+// beside it when keep is set: by its name made safe, numbered past the
+// names taken by the Book's earlier files and, beside an existing Book's
+// files, by what's there. A converted file takes the extension of what it
+// was converted to, and a new Book keeps an audiobook's disc folders.
+func (s *Service) placedPaths(ctx context.Context, f *models.UploadFile, folder string, existing, keep bool, taken map[string]bool) (final, original string, err error) {
 	name := placedName(f)
 	if f.ConvertedStorageID != nil {
 		name = withExtension(name, *f.ConvertedStorageID)
@@ -482,17 +645,26 @@ func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder stri
 		// reads as the Book's, so Tracks of the same name stay apart.
 		name = disc + "/" + name
 	}
-	final, err := s.freePath(ctx, folder, name, taken, existing)
+	if final, err = s.freePath(ctx, folder, name, taken, existing); err != nil || !keep {
+		return final, "", err
+	}
+	original, err = s.freePath(ctx, folder, placedName(f), taken, existing)
+	return final, original, err
+}
+
+// addFile places one file of a Book, and its original when it's a
+// converted file whose original is kept, and imports them into the Book
+// bookID points at, which the first file makes when it's 0. claim protects
+// each path from Scans until the Book is added.
+func (s *Service) addFile(ctx context.Context, f *models.UploadFile, folder string, lib *models.Library, target *models.Book, keep bool, taken map[string]bool, bookID *int, claim func(string), opts ImportOptions) error {
+	existing := target != nil
+	final, original, err := s.placedPaths(ctx, f, folder, existing, keep, taken)
 	if err != nil {
 		return err
 	}
 	claim(final)
-	var original string
 	columns := []string{"placed_path", "updated_at"}
 	if keep {
-		if original, err = s.freePath(ctx, folder, placedName(f), taken, existing); err != nil {
-			return err
-		}
 		claim(original)
 		f.OriginalPlacedPath = &original
 		columns = append(columns, "original_placed_path")
@@ -738,7 +910,7 @@ func (s *Service) targetGone(ctx context.Context, book *models.UploadBook, files
 	if err := s.clearTarget(ctx, s.db, book, files); err != nil {
 		return err
 	}
-	return &addError{reason: "The book you chose to add these files to is gone. They'll make a new book unless you choose another."}
+	return &addError{reason: "The book you chose to add these files to is gone, so they'll make a new book. To add them to another, use Move to another book."}
 }
 
 // clearTarget makes a Book a new one of files, no longer asked about or
@@ -777,7 +949,33 @@ func nameAfterFiles(book *models.UploadBook, files []*models.UploadFile) {
 // makeFolder makes the Book's own folder in the Library path, named as an
 // organized Book's folder is and never one that exists or a Book has, and
 // claims it from Scans and the folder monitor until release is called.
-func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (string, func(), error) {
+// When the name had to be numbered, it also returns the name it would
+// have had.
+func (s *Service) makeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile) (string, string, func(), error) {
+	var release func()
+	dir, readAs, err := s.freeFolder(ctx, root, book, files, func(dir string) (bool, error) {
+		release = s.importer.ClaimUploadFolder(dir)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			release()
+			if os.IsExist(err) {
+				return false, nil
+			}
+			return false, errors.WithStack(err)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	return dir, readAs, release, nil
+}
+
+// freeFolder is the folder in root a new Book of files gets: named as an
+// organized Book's folder is, and numbered past one a Book has or take
+// refuses, as one that exists. take is offered each free name in turn.
+// When the name had to be numbered, it also returns the name it would
+// have had.
+func (s *Service) freeFolder(ctx context.Context, root string, book *models.UploadBook, files []*models.UploadFile, take func(dir string) (bool, error)) (string, string, error) {
 	fileType := ""
 	if files[0].FileType != nil {
 		fileType = *files[0].FileType
@@ -795,22 +993,48 @@ func (s *Service) makeFolder(ctx context.Context, root string, book *models.Uplo
 		dir := filepath.Join(root, name)
 		held, err := s.db.NewSelect().Model((*models.Book)(nil)).Where("filepath = ?", dir).Exists(ctx)
 		if err != nil {
-			return "", nil, errors.WithStack(err)
+			return "", "", errors.WithStack(err)
 		}
 		if held {
 			continue
 		}
-		release := s.importer.ClaimUploadFolder(dir)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			release()
-			if os.IsExist(err) {
-				continue
-			}
-			return "", nil, errors.WithStack(err)
+		ok, err := take(dir)
+		if err != nil {
+			return "", "", err
 		}
-		return dir, release, nil
+		switch {
+		case !ok:
+			continue
+		case n > 1:
+			return dir, base, nil
+		}
+		return dir, "", nil
 	}
-	return "", nil, errors.Errorf("no free folder name for %q in %s", base, root)
+	return "", "", errors.Errorf("no free folder name for %q in %s", base, root)
+}
+
+// numberedFolder is a folder name makeFolder numbered, from (2) to (999).
+var numberedFolder = regexp.MustCompile(`^(.+) \(([2-9]|[1-9][0-9]{1,2})\)$`)
+
+// numberedAs is the name a Book's folder would have had when it's numbered
+// as makeFolder numbers one, named for the Book, so the files added to it
+// later are named as its first were.
+func numberedAs(dir string, b *models.Book) string {
+	m := numberedFolder.FindStringSubmatch(filepath.Base(dir))
+	if m == nil {
+		return ""
+	}
+	for _, fileType := range append(mainFileTypes(b), "") {
+		name := fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{
+			AuthorNames: authorNames(b),
+			Title:       b.Title,
+			FileType:    fileType,
+		})
+		if name == m[1] {
+			return name
+		}
+	}
+	return ""
 }
 
 // placedName is the name a file is given in its Book's folder: its own,

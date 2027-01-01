@@ -16,6 +16,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsDaySession
 import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
+import java.time.Instant
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -392,6 +393,21 @@ class ReadingCalendarStoreTest {
         assertEquals("2027-01-15", day.value.response.day)
         assertTrue(day.value.response.sessions.isEmpty())
         assertTrue(day.value.response.finished.isEmpty())
+    }
+
+    /**
+     * Reading Stats open on this year in the server's zone, where this
+     * device's reading counts: 9:30 PM on New Year's Eve in Chicago is
+     * already 2027 in UTC.
+     */
+    @Test
+    fun thisYearIsTheServersYear() = runTest {
+        val store = store()
+        val eve = Instant.parse("2027-01-01T03:30:00Z")
+        assertEquals(2027, store.read { thisYear(it, eve) }, "the copy names UTC")
+        val chicagoStats = assertNotNull(store.read { stats(it, null, "me") }).stats.copy(timeZone = "America/Chicago")
+        store.saveStats(chicagoStats, null, nowSeconds())
+        assertEquals(2026, store.read { thisYear(it, eve) })
     }
 
     @Test

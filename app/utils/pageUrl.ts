@@ -6,7 +6,11 @@ import {
   type ThumbnailSize,
 } from "@/types";
 
-import { fileCacheKey, thumbnailSizeFor } from "./coverUrl";
+import {
+  fileCacheKey,
+  previewUploadFileId,
+  thumbnailSizeFor,
+} from "./coverUrl";
 
 // The largest page thumbnail worth asking for. A PDF page rendered bigger
 // can cost more than the whole page at the server's render DPI, so a box
@@ -41,7 +45,8 @@ export type PageSourceFile = Pick<File, "id" | "updated_at" | "file_type">;
  * instead of the whole page: a CBZ page resized through the server's shared
  * thumbnail cache, a PDF page rendered at that size instead of at the full
  * DPI. Its `r` adds the thumbnail renderer's key to the page's
- * (`covers.PageThumbnailKey`). A size past 1024 gets the whole page.
+ * (`covers.PageThumbnailKey`). A size past 1024 gets the whole page. A
+ * held file's CBZ pages are always served whole.
  */
 export const filePageUrl = (
   file: PageSourceFile,
@@ -49,7 +54,13 @@ export const filePageUrl = (
   pdfRenderKey: string,
   size?: ThumbnailSize,
 ): string => {
-  const url = `/api/books/files/${file.id}/page/${page}?v=${fileCacheKey(file)}`;
+  // A File in the preview of an Upload's Book shows the pages of the file
+  // held for it.
+  const held = previewUploadFileId(file);
+  const url =
+    held !== undefined
+      ? `/api/uploads/current/files/${held}/pages/${page}?v=${fileCacheKey(file)}`
+      : `/api/books/files/${file.id}/page/${page}?v=${fileCacheKey(file)}`;
   const key = file.file_type === FileTypePDF ? pdfRenderKey : CBZPageKey;
   if (size && size <= MAX_PAGE_THUMBNAIL) {
     const thumbnailKey = `${key}.${ThumbnailRenderKey}`;

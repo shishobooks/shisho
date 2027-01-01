@@ -88,6 +88,10 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 	if err != nil {
 		return UploadResponse{}, err
 	}
+	metadata, err := s.lastMetadata(ctx, user)
+	if err != nil {
+		return UploadResponse{}, err
+	}
 	upload := &models.Upload{
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -97,6 +101,7 @@ func (s *Service) Create(ctx context.Context, user *models.User, payload CreateU
 		LibraryID:     libraryID,
 		LibraryPathID: libraryPathID,
 		BookID:        payload.BookID,
+		Metadata:      metadata,
 	}
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewInsert().Model(upload).Exec(ctx); err != nil {
@@ -235,6 +240,24 @@ func (s *Service) hasPending(ctx context.Context, upload *models.Upload) (bool, 
 		return false, err
 	}
 	return r.pending(), nil
+}
+
+// lastMetadata is the user's last choice of how Books get their metadata,
+// which a new Upload starts on, and Identify the first time.
+func (s *Service) lastMetadata(ctx context.Context, user *models.User) (string, error) {
+	var last []string
+	err := s.db.NewSelect().Model((*models.Upload)(nil)).Column("metadata").
+		Where("user_id = ?", user.ID).
+		Order("created_at DESC", "id DESC").
+		Limit(1).
+		Scan(ctx, &last)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	if len(last) == 0 {
+		return models.UploadMetadataIdentify, nil
+	}
+	return last[0], nil
 }
 
 func ptr[T any](v T) *T { return &v }

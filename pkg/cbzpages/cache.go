@@ -74,12 +74,10 @@ func (c *Cache) extractPage(cbzPath string, fileID int, pageNum int) (cachedPath
 		return "", "", errors.WithStack(err)
 	}
 
-	imageFiles := cbz.PageImages(zipReader)
-	if pageNum < 0 || pageNum >= len(imageFiles) {
-		return "", "", errors.Wrapf(ErrPageOutOfRange, "page %d (0-%d)", pageNum, len(imageFiles)-1)
+	targetFile, err := pageEntry(zipReader, pageNum)
+	if err != nil {
+		return "", "", err
 	}
-
-	targetFile := imageFiles[pageNum]
 
 	// Create cache directory
 	cacheDir := c.pageDir(fileID)
@@ -121,6 +119,41 @@ func (c *Cache) extractPage(cbzPath string, fileID int, pageNum int) (cachedPath
 	c.lru.Added(cachedPath)
 
 	return cachedPath, mimeTypeFromPath(cachedPath), nil
+}
+
+// pageEntry is page pageNum of a CBZ, 0-indexed.
+func pageEntry(zipReader *zip.Reader, pageNum int) (*zip.File, error) {
+	imageFiles := cbz.PageImages(zipReader)
+	if pageNum < 0 || pageNum >= len(imageFiles) {
+		return nil, errors.Wrapf(ErrPageOutOfRange, "page %d (0-%d)", pageNum, len(imageFiles)-1)
+	}
+	return imageFiles[pageNum], nil
+}
+
+// ReadPage reads page pageNum of the CBZ at cbzPath, 0-indexed, into memory
+// with its mime type, without caching it, for a file no File is made of yet,
+// as one held for an Upload.
+func ReadPage(cbzPath string, pageNum int) ([]byte, string, error) {
+	zipReader, err := zip.OpenReader(cbzPath)
+	if err != nil {
+		return nil, "", errors.WithStack(err)
+	}
+	defer zipReader.Close()
+	targetFile, err := pageEntry(&zipReader.Reader, pageNum)
+	if err != nil {
+		return nil, "", err
+	}
+	r, err := targetFile.Open()
+	if err != nil {
+		return nil, "", errors.WithStack(err)
+	}
+	defer r.Close()
+	// Limited, as extracted pages are, against decompression bombs.
+	data, err := io.ReadAll(io.LimitReader(r, maxImageSize))
+	if err != nil {
+		return nil, "", errors.WithStack(err)
+	}
+	return data, mimeTypeFromPath(targetFile.Name), nil
 }
 
 // pageFileName names a cached page. It carries CBZPageKey, so GetPage never
