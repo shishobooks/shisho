@@ -2118,6 +2118,8 @@ describe("IdentifyReviewForm component", () => {
           makeFile({
             file_type: FileTypeCBZ,
             cover_image_filename: "book.cover.jpg",
+            // A page the user picked, drawn as a page too.
+            cover_source: "manual",
             cover_page: 0,
             page_count: 10,
           }),
@@ -2146,7 +2148,7 @@ describe("IdentifyReviewForm component", () => {
     expect(compare).toHaveFocus();
   });
 
-  it("compares a comic's own cover image as it is, not as its page", async () => {
+  it("compares a comic's cover found beside it as the image it is", async () => {
     const user = createUser();
     renderForm({
       book: makeBook({
@@ -2154,7 +2156,7 @@ describe("IdentifyReviewForm component", () => {
           makeFile({
             file_type: FileTypeCBZ,
             cover_image_filename: "book.cover.jpg",
-            cover_source: "manual",
+            cover_source: "existing_cover",
             cover_page: 0,
             page_count: 10,
           }),
