@@ -32,13 +32,13 @@ Leave **Server Type** on **CrossPoint** or **KOSync**.
 
 ### When It Syncs
 
-To sync by hand, open a book's menu and choose **Sync Progress** on CrossPoint or **Sync Book** on CrossInk. On CrossInk, **Sync Books** in the network menu syncs every book you read since its last sync, including books read offline.
+To sync by hand, open a book's menu and choose **Sync Progress** on CrossPoint or **Sync Book** on CrossInk. On CrossInk, **File Transfer > Sync Books** syncs every book on the reader with a saved place, including books read offline.
 
 **Sync Behavior** decides which place wins. **Smart Sync**, the default, takes whichever is further along, the reader's or Shisho's, without asking. **Ask Every Time** on CrossPoint, or **Ask on Conflicts** on CrossInk, offers **Apply remote progress** or **Upload local progress** when they differ.
 
-**Sync On Sleep** sends your place when the reader sleeps, but only when it is further along than Shisho's.
+**Sync On Sleep** sends your place when the reader sleeps, but only when it is further along than Shisho's. It never moves the reader to a place saved elsewhere: sync by hand for that.
 
-So to keep a place you went back to, set **Sync Behavior** to **Ask Every Time** or **Ask on Conflicts**, sync by hand, and choose **Upload local progress**. Otherwise the next sync moves the reader forward again.
+So to keep a place you went back to, set **Sync Behavior** to **Ask Every Time** or **Ask on Conflicts**, sync by hand, and choose **Upload local progress**. Otherwise the next sync moves the reader forward again. Under **Smart Sync**, CrossInk's **Sync Books** can also send a further-along place from a book you haven't opened in a while, undoing a move back you made on another device.
 
 A sync that can't reach Shisho changes nothing. Sync again once the reader is back online.
 
@@ -84,6 +84,8 @@ Shisho keeps the place that reached it last, whatever its percentage. A reader t
 
 **Likely cause:** **Sync Clippings** is on, which Shisho doesn't support.
 
+**Verify:** Check **Sync Clippings** under **Settings > Connectivity > CrossPoint Sync**.
+
 **Fix:** Turn **Sync Clippings** off under **Settings > Connectivity > CrossPoint Sync**.
 
 ### The Reader Offers to Jump to the Start
@@ -94,7 +96,7 @@ Shisho keeps the place that reached it last, whatever its percentage. A reader t
 
 **Verify:** Check the Device's type on its page under **Devices**.
 
-**Fix:** Click **Change Type** on the Device's page and choose **CrossPoint or CrossInk**. Its password stays the same.
+**Fix:** Click **Change Type** on the Device's page and choose **CrossPoint or CrossInk**. Its password stays the same, but its **Delivery Rules** switch to the new type's preset, discarding any custom rules, so note them first if you want them back.
 
 ### A Book Isn't in the OPDS Browser
 

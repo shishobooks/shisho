@@ -329,10 +329,11 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
         </li>
         <li>
           In a book, choose Sync Progress on CrossPoint or Sync Book on
-          CrossInk. Smart Sync, the default Sync Behavior, and Sync On Sleep
-          keep whichever position is further along. To keep one you went back
-          to, set Sync Behavior to Ask Every Time, or Ask on Conflicts on
-          CrossInk, sync, and choose Upload local progress.
+          CrossInk. Smart Sync, the default Sync Behavior, keeps whichever
+          position is further along, and Sync On Sleep only sends one further
+          along. To keep one you went back to, set Sync Behavior to Ask Every
+          Time, or Ask on Conflicts on CrossInk, sync, and choose Upload local
+          progress.
         </li>
       </ol>
       <p className="text-sm text-muted-foreground">
