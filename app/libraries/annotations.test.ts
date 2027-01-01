@@ -102,6 +102,20 @@ describe("bookmarkText's whole words", () => {
     ).toBe("第一章 彼は海を見ていた");
   });
 
+  it("never cuts a character in two", () => {
+    const text = textOf(`<p>${"a".repeat(118)} 𠮷𠮷</p>`, 120);
+    expect(text).toBe(`${"a".repeat(118)} 𠮷`);
+  });
+
+  it("leaves out styles and scripts", () => {
+    expect(
+      textOf(
+        "<p>The sea.</p><style>p { color: red }</style><script>go()</script><p>The gulls.</p>",
+        120,
+      ),
+    ).toBe("The sea. The gulls.");
+  });
+
   it("keeps most of the text when one word is most of it", () => {
     expect(
       textOf("<p>A Pneumonoultramicroscopicsilicovolcanoconiosis</p>", 20),

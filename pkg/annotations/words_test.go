@@ -1,6 +1,7 @@
 package annotations
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,8 @@ func TestWholeWords(t *testing.T) {
 		{"one long word", "Pneumonoultramicroscopic", "silicovolcanoconiosis", "Pneumonoultramicroscopic"},
 		{"writing without spaces", "第一章 彼は海を見ていた", "。波は静かだった", "第一章 彼は海を見ていた"},
 		{"a word between characters", "Python を使う方法を学", "ぶ", "Python を使う方法を学"},
+		{"half the characters, not the bytes", strings.Repeat("海", 40) + " " + strings.Repeat("a", 79), "b",
+			strings.Repeat("海", 40) + " " + strings.Repeat("a", 79)},
 		{"most of it in one word", "A Pneumonoultramicroscopicsilico", "volcanoconiosis", "A Pneumonoultramicroscopicsilico"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

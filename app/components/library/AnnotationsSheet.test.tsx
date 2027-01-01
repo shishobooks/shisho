@@ -6,6 +6,7 @@ import { API } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import {
   AnnotationColorPink,
+  AnnotationKindBookmark,
   AnnotationKindHighlight,
   PlacementExact,
   type AnnotationResponse,
@@ -47,7 +48,18 @@ describe("AnnotationsSheet", () => {
   it("names each Go to button briefly and describes it with the rest", async () => {
     vi.spyOn(API, "request").mockResolvedValue({
       highlights: true,
-      annotations: [highlight],
+      annotations: [
+        highlight,
+        {
+          ...highlight,
+          id: 2,
+          kind: AnnotationKindBookmark,
+          color: null,
+          note: null,
+          chapter: null,
+          text: "The gulls were quiet",
+        },
+      ],
     } satisfies FileAnnotationsResponse);
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -66,5 +78,11 @@ describe("AnnotationsSheet", () => {
     expect(go).toHaveAccessibleDescription(
       "Chapter 1It was a bright cold day in April, and the clocks were striking.Opening line",
     );
+    // A Bookmark's text trails off in its name as it does in the list.
+    expect(
+      screen.getByRole("button", {
+        name: 'Go to bookmark "The gulls were quiet…"',
+      }),
+    ).toHaveAccessibleDescription("The gulls were quiet…");
   });
 });

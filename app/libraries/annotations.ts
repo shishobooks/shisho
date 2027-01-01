@@ -224,6 +224,14 @@ export const bookmarkText = (range: Range, max: number): string => {
   const walker = doc.createTreeWalker(
     root,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    {
+      // Nothing a reader doesn't show.
+      acceptNode: (n) =>
+        n.nodeType === Node.ELEMENT_NODE &&
+        UNSHOWN.has((n as Element).localName.toLowerCase())
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT,
+    },
   );
   if (range.startContainer.nodeType === Node.TEXT_NODE) {
     walker.currentNode = range.startContainer;
@@ -247,17 +255,21 @@ export const bookmarkText = (range: Range, max: number): string => {
     text += node.data.slice(start);
     if (text.length > max * 2) break;
   }
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  if (collapsed.length <= max) return collapsed;
-  const head = collapsed.slice(0, max);
-  if (inSpacedWord(head[head.length - 1]) && inSpacedWord(collapsed[max])) {
+  // By character, so none is cut in two.
+  const chars = Array.from(text.replace(/\s+/g, " ").trim());
+  if (chars.length <= max) return chars.join("");
+  const head = chars.slice(0, max);
+  if (inSpacedWord(head[max - 1]) && inSpacedWord(chars[max])) {
     // Inside a word: back to the last whole one, unless that loses more
     // than half the text.
     const space = head.lastIndexOf(" ");
-    if (space > max / 2) return head.slice(0, space).trimEnd();
+    if (space > max / 2) return head.slice(0, space).join("").trimEnd();
   }
-  return head.trimEnd();
+  return head.join("").trimEnd();
 };
+
+// Elements whose text a reader never shows.
+const UNSHOWN = new Set(["script", "style", "template", "noscript"]);
 
 // Whether c is part of a word in writing that puts spaces between words,
 // as the server cuts a Bookmark's text (wholeWords in pkg/annotations).

@@ -427,7 +427,7 @@ func wholeWords(text, after string) (string, string) {
 	last, _ := utf8.DecodeLastRuneInString(text)
 	next, _ := utf8.DecodeRuneInString(after)
 	if inSpacedWord(last) && inSpacedWord(next) {
-		if i := strings.LastIndexByte(text, ' '); i > len(text)/2 {
+		if i := strings.LastIndexByte(text, ' '); i > 0 && utf8.RuneCountInString(text[:i]) > utf8.RuneCountInString(text)/2 {
 			cut = i
 		}
 	}

@@ -63,4 +63,34 @@ describe("HighlightPopover", () => {
     const own = await screen.findByRole("button", { name: "Highlight blue" });
     await vi.waitFor(() => expect(own).toHaveFocus());
   });
+
+  // While another color change is saved the colors are off, so focus
+  // waits for them.
+  it("moves focus to the chosen color once it can take it", async () => {
+    const blue = {
+      ...highlight,
+      id: 2,
+      color: "blue",
+      text: "The gulls.",
+    } as AnnotationResponse;
+    const props = {
+      highlights: [highlight, blue],
+      onChoose: vi.fn(),
+      onColor: vi.fn(),
+      onDelete: vi.fn(),
+      onNote: vi.fn(),
+      onOpenChange: vi.fn(),
+      open: true,
+      rect: { left: 10, top: 10, width: 40, height: 20 },
+    };
+    const { rerender } = render(
+      <HighlightPopover chosen={null} pending {...props} />,
+    );
+    (await screen.findByRole("button", { name: /The gulls/ })).focus();
+    rerender(<HighlightPopover chosen={blue} pending {...props} />);
+    rerender(<HighlightPopover chosen={blue} pending={false} {...props} />);
+
+    const own = await screen.findByRole("button", { name: "Highlight blue" });
+    await vi.waitFor(() => expect(own).toHaveFocus());
+  });
 });

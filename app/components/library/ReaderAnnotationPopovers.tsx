@@ -167,11 +167,14 @@ export function HighlightPopover({
     return own != null;
   };
   // Choosing one of overlapping Highlights takes away the button that had
-  // focus, so focus goes to the chosen one's color.
+  // focus, so focus goes to the chosen one's color, once it's on when a
+  // color change is still being saved.
   const chosenId = chosen?.id;
   useEffect(() => {
-    if (chosenId != null) focusOwn();
-  }, [chosenId]);
+    if (chosenId == null || pending) return;
+    if (contentRef.current?.contains(document.activeElement)) return;
+    focusOwn();
+  }, [chosenId, pending]);
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
       {rect && <Anchor rect={rect} />}
