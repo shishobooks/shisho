@@ -252,6 +252,7 @@ export default tseslint.config(
         CONTROL: "readonly",
         TITLE: "readonly",
         ACCESS: "readonly",
+        TEMPORARY: "readonly",
         NOTE: "readonly",
         FROM: "readonly",
         PAGE: "readonly",
