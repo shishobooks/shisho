@@ -167,7 +167,8 @@ type UploadBook struct {
 	// a File has its own.
 	Metadata string `bun:",nullzero,notnull,default:'identify'" json:"metadata" tstype:"UploadMetadataMode"`
 	// DetailsFileID is the file whose match the user chose to set the
-	// Book's details, an audiobook's first Track for it. Null leaves it to
+	// Book's details, an audiobook's first Track for it, or the one that
+	// set them when files were moved into the Book. Null leaves it to
 	// Shisho, which picks the file the Book's cover would come from.
 	DetailsFileID *int `json:"details_file_id" tstype:"number | null,required"`
 }

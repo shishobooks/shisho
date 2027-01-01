@@ -399,9 +399,17 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
 	order := detailsOrder(lib.CoverAspectRatio, detailsChoice(book.DetailsFileID, plans))
-	ebooks, audio, supplements := importOrder(files, plans, order)
-	for _, f := range ebooks {
-		if err := addOne(f, ImportOptions{}); err != nil {
+	ebooks, audio, supplements, audioFirst := importOrder(files, plans, order)
+	addEbooks := func() error {
+		for _, f := range ebooks {
+			if err := addOne(f, ImportOptions{}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !audioFirst {
+		if err := addEbooks(); err != nil {
 			return err
 		}
 	}
@@ -432,6 +440,11 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		}
 		recordings = append(recordings, own...)
 		groups = append(groups, trackIDs)
+	}
+	if audioFirst {
+		if err := addEbooks(); err != nil {
+			return err
+		}
 	}
 	if len(groups) > 0 {
 		if err := s.importer.ArrangeUploadedAudio(ctx, bookID, groups); err != nil {
@@ -586,12 +599,14 @@ func (s *Service) keptOriginals(ctx context.Context, files []*models.UploadFile)
 }
 
 // importOrder is the order a Book's files are imported in: its ebooks and
-// comics first, in the Book's detailsOrder (order), so the Book is named
-// after the one that sets its details, then each audiobook's Tracks in the
-// order they play, then supplements. An audiobook whose Tracks join a
-// library's File isn't among them: they join it once the Book is
-// organized. files are main files first, as addBook sorts them.
-func importOrder(files []*models.UploadFile, plans []audioPlan, order func(a, b *models.UploadFile) int) (ebooks []*models.UploadFile, audio []audioPlan, supplements []*models.UploadFile) {
+// comics, and its audiobooks with each one's Tracks in the order they
+// play, each in the Book's detailsOrder (order), then supplements. The
+// first file imported names the Book, so audioFirst says an audiobook
+// sets its details, and the audiobooks go before the ebooks. An audiobook
+// whose Tracks join a library's File isn't among them: they join it once
+// the Book is organized. files are main files first, as addBook sorts
+// them.
+func importOrder(files []*models.UploadFile, plans []audioPlan, order func(a, b *models.UploadFile) int) (ebooks []*models.UploadFile, audio []audioPlan, supplements []*models.UploadFile, audioFirst bool) {
 	inAudio := map[int]bool{}
 	for _, p := range plans {
 		for _, f := range p.tracks {
@@ -610,7 +625,9 @@ func importOrder(files []*models.UploadFile, plans []audioPlan, order func(a, b 
 		}
 	}
 	slices.SortStableFunc(ebooks, order)
-	return ebooks, audio, supplements
+	slices.SortStableFunc(audio, func(a, b audioPlan) int { return order(a.tracks[0], b.tracks[0]) })
+	audioFirst = len(audio) > 0 && (len(ebooks) == 0 || order(audio[0].tracks[0], ebooks[0]) < 0)
+	return ebooks, audio, supplements, audioFirst
 }
 
 // placedPaths are where f goes in folder, and where its original goes

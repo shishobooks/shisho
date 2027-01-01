@@ -429,23 +429,23 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 			}
 		}
 	}
+	// Files moved into a Book keep its details, as it's the Book they were
+	// moved to: the file the review lists first goes on setting them, as
+	// though the user had chosen it, once the moved files would otherwise
+	// take its place (keepLead). One chosen that has since left the Book
+	// is no choice.
+	var lead *models.UploadFile
+	if !separate && to.Status == models.UploadBookStatusReview && r.chosenDetails(to) == nil {
+		if files := r.detailsFiles(to); len(files) > 0 {
+			lead = slices.MinFunc(files, r.metadataOrder(to))
+		}
+	}
 	// A PDF named like a supplement moved into a Book with a main file
 	// that isn't a PDF is one of its supplements, as it would be had it
 	// been grouped there. One that's a main file of a Book that already
 	// has such a file is one only because the user made it one, which
 	// holds wherever it goes.
 	madeMain := from != nil && r.hasNonPDFMain(from)
-	// Files moved into a Book keep its details, as it's the Book they were
-	// moved to, so the file that set them goes on setting them.
-	if !separate && to.Status == models.UploadBookStatusReview && to.DetailsFileID == nil {
-		if files := r.detailsFiles(to); len(files) > 0 {
-			lead := slices.MinFunc(files, r.detailsOrder(to))
-			to.DetailsFileID, to.UpdatedAt = &lead.ID, s.now()
-			if _, err := tx.NewUpdate().Model(to).Column("details_file_id", "updated_at").WherePK().Exec(ctx); err != nil {
-				return errors.WithStack(err)
-			}
-		}
-	}
 	joinsBook := !separate && r.hasNonPDFMain(to)
 	for _, f := range moving {
 		if !separate && !f.Supplement && !leftOut(f) && r.canBeMain(f) && mainType(f) != models.FileTypePDF {
@@ -470,6 +470,11 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 			return errors.WithStack(err)
 		}
 	}
+	if lead != nil {
+		if err := s.keepLead(ctx, tx, upload, to, lead); err != nil {
+			return err
+		}
+	}
 	touched := map[int]bool{to.ID: true}
 	if from != nil {
 		touched[from.ID] = true
@@ -478,6 +483,27 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 		}
 	}
 	return s.rematch(ctx, tx, upload, user, touched)
+}
+
+// keepLead chooses lead to go on setting Book to's details when the files
+// just moved into it would set them instead. Otherwise it's left to
+// Shisho, so a file that arrives later can still set them as it would
+// have.
+func (s *Service) keepLead(ctx context.Context, tx bun.Tx, upload *models.Upload, to *models.UploadBook, lead *models.UploadFile) error {
+	r, err := s.loadReview(ctx, tx, upload)
+	if err != nil {
+		return err
+	}
+	b := r.book(to.ID)
+	if b == nil {
+		return nil
+	}
+	if files := r.detailsFiles(b); len(files) == 0 || slices.MinFunc(files, r.metadataOrder(b)).ID == lead.ID {
+		return nil
+	}
+	to.DetailsFileID, to.UpdatedAt = &lead.ID, s.now()
+	_, err = tx.NewUpdate().Model(to).Column("details_file_id", "updated_at").WherePK().Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // SetRole makes a file of a Book in the review a supplement, or a main

@@ -82,8 +82,9 @@ func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFil
 	}
 }
 
-// chosenDetails is the file the user chose to set a Book's details, nil
-// when they chose none or it no longer can, as once it's a supplement. A
+// chosenDetails is the file chosen to set a Book's details, by the user
+// or by files moved into the Book (moveFiles), nil when none was or it no
+// longer can, as once it's a supplement or in another Book. A
 // Track chosen stands for its audiobook, so it's the audiobook's first
 // Track now, whatever order its Tracks were put in since.
 func (r *review) chosenDetails(b *models.UploadBook) *int {

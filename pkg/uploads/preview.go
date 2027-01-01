@@ -191,13 +191,23 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		}
 		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final, UpdatedAt: f.UpdatedAt}, nil
 	}
-	ebooks, audio, supplements := importOrder(files, plans, detailsOrder(aspect, detailsChoice(adding.DetailsFileID, plans)))
-	for _, f := range ebooks {
-		t, err := track(f)
-		if err != nil {
+	ebooks, audio, supplements, audioFirst := importOrder(files, plans, detailsOrder(aspect, detailsChoice(adding.DetailsFileID, plans)))
+	// Each file's path is taken in the order adding places them, so names
+	// are numbered past the same files'.
+	addEbooks := func() error {
+		for _, f := range ebooks {
+			t, err := track(f)
+			if err != nil {
+				return err
+			}
+			req.Files = append(req.Files, PreviewFile{ID: t.ID, Tracks: []PreviewTrack{t}})
+		}
+		return nil
+	}
+	if !audioFirst {
+		if err := addEbooks(); err != nil {
 			return PreviewRequest{}, err
 		}
-		req.Files = append(req.Files, PreviewFile{ID: t.ID, Tracks: []PreviewTrack{t}})
 	}
 	for _, p := range audio {
 		pf := PreviewFile{ID: -p.tracks[0].ID}
@@ -209,6 +219,11 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 			pf.Tracks = append(pf.Tracks, t)
 		}
 		req.Files = append(req.Files, pf)
+	}
+	if audioFirst {
+		if err := addEbooks(); err != nil {
+			return PreviewRequest{}, err
+		}
 	}
 	for _, f := range supplements {
 		t, err := track(f)
