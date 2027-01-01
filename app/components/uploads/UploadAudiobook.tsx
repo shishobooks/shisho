@@ -53,13 +53,15 @@ import {
 } from "@/components/uploads/UploadMetadata";
 import {
   audiobookFiles,
-  audiobookPaths,
   audiobooksOf,
+  audiobookTitle,
+  audiobookTrackNames,
   fileTrackRow,
   includedFiles,
   moveTo,
   otherBooks,
   shownAsFile,
+  trackName,
   trackNames,
 } from "@/components/uploads/uploadReview";
 import {
@@ -108,7 +110,7 @@ const ReorderDialog = ({
 }) => {
   const order = useOrderUploadAudiobook();
   const files = audiobookFiles(upload, audiobook);
-  const names = trackNames(upload, files);
+  const names = audiobookTrackNames(upload, audiobook, files);
   const rows = files.map((f, i) => fileTrackRow(f, names[i]));
   // The same rows until the Tracks or their order change, as an Upload
   // update for a file still arriving leaves them.
@@ -215,15 +217,11 @@ const ReorderDialog = ({
 const audiobookName = (
   upload: UploadResponse,
   audiobook: UploadAudiobookResponse,
-  paths: Map<number, string>,
 ) => {
   const files = audiobookFiles(upload, audiobook);
-  const first = files[0]
-    ? (paths.get(files[0].id) ?? files[0].name)
+  return files[0]
+    ? audiobookTitle(trackName(upload, files[0]), files.length)
     : "audiobook";
-  return files.length > 1
-    ? `${first} and ${formatCount(files.length - 1, "more Track")}`
-    : first;
 };
 
 const AudiobookMenu = ({
@@ -272,11 +270,10 @@ const AudiobookMenu = ({
     toastRequestError(err, `Failed to ${action}`);
   // Named by its Tracks, to tell it from the Book's other audiobooks, or
   // as a file when it's shown as one.
-  const paths = audiobookPaths(upload, book.id);
   const name =
     single && first
-      ? (paths.get(first.id) ?? first.name)
-      : `the audiobook of ${audiobookName(upload, audiobook, paths)}`;
+      ? trackName(upload, first)
+      : `the audiobook of ${audiobookName(upload, audiobook)}`;
   const what = single ? "file" : "audiobook";
   // A Book keeps a main file, unless its files join a library's Book.
   const canLeaveBook = anotherMain || book.target_book_id !== null;
@@ -345,7 +342,7 @@ const AudiobookMenu = ({
               <Combine />
               {others.length === 1
                 ? "Combine with the other audiobook"
-                : `Combine with ${audiobookName(upload, other, paths)}`}
+                : `Combine with ${audiobookName(upload, other)}`}
             </DropdownMenuItem>
           ))}
           {first && canLeaveBook && (
@@ -507,23 +504,11 @@ export const AudiobookRows = ({
   if (files.length === 0) return null;
   const size = files.reduce((n, f) => n + (f.converted_size ?? f.size), 0);
   const seconds = files.reduce((n, f) => n + (f.duration_seconds ?? 0), 0);
-  const joining =
-    audiobook.join !== null &&
-    audiobook.answer === "tracks" &&
-    !audiobook.asking_join;
-  const { joined } = audiobook;
-  // Where they are, or go, in the library Book's folder once they join its
-  // File, else their own folders where names repeat.
-  const paths = audiobookPaths(upload, book.id);
-  const own = files.map((f) => paths.get(f.id) ?? f.name);
-  const pathOf = (f: UploadFileResponse, i: number) => {
-    const at = audiobook.file_ids.indexOf(f.id);
-    return (
-      joined?.paths[at] ??
-      (joining ? audiobook.join_paths[at] : undefined) ??
-      own[i]
-    );
-  };
+  const { joined, joins: joining } = audiobook;
+  // Their own names, with the folders that tell them apart, and where they
+  // are, or go, in the library Book's folder once they join its File.
+  const own = trackNames(upload, files);
+  const paths = audiobookTrackNames(upload, audiobook, files);
   const single = shownAsFile(audiobook, files.length);
   // Numbered by their places in the library's File, once they joined it.
   const place = (f: UploadFileResponse, i: number) =>
@@ -607,7 +592,7 @@ export const AudiobookRows = ({
                 {place(f, i).toLocaleString()}
               </span>
               <span className="min-w-0 flex-1 wrap-anywhere">
-                {pathOf(f, i)}
+                {paths[i]}
                 {f.track_title && (
                   <span className="block text-muted-foreground">
                     {f.track_title}
@@ -626,7 +611,7 @@ export const AudiobookRows = ({
                 <TrackMenu
                   book={book}
                   file={f}
-                  name={pathOf(f, i)}
+                  name={paths[i]}
                   upload={upload}
                 />
               )}

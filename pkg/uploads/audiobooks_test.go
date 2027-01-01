@@ -1558,3 +1558,27 @@ func TestUpload_AnAudiobookIsTitledByItsFirstTracksAlbum(t *testing.T) {
 	require.Len(t, resp.Audiobooks, 1)
 	assert.Equal(t, "Collected Stories", resp.Books[0].Title)
 }
+
+// An audiobook answered to join the library's File no longer joins it once
+// another of its Book's makes a new Book instead, and says so.
+func TestUpload_AnAudiobookNoLongerJoinsOnceItsBookIsNew(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	f.seedDiscs(1)
+	src := t.TempDir()
+	sources := audiobook(t, src, "Dune", 2)
+	resp := f.sendAll(f.create(sources...), sources...)
+	resp = f.audiobookChange(resp.Audiobooks[0].ID, "split", at(resp))
+	one, two := audiobookOf(t, resp, "01 Dune.mp3"), audiobookOf(t, resp, "02 Dune.mp3")
+	require.NotNil(t, one.Join)
+	require.NotNil(t, two.Join)
+
+	resp = f.audiobookChange(one.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: models.UploadAudiobookAnswerTracks, JoinFileID: one.Join.ID})
+	assert.True(t, audiobookOf(t, resp, "01 Dune.mp3").Joins)
+	assert.False(t, audiobookOf(t, resp, "02 Dune.mp3").Joins, "not answered yet")
+
+	resp = f.audiobookChange(two.ID, "answer", uploads.AudiobookAnswerPayload{ChangePayload: at(resp), Answer: uploads.UploadAudiobookAnswerNew, JoinFileID: two.Join.ID})
+	first := audiobookOf(t, resp, "01 Dune.mp3")
+	assert.False(t, first.Joins)
+	assert.False(t, audiobookOf(t, resp, "02 Dune.mp3").Joins)
+}

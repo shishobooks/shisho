@@ -69,12 +69,13 @@ import {
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
-  audiobookFiles,
   audiobookOf,
   audiobooksOf,
+  audiobookTitle,
   bookLibraryId,
   bookMetadataChoice,
   describeAdding,
+  filledFiles,
   includedFiles,
   isLeftOut,
   joinsLibraryAudiobook,
@@ -841,10 +842,7 @@ const BookRow = ({
   // Nor do Tracks joining an audiobook in the library, which keeps its
   // File's metadata.
   const joinsOnly =
-    !supplementsOnly &&
-    includedFiles(upload, book.id).every(
-      (f) => f.supplement || joinsLibraryAudiobook(upload, f),
-    );
+    !supplementsOnly && filledFiles(upload, book.id).length === 0;
   // The library's Book its files went or go to, when it's one already
   // there.
   const target = libraryBook(upload, libraryBookId(book));
@@ -917,11 +915,17 @@ const BookRow = ({
     );
   // Each Book's main files, an audiobook as one, in the order the review
   // lists them: the one that sets the Book's details first.
+  const positions = new Map(upload.files.map((f) => [f.id, f.position]));
   const mainRows = members.flatMap((m) => {
+    // As the format badges go: by the order details are filled in, then
+    // the order the files were chosen in.
     const place = (ids: number[]) => detailsPlace(m, ids);
+    const chosen = (ids: number[]) =>
+      Math.min(...ids.map((id) => positions.get(id) ?? Infinity));
     return [
       ...audiobooksOf(upload, m.id).map((a) => ({
         place: place(a.file_ids),
+        chosen: chosen(a.file_ids),
         row: (
           <AudiobookRows
             added={m.status === "added" && !added}
@@ -941,6 +945,7 @@ const BookRow = ({
         .filter((f) => !f.supplement && !audiobookOf(upload, f.id))
         .map((f) => ({
           place: place([f.id]),
+          chosen: f.position,
           row: (
             <FileRow
               added={m.status === "added" && !added}
@@ -955,7 +960,7 @@ const BookRow = ({
           ),
         })),
     ]
-      .sort((a, b) => a.place - b.place)
+      .sort((a, b) => a.place - b.place || a.chosen - b.chosen)
       .map((r) => r.row);
   });
   return (
@@ -1257,12 +1262,12 @@ const BookRowsBody = ({
     if (id !== null) byLibraryBook.set(id, groups[groups.length - 1]);
   }
   // The Books' choice when they share one; before any Book, the one new
-  // Books start with.
-  const choices = new Set(
-    (review.length > 0 ? review : books).map((b) =>
-      bookMetadataChoice(upload, b),
-    ),
+  // Books start with. Books whose files keep their own metadata, as
+  // Tracks joining an audiobook in the library, have none.
+  const filling = (review.length > 0 ? review : books).filter(
+    (b) => filledFiles(upload, b.id).length > 0,
   );
+  const choices = new Set(filling.map((b) => bookMetadataChoice(upload, b)));
   const commonMetadata =
     books.length === 0
       ? upload.metadata
@@ -1274,7 +1279,11 @@ const BookRowsBody = ({
     (books.length === 0 || review.length > 0) &&
     (books.length === 0
       ? destinations.some((d) => d.identifies)
-      : review.some((b) => column.identifies(bookLibraryId(upload, b))));
+      : review.some(
+          (b) =>
+            column.identifies(bookLibraryId(upload, b)) &&
+            filledFiles(upload, b.id).length > 0,
+        ));
   const layout = column ? metadataGrid : grid;
   return (
     <>
@@ -1679,8 +1688,6 @@ const ProblemsBody = ({
   />
 );
 
-// Files left out, one row for an audiobook that's a copy: adding it adds
-// every Track. The row is its file that names what it's a copy of.
 // Where a Book's main file, or an audiobook's Tracks, come in the order
 // its details are filled in, the order its files are listed in.
 const detailsPlace = (book: UploadBookResponse, ids: number[]) => {
@@ -1690,6 +1697,8 @@ const detailsPlace = (book: UploadBookResponse, ids: number[]) => {
   return at.length ? Math.min(...at) : Number.MAX_SAFE_INTEGER;
 };
 
+// Files left out, one row for an audiobook that's a copy: adding it adds
+// every Track. The row is its file that names what it's a copy of.
 const leftOutRows = (files: UploadFileResponse[]) => {
   const rows: { file: UploadFileResponse; tracks: number }[] = [];
   const byAudiobook = new Map<
@@ -1844,16 +1853,12 @@ const Review = ({
         ),
       ).map(({ file: f, tracks }) => {
         const copyOf = libraryBook(upload, f.copy_of_book_id);
-        // Named by its first Track, as its question was.
-        const audiobook = audiobookOf(upload, f.id);
-        const first = audiobook ? audiobookFiles(upload, audiobook)[0] : f;
+        // Named by the Track it was asked of, as its question was.
         return {
           id: f.id,
-          name: !audiobook
-            ? f.name
-            : tracks > 1
-              ? `${trackName(upload, first ?? f)} and ${formatCount(tracks - 1, "more Track")}`
-              : trackName(upload, f),
+          name: audiobookOf(upload, f.id)
+            ? audiobookTitle(trackName(upload, f), tracks)
+            : f.name,
           type: f.file_type,
           detail:
             f.copy_of_upload_file_id !== null

@@ -259,6 +259,9 @@ type UploadAudiobookResponse struct {
 	// its Tracks join. Null when there's none.
 	Join       *UploadJoinFile `json:"join" tstype:"UploadJoinFile | null,required"`
 	AskingJoin bool            `json:"asking_join"`
+	// Joins is true when its Tracks are to join Join once its Book is
+	// added, as the user answered.
+	Joins bool `json:"joins"`
 	// JoinOrder is where its Tracks go among Join's: the user's order, or
 	// the one Shisho suggests. JoinPaths are where each of its Tracks would
 	// go in the Book's folder, as FileIDs lists them.

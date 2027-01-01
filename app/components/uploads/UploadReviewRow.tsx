@@ -83,11 +83,11 @@ import {
 import {
   fileLabels,
   fileOf,
-  includedFiles,
-  joinsLibraryAudiobook,
+  filledFiles,
   libraryBook,
   libraryBookId,
   mainUnits,
+  matchFileName,
 } from "./uploadReview";
 
 type PageUrl = ReturnType<typeof useFilePageUrl>;
@@ -383,11 +383,8 @@ export const ReviewRow = ({
   // joining a library's File.
   const automatic =
     !!library?.identifies &&
-    includedFiles(upload, book.id).some(
-      (f) =>
-        !f.supplement &&
-        !joinsLibraryAudiobook(upload, f) &&
-        (f.metadata ?? book.metadata) === "automatic",
+    filledFiles(upload, book.id).some(
+      (f) => (f.metadata ?? book.metadata) === "automatic",
     );
   const openReview = (fileId?: number) =>
     setOpening(fileId ?? next?.upload_file_id ?? null);
@@ -765,8 +762,8 @@ const ChangesSummary = ({
   files: number;
   onMore: () => void;
 }) => {
-  const keepsText =
-    files > 1 ? "Keeps the files' metadata" : "Keeps the file's metadata";
+  const keeps = (n: number) =>
+    n > 1 ? "Keeps the files' metadata" : "Keeps the file's metadata";
   const note = (text: string) => (
     <p className="text-xs text-muted-foreground">{text}</p>
   );
@@ -779,10 +776,13 @@ const ChangesSummary = ({
     );
   }
   if (matches.length === 0) {
-    return note(automatic ? "Filled in automatically when added" : keepsText);
+    return note(
+      automatic ? "Filled in automatically when added" : keeps(files),
+    );
   }
+  // Those on Automatic are still filled in, which a note below says.
   if (matches.every((m) => skips(m, upload.matches_skipped))) {
-    return note(keepsText);
+    return note(keeps(matches.length));
   }
   if (!matches.some((m) => !!resultOf(m))) {
     const failed = matches.some(
@@ -937,7 +937,7 @@ const FileLine = ({
     <div className="flex min-w-0 items-center gap-2 py-1 text-xs">
       <Badge
         className="min-w-12 shrink-0 justify-center font-mono text-[10px]"
-        title={fileOf(upload, match)?.name}
+        title={matchFileName(upload, match)}
         variant="outline"
       >
         {view.label}
@@ -1248,7 +1248,7 @@ const FileCompare = ({
           {view.label}
         </Badge>
         <TruncatedText className="truncate font-medium">
-          {fileOf(upload, match)?.name}
+          {matchFileName(upload, match)}
         </TruncatedText>
         <FileMarks match={match} skipped={skipped} />
         {!skipped && (

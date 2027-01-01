@@ -1896,6 +1896,7 @@ describe("UploadPage questions and corrections", () => {
       arriving: false,
       join: null,
       asking_join: false,
+      joins: false,
       join_order: [],
       join_paths: [],
       joined: null,
@@ -2768,6 +2769,7 @@ describe("UploadPage metadata", () => {
         tracks: [],
       },
       asking_join: false,
+      joins: true,
       join_order: [],
       join_paths: ["CD2/01 Dune.mp3", "CD2/02 Dune.mp3"],
       joined: null,
@@ -3604,7 +3606,7 @@ describe("UploadPage metadata", () => {
     expect(names).toEqual(["Dune.epub", "Dune.pdf"]);
   });
 
-  it("says every file keeps the file's metadata once the matches are skipped", async () => {
+  it("says every file's metadata is kept once the matches are skipped", async () => {
     const upload = {
       ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
       reviewing: true,
@@ -3663,6 +3665,63 @@ describe("UploadPage metadata", () => {
         { upload_id: 3, revision: 5, skipped: false },
       ],
     ]);
+  });
+
+  it("says only the skipped files keep their metadata when others are on Automatic", async () => {
+    const upload = {
+      ...uploadOf(
+        [book(1)],
+        [
+          file(1, { upload_book_id: 1 }),
+          file(2, {
+            upload_book_id: 1,
+            name: "Dune.pdf",
+            file_type: "pdf",
+            metadata: "automatic",
+          }),
+        ],
+      ),
+      reviewing: true,
+      needs_review: true,
+      matches_skipped: true,
+    };
+    const match: UploadMatchResponse = {
+      id: 1,
+      updated_at: "",
+      upload_file_id: 1,
+      library_id: 1,
+      sets_book: true,
+      joins: false,
+      status: "found",
+      error: null,
+      reviewed: false,
+      skipped: false,
+      upload_book_id: 1,
+      preview_file_id: -1,
+      search: { query: "Book 1" },
+      results: { results: [], total_plugins: 1 },
+      picked: null,
+      draft: null,
+    };
+    renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? [match]
+          : path === "/uploads/current/books/1/preview"
+            ? { id: 0, title: "Book 1", files: [] }
+            : undefined,
+    });
+    await flush();
+
+    expect(screen.getByText("No matches to apply")).toBeInTheDocument();
+    expect(screen.queryByText("Keeping every file's metadata")).toBeNull();
+    expect(screen.getByText("Keeps the file's metadata")).toBeInTheDocument();
+    expect(screen.queryByText("Keeps the files' metadata")).toBeNull();
+    expect(
+      screen.getByText("Files on Automatic are filled in when added"),
+    ).toBeInTheDocument();
   });
 
   it("says a plugin failed, not that nothing was found", async () => {

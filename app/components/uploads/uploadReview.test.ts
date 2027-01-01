@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
 import {
+  audiobookTrackNames,
   keepOwnOrder,
   mainFileLabels,
   mainUnits,
+  matchFileName,
   otherBooks,
   outcomesSummary,
   trackNames,
@@ -12,6 +14,7 @@ import {
 import type {
   UploadBookResponse,
   UploadFileResponse,
+  UploadMatchResponse,
   UploadMetadataResponse,
   UploadResponse,
 } from "@/types";
@@ -103,6 +106,52 @@ describe("trackName", () => {
       "Opening.m4b",
       "Closing.mp3",
     ]);
+  });
+
+  it("keeps a Track's folders once it's left out", () => {
+    // Split into one audiobook each, then both left out as copies: named
+    // as their questions named them.
+    const files = [1, 2].map((id) =>
+      track(id, `Two Rivers/Disc ${id}`, "Track 01.mp3", {
+        upload_audiobook_id: id,
+        copy_answer: "leave_out",
+        copy_of_file_id: 10 + id,
+      }),
+    );
+    expect(trackNames(uploadOf(files, [[1], [2]]), files)).toEqual([
+      "Disc 1/Track 01.mp3",
+      "Disc 2/Track 01.mp3",
+    ]);
+  });
+
+  it("names Tracks joining the library's audiobook where they go in it", () => {
+    const files = [track(1, "Dune", "01.mp3"), track(2, "Dune", "02.mp3")];
+    const upload = uploadOf(files, [[1, 2]]);
+    const joining = {
+      ...upload.audiobooks[0],
+      joins: true,
+      joined: null,
+      join_paths: ["CD2/01.mp3", "CD2/02.mp3"],
+    };
+    expect(audiobookTrackNames(upload, joining, files)).toEqual([
+      "CD2/01.mp3",
+      "CD2/02.mp3",
+    ]);
+    // Not once they make a new Book instead.
+    expect(
+      audiobookTrackNames(upload, { ...joining, joins: false }, files),
+    ).toEqual(["01.mp3", "02.mp3"]);
+  });
+
+  it("names an audiobook's match by its first Track and how many more", () => {
+    const files = [
+      track(1, "Two Rivers/Disc 1", "Track 01.mp3", { upload_audiobook_id: 1 }),
+      track(2, "Two Rivers/Disc 2", "Track 01.mp3", { upload_audiobook_id: 1 }),
+    ];
+    const upload = uploadOf(files, [[1, 2]]);
+    expect(
+      matchFileName(upload, { upload_file_id: 1 } as UploadMatchResponse),
+    ).toBe("Disc 1/Track 01.mp3 and 1 more Track");
   });
 
   it("tells a left-out audiobook's Tracks apart among themselves", () => {

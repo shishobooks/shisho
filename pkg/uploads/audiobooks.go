@@ -821,6 +821,7 @@ func (r *review) audiobookResponse(a *models.UploadAudiobook) (UploadAudiobookRe
 		AsksOrder:       r.asksOrder(a),
 		AskingOrder:     r.askingOrder(a),
 		AskingJoin:      r.askingJoin(a),
+		Joins:           r.joinsAsTracks(a) && !r.askingJoin(a),
 		Arriving:        r.audiobookArriving(a),
 		JoinOrder:       []UploadTrackSlot{},
 		JoinPaths:       []string{},

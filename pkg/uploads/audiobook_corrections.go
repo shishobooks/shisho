@@ -68,7 +68,7 @@ func (s *Service) SplitAudiobook(ctx context.Context, user *models.User, audiobo
 		if err != nil {
 			return err
 		}
-		a, _, err := reviewAudiobook(r, audiobookID)
+		a, b, err := reviewAudiobook(r, audiobookID)
 		if err != nil {
 			return err
 		}
@@ -76,6 +76,14 @@ func (s *Service) SplitAudiobook(ctx context.Context, user *models.User, audiobo
 			return ErrStillArriving
 		}
 		files := r.inPlayOrder(a)
+		// Chosen to set the Book's details, it's chosen by the Track that
+		// plays first, which goes on setting them as a File of its own.
+		if chosen := r.chosenDetails(b); chosen != nil && *chosen != *b.DetailsFileID && files[0].ID == *chosen {
+			b.DetailsFileID, b.UpdatedAt = chosen, s.now()
+			if _, err := tx.NewUpdate().Model(b).Column("details_file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
 		// The Files it makes keep the order its Tracks played in, which
 		// Positions give once each is a File: its files swap Positions
 		// among themselves, and the Upload's others keep theirs.

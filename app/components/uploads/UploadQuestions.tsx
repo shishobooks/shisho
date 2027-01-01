@@ -19,6 +19,7 @@ import {
   addedType,
   audiobookFiles,
   audiobookOf,
+  audiobookTitle,
   fileTrackRow,
   includedFiles,
   isLibraryTrackRow,
@@ -221,11 +222,10 @@ const CopyQuestion = ({
           Add another copy?
         </>
       }
+      // Named by the Track it's asked of, which a Leave it out keeps.
       title={
         audiobook
-          ? wholeAudiobook
-            ? `${trackName(upload, audiobookFiles(upload, audiobook)[0] ?? file)} and ${formatCount(tracks - 1, "more Track")}`
-            : trackName(upload, file)
+          ? audiobookTitle(trackName(upload, file), tracks)
           : (file.converted_name ?? file.name)
       }
       types={[addedType(file)]}
@@ -372,14 +372,18 @@ const BookQuestion = ({
   );
 };
 
-// The rows as the server has them, kept as the user orders them until the
-// server's change, as when a Track arrives or another answer saves.
+// The rows as the server has them now, in the order the user put them
+// until the server's order changes, as when a Track arrives or another
+// answer saves.
 const useRows = (rows: TrackOrderRow[]) => {
   const key = rows.map((r) => r.key).join(",");
-  const [state, setState] = useState({ key, rows });
-  if (state.key !== key) setState({ key, rows });
-  const ordered = state.key === key ? state.rows : rows;
-  const setOrdered = (next: TrackOrderRow[]) => setState({ key, rows: next });
+  const [state, setState] = useState({ key, order: rows.map((r) => r.key) });
+  if (state.key !== key) setState({ key, order: rows.map((r) => r.key) });
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const ordered =
+    state.key === key ? state.order.flatMap((k) => byKey.get(k) ?? []) : rows;
+  const setOrdered = (next: TrackOrderRow[]) =>
+    setState({ key, order: next.map((r) => r.key) });
   return [ordered, setOrdered] as const;
 };
 
