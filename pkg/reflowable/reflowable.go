@@ -143,9 +143,12 @@ func Open(ctx context.Context, path, fileType, copyType string) (*Book, error) {
 		return book, nil
 	}
 	// Requests opening one book at once, as a reader's opening does, share
-	// one read. It finishes for the others when the one that started it is
-	// canceled.
-	shared, err, _ := reads.Do(fmt.Sprintf("%v", key), func() (any, error) {
+	// one read, which finishes for the others when one of them is canceled.
+	// A canceled request stops waiting for it.
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	shared := reads.DoChan(fmt.Sprintf("%v", key), func() (any, error) {
 		if book := books.get(key); book != nil {
 			return book, nil
 		}
@@ -161,10 +164,15 @@ func Open(ctx context.Context, path, fileType, copyType string) (*Book, error) {
 		books.put(key, book)
 		return book, nil
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case <-ctx.Done():
+		return nil, errors.WithStack(ctx.Err())
+	case result := <-shared:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return result.Val.(*Book), nil
 	}
-	return shared.(*Book), nil
 }
 
 // reads are the Books being read now.

@@ -590,8 +590,14 @@ export default function PageReader({
     const target = clampPage(page);
     if (flow === undefined || target === currentPage) return;
     jumpedRef.current = true;
-    setJumpedFrom((from) => (awayAtJump && from != null ? from : currentPage));
-    setAwayAtJump(true);
+    if (awayAtJump && target === jumpedFrom) {
+      // Back where it jumped from, by another Bookmark: as Back goes.
+      setJumpedFrom(null);
+      setAwayAtJump(false);
+    } else {
+      if (!awayAtJump) setJumpedFrom(currentPage);
+      setAwayAtJump(true);
+    }
     goToPage(target);
   };
   const jumpToAnnotation = (annotation: AnnotationResponse) => {

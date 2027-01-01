@@ -3714,4 +3714,112 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
     );
     expect(screen.getByTestId("location")).toHaveTextContent(/^$/);
   });
+
+  it("offers each of two Highlights on the same words when tapped", async () => {
+    const cfi = "epubcfi(/6/4!/4/2,/1:0,/1:9)";
+    annotations = [
+      annotation({ id: 1, kind: "highlight", color: "pink", cfi, text: "One" }),
+      annotation({ id: 2, kind: "highlight", color: "blue", cfi, text: "One" }),
+    ];
+    const view = await openBook();
+    await vi.waitFor(() => expect(view.addAnnotation).toHaveBeenCalled());
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = "<p>One two three</p>";
+    const hit = {
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 10,
+        right: 60,
+        bottom: 30,
+        width: 50,
+        height: 20,
+        x: 10,
+        y: 10,
+      }),
+    };
+    (
+      view as unknown as { renderer: { getContents: () => unknown[] } }
+    ).renderer.getContents = () => [
+      { doc, index: 1, overlayer: { hitTestAll: () => [[cfi, hit]] } },
+    ];
+    act(() => {
+      view.dispatchEvent(
+        new CustomEvent("load", { detail: { doc, index: 1 } }),
+      );
+    });
+    act(() => {
+      doc
+        .querySelector("p")!
+        .dispatchEvent(
+          new MouseEvent("click", { bubbles: true, clientX: 20, clientY: 20 }),
+        );
+    });
+
+    const popover = await screen.findByRole("dialog", { name: "Highlight" });
+    expect(
+      within(popover).getByText("These highlights overlap. Choose one."),
+    ).toBeVisible();
+    expect(
+      within(popover).getAllByRole("button", { name: /One/ }),
+    ).toHaveLength(2);
+    frame.remove();
+  });
+
+  it("saves nothing going back after a Bookmark took it home", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/10!/4/2/1:0)",
+        text: "A lighthouse stood",
+      }),
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/2!/4/2/1:5)",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      // A Bookmark on the first screen lands on that screen.
+      relocate(
+        view,
+        target === "epubcfi(/6/2!/4/2/1:5)"
+          ? "epubcfi(/6/2!/4/2,/1:0,/1:40)"
+          : target,
+        "navigation",
+      );
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    const goTo = async (name: RegExp) => {
+      await u.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      const sheet = await screen.findByRole("dialog", {
+        name: "Bookmarks and Highlights",
+      });
+      await u.click(within(sheet).getByRole("button", { name }));
+      await act(async () => {});
+    };
+
+    await goTo(/Go to bookmark "A lighthouse/);
+    await goTo(/Go to bookmark "The gulls/);
+    const back = screen.getByRole("button", {
+      name: "Back to previous location",
+    });
+    await vi.waitFor(() => expect(back).toBeEnabled());
+    await u.click(back);
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
 });

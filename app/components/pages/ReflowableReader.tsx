@@ -472,20 +472,28 @@ export default function ReflowableReader({
   const [noteOpen, setNoteOpen] = useState(false);
   // The CFI range of what the screen shows.
   const [shownCfi, setShownCfi] = useState<string | null>(null);
-  // A jump to an Annotation takes the reader away from reading until it
-  // turns a page there or comes back home, the place it jumped from: no
-  // move saves meanwhile, not the jump's, nor Back's or Forward's among the
-  // places it jumped to, and no reading time counts. skipMoveRef is set
-  // while one of those moves lands.
+  // A jump to an Annotation starts a detour, which lasts until the reader
+  // moves on its own, as by turning a page: no move saves meanwhile, not
+  // the jump's, nor Back's or Forward's among the places the detour went,
+  // and while the reader isn't home, where it jumped from, no reading time
+  // counts. skipMoveRef is set while one of those moves lands.
   const skipMoveRef = useRef(false);
   const homeRef = useRef<string | null>(null);
+  // How many steps Back and Forward can take within the detour.
+  const detourBackRef = useRef(0);
+  const detourForwardRef = useRef(0);
   const [away, setAwayState] = useState(false);
-  // Back came home, so Forward goes away again, until the reader moves.
-  const forwardAwayRef = useRef(false);
-  const leave = useCallback((home: string | null) => {
-    homeRef.current = home;
-    setAwayState(home != null);
+  const awayRef = useRef(false);
+  const setAwayNow = useCallback((value: boolean) => {
+    awayRef.current = value;
+    setAwayState(value);
   }, []);
+  const endDetour = useCallback(() => {
+    homeRef.current = null;
+    detourBackRef.current = 0;
+    detourForwardRef.current = 0;
+    setAwayNow(false);
+  }, [setAwayNow]);
   // An Annotation the page was opened at, as the Book page links to one.
   // It's taken from the URL once, so a reload opens at the saved place.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -522,67 +530,67 @@ export default function ReflowableReader({
     [annotations, shownCfi],
   );
 
-  const here = useCallback(
-    () =>
-      (viewRef.current as FoliateBookView | null)?.lastLocation?.cfi ?? null,
-    [],
-  );
-  // Runs a move that doesn't save, then settles whether the reader is away
-  // or home.
-  const quietly = useCallback(
-    async (go: () => Promise<unknown>, home: string | null) => {
-      skipMoveRef.current = true;
-      try {
-        await go();
-      } finally {
-        skipMoveRef.current = false;
-      }
-      const now = here();
-      leave(home != null && now !== home ? home : null);
-      return now;
-    },
-    [leave, here],
-  );
-
   const jumpToAnnotation = useCallback(
     (cfi: string) => {
       const view = viewRef.current as FoliateBookView | null;
-      const home = homeRef.current ?? here();
-      forwardAwayRef.current = false;
-      jump(() => quietly(async () => view?.goTo?.(cfi), home)).catch(
-        (err: unknown) => {
+      const before = {
+        home: homeRef.current,
+        away: awayRef.current,
+      };
+      const home = before.home ?? view?.lastLocation?.cfi ?? null;
+      homeRef.current = home;
+      // Away from when it's asked for, however long the section takes.
+      setAwayNow(home != null && !onScreen(cfi, home));
+      jump(async () => {
+        skipMoveRef.current = true;
+        try {
+          await view?.goTo?.(cfi);
+        } finally {
+          skipMoveRef.current = false;
+        }
+      })
+        .then((recorded) => {
+          if (!recorded) return;
+          detourBackRef.current += 1;
+          detourForwardRef.current = 0;
+        })
+        .catch((err: unknown) => {
           console.warn("ReflowableReader: couldn't jump", err);
-        },
-      );
+          homeRef.current = before.home;
+          setAwayNow(before.away);
+        });
     },
-    [jump, quietly, here],
+    [jump, setAwayNow],
   );
 
-  const {
-    goBack: historyBack,
-    goBackThen,
-    goForward: historyForward,
-  } = locations;
-  const { goForwardThen } = locations;
-  const goBack = useCallback(() => {
-    const home = homeRef.current;
-    if (home == null) {
-      historyBack();
-      return;
-    }
-    void quietly(goBackThen, home).then((now) => {
-      if (now === home) forwardAwayRef.current = true;
-    });
-  }, [historyBack, goBackThen, quietly]);
-  const goForward = useCallback(() => {
-    const home = homeRef.current ?? (forwardAwayRef.current ? here() : null);
-    if (home == null) {
-      historyForward();
-      return;
-    }
-    forwardAwayRef.current = false;
-    void quietly(goForwardThen, home);
-  }, [historyForward, goForwardThen, quietly, here]);
+  // Back or Forward within a detour saves nothing, and is home again only
+  // at the place the detour started from. Whether it's within one is
+  // settled once the moves before it have landed.
+  const { goBackThen, goForwardThen } = locations;
+  const detourMove = useCallback(
+    (direction: "back" | "forward") => {
+      const [from, to] =
+        direction === "back"
+          ? [detourBackRef, detourForwardRef]
+          : [detourForwardRef, detourBackRef];
+      const step = { home: null as string | null };
+      const prepare = () => {
+        step.home = from.current > 0 ? homeRef.current : null;
+        skipMoveRef.current = step.home != null;
+      };
+      const go = direction === "back" ? goBackThen : goForwardThen;
+      void go(prepare).then((target) => {
+        skipMoveRef.current = false;
+        if (step.home == null || target == null) return;
+        from.current -= 1;
+        to.current += 1;
+        setAwayNow(target !== step.home);
+      });
+    },
+    [goBackThen, goForwardThen, setAwayNow],
+  );
+  const goBack = useCallback(() => detourMove("back"), [detourMove]);
+  const goForward = useCallback(() => detourMove("forward"), [detourMove]);
 
   // Time making, editing, or jumping among Annotations isn't reading.
   useEffect(() => {
@@ -683,8 +691,7 @@ export default function ReflowableReader({
     let cancelled = false;
     setBookReady(false);
     resetLocations();
-    leave(null);
-    forwardAwayRef.current = false;
+    endDetour();
     setRtl(false);
     setLoadError(null);
 
@@ -821,7 +828,7 @@ export default function ReflowableReader({
     lengthsSettled,
     opened,
     resetLocations,
-    leave,
+    endDetour,
   ]);
 
   // A book read by part can't go on once a read fails for good: the server's
@@ -1374,9 +1381,8 @@ export default function ReflowableReader({
       ) {
         return;
       }
-      // A move of the reader's own ends being away.
-      forwardAwayRef.current = false;
-      if (homeRef.current != null) leave(null);
+      // A move of the reader's own ends a detour.
+      if (homeRef.current != null) endDetour();
       moved({
         cfi: detail.cfi,
         percentage: detail.fraction ?? 0,
@@ -1391,7 +1397,7 @@ export default function ReflowableReader({
 
     view.addEventListener("relocate", handleRelocate);
     return () => view.removeEventListener("relocate", handleRelocate);
-  }, [bookReady, moved, leave]);
+  }, [bookReady, moved, endDetour]);
 
   // Push the display settings to foliate. foliate re-lays out the section
   // and returns to the same place, which it reports as an "anchor" relocate.

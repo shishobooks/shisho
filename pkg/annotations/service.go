@@ -171,11 +171,12 @@ func lock(ctx context.Context, tx bun.Tx, userID int) error {
 // the create is newer than the delete; an older one is taken in and
 // ignored, returning nil. created reports whether it made one.
 func (svc *Service) Create(ctx context.Context, userID int, file *File, source Source, in Create) (annotation *models.Annotation, created bool, err error) {
-	// A record sent again gets what it made, even when the File has since
-	// changed so that it couldn't be made again.
+	// A record sent again gets what it made, or nothing when it was deleted
+	// since, even when the File has changed so that it couldn't be made
+	// again. The transaction below decides again for a write meanwhile.
 	if source.ID != "" {
-		existing, err := svc.FindBySource(ctx, userID, file.ID, source)
-		if err != nil || existing != nil {
+		existing, settled, err := svc.sentBefore(ctx, userID, file.ID, source, svc.at(in.MadeAt))
+		if err != nil || settled {
 			return existing, false, err
 		}
 	}
@@ -238,6 +239,33 @@ func (svc *Service) Create(ctx context.Context, userID int, file *File, source S
 		return nil, false, err
 	}
 	return annotation, created, nil
+}
+
+// sentBefore settles a create of source's record made at made without
+// building it: the Annotation a create sent before made, or nil when a
+// delete since wins. settled is false when it must be made.
+func (svc *Service) sentBefore(ctx context.Context, userID, fileID int, source Source, made time.Time) (annotation *models.Annotation, settled bool, err error) {
+	record := &models.AnnotationSource{}
+	err = svc.db.NewSelect().Model(record).
+		Where("ans.user_id = ? AND ans.source = ? AND IFNULL(ans.device_id, 0) = ? AND ans.file_id = ? AND ans.source_id = ?",
+			userID, source.Name, deviceKey(source.DeviceID), fileID, source.ID).
+		Scan(ctx)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, errors.WithStack(err)
+	case record.AnnotationID != nil:
+		existing := &models.Annotation{}
+		err := svc.db.NewSelect().Model(existing).Where("an.id = ?", *record.AnnotationID).Scan(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		return existing, err == nil, errors.WithStack(err)
+	case record.DeletedAt != nil && !made.After(*record.DeletedAt):
+		return nil, true, nil
+	}
+	return nil, false, nil
 }
 
 func deviceKey(id *int) int {

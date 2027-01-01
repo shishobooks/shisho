@@ -1502,6 +1502,33 @@ describe("PageReader bookmarks", () => {
     expect(pageSaves()).toEqual([]);
   });
 
+  it("is home again when a Bookmark takes it back where it jumped from", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 7), pageBookmark(2, 2)];
+    renderReader(10);
+    const goTo = async (name: RegExp) => {
+      await user.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      await user.click(screen.getByRole("button", { name }));
+    };
+
+    await goTo(/Go to bookmark on page 8/);
+    await goTo(/Go to bookmark on page 3/);
+
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Back to page/ })).toBeNull();
+    // Reading there counts again.
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(position.saves).toEqual([
+      expect.objectContaining({ session: expect.anything() }),
+    ]);
+  });
+
   it("counts no reading time with the list open or at a page jumped to", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     position.savedPage = 2;

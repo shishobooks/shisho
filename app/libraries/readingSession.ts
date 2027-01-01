@@ -19,7 +19,8 @@ const MAX_SITTING_MS = 24 * 60 * 60 * 1000;
 
 // Why a session ended. "close" is the page unloading, so whoever delivers
 // it needs a request that survives unload.
-export type SessionEndReason = "idle" | "hidden" | "close" | "stop" | "paused";
+export type SessionEndReason =
+  "idle" | "hidden" | "close" | "stop" | "paused" | "away";
 
 // What counts as time spent: "activity" is a visible page with recent input,
 // for reading; "playback" is audio playing, whatever the tab is doing.
@@ -49,15 +50,6 @@ interface OpenSession {
 // The time a visit to one page counts for.
 const pageTime = (ms: number) =>
   ms < MIN_PAGE_MS ? 0 : Math.min(ms, MAX_PAGE_MS);
-
-// The page while the reader is away from reading (setAway), which counts
-// nothing.
-const AWAY = "\u0000away";
-
-// The time a visit to page counts for, or none before the first page shows
-// and while away.
-const visitTime = (page: string | null, ms: number) =>
-  page === null || page === AWAY ? 0 : pageTime(ms);
 
 interface Sitting {
   startedAt: number;
@@ -145,12 +137,14 @@ export class ReadingSessionTracker {
   }
 
   // The reader is away from reading, or back, as it is while making or
-  // jumping to a Bookmark or Highlight: time spent away isn't reading.
-  // Coming back starts the page's visit over.
+  // jumping to a Bookmark or Highlight. Going away ends the session, so
+  // time away can't stretch one, and no session runs until the reader is
+  // back.
   setAway(away: boolean) {
     if (this.away === away) return;
     this.away = away;
-    this.recordActivity();
+    if (away) this.end("away", Date.now());
+    else this.recordActivity();
   }
 
   // This sitting of listening so far, or null before anything has played.
@@ -167,13 +161,14 @@ export class ReadingSessionTracker {
   recordActivity = () => {
     if (
       !this.started ||
+      this.away ||
       this.options.timing === "playback" ||
       document.visibilityState !== "visible"
     ) {
       return;
     }
     const now = Date.now();
-    const page = this.away ? AWAY : this.options.getPage();
+    const page = this.options.getPage();
     if (!this.session) {
       this.session = {
         startedAt: now,
@@ -188,8 +183,7 @@ export class ReadingSessionTracker {
     if (page !== session.page) {
       // Before the first page shows, the File was loading.
       if (session.page === null) session.startedAt = now;
-      else
-        session.countedMs += visitTime(session.page, now - session.pageSince);
+      else session.countedMs += pageTime(now - session.pageSince);
       session.page = page;
       session.pageSince = now;
     }
@@ -199,7 +193,7 @@ export class ReadingSessionTracker {
     this.idleTimer = setTimeout(() => {
       this.end(
         "idle",
-        session.page === null || session.page === AWAY
+        session.page === null
           ? session.lastActivityAt
           : Math.max(session.lastActivityAt, session.pageSince + MAX_PAGE_MS),
       );
@@ -231,8 +225,9 @@ export class ReadingSessionTracker {
     let duration: number | undefined;
     if (this.options.timing !== "playback") {
       const countedMs =
-        session.countedMs +
-        visitTime(session.page, endedAt - session.pageSince);
+        session.page === null
+          ? session.countedMs
+          : session.countedMs + pageTime(endedAt - session.pageSince);
       duration = Math.round(countedMs / 1000);
       if (duration === 0) return;
     }

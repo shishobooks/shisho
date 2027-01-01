@@ -497,6 +497,9 @@ func TestRetriedCreateChangesNothing(t *testing.T) {
 	rec = a.do(http.MethodPost, fmt.Sprintf("/files/%d/annotations", file.ID), body)
 	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Empty(t, a.list(file.ID).Annotations)
+	// So it does once the File changed so that its place is gone.
+	rec = a.do(http.MethodPost, fmt.Sprintf("/files/%d/annotations", file.ID), moved)
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 
 	// The same id made again since is a new Annotation.
 	body["made_at"] = time.Now()

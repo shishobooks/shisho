@@ -105,7 +105,26 @@ describe("ReadingSessionTracker", () => {
     vi.advanceTimersByTime(40_000);
     setVisibility("hidden");
 
-    expect(ended.map((e) => e.session.duration)).toEqual([30 + 20]);
+    // Each stretch of reading is a session of its own, so time spent
+    // away, as past midnight, can't stretch one across it.
+    expect(ended).toEqual([
+      {
+        session: expect.objectContaining({
+          started_at: at(0),
+          ended_at: at(30_000),
+          duration: 30,
+        }),
+        reason: "away",
+      },
+      {
+        session: expect.objectContaining({
+          started_at: at(150_000),
+          ended_at: at(170_000),
+          duration: 20,
+        }),
+        reason: "away",
+      },
+    ]);
   });
 
   it("counts nothing for a page left within five seconds", () => {

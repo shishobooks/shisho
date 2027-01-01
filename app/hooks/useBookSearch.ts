@@ -33,7 +33,7 @@ export type SearchableBook = Pick<
 export type SearchJump = (
   go: () => Promise<unknown>,
   group: object,
-) => Promise<void>;
+) => Promise<unknown>;
 
 export interface SearchResult {
   cfi: string;

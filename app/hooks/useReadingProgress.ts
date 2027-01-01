@@ -218,7 +218,9 @@ export const useReadingProgress = (
         const screen = getScreenRef.current?.();
         return screen != null ? `s:${screen}` : pageOf(current);
       },
-      onSessionEnd: (session, reason) => save(session, reason !== "idle"),
+      // Only a session ending as the page goes has to outlive it.
+      onSessionEnd: (session, reason) =>
+        save(session, reason !== "idle" && reason !== "away"),
     });
     trackerRef.current = tracker;
     // Registered after the tracker's, so a session ending on hide or close
