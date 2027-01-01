@@ -242,6 +242,16 @@ final class ReadingCalendarRefreshStoreTests: XCTestCase {
         XCTAssertEqual(CalendarLayout.sessionLine(sessions[0], times: "12:00 PM to 12:21 PM", rest: ["21m"]), "21m")
     }
 
+    /// Reading Stats open on this year in the server's zone, where this
+    /// device's reading counts: 9:30 PM on New Year's Eve in the scheme's
+    /// zone, Chicago, is already 2027 in UTC.
+    func testThisYearIsTheServersYear() throws {
+        let eve = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T03:30:00Z"))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.thisYear($0, now: eve) }, 2027, "the copy names UTC")
+        try store.saveStats(stats(zone: "America/Chicago"), year: nil, fetchedAt: Date())
+        XCTAssertEqual(try store.pool.read { try CatalogStore.thisYear($0, now: eve) }, 2026)
+    }
+
     func testReadingStatsInAnotherTimeZoneDropEveryCopy() throws {
         try store.saveCalendar(Shishoapp.StatsCalendarResponse(year: 2027, month: 1), key: .month(year: 2027, month: 1), fetchedAt: start)
         try store.saveCalendar(Shishoapp.StatsDayResponse(day: "2027-01-15", timeZone: "UTC"), key: .day("2027-01-15"), fetchedAt: start)

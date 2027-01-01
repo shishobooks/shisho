@@ -82,6 +82,7 @@ import com.shishobooks.shisho.core.StatsFinishedFilter
 import com.shishobooks.shisho.core.StatsLayout
 import com.shishobooks.shisho.core.StatsRules
 import com.shishobooks.shisho.core.stats
+import com.shishobooks.shisho.core.thisYear
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -106,9 +107,14 @@ private enum class StatsView { Overview, Calendar }
 @Composable
 fun ReadingStatsScreen() {
     val model = LocalModel.current
-    val thisYear = remember { LocalDate.now().year }
+    // This year as the server dates reading (thisYear), the phone's own
+    // before it's read.
+    val currentYear = observed("thisYear") { thisYear(it) }.value ?: LocalDate.now().year
+    // The range picked, null for all time, once one is.
+    var picked by rememberSaveable { mutableStateOf(false) }
+    var pickedYear by rememberSaveable { mutableStateOf<Int?>(null) }
     // The year shown, or null for all time. This year at first, as on the web.
-    var year by rememberSaveable { mutableStateOf<Int?>(thisYear) }
+    val year = if (picked) pickedYear else currentYear
     var view by rememberSaveable { mutableStateOf(StatsView.Overview) }
     val deviceId = model.session?.account?.deviceId.orEmpty()
     val found by observed("stats", year, deviceId) { Read(stats(it, year?.toLong(), deviceId)) }
@@ -130,7 +136,10 @@ fun ReadingStatsScreen() {
     PushedPage(
         text(R.string.reading_stats),
         // The range is the Overview's; the Calendar has its own pickers.
-        actions = { if (view == StatsView.Overview) RangePicker(year, StatsLayout.years(shown?.stats?.years.orEmpty(), thisYear, year)) { year = it } },
+        actions = { if (view == StatsView.Overview) RangePicker(year, StatsLayout.years(shown?.stats?.years.orEmpty(), currentYear, year)) {
+            picked = true
+            pickedYear = it
+        } },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val columns = if (maxWidth >= 600.dp) 3 else 2

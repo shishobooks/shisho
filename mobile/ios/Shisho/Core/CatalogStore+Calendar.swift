@@ -237,6 +237,16 @@ extension CatalogStore {
         try statsZone(db).flatMap(TimeZone.init(identifier:)) ?? .current
     }
 
+    /// This year in the zone the server dates reading in (calendarZone),
+    /// which is the year Reading Stats open on, as the web picks it. The
+    /// phone's own year can be another near New Year, and this device's
+    /// reading would then count in a year the Overview doesn't show.
+    static func thisYear(_ db: Database, now: Date = Date()) throws -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try calendarZone(db)
+        return calendar.component(.year, from: now)
+    }
+
     /// The time zone the newest copy of Reading Stats names, as the server
     /// wrote it, or nil before any copy.
     static func statsZone(_ db: Database) throws -> String? {

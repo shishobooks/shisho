@@ -16,8 +16,14 @@ import SwiftUI
 struct ReadingStatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The range picked, nil for all time, or nil itself before one is.
+    @State private var picked: Int??
+    /// This year as the server dates reading (CatalogStore.thisYear), nil
+    /// before it's read.
+    @State private var thisYear: Int?
     /// The year shown, or nil for all time. This year at first, as on the web.
-    @State private var year: Int? = Calendar.current.component(.year, from: Date())
+    private var year: Int? { picked ?? currentYear }
+    private var currentYear: Int { thisYear ?? Calendar.current.component(.year, from: Date()) }
     @State private var stats: ReadingStats??
     @State private var loading = false
     @State private var tab = Tab.overview
@@ -69,6 +75,9 @@ struct ReadingStatsView: View {
             if !calendar {
                 ToolbarItem(placement: .topBarTrailing) { rangePicker }
             }
+        }
+        .observing(model.session?.store, id: "thisYear", into: $thisYear) { db in
+            try CatalogStore.thisYear(db)
         }
         .observing(model.session?.store, id: year, into: $stats) { [year, deviceID = model.session?.account.deviceID ?? ""] db in
             try CatalogStore.stats(db, year: year, ownDeviceID: deviceID)
@@ -125,8 +134,7 @@ struct ReadingStatsView: View {
 
     private var years: [Int] {
         var years = (stats ?? nil)?.stats.years ?? []
-        let now = Calendar.current.component(.year, from: Date())
-        if !years.contains(now) { years.append(now) }
+        if !years.contains(currentYear) { years.append(currentYear) }
         if let year, !years.contains(year) { years.append(year) }
         return years.sorted(by: >)
     }
@@ -135,7 +143,7 @@ struct ReadingStatsView: View {
     /// lists them.
     private var rangePicker: some View {
         Menu {
-            Picker(String(localized: "Range"), selection: $year) {
+            Picker(String(localized: "Range"), selection: Binding(get: { year }, set: { picked = .some($0) })) {
                 ForEach(years, id: \.self) { year in
                     Text(verbatim: String(year)).tag(Int?.some(year))
                 }

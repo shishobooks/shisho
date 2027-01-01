@@ -2,7 +2,6 @@ package com.shishobooks.shisho.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import java.time.LocalDate
 import java.util.Collections
 import kotlin.coroutines.coroutineContext
 
@@ -29,8 +28,8 @@ class SyncEngine(
      * null when it ends.
      */
     private val onProgress: suspend (FeedProgress?) -> Unit = {},
-    /** This year, for the Reading Stats every sync fetches. */
-    private val thisYear: () -> Long = { LocalDate.now().year.toLong() },
+    /** This year as the server dates reading, for the Reading Stats every sync fetches. */
+    private val thisYear: suspend () -> Long = { store.read { com.shishobooks.shisho.core.thisYear(it) }.toLong() },
     /**
      * Fetches the pages of downloaded CBZs from a server that lists them
      * apart from the feed, which then leaves them out.
@@ -117,17 +116,23 @@ class SyncEngine(
     suspend fun fetchStats() {
         val ranges = store.statsRanges().toMutableSet<Long?>()
         ranges += null
-        ranges += thisYear()
         ranges += synchronized(wantedYears) { wantedYears.toList() }
-        for (year in ranges.sortedBy { it ?: 0 }) {
-            val began = nowSeconds()
-            val stats = client.stats(year)
-            coroutineContext.ensureActive()
-            store.saveStats(stats, year, began)
-            if (year != null) wantedYears -= year
-        }
+        for (year in ranges.sortedBy { it ?: 0 }) fetchStats(year)
+        // This year as the server dates reading, in the zone the copies just
+        // fetched name, so even the first sync has the year the Overview
+        // opens on.
+        val year = thisYear()
+        if (year !in ranges) fetchStats(year)
         refreshCalendar()
         store.statsCaughtUp()
+    }
+
+    private suspend fun fetchStats(year: Long?) {
+        val began = nowSeconds()
+        val stats = client.stats(year)
+        coroutineContext.ensureActive()
+        store.saveStats(stats, year, began)
+        if (year != null) wantedYears -= year
     }
 
     /**
