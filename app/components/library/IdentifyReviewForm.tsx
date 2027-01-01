@@ -91,6 +91,7 @@ import {
   BOOK_FIELDS,
   bookFieldSources,
   coverChoice,
+  coverPageOf,
   coverSources,
   currentValues,
   fieldDisabledFor,
@@ -506,15 +507,21 @@ export function IdentifyReviewForm({
   // The covers side by side, large; a page as a large thumbnail. The
   // current cover's page is drawn as the new one is, not as the cover made
   // from it on import, so the two compare alike.
-  const [comparingCovers, setComparingCovers] = useState(false);
+  // The button that opened it, while it's open.
+  const [comparingCovers, setComparingCovers] = useState<HTMLElement | null>(
+    null,
+  );
   const newCoverLargeUrl =
     file && isPageBasedCoverChoice && newCoverPage != null
       ? filePageUrl(file, newCoverPage, pageThumbnailSize(1024))
       : newCoverPreviewUrl;
-  const currentCoverIsPage = isPageBasedCoverChoice && currentCoverPage != null;
+  const currentCoverDrawnPage = isPageBasedCoverChoice
+    ? coverPageOf(file)
+    : undefined;
+  const currentCoverIsPage = currentCoverDrawnPage !== undefined;
   const currentCoverLargeUrl =
-    file && currentCoverIsPage
-      ? filePageUrl(file, currentCoverPage, pageThumbnailSize(1024))
+    file && currentCoverDrawnPage !== undefined
+      ? filePageUrl(file, currentCoverDrawnPage, pageThumbnailSize(1024))
       : currentCoverUrl;
   const currentCover = useImageDimensions(
     isPageBasedCoverChoice ? undefined : currentCoverUrl,
@@ -1644,7 +1651,7 @@ export function IdentifyReviewForm({
                       newCoverLargeUrl && (
                         <Button
                           className="h-6 px-2 text-xs"
-                          onClick={() => setComparingCovers(true)}
+                          onClick={(e) => setComparingCovers(e.currentTarget)}
                           size="sm"
                           variant="ghost"
                         >
@@ -1755,7 +1762,8 @@ export function IdentifyReviewForm({
                         page: isPageBasedCoverChoice,
                       },
                     ]}
-                    onOpenChange={(o) => !o && setComparingCovers(false)}
+                    onOpenChange={(o) => !o && setComparingCovers(null)}
+                    opener={comparingCovers}
                     title={book.title}
                   />
                 )}

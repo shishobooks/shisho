@@ -80,7 +80,7 @@ describe("CoverViewer", () => {
       <CoverViewer images={[images[0]]} onOpenChange={() => {}} title="Dune" />,
     );
     const img = screen.getByAltText("Dune current cover");
-    const box = img.closest("[data-zoom-box]") as HTMLElement;
+    const box = screen.getByTestId("cover-zoom-box");
     expect(box).not.toBeNull();
     // The box is 400 × 600 at the window's corner. The image fits its
     // height, centered, until zoomed to twice that.

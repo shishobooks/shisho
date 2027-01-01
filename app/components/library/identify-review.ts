@@ -8,6 +8,8 @@ import type {
 } from "@/hooks/queries/plugins";
 import { isPageBasedFileType } from "@/libraries/utils";
 import {
+  DataSourceExistingCover,
+  DataSourceManual,
   SourceIntentPlugin,
   SourceIntentUser,
   SourcesKeyFileName,
@@ -405,6 +407,20 @@ export function identifyDefaults(
 export type IdentifyDefaults = ReturnType<typeof identifyDefaults>;
 
 /** Where a proposed cover comes from: a URL, or a page of a page-based File. */
+/**
+ * The page a file's cover is drawn from, when it's drawn from one: not an
+ * image the user gave it or one found beside the file, which keep the
+ * page they replaced.
+ */
+export const coverPageOf = (
+  file: Pick<File, "cover_page" | "cover_source"> | undefined,
+): number | undefined =>
+  file?.cover_page != null &&
+  file.cover_source !== DataSourceManual &&
+  file.cover_source !== DataSourceExistingCover
+    ? file.cover_page
+    : undefined;
+
 export function coverSources(
   file: File | undefined,
   result: PluginSearchResult,

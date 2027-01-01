@@ -3330,6 +3330,50 @@ describe("UploadPage metadata", () => {
     );
   });
 
+  it("compares a PDF's cover found beside it as the image it is", async () => {
+    const { found, upload, matches, preview } = epubAndPdf();
+    matches[1] = {
+      ...matches[1],
+      reviewed: true,
+      results: { results: [{ ...found, cover_page: 2 }], total_plugins: 1 },
+    };
+    const pdfPreview = {
+      ...preview,
+      files: [
+        preview.files[0],
+        {
+          ...preview.files[1],
+          cover_image_filename: "Dune.pdf.cover.jpg",
+          cover_source: "existing_cover",
+          cover_page: 0,
+          page_count: 10,
+        },
+      ],
+    };
+    const { user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? matches
+          : path === "/uploads/current/books/1/preview"
+            ? pdfPreview
+            : undefined,
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Compare each file" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "PDF" })).getByRole("button", {
+        name: "View the PDF's current cover larger",
+      }),
+    );
+    const viewer = screen.getByRole("dialog", { name: /^Dune · PDF/ });
+    expect(
+      within(viewer).getByAltText("PDF current cover").getAttribute("src"),
+    ).not.toMatch(/\/pages\//);
+  });
+
   it("starts Review on the first file not accepted, found or not, and keeps its search", async () => {
     const { found, upload, matches, preview } = epubAndPdf();
     const { user } = renderPage({

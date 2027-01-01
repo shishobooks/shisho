@@ -51,12 +51,18 @@ const CoverViewer = ({
   title,
   images,
   start,
+  opener,
   onOpenChange,
 }: {
   title: string;
   images: CoverViewerImage[];
   /** The image to zoom into first, else every image side by side. */
   start?: number;
+  /**
+   * What opened the viewer, which focus goes back to. Else what had focus
+   * on opening, which a click in Safari doesn't give the button clicked.
+   */
+  opener?: HTMLElement | null;
   onOpenChange: (open: boolean) => void;
 }) => {
   const [focused, setFocusedState] = useState<number | null>(() =>
@@ -65,11 +71,13 @@ const CoverViewer = ({
   const [zoom, setZoomState] = useState(1);
   const [sizes, setSizes] = useState<Record<string, string>>({});
   // Opened without a trigger, Radix would leave focus on the page.
-  const [opener] = useState<RefObject<HTMLElement | null>>(() => ({
+  const [returnFocus] = useState<RefObject<HTMLElement | null>>(() => ({
     current:
-      document.activeElement instanceof HTMLElement
+      opener ??
+      (document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
         ? document.activeElement
-        : null,
+        : null),
   }));
   const box = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -89,8 +97,8 @@ const CoverViewer = ({
       boxY: py - b.top,
     };
   };
-  const setZoom = (next: number, at: ZoomAnchor | null = anchorAt()) => {
-    anchor.current = next > 1 ? at : null;
+  const setZoom = (next: number, at?: ZoomAnchor | null) => {
+    anchor.current = next > 1 ? (at === undefined ? anchorAt() : at) : null;
     setZoomState(next);
   };
   useLayoutEffect(() => {
@@ -128,7 +136,7 @@ const CoverViewer = ({
     <Dialog onOpenChange={onOpenChange} open>
       <DialogContent
         className="max-h-[95vh] w-[min(95vw,72rem)] max-w-none sm:max-w-none"
-        returnFocusRef={opener}
+        returnFocusRef={returnFocus}
       >
         <DialogHeader>
           <DialogTitle className="break-words">
@@ -199,7 +207,7 @@ const CoverViewer = ({
                     ? "overflow-auto"
                     : "flex items-center justify-center overflow-hidden",
                 )}
-                data-zoom-box
+                data-testid="cover-zoom-box"
                 ref={box}
               >
                 <Button
@@ -236,7 +244,8 @@ const CoverViewer = ({
           ) : (
             <div className="grid grid-cols-2 gap-4">
               {images.map((img, i) => (
-                <figure className="min-w-0 space-y-2" key={img.src}>
+                // By place: the two can be one image, as a page kept.
+                <figure className="min-w-0 space-y-2" key={i}>
                   <Button
                     aria-label={`Zoom into ${img.label.toLowerCase()}`}
                     className="group flex h-[65vh] w-full cursor-zoom-in items-center justify-center"

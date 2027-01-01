@@ -19,6 +19,7 @@ import CoverImage from "@/components/library/CoverImage";
 import CoverViewer, {
   type CoverViewerImage,
 } from "@/components/library/CoverViewer";
+import { coverPageOf } from "@/components/library/identify-review";
 import { pluginFailureReason } from "@/components/library/identify-utils";
 import { ConfidenceBadge } from "@/components/library/IdentifySearch";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
@@ -221,6 +222,7 @@ const useFileViews = ({
         (x) => x.match.upload_file_id === match.upload_file_id,
       )?.payload;
       const fields = (payload?.fields ?? {}) as { cover_page?: number };
+      const currentPage = coverPageOf(file);
       return {
         match,
         file,
@@ -232,8 +234,8 @@ const useFileViews = ({
         currentCoverLarge:
           file?.cover_image_filename &&
           fields.cover_page != null &&
-          file.cover_page != null
-            ? pageUrl(file, file.cover_page, pageThumbnailSize(VIEWER_COVER_PX))
+          currentPage !== undefined
+            ? pageUrl(file, currentPage, pageThumbnailSize(VIEWER_COVER_PX))
             : undefined,
         newCover: payload
           ? payloadCover(file, payload, pageUrl, TABLE_COVER_PX)
@@ -300,7 +302,16 @@ const useFileViews = ({
 // The card
 // ---------------------------------------------------------------------------
 
-type Viewer = { title: string; images: CoverViewerImage[]; start?: number };
+type Viewer = {
+  title: string;
+  images: CoverViewerImage[];
+  start?: number;
+  /** The cover clicked, which focus goes back to. */
+  opener: HTMLElement;
+};
+
+/** Opens a cover larger: the one at src, from the button opener. */
+type OpenCover = (src: string, opener: HTMLElement) => void;
 
 /** A Book the Upload adds, with what its Files' matches change. */
 export const ReviewRow = ({
@@ -401,9 +412,10 @@ export const ReviewRow = ({
         <BookCover
           cover={cover}
           loading={preview.isLoading}
-          onOpen={(src) =>
+          onOpen={(src, opener) =>
             setViewer({
               title,
+              opener,
               images: [
                 {
                   label: "Cover",
@@ -514,8 +526,13 @@ export const ReviewRow = ({
               book={book}
               canReview={canReview}
               key={v.match.upload_file_id}
-              onCover={(images, start) =>
-                setViewer({ title: `${title} · ${v.label}`, images, start })
+              onCover={(images, start, opener) =>
+                setViewer({
+                  title: `${title} · ${v.label}`,
+                  images,
+                  start,
+                  opener,
+                })
               }
               onMore={() => openReview(v.match.upload_file_id)}
               upload={upload}
@@ -528,6 +545,7 @@ export const ReviewRow = ({
         <CoverViewer
           images={viewer.images}
           onOpenChange={(o) => !o && setViewer(null)}
+          opener={viewer.opener}
           start={viewer.start}
           title={viewer.title}
         />
@@ -560,7 +578,7 @@ const BookCover = ({
     page: boolean;
   };
   loading: boolean;
-  onOpen: (src: string) => void;
+  onOpen: OpenCover;
 }) => (
   // One width for every card, a square cover shorter, so titles line up.
   <div className="relative w-16 shrink-0 sm:w-[5.35rem]">
@@ -604,7 +622,7 @@ const Thumb = ({
   /** A cover the server keeps, asked for as a thumbnail its box's size. */
   stored?: boolean;
   className: string;
-  onOpen: (src: string) => void;
+  onOpen: OpenCover;
 }) =>
   src ? (
     <Button
@@ -613,7 +631,7 @@ const Thumb = ({
         "block shrink-0 cursor-zoom-in overflow-hidden rounded-sm border bg-muted transition hover:ring-2 hover:ring-primary/50",
         className,
       )}
-      onClick={() => onOpen(src)}
+      onClick={(e) => onOpen(src, e.currentTarget)}
       variant="unstyled"
     >
       {stored ? (
@@ -1184,7 +1202,11 @@ const FileCompare = ({
   book: UploadBookResponse;
   view: FileView;
   canReview: boolean;
-  onCover: (images: CoverViewerImage[], start: number) => void;
+  onCover: (
+    images: CoverViewerImage[],
+    start: number,
+    opener: HTMLElement,
+  ) => void;
   onMore: () => void;
 }) => {
   const { match } = view;
@@ -1287,7 +1309,7 @@ const FileCompare = ({
                 <Thumb
                   className={cover}
                   label={`${view.label}'s current cover`}
-                  onOpen={() => onCover(images, 0)}
+                  onOpen={(_, opener) => onCover(images, 0, opener)}
                   src={view.currentCover}
                   stored
                 />
@@ -1297,7 +1319,9 @@ const FileCompare = ({
                   <Thumb
                     className={cover}
                     label={`${view.label}'s new cover`}
-                    onOpen={() => onCover(images, images.length - 1)}
+                    onOpen={(_, opener) =>
+                      onCover(images, images.length - 1, opener)
+                    }
                     page={view.page}
                     src={view.newCover}
                   />

@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -2120,7 +2127,8 @@ describe("IdentifyReviewForm component", () => {
     });
 
     const compare = screen.getByRole("button", { name: "Compare covers" });
-    await user.click(compare);
+    // A click that leaves the button unfocused, as Safari's does.
+    fireEvent.click(compare);
     const viewer = screen.getByRole("dialog", { name: "Some Title" });
     // Both pages as the reader renders them, not the cover made on import
     // beside a page.
@@ -2136,6 +2144,30 @@ describe("IdentifyReviewForm component", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Some Title" })).toBeNull();
     expect(compare).toHaveFocus();
+  });
+
+  it("compares a comic's own cover image as it is, not as its page", async () => {
+    const user = createUser();
+    renderForm({
+      book: makeBook({
+        files: [
+          makeFile({
+            file_type: FileTypeCBZ,
+            cover_image_filename: "book.cover.jpg",
+            cover_source: "manual",
+            cover_page: 0,
+            page_count: 10,
+          }),
+        ],
+      }),
+      result: makeResult({ cover_page: 2 }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Compare covers" }));
+    const viewer = screen.getByRole("dialog", { name: "Some Title" });
+    expect(
+      within(viewer).getByAltText("Current cover").getAttribute("src"),
+    ).not.toMatch(/\/page\//);
   });
 
   it("says there is nothing to change when the result matches the book", async () => {

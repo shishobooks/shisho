@@ -278,7 +278,8 @@ const BookFileRow = ({
   isDeletingFile,
 }: BookFileRowProps) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [coverOpen, setCoverOpen] = useState(false);
+  // The cover button, while the viewer it opened is open.
+  const [coverOpen, setCoverOpen] = useState<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // People pages need People Read; without it the names are plain text
   // instead of links to an error page. Publisher pages need only the Books
@@ -315,7 +316,7 @@ const BookFileRow = ({
               "flex rounded",
               isAudiobookFileType(file.file_type) ? "w-14" : "w-[38px]",
             )}
-            onClick={() => setCoverOpen(true)}
+            onClick={(e) => setCoverOpen(e.currentTarget)}
             variant="unstyled"
           >
             <FileCoverThumbnail
@@ -556,7 +557,8 @@ const BookFileRow = ({
               page: image?.isPage,
             },
           ]}
-          onOpenChange={setCoverOpen}
+          onOpenChange={(o) => !o && setCoverOpen(null)}
+          opener={coverOpen}
           title={namedFile}
         />
       )}
