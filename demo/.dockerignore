@@ -6,5 +6,6 @@ corpus/config/cache
 corpus/*.md
 corpus/*.sh
 README.md
-docker-compose.yml
+corpus/docker-compose.yml
+corpus/reading-history
 fly.toml
