@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -29,6 +30,9 @@ var (
 	ErrPlaceNeeded = errors.New("annotation has no place")
 	// ErrPlaceNotInFile is a place the File doesn't have.
 	ErrPlaceNotInFile = errors.New("place is not in the file")
+	// ErrNoText is a Highlight whose range marks no text: a point, or ends
+	// given in the wrong order.
+	ErrNoText = errors.New("highlight marks no text")
 	// ErrColorNeeded is a Highlight without a color.
 	ErrColorNeeded = errors.New("highlight has no color")
 	// ErrBookmarkColor is a Bookmark given a color.
@@ -167,6 +171,14 @@ func lock(ctx context.Context, tx bun.Tx, userID int) error {
 // the create is newer than the delete; an older one is taken in and
 // ignored, returning nil. created reports whether it made one.
 func (svc *Service) Create(ctx context.Context, userID int, file *File, source Source, in Create) (annotation *models.Annotation, created bool, err error) {
+	// A record sent again gets what it made, even when the File has since
+	// changed so that it couldn't be made again.
+	if source.ID != "" {
+		existing, err := svc.FindBySource(ctx, userID, file.ID, source)
+		if err != nil || existing != nil {
+			return existing, false, err
+		}
+	}
 	annotation, err = svc.build(ctx, file, source, in)
 	if err != nil {
 		return nil, false, err
@@ -358,6 +370,9 @@ func (svc *Service) place(ctx context.Context, file *File, annotation *models.An
 		marked.End = book.Advance(r.Start, snippetLength)
 	}
 	text, before, after := book.Passage(marked, contextLength)
+	if annotation.Kind == models.AnnotationKindHighlight && strings.TrimSpace(text) == "" {
+		return ErrNoText
+	}
 	annotation.Text, annotation.TextBefore, annotation.TextAfter = &text, &before, &after
 	fraction := book.FractionOf(r.Start)
 	annotation.Fraction = &fraction
@@ -493,7 +508,7 @@ func (svc *Service) Delete(ctx context.Context, annotation *models.Annotation) e
 
 // DeleteBySource deletes what source's record names in fileID for userID,
 // as the source deleted it at deletedAt. A delete applies only to what was
-// created before it, so a late delete can't take an Annotation the source
+// created before it or at the same moment, so a late delete can't take an Annotation the source
 // made again since. A record the server hasn't seen is remembered as
 // deleted, since its create can arrive after.
 func (svc *Service) DeleteBySource(ctx context.Context, userID, fileID int, source Source, deletedAt time.Time) error {
@@ -524,7 +539,9 @@ func (svc *Service) DeleteBySource(ctx context.Context, userID, fileID int, sour
 			}
 			return nil
 		}
-		if !record.CreatedAt.Before(deletedAt) {
+		// Made at the moment of the delete, it goes, as it does when the
+		// delete arrives first.
+		if record.CreatedAt.After(deletedAt) {
 			return nil
 		}
 		return bookmarks.RecordDeletion(ctx, tx, *record.AnnotationID, deletedAt)
@@ -571,13 +588,12 @@ func (svc *Service) List(ctx context.Context, userID, fileID int) ([]*models.Ann
 }
 
 // ListForBook returns userID's Annotations in each of bookID's Files, by
-// File, audiobook Bookmarks included.
+// File, audiobook Bookmarks included, each placed as the File's reader
+// would place it.
 func (svc *Service) ListForBook(ctx context.Context, userID, bookID int) ([]*BookFileAnnotations, error) {
-	var files []struct {
-		ID       int    `bun:"id"`
-		FileType string `bun:"file_type"`
-	}
-	err := svc.db.NewSelect().Model((*models.File)(nil)).Column("f.id", "f.file_type").
+	var files []*File
+	err := svc.db.NewSelect().Model((*models.File)(nil)).
+		Column("f.id", "f.library_id", "f.book_id", "f.file_type", "f.filepath", "f.page_count").
 		Where("f.book_id = ?", bookID).
 		Where("EXISTS (SELECT 1 FROM annotations a WHERE a.file_id = f.id AND a.user_id = ?)", userID).
 		Order("f.id ASC").
@@ -591,11 +607,7 @@ func (svc *Service) ListForBook(ctx context.Context, userID, bookID int) ([]*Boo
 		if err != nil {
 			return nil, err
 		}
-		group := &BookFileAnnotations{FileID: f.ID, FileType: f.FileType, Annotations: make([]*AnnotationResponse, 0, len(list))}
-		for _, a := range list {
-			group.Annotations = append(group.Annotations, &AnnotationResponse{Annotation: *a})
-		}
-		out = append(out, group)
+		out = append(out, &BookFileAnnotations{FileID: f.ID, FileType: f.FileType, Annotations: svc.Respond(ctx, f, list)})
 	}
 	return out, nil
 }

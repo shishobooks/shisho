@@ -3,6 +3,7 @@ package reflowable
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/kepub"
 	"github.com/shishobooks/shisho/pkg/models"
+	"golang.org/x/sync/singleflight"
 )
 
 // ErrNotFound is returned for a position that names nothing in the book: a
@@ -40,6 +42,8 @@ type Book struct {
 
 	fingerprintOnce sync.Once
 	fingerprint     string
+	collapsedOnce   sync.Once
+	collapsed       []collapsed
 }
 
 // item is one spine item.
@@ -138,18 +142,33 @@ func Open(ctx context.Context, path, fileType, copyType string) (*Book, error) {
 	if book := books.get(key); book != nil {
 		return book, nil
 	}
-	archive, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	defer archive.Close()
-	book, err := read(ctx, &archive.Reader, m)
+	// Requests opening one book at once, as a reader's opening does, share
+	// one read. It finishes for the others when the one that started it is
+	// canceled.
+	shared, err, _ := reads.Do(fmt.Sprintf("%v", key), func() (any, error) {
+		if book := books.get(key); book != nil {
+			return book, nil
+		}
+		archive, err := zip.OpenReader(path)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		defer archive.Close()
+		book, err := read(context.WithoutCancel(ctx), &archive.Reader, m)
+		if err != nil {
+			return nil, err
+		}
+		books.put(key, book)
+		return book, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	books.put(key, book)
-	return book, nil
+	return shared.(*Book), nil
 }
+
+// reads are the Books being read now.
+var reads singleflight.Group
 
 func read(ctx context.Context, archive *zip.Reader, m markup) (*Book, error) {
 	files := map[string]*zip.File{}

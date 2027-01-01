@@ -145,5 +145,7 @@ export function useLocationHistory(view: HTMLElement | null) {
     /** Goes back, resolving once the move has landed or gone nowhere. */
     goBackThen: useCallback(() => move("back"), [move]),
     goForward: useCallback(() => void move("forward"), [move]),
+    /** Goes forward, resolving once the move has landed or gone nowhere. */
+    goForwardThen: useCallback(() => move("forward"), [move]),
   };
 }

@@ -284,17 +284,21 @@ export default function PageReader({
       setCurrentPage(clampPage(savedAt));
     }
   }
-  const { opened, openedFromLink, moved } = useReadingProgress(fileId, {
-    enabled: !positionFailed,
-    // A page can pass in seconds, like a webtoon's strips, or take several
-    // screens, so the scrolled flow counts reading time per screen, as
-    // foliate numbers them.
-    getScreen: () => {
-      const main = mainRef.current;
-      if (flow !== "scrolled" || !main || main.clientHeight === 0) return null;
-      return Math.floor(main.scrollTop / main.clientHeight + 0.5);
+  const { opened, openedFromLink, moved, setAway } = useReadingProgress(
+    fileId,
+    {
+      enabled: !positionFailed,
+      // A page can pass in seconds, like a webtoon's strips, or take several
+      // screens, so the scrolled flow counts reading time per screen, as
+      // foliate numbers them.
+      getScreen: () => {
+        const main = mainRef.current;
+        if (flow !== "scrolled" || !main || main.clientHeight === 0)
+          return null;
+        return Math.floor(main.scrollTop / main.clientHeight + 0.5);
+      },
     },
-  });
+  );
 
   // Image loading state
   const [imageLoading, setImageLoading] = useState(true);
@@ -340,6 +344,9 @@ export default function PageReader({
   // scrolled flow settles on after it, report nothing until the reader's next
   // input. The next page turn saves as usual.
   const jumpedRef = useRef(false);
+  // The reader is at a page it jumped to and hasn't turned from there, which
+  // isn't reading: no reading time counts.
+  const [awayAtJump, setAwayAtJump] = useState(false);
   useEffect(() => {
     const seen = () => {
       inputSeenRef.current = true;
@@ -364,6 +371,7 @@ export default function PageReader({
     if (openedRef.current) {
       if (scrolled && !inputSeenRef.current) return;
       if (jumpedRef.current) return;
+      setAwayAtJump(false);
       moved(position, scrolled ? undefined : { saveAfterMs: 0 });
       return;
     }
@@ -539,6 +547,10 @@ export default function PageReader({
   const createAnnotation = useCreateAnnotation(fileId);
   const deleteAnnotation = useDeleteAnnotation(fileId);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  // Time jumping among or making Bookmarks isn't reading.
+  useEffect(() => {
+    setAway(awayAtJump || annotationsOpen);
+  }, [setAway, awayAtJump, annotationsOpen]);
   const bookmarksHere =
     annotations?.filter(
       (annotation) => isBookmark(annotation) && annotation.page === currentPage,
@@ -570,14 +582,16 @@ export default function PageReader({
     }
   };
 
-  // Where the reader was before the last jump to a Bookmark, for the way
-  // back. Going back is a page turn like any other.
+  // Where the reader was before jumping to Bookmarks, for the way back: the
+  // page it last read, however many jumps it has made since. Going back is a
+  // page turn like any other, which saves nothing new from there.
   const [jumpedFrom, setJumpedFrom] = useState<number | null>(null);
   const jumpToPage = (page: number) => {
     const target = clampPage(page);
     if (flow === undefined || target === currentPage) return;
     jumpedRef.current = true;
-    setJumpedFrom(currentPage);
+    setJumpedFrom((from) => (awayAtJump && from != null ? from : currentPage));
+    setAwayAtJump(true);
     goToPage(target);
   };
   const jumpToAnnotation = (annotation: AnnotationResponse) => {
@@ -586,6 +600,7 @@ export default function PageReader({
   const goBack = () => {
     if (jumpedFrom == null) return;
     setJumpedFrom(null);
+    setAwayAtJump(false);
     goToPage(jumpedFrom);
   };
 
@@ -826,6 +841,15 @@ export default function PageReader({
           )}
 
           <Button
+            aria-label="Bookmarks and highlights"
+            disabled={!flow}
+            onClick={() => setAnnotationsOpen(true)}
+            size="icon"
+            variant="ghost"
+          >
+            <NotebookPen className="h-4 w-4" />
+          </Button>
+          <Button
             // The name says which, so it isn't also a pressed toggle.
             aria-label={bookmarked ? "Remove bookmark" : "Add bookmark"}
             disabled={
@@ -838,15 +862,12 @@ export default function PageReader({
             size="icon"
             variant="ghost"
           >
-            <Bookmark className={cn("h-4 w-4", bookmarked && "fill-current")} />
-          </Button>
-          <Button
-            aria-label="Bookmarks and highlights"
-            onClick={() => setAnnotationsOpen(true)}
-            size="icon"
-            variant="ghost"
-          >
-            <NotebookPen className="h-4 w-4" />
+            <Bookmark
+              className={cn(
+                "h-4 w-4",
+                bookmarked && "fill-current text-primary",
+              )}
+            />
           </Button>
 
           {/* Settings */}

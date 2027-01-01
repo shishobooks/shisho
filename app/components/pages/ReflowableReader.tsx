@@ -9,6 +9,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useTheme } from "@/components/contexts/Theme/context";
@@ -402,9 +403,10 @@ export default function ReflowableReader({
   useEffect(() => {
     lengthsRef.current = textLengths.data?.lengths ?? null;
   }, [textLengths.data]);
-  const { opened, moved, recordActivity } = useReadingProgress(file.id, {
-    enabled: !positionFailed,
-  });
+  const { opened, moved, recordActivity, setAway } = useReadingProgress(
+    file.id,
+    { enabled: !positionFailed },
+  );
   // True while the book opens at its saved location, which isn't reading.
   const restoringRef = useRef(true);
   // The section it opened in, whose first screen isn't past the start yet.
@@ -470,24 +472,41 @@ export default function ReflowableReader({
   const [noteOpen, setNoteOpen] = useState(false);
   // The CFI range of what the screen shows.
   const [shownCfi, setShownCfi] = useState<string | null>(null);
-  // The move a jump to an Annotation makes isn't saved, and neither is the
-  // move Back makes from there.
+  // A jump to an Annotation takes the reader away from reading until it
+  // turns a page there or comes back home, the place it jumped from: no
+  // move saves meanwhile, not the jump's, nor Back's or Forward's among the
+  // places it jumped to, and no reading time counts. skipMoveRef is set
+  // while one of those moves lands.
   const skipMoveRef = useRef(false);
-  const backSkipsMoveRef = useRef(false);
+  const homeRef = useRef<string | null>(null);
+  const [away, setAwayState] = useState(false);
+  // Back came home, so Forward goes away again, until the reader moves.
+  const forwardAwayRef = useRef(false);
+  const leave = useCallback((home: string | null) => {
+    homeRef.current = home;
+    setAwayState(home != null);
+  }, []);
   // An Annotation the page was opened at, as the Book page links to one.
+  // It's taken from the URL once, so a reload opens at the saved place.
+  const [searchParams, setSearchParams] = useSearchParams();
   const [openAnnotationId] = useState(
-    () =>
-      Number(new URLSearchParams(window.location.search).get("annotation")) ||
-      null,
+    () => Number(searchParams.get("annotation")) || null,
   );
+  useEffect(() => {
+    if (!searchParams.has("annotation")) return;
+    const rest = new URLSearchParams(searchParams);
+    rest.delete("annotation");
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams]);
   const openedAnnotationRef = useRef(false);
 
   const tappedHighlights = useMemo(
     () =>
-      (tapped?.cfis ?? []).flatMap((cfi) => {
-        const found = annotations?.find((a) => isHighlight(a) && a.cfi === cfi);
-        return found ? [found] : [];
-      }),
+      // Each Highlight there, two on the same words included.
+      (tapped?.cfis ?? []).flatMap(
+        (cfi) =>
+          annotations?.filter((a) => isHighlight(a) && a.cfi === cfi) ?? [],
+      ),
     [tapped, annotations],
   );
   const chosenHighlight =
@@ -503,34 +522,72 @@ export default function ReflowableReader({
     [annotations, shownCfi],
   );
 
+  const here = useCallback(
+    () =>
+      (viewRef.current as FoliateBookView | null)?.lastLocation?.cfi ?? null,
+    [],
+  );
+  // Runs a move that doesn't save, then settles whether the reader is away
+  // or home.
+  const quietly = useCallback(
+    async (go: () => Promise<unknown>, home: string | null) => {
+      skipMoveRef.current = true;
+      try {
+        await go();
+      } finally {
+        skipMoveRef.current = false;
+      }
+      const now = here();
+      leave(home != null && now !== home ? home : null);
+      return now;
+    },
+    [leave, here],
+  );
+
   const jumpToAnnotation = useCallback(
     (cfi: string) => {
       const view = viewRef.current as FoliateBookView | null;
-      backSkipsMoveRef.current = true;
-      jumpTo(async () => {
-        skipMoveRef.current = true;
-        try {
-          await view?.goTo?.(cfi);
-        } finally {
-          skipMoveRef.current = false;
-        }
-      });
+      const home = homeRef.current ?? here();
+      forwardAwayRef.current = false;
+      jump(() => quietly(async () => view?.goTo?.(cfi), home)).catch(
+        (err: unknown) => {
+          console.warn("ReflowableReader: couldn't jump", err);
+        },
+      );
     },
-    [jumpTo],
+    [jump, quietly, here],
   );
 
-  const { goBack: historyBack, goBackThen } = locations;
+  const {
+    goBack: historyBack,
+    goBackThen,
+    goForward: historyForward,
+  } = locations;
+  const { goForwardThen } = locations;
   const goBack = useCallback(() => {
-    if (!backSkipsMoveRef.current) {
+    const home = homeRef.current;
+    if (home == null) {
       historyBack();
       return;
     }
-    backSkipsMoveRef.current = false;
-    skipMoveRef.current = true;
-    void goBackThen().finally(() => {
-      skipMoveRef.current = false;
+    void quietly(goBackThen, home).then((now) => {
+      if (now === home) forwardAwayRef.current = true;
     });
-  }, [historyBack, goBackThen]);
+  }, [historyBack, goBackThen, quietly]);
+  const goForward = useCallback(() => {
+    const home = homeRef.current ?? (forwardAwayRef.current ? here() : null);
+    if (home == null) {
+      historyForward();
+      return;
+    }
+    forwardAwayRef.current = false;
+    void quietly(goForwardThen, home);
+  }, [historyForward, goForwardThen, quietly, here]);
+
+  // Time making, editing, or jumping among Annotations isn't reading.
+  useEffect(() => {
+    setAway(away || annotationsOpen || noteOpen || selectionOpen || tappedOpen);
+  }, [setAway, away, annotationsOpen, noteOpen, selectionOpen, tappedOpen]);
 
   // The section and page foliate last reported.
   const placeRef = useRef("");
@@ -626,6 +683,8 @@ export default function ReflowableReader({
     let cancelled = false;
     setBookReady(false);
     resetLocations();
+    leave(null);
+    forwardAwayRef.current = false;
     setRtl(false);
     setLoadError(null);
 
@@ -762,6 +821,7 @@ export default function ReflowableReader({
     lengthsSettled,
     opened,
     resetLocations,
+    leave,
   ]);
 
   // A book read by part can't go on once a read fails for good: the server's
@@ -1314,7 +1374,9 @@ export default function ReflowableReader({
       ) {
         return;
       }
-      backSkipsMoveRef.current = false;
+      // A move of the reader's own ends being away.
+      forwardAwayRef.current = false;
+      if (homeRef.current != null) leave(null);
       moved({
         cfi: detail.cfi,
         percentage: detail.fraction ?? 0,
@@ -1329,7 +1391,7 @@ export default function ReflowableReader({
 
     view.addEventListener("relocate", handleRelocate);
     return () => view.removeEventListener("relocate", handleRelocate);
-  }, [bookReady, moved]);
+  }, [bookReady, moved, leave]);
 
   // Push the display settings to foliate. foliate re-lays out the section
   // and returns to the same place, which it reports as an "anchor" relocate.
@@ -1605,10 +1667,10 @@ export default function ReflowableReader({
             }
           />
           <Button
+            // The name says which, so it isn't also a pressed toggle.
             aria-label={
               shownBookmarks.length > 0 ? "Remove bookmark" : "Add bookmark"
             }
-            aria-pressed={shownBookmarks.length > 0}
             disabled={
               !bookReady ||
               createAnnotation.isPending ||
@@ -1857,7 +1919,7 @@ export default function ReflowableReader({
             disabled={!bookReady || !locations.canGoForward}
             hint="Forward to where you were when you went back"
             label="Forward to next location"
-            onClick={locations.goForward}
+            onClick={goForward}
           >
             <Redo2 className="h-4 w-4" />
           </LocationButton>

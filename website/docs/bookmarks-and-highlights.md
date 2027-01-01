@@ -15,17 +15,15 @@ A bookmark marks a place to come back to, and a highlight marks a passage in one
 
 Select text in the ebook reader to show a toolbar with four colors (yellow, pink, blue, and green), **Note**, and **Copy**. Choosing a color highlights the passage at once. **Note** lets you write a note with it, and **Copy** copies the text without highlighting it.
 
-Select a highlight to see its note, change the note or the color, or delete it. Highlights can overlap: both show, and you can select each on its own.
+Select a highlight to see its note, change the note or the color, or delete it.
 
 ## Bookmarking a Page
 
-The Bookmark button in the reader's header is filled when the page shown has a bookmark. Select it to bookmark the page, or select it while filled to remove the bookmark. When two pages show side by side, the bookmark goes on the first page in reading order. You can add a note to a bookmark from the list.
-
-The button works the same way in the PDF and CBZ reader, where each bookmark marks a page.
+The Bookmark button in the reader's header is filled when the page shown has a bookmark. Select it to bookmark the page, or select it while filled to remove the bookmark. You can add a note to a bookmark from the list.
 
 ## Finding Them Again
 
-**Bookmarks and Highlights**, beside the table of contents, lists every one in the file with its chapter, text, note, and color. Select one to go there, and [Back to previous location](./reading-and-playback.md#going-back-after-a-jump) returns to where you were.
+**Bookmarks and Highlights**, beside the table of contents, lists every one in the file with its chapter, text, note, and color. Select one to go there, and [Back to previous location](./reading-and-playback.md#going-back-after-a-jump) returns to where you were. In the PDF and CBZ reader, **Back to page** does the same.
 
 A book's page lists your bookmarks and highlights in all of its files, grouped by file, including audiobook bookmarks made in the player. Select one to open that file's reader there.
 

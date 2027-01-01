@@ -125,7 +125,9 @@ func (svc *Service) UpdateNoteIn(ctx context.Context, db bun.IDB, bookmark *mode
 
 // Delete removes bookmark.
 func (svc *Service) Delete(ctx context.Context, bookmark *models.Bookmark) error {
-	return svc.DeleteIn(ctx, svc.db, bookmark)
+	return errors.WithStack(svc.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		return svc.DeleteIn(ctx, tx, bookmark)
+	}))
 }
 
 // DeleteIn removes bookmark through db, such as a transaction, leaving the
@@ -139,13 +141,11 @@ func (svc *Service) DeleteIn(ctx context.Context, db bun.IDB, bookmark *models.B
 // it deleted then too. It's in this package, which pkg/annotations uses,
 // so every path that deletes one keeps the record.
 func RecordDeletion(ctx context.Context, db bun.IDB, id int, deletedAt time.Time) error {
-	deletion := &models.AnnotationDeletion{AnnotationID: id, DeletedAt: deletedAt}
-	_, err := db.NewInsert().Model(deletion).
-		Column("annotation_id", "user_id", "file_id", "deleted_at").
-		Value("user_id", "(SELECT user_id FROM annotations WHERE id = ?)", id).
-		Value("file_id", "(SELECT file_id FROM annotations WHERE id = ?)", id).
-		On("CONFLICT (annotation_id) DO NOTHING").
-		Exec(ctx)
+	// Taken from the row itself, so a delete that finds it gone already,
+	// as a second of two at once does, records nothing.
+	_, err := db.NewRaw(`INSERT INTO annotation_deletions (annotation_id, user_id, file_id, deleted_at)
+		SELECT id, user_id, file_id, ? FROM annotations WHERE id = ?
+		ON CONFLICT (annotation_id) DO NOTHING`, deletedAt, id).Exec(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}

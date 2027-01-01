@@ -111,6 +111,7 @@ export const useReadingProgress = (
   const closedRef = useRef(false);
   const lastImmediateSaveRef = useRef(0);
   const playingRef = useRef(false);
+  const awayRef = useRef(false);
 
   const save = useCallback(
     (session?: SessionPayload, keepalive = false) => {
@@ -228,6 +229,7 @@ export const useReadingProgress = (
     const flush = () => save(undefined, true);
     tracker.start();
     tracker.setPlaying(playingRef.current);
+    tracker.setAway(awayRef.current);
     document.addEventListener("visibilitychange", flushIfHidden);
     window.addEventListener("pagehide", flush);
     return () => {
@@ -327,11 +329,25 @@ export const useReadingProgress = (
     [active, save],
   );
 
+  // The reader is away from reading, as while making, editing, or jumping
+  // to a Bookmark or Highlight, or back: no reading time counts meanwhile.
+  const setAway = useCallback((away: boolean) => {
+    awayRef.current = away;
+    trackerRef.current?.setAway(away);
+  }, []);
+
   // Input the reader saw where the window doesn't, such as inside the
   // book's frame.
   const recordActivity = useCallback(() => {
     trackerRef.current?.recordActivity();
   }, []);
 
-  return { opened, openedFromLink, moved, recordActivity, setPlaying };
+  return {
+    opened,
+    openedFromLink,
+    moved,
+    recordActivity,
+    setAway,
+    setPlaying,
+  };
 };

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IDBFactory } from "fake-indexeddb";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import {
   afterEach,
@@ -207,10 +207,17 @@ beforeEach(() => {
   }) as never);
 });
 
+// The router's URL, for checking what the reader leaves in it.
+const LocationProbe = () => {
+  const location = useLocation();
+  return <div data-testid="location">{location.search}</div>;
+};
+
 const renderReader = (
   fileType = "epub",
   name?: string,
   client = new QueryClient(),
+  url = "/",
 ) => {
   const file = {
     id: 7,
@@ -220,8 +227,9 @@ const renderReader = (
   } as never;
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <ReflowableReader bookTitle="Test Book" file={file} />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -3457,7 +3465,7 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
     }) as never);
   });
 
-  const openBook = async () => {
+  const openBook = async (url?: string) => {
     vi.mocked(useUserSettings).mockReturnValue({
       data: { viewer_hide_chrome: false },
       isLoading: false,
@@ -3469,7 +3477,7 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
       error: null,
       refetch: vi.fn(),
     } as never);
-    const { container } = renderReader();
+    const { container } = renderReader("epub", undefined, undefined, url);
     const view = container.querySelector(
       "foliate-view",
     ) as unknown as AnnotatedView;
@@ -3504,16 +3512,13 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
     const button = await screen.findByRole("button", {
       name: "Remove bookmark",
     });
-    expect(button).toHaveAttribute("aria-pressed", "true");
 
     await user().click(button);
     expect(calls("DELETE", "/reading/annotations/1")).toHaveLength(1);
 
     // Another screen has none.
     relocate(view, "epubcfi(/6/6!/4/2,/1:0,/1:40)");
-    expect(
-      screen.getByRole("button", { name: "Add bookmark" }),
-    ).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Add bookmark" })).toBeVisible();
   });
 
   it("adds a Bookmark where the screen starts", async () => {
@@ -3617,5 +3622,96 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
       vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
     });
     expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
+
+  it("saves nothing going back and forward among places it jumped to", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/10!/4/2/1:0)",
+        text: "A lighthouse stood",
+      }),
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/14!/4/2/1:0)",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      relocate(view, target, "navigation");
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    const goTo = async (name: RegExp) => {
+      await u.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      const sheet = await screen.findByRole("dialog", {
+        name: "Bookmarks and Highlights",
+      });
+      await u.click(within(sheet).getByRole("button", { name }));
+      await act(async () => {});
+    };
+    const back = () =>
+      screen.getByRole("button", { name: "Back to previous location" });
+    const forward = () =>
+      screen.getByRole("button", { name: "Forward to next location" });
+
+    await goTo(/Go to bookmark "A lighthouse/);
+    await goTo(/Go to bookmark "The gulls/);
+    await vi.waitFor(() => expect(back()).toBeEnabled());
+    await u.click(back());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+    await u.click(back());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/2!/4/2,/1:0,/1:40)");
+    await vi.waitFor(() => expect(forward()).toBeEnabled());
+    await u.click(forward());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+
+    // Turning a page there is reading, which saves.
+    relocate(view, "epubcfi(/6/12!/4/2,/1:0,/1:40)");
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toHaveLength(1);
+  });
+
+  it("counts no reading time with the list open", async () => {
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    await u.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    await screen.findByRole("dialog", { name: "Bookmarks and Highlights" });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
+
+  it("opens at the Annotation the URL names, and drops it from the URL", async () => {
+    annotations = [
+      annotation({ id: 5, kind: "bookmark", cfi: "epubcfi(/6/10!/4/2/1:0)" }),
+    ];
+    const view = await openBook("/?annotation=5");
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    await vi.waitFor(() =>
+      expect(view.goTo).toHaveBeenCalledWith("epubcfi(/6/10!/4/2/1:0)"),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(/^$/);
   });
 });

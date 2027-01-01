@@ -36,9 +36,16 @@ interface AnnotationNoteDialogProps {
    * trigger of its own. Call preventDefault() on the event to take over.
    */
   onCloseAutoFocus?: (event: Event) => void;
+  /**
+   * For a dialog that makes the Annotation too, as the audiobook player's
+   * Add Bookmark does: the button's name, and saving without a note.
+   */
+  adding?: { saveLabel: string };
+  /** Focus the note when the dialog opens. */
+  autoFocus?: boolean;
 }
 
-// The note on a Bookmark or Highlight in a book.
+// The note on a Bookmark or Highlight.
 const AnnotationNoteDialog = ({
   open,
   onOpenChange,
@@ -48,6 +55,8 @@ const AnnotationNoteDialog = ({
   onSave,
   isPending,
   onCloseAutoFocus,
+  adding,
+  autoFocus = true,
 }: AnnotationNoteDialogProps) => {
   const [note, setNote] = useState("");
   const [initial, setInitial] = useState("");
@@ -88,10 +97,11 @@ const AnnotationNoteDialog = ({
         <DialogBody className="space-y-2">
           <Label htmlFor="annotation-note">Note</Label>
           <Textarea
-            autoFocus
+            autoFocus={autoFocus}
             id="annotation-note"
             maxLength={NOTE_MAX_LENGTH}
             onChange={(e) => setNote(e.target.value)}
+            placeholder={adding ? "Optional" : undefined}
             rows={4}
             value={note}
           />
@@ -105,12 +115,12 @@ const AnnotationNoteDialog = ({
             Cancel
           </Button>
           <Button
-            disabled={isPending || !hasChanges}
+            disabled={isPending || !(adding || hasChanges)}
             onClick={handleSave}
             size="sm"
           >
             {isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-            Save
+            {adding?.saveLabel ?? "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

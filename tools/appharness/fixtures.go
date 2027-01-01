@@ -118,9 +118,8 @@ func annexDir(library string) string {
 // qaFixtures are Books only the QA server (`mise start:qa`) adds to its
 // first Library, to try audiobooks of several Tracks (ADR 0035) in the web
 // app and the Shisho app, a MOBI in the web reader, and the QA metadata
-// plugins (qaplugins.go). The
-// harness's flows never see them: more Books would push the ones the flows
-// look for off a phone's first screen.
+// plugins (qaplugins.go). The harness's flows never see them: more Books
+// would push the ones the flows look for off a phone's first screen.
 var qaFixtures = []Fixture{
 	// EPUBs with details of their own, which the QA metadata plugins'
 	// results leave out: a description and publisher, and an ISBN.

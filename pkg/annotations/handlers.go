@@ -29,6 +29,7 @@ var rejections = []struct {
 	{ErrAudiobook, true, "Audiobook Bookmarks are made in the player."},
 	{ErrPlaceNeeded, false, "A Bookmark or Highlight needs its place in the File: a CFI in a book, or a page in a PDF or comic."},
 	{ErrPlaceNotInFile, false, "That place isn't in this File."},
+	{ErrNoText, false, "A Highlight needs some text to mark."},
 	{ErrColorNeeded, false, "A Highlight needs a color."},
 	{ErrBookmarkColor, false, "A Bookmark has no color."},
 }

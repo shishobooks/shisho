@@ -1481,6 +1481,48 @@ describe("PageReader bookmarks", () => {
     expect(pageSaves()).toEqual([]);
   });
 
+  it("keeps the way back to the page last read across jumps", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 5), pageBookmark(2, 7)];
+    renderReader(10);
+    const goTo = async (name: RegExp) => {
+      await user.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      await user.click(screen.getByRole("button", { name }));
+    };
+
+    await goTo(/Go to bookmark on page 8/);
+    await goTo(/Go to bookmark on page 6/);
+    await user.click(screen.getByRole("button", { name: "Back to page 3" }));
+
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS));
+    expect(pageSaves()).toEqual([]);
+  });
+
+  it("counts no reading time with the list open or at a page jumped to", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 7)];
+    renderReader(10);
+
+    await user.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    act(() => vi.advanceTimersByTime(60_000));
+    await user.click(
+      screen.getByRole("button", { name: /Go to bookmark on page 8/ }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(position.saves).toEqual([]);
+  });
+
   it("saves the next page turned to after a jump as reading", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     annotations.list = [pageBookmark(1, 7)];

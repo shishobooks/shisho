@@ -159,6 +159,28 @@ test.describe("Bookmarks and Highlights", () => {
       .poll(async () => (await listed(page, fileId))[0]?.note)
       .toBe("Smaller than the rest.");
 
+    // A bigger font lays the text out again, and the Highlight is drawn
+    // over it there: a tap on the text still opens it.
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("switch", { name: "Force font size" }).click();
+    for (let i = 0; i < 4; i++) {
+      await page.getByRole("button", { name: "Increase font size" }).click();
+    }
+    await expect
+      .poll(() =>
+        frame.evaluate(
+          () => getComputedStyle(document.querySelector("p.fixed")!).fontSize,
+        ),
+      )
+      .toBe("18px");
+    await page.keyboard.press("Escape");
+    await frame.locator("p.fixed").click({ position: { x: 8, y: 8 } });
+    await expect(
+      popover.getByRole("button", { name: "Edit note" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+
     // It's listed beside the table of contents, with its note.
     await page
       .getByRole("button", { name: "Bookmarks and highlights" })

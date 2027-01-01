@@ -92,6 +92,22 @@ describe("ReadingSessionTracker", () => {
     ]);
   });
 
+  it("counts nothing while away from reading, as with Bookmarks and Highlights", () => {
+    tracker.start();
+    vi.advanceTimersByTime(30_000);
+    tracker.setAway(true);
+    vi.advanceTimersByTime(minutes(1));
+    tracker.recordActivity();
+    vi.advanceTimersByTime(minutes(1));
+    tracker.setAway(false);
+    vi.advanceTimersByTime(20_000);
+    tracker.setAway(true);
+    vi.advanceTimersByTime(40_000);
+    setVisibility("hidden");
+
+    expect(ended.map((e) => e.session.duration)).toEqual([30 + 20]);
+  });
+
   it("counts nothing for a page left within five seconds", () => {
     tracker.start();
     vi.advanceTimersByTime(4_000);

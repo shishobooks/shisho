@@ -326,6 +326,8 @@ func TestCreateChecksWhatTheFileOffers(t *testing.T) {
 			http.StatusUnprocessableEntity, "validation_error", message(ErrPlaceNotInFile)},
 		{"place not in the book", epub.ID, map[string]any{"kind": "bookmark", "cfi": "epubcfi(/6/40!/4/2/1:0)"},
 			http.StatusUnprocessableEntity, "validation_error", message(ErrPlaceNotInFile)},
+		{"highlight at a point", epub.ID, map[string]any{"kind": "highlight", "color": "blue", "cfi": point(t, epub.Filepath, epub.FileType, "its lamp")},
+			http.StatusUnprocessableEntity, "validation_error", message(ErrNoText)},
 		{"unknown color", epub.ID, map[string]any{"kind": "highlight", "color": "red", "cfi": cfiRange},
 			http.StatusUnprocessableEntity, "validation_error", ""},
 	}
@@ -458,7 +460,8 @@ func TestDeleteWinsOverEdits(t *testing.T) {
 	assertError(t, a.update(999999, map[string]any{"note": "x"}), http.StatusNotFound, "not_found", "Annotation not found.")
 }
 
-// A write sent again after a lost answer makes nothing new, and a reader
+// A write sent again after a lost answer makes nothing new, even once the
+// File has changed, and a reader
 // that reuses its id after a delete makes a new Annotation only when the
 // create is newer than the delete.
 func TestRetriedCreateChangesNothing(t *testing.T) {
@@ -476,6 +479,17 @@ func TestRetriedCreateChangesNothing(t *testing.T) {
 	again := decode(t, rec)
 	assert.Equal(t, created.ID, again.ID)
 	assert.Len(t, a.list(file.ID).Annotations, 1)
+
+	// Sent again once the File changed so that its place is gone, it still
+	// gets what it made.
+	moved := map[string]any{}
+	for k, v := range body {
+		moved[k] = v
+	}
+	moved["cfi"] = "epubcfi(/6/40!/4/2/1:0)"
+	rec = a.do(http.MethodPost, fmt.Sprintf("/files/%d/annotations", file.ID), moved)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, created.ID, decode(t, rec).ID)
 
 	require.Equal(t, http.StatusNoContent, a.do(http.MethodDelete, fmt.Sprintf("/annotations/%d", created.ID), nil).Code)
 
@@ -515,7 +529,8 @@ func TestAnnotationsAreTheUsersOwn(t *testing.T) {
 	assertError(t, locked.do(http.MethodGet, "/books/999999/annotations", nil), http.StatusNotFound, "not_found", "Book not found.")
 }
 
-// A Book's Annotations come by File, audiobook Bookmarks included.
+// A Book's Annotations come by File, audiobook Bookmarks included, each
+// placed as in its File's list.
 func TestBookAnnotationsComeByFile(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -539,6 +554,8 @@ func TestBookAnnotationsComeByFile(t *testing.T) {
 	assert.Equal(t, models.FileTypeEPUB, groups[0].FileType)
 	require.Len(t, groups[0].Annotations, 1)
 	assert.Equal(t, ptr("The gulls"), groups[0].Annotations[0].Text)
+	assert.Equal(t, ptr(PlacementExact), groups[0].Annotations[0].Placement, "placed as the reader places it")
+	assert.NotNil(t, groups[0].Annotations[0].CFI)
 	assert.Equal(t, audiobook.ID, groups[1].FileID)
 	require.Len(t, groups[1].Annotations, 1)
 	assert.Equal(t, ptr(12.5), groups[1].Annotations[0].Seconds)

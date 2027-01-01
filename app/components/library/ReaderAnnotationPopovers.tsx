@@ -37,7 +37,11 @@ function ColorButtons({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div
+      aria-label="Highlight color"
+      className="flex items-center gap-1"
+      role="group"
+    >
       {HIGHLIGHT_COLORS.map((color) => (
         <Button
           aria-label={`Highlight ${HIGHLIGHT_LABEL[color].toLowerCase()}`}

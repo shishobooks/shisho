@@ -187,6 +187,19 @@ func (c collapsed) index(offset int) int {
 	return i
 }
 
+// collapsedItems is each spine item's text collapsed, made once per Book, the
+// first time Find needs it: each Highlight in a list that changed edition
+// looks for its text.
+func (b *Book) collapsedItems() []collapsed {
+	b.collapsedOnce.Do(func() {
+		b.collapsed = make([]collapsed, len(b.items))
+		for i := range b.items {
+			b.collapsed[i] = collapse(b.itemText(i))
+		}
+	})
+	return b.collapsed
+}
+
 // itemText is spine item i's text, every text node in order.
 func (b *Book) itemText(i int) []rune {
 	it := b.items[i]
@@ -256,8 +269,7 @@ func (b *Book) Find(text, before, after string) (Range, bool) {
 	}
 	var found Range
 	matches := 0
-	for i := range b.items {
-		c := collapse(b.itemText(i))
+	for i, c := range b.collapsedItems() {
 		for at := 0; at+len(needle.text) <= len(c.text); at++ {
 			if !slices.Equal(c.text[at:at+len(needle.text)], needle.text) {
 				continue

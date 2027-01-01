@@ -18,7 +18,9 @@ const warn = (err: unknown) =>
  * keeps them drawn as they change and as sections load. foliate keys what it
  * draws by CFI, and draws only in a section on screen, so each section that
  * loads asks for its own again ("create-overlay"). A Highlight whose passage
- * wasn't found has no CFI and isn't drawn.
+ * wasn't found has no CFI and isn't drawn. Of two on the same words, the one
+ * made last, which comes last in the list, gives the color; a tap there
+ * offers both.
  */
 export function useFoliateHighlights(
   view: HTMLElement | null,
