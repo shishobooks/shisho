@@ -7,6 +7,145 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-01
+
+### Breaking Changes
+- **Make audiobook Files of Tracks and add MP3 audiobooks (#1110)**
+  - MP3 files are now audiobook Files. MP3s an earlier version imported as
+    supplements become main audiobook Files on the first Scan after
+    upgrading, unless you made them supplements yourself. Nothing to do.
+  - A Book's audio files of one File Type and narrators now join one
+    audiobook File: a split M4B or a folder of per-chapter MP3s becomes one
+    File on the first Scan. The joined File keeps each user's latest Reading
+    Position, and every Bookmark, Reading Session and edited chapter,
+    shifted to where its part now starts. The other Files are deleted, so
+    their old download links (OPDS, the eReader browser, Share Links) stop
+    working. Nothing to do; to keep two narrations apart, put `{Narrator}`
+    in their names or give them different narrator tags.
+  - Disc folders (`CD1`, `Disc 2`, and `Title (Disc 1)` in a folder named
+    for the title) belong to the Book of the folder above them. Books an
+    earlier Scan made per disc fold into that Book on the first Scan after
+    upgrading, with their reading records.
+  - Released Shisho apps on iOS and Android don't show multi-Track Files
+    until app updates add support (#1104, #1105). Single-file audiobooks
+    still show.
+
+### Notices
+- **Upload ebooks and comics from the web app (#1186)**
+  - A custom role already named "librarian" (in any letter case) is
+    renamed to "<name> (custom)" so the new built-in Librarian role can take
+    the name. Its users and permissions are unchanged.
+- **Fill in a File from one plugin's result, and keep a File's identifiers in Identify (#1183)**
+  - New Books, and Files a Refresh rescans, are filled from one plugin's
+    result. Details that only another plugin had no longer appear; apply
+    that plugin's result in **Identify** to get them.
+- **Recommend plugins for files Shisho can't open (#1145)**
+  - After upgrading, Shisho scans every library once to count the files it
+    can't open. A large library may show a scan running for a while after
+    the first start.
+- **Convert audiobooks between MP3 and M4B (#1135)**
+  - Re-encoding an M4B whose files differ in format, and the new
+    conversions to M4B, now use up to every CPU core but one (two on smaller
+    servers) while they run, where they used one. Limiting the container's
+    CPUs lowers this.
+- **Add Split, Combine, and Organize for multi-Track audiobook Files (#1133)**
+  - In libraries with **Organize file structure** on, MP3 audiobooks and
+    audiobooks made of several files are renamed to `Title {Narrator} -
+    01.mp3` and so on, and files in disc folders such as `CD1/` move up into
+    the book folder, whose emptied disc folders are removed. This happens
+    when a book or file is rescanned, its metadata is edited, or new files
+    arrive in it, not on upgrade. Libraries with Organize off are left as
+    they are.
+- **Deliver MP3 and multi-Track Files with Shisho's metadata (#1128)**
+  - The Docker image grows by about 110 MiB, because it now includes
+    ffmpeg. Shisho uses it to write its metadata into MP3 audiobooks and to
+    join audiobooks split across several M4B files. Nothing to do.
+  - If you customized a Device's or your own Delivery Rules, the list
+    gains "MP3 as MP3" at the end. MP3 audiobooks that are one file now
+    reach that Device when nothing earlier in its list matches. Nothing to
+    do. Remove the entry to keep MP3s off that Device.
+- **Pad volume numbers to the series' width and sort titles by number value (#1129)**
+  - Organized folder and file names on disk keep three digits, but a CBZ
+    in no series whose title ends in a volume number, and a supplement or
+    EPUB filed beside a CBZ, now pad that number too. The next organize may
+    rename a few of them (`Saga v1/` to `Saga v001/`).
+
+### Features
+- Fill in uploaded Books with Identify or Automatic, with a review before adding them (#1223)
+- Upload audiobooks (#1189)
+- Correct what an Upload proposes, and add files to Books you already have (#1188)
+- Upload ebooks and comics from the web app (#1186)
+- Keep a Shisho app Device across sign-outs and reinstalls (#1185)
+- Fill in a File from one plugin's result, and keep a File's identifiers in Identify (#1183)
+- Reorder the Tracks of any audiobook File (#1181)
+- Give every role a description (#1180)
+- Run only the new plugin when enriching Books after an install (#1179)
+- Show pace for each Read-through and session, to the hundredth (#1175)
+- Hide reading progress in the Shisho app's reader footer (#1157)
+- Pause and resume individual Downloads in the Shisho app (#1156)
+- Pair undated Read-throughs in every import, and correct what an Audible import worked out (#1148)
+- Show Audible's day-only sessions without a time in the app (#1146)
+- Recommend plugins for files Shisho can't open (#1145)
+- Add app protocol 2 and multi-Track listening to the Android app (#1144)
+- Import listening history from Audible (#1141)
+- Let admins have Shisho delete originals after converting (#1140)
+- Server Addresses: probe each of an account's addresses and use the one that answers as its server (#1136)
+- Convert audiobooks between MP3 and M4B (#1135)
+- Add app protocol 2 and multi-Track listening to the iOS app (#1134)
+- Add Split, Combine, and Organize for multi-Track audiobook Files (#1133)
+- Let plugins read RAR archives and convert comics whose contents don't match their extension (#1131)
+- Deliver MP3 and multi-Track Files with Shisho's metadata (#1128)
+- Pad volume numbers to the series' width and sort titles by number value (#1129)
+- Make audiobook Files of Tracks and add MP3 audiobooks (#1110)
+
+### Bug Fixes
+- Finish the Upload spec: consistent Track names and wording, split keeps play order (#1224)
+- Allocate measured reading time across midnight using the actual page visits (#1193)
+- Add the KOReader plugin's OPDS catalog on older KOReader, and from the menu (#1190)
+- Scan PDFs that fail validation in parts Shisho doesn't read (#1191)
+- Keep long values aligned across each mobile Reading Stats card (#1182)
+- Stop the iOS reader flashing light when the app comes back in dark mode (#1178)
+- Keep a swipe out of the iOS app from switching tabs (#1177)
+- Wrap long Server Addresses evenly in the app's Account screen (#1176)
+- Keep covers with Downloads in the Shisho app (#1174)
+- Keep the reader's controls hidden on short scrolls in the iOS app (#1173)
+- Keep KOReader syncs working when Bluetooth takes Wi-Fi, and stop sleep syncs freezing a Kobo (#1165)
+- Stop the demo banner flashing before the login page (#1160)
+- Show which providers searched when Identify finds no matches (#1159)
+- Remove finished Books' Downloads wherever they were finished (#1158)
+- Give each Server Address 5 seconds to answer, and use a less preferred one 2 seconds into the check (#1155)
+- Delete the folders macOS leaves for deleted and stopped simulators in mise cleanup (#1150)
+- Count Audible listening toward Last read, and close the Audible import spec's last gaps (#1153)
+- Fix three leftovers from the CBR support rehearsal (#1152)
+- Close the gaps left from multi-Track audiobooks (#1151)
+- Fix what the CBR support rehearsal found (#1149)
+- Keep a Book's title and author when an older File joins it (#1138)
+- Keep cleared metadata fields out of generated downloads (#1137)
+
+### Documentation
+- Define Pocket readers and record offline reading history decisions (#1222)
+- Record the ebook Annotations design in ADRs 0042 to 0045 (#1206)
+- Say a Scan takes one enricher result in the data sources agent doc (#1184)
+- Record how uploads from the web app will work (#1172)
+- Record that imported sessions may know only their day (#1123)
+- Record that CBRs are converted by a plugin and Shisho deletes originals (#1117)
+
+### Testing
+- Fix the flakes failing master's CI: Gradle plugin downloads, the Go caches' growth, and a converter timeout (#1154)
+- Fix the flakes failing master's CI (#1124)
+
+### CI/CD
+- Release the Android app on Google Play from mise tasks (#1195)
+- Limit local test builds and make coverage opt-in (#1142)
+- Limit local Go concurrency and rerun focused checks before each push (#1139)
+- Serialize local iOS signoffs and make hosted PR checks opt-in (#1132)
+- Run iOS on GitHub, balance mobile tests and focus local checks (#1126)
+- Add Notices to the release notes and leave out release commits (#1125)
+- Add mise ios:changes to preview the iOS app's next What's New (#1109)
+
+### Other
+- Bump the minor-and-patch group across 1 directory with 9 updates (#1187)
+
 ## [0.14.2] - 2026-12-14
 
 ### Features
