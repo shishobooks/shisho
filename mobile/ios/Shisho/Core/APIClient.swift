@@ -516,14 +516,15 @@ final class APIClient: Sendable {
     }
 
     /// Signs in, sending earlierCredentials (`EarlierCredentials`) only when
-    /// there are some, since a server that doesn't list them refuses the
-    /// field.
+    /// there are some, and newPassword (`PasswordReset`) only when there's
+    /// one, since a server that doesn't list them refuses the fields.
     func signIn(username: String, password: String, deviceName: String,
-                earlierCredentials: [String] = []) async throws -> Shishoapp.SignInResponse {
+                earlierCredentials: [String] = [], newPassword: String? = nil) async throws -> Shishoapp.SignInResponse {
         let payload = Shishoapp.SignInPayload(
             username: username, password: password, installationId: Installation.id,
             deviceName: deviceName, appVersion: Installation.appVersion,
-            earlierCredentials: earlierCredentials.isEmpty ? nil : earlierCredentials
+            earlierCredentials: earlierCredentials.isEmpty ? nil : earlierCredentials,
+            newPassword: newPassword
         )
         do {
             return try APIClient.signInResponse(await data("mobile/sign-in", method: "POST", body: try JSONEncoder().encode(payload)))

@@ -144,11 +144,11 @@ struct EndedSignInBanner: View {
             HStack(spacing: 16) {
                 Button("Sign In", action: signIn)
                     .font(.geist(.subheadline, weight: .semibold))
-                    .frame(minHeight: 44)
+                    .noticeAction()
                     .accessibilityIdentifier("signedOut.signIn")
                 Button("Dismiss", action: dismiss)
                     .font(.geist(.subheadline, weight: .semibold))
-                    .frame(minHeight: 44)
+                    .noticeAction()
                     .accessibilityIdentifier("signedOut.dismiss")
             }
         }

@@ -621,6 +621,12 @@
     "Change or clear the filters to see more." : {
 
     },
+    "Change Password" : {
+
+    },
+    "Changing password" : {
+
+    },
     "Chapter %lld" : {
 
     },
@@ -703,6 +709,12 @@
 
     },
     "Compact" : {
+
+    },
+    "Confirm New Password" : {
+
+    },
+    "Confirm your new password" : {
 
     },
     "Contents" : {
@@ -923,6 +935,9 @@
 
     },
     "Ended %@, start date unknown" : {
+
+    },
+    "Enter a new password" : {
 
     },
     "Enter your Shisho server's address." : {
@@ -1322,6 +1337,9 @@
     "New List" : {
 
     },
+    "New Password" : {
+
+    },
     "Next Chapter" : {
 
     },
@@ -1586,6 +1604,21 @@
 
     },
     "Overview" : {
+
+    },
+    "Password must be at least 8 characters" : {
+
+    },
+    "Password must be at least 8 characters." : {
+
+    },
+    "Password must be at most 72 bytes. Accented letters and emoji take more than one byte each." : {
+
+    },
+    "Password Reset Required" : {
+
+    },
+    "Passwords do not match." : {
 
     },
     "PDFs" : {
@@ -2534,7 +2567,7 @@
     "Updated %@" : {
 
     },
-    "Use the same username and password as on the web. The server's address is the one you open in a browser." : {
+    "Use your Shisho username and password. The server's address is the one you open in a browser, or the one the server's owner sent you." : {
 
     },
     "Username" : {
@@ -2659,7 +2692,10 @@
     "Your library, in your pocket." : {
 
     },
-    "Your password has to be changed before you can sign in. Sign in on the web to change it, then try again." : {
+    "Your password has to be changed before you can sign in, and this server's Shisho is too old to change it in the app. Sign in on the web to change it, then try again." : {
+
+    },
+    "Your password is a temporary one. Set a new password for %@ to continue." : {
 
     },
     "Your reading for %@. Only you can see this." : {

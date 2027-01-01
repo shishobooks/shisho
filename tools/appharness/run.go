@@ -404,6 +404,20 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// The second account's password becomes ?temporary=, which an admin
+	// set as temporary, or without it goes back to the one it was seeded
+	// with.
+	mux.HandleFunc("POST /reader-password", func(w http.ResponseWriter, r *http.Request) {
+		password, temporary := r.URL.Query().Get("temporary"), true
+		if password == "" {
+			password, temporary = readerPassword, false
+		}
+		if err := setReaderPassword(r.Context(), filepath.Join(srv.dir, "data.sqlite"), password, temporary); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// What the server holds of the harness user's reading or listening to
 	// the Book titled ?title=, read from its database, which works offline
 	// too.

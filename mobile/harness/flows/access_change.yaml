@@ -15,6 +15,12 @@ tags:
     env:
       CONTROL: ${CONTROL}
       ACCESS: all
+# switch_accounts.yaml gives the reader a temporary password for a while,
+# which a failure part way leaves for the flows after it on this server.
+- runScript:
+    file: scripts/reader_password.js
+    env:
+      CONTROL: ${CONTROL}
 - runFlow:
     file: subflows/launch_signed_in.yaml
     env:

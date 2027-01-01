@@ -39,6 +39,7 @@ struct AcknowledgementsSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
+            .presentationBackground(Theme.background)
             .navigationTitle("Acknowledgements")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

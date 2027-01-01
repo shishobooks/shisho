@@ -423,6 +423,7 @@ struct JournalNotesBanner: View {
         ) {
             Button("Dismiss", action: dismiss)
                 .font(.geist(.subheadline, weight: .semibold))
+                .noticeAction()
                 .accessibilityIdentifier("journal.notes.dismiss")
         }
         .accessibilityIdentifier("journal.notes")
@@ -446,8 +447,7 @@ struct ReplacedAccountBanner: View {
         ) {
             Button("Dismiss", action: dismiss)
                 .font(.geist(.subheadline, weight: .semibold))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .noticeAction()
                 .accessibilityIdentifier("account.replaced.dismiss")
         }
         .accessibilityIdentifier("account.replaced")

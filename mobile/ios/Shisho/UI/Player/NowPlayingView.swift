@@ -36,6 +36,7 @@ struct NowPlayingView: View {
         }
         .background(alignment: .top) { backdrop }
         .background(Theme.background)
+        .presentationBackground(Theme.background)
         .sheet(item: $list) { tab in
             if let player = model.player {
                 PlayerListSheet(player: player, tab: tab)

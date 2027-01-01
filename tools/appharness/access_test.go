@@ -86,3 +86,34 @@ func TestControl_SaysWhyARequestFailed(t *testing.T) {
 	assert.Contains(t, out.String(), "/reader-access")
 	assert.Contains(t, out.String(), "no such table")
 }
+
+// A temporary password signs in only once it's replaced, and going back
+// to the seeded one clears that.
+func TestSetReaderPassword_TemporaryAndBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	server, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = server.Close() })
+	_, err = server.ExecContext(ctx, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password_hash TEXT, must_change_password BOOLEAN NOT NULL DEFAULT FALSE)")
+	require.NoError(t, err)
+	_, err = server.ExecContext(ctx, "INSERT INTO users (id, username, password_hash) VALUES (1, ?, '')", readerUsername)
+	require.NoError(t, err)
+
+	read := func() (string, bool) {
+		var hash string
+		var temporary bool
+		require.NoError(t, server.QueryRowContext(ctx, "SELECT password_hash, must_change_password FROM users").Scan(&hash, &temporary))
+		return hash, temporary
+	}
+	require.NoError(t, setReaderPassword(ctx, path, "harness-temporary", true))
+	hash, temporary := read()
+	assert.True(t, temporary)
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(hash), []byte("harness-temporary")))
+
+	require.NoError(t, setReaderPassword(ctx, path, readerPassword, false))
+	hash, temporary = read()
+	assert.False(t, temporary)
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(hash), []byte(readerPassword)))
+}

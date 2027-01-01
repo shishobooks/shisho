@@ -216,6 +216,7 @@ struct AccountLookSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Theme.background)
+            .presentationBackground(Theme.background)
             .navigationTitle("Avatar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -189,9 +189,9 @@ func (s *Service) CreateFirstAdmin(ctx context.Context, username string, email *
 	}
 
 	// Hash password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost())
+	hashedPassword, err := HashPassword(password)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, err
 	}
 
 	// Create user
@@ -201,7 +201,7 @@ func (s *Service) CreateFirstAdmin(ctx context.Context, username string, email *
 		UpdatedAt:          now,
 		Username:           username,
 		Email:              email,
-		PasswordHash:       string(hashedPassword),
+		PasswordHash:       hashedPassword,
 		RoleID:             role.ID,
 		IsActive:           true,
 		MustChangePassword: false,
@@ -229,8 +229,51 @@ func (s *Service) CreateFirstAdmin(ctx context.Context, username string, email *
 	return s.GetUserByID(ctx, user.ID)
 }
 
-// HashPassword hashes a password using bcrypt.
+// ReplaceTemporaryPassword sets the password of a user whose password an
+// admin set as temporary, and clears the reset. user is as Authenticate
+// gave it, with the temporary password as proof: nothing changes when the
+// reset was done since, an admin has set another password since, or the
+// user was deactivated since, so of two sign-ins racing to replace it only
+// the first does.
+func (s *Service) ReplaceTemporaryPassword(ctx context.Context, user *models.User, newPassword string) error {
+	hashedPassword, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.NewUpdate().
+		Model((*models.User)(nil)).
+		Set("password_hash = ?", hashedPassword).
+		Set("must_change_password = ?", false).
+		Set("updated_at = ?", time.Now()).
+		Where("id = ?", user.ID).
+		Where("password_hash = ?", user.PasswordHash).
+		Where("must_change_password").
+		Where("is_active").
+		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if changed != 1 {
+		return errcodes.InvalidState("Your account was changed while you were signing in. Try signing in again.")
+	}
+	return nil
+}
+
+// maxPasswordBytes is as much of a password as bcrypt uses; it refuses a
+// longer one.
+const maxPasswordBytes = 72
+
+// HashPassword hashes a password using bcrypt. A password longer than bcrypt
+// takes is refused as the user's to fix: the validators count characters,
+// and an accented letter or an emoji takes several bytes.
 func HashPassword(password string) (string, error) {
+	if len(password) > maxPasswordBytes {
+		return "", errcodes.ValidationError("Password must be at most 72 bytes. Accented letters and emoji take more than one byte each.")
+	}
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost())
 	if err != nil {
 		return "", errors.WithStack(err)

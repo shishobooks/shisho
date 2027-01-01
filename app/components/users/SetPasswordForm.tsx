@@ -140,8 +140,8 @@ const SetPasswordForm = ({ onHasChangesChange }: SetPasswordFormProps) => {
         <div>
           <h2 className="text-lg font-medium">Send these to them</h2>
           <p className="text-sm text-muted-foreground mt-1">
-            They sign in at this address with this username and the password you
-            set.
+            They sign in at this address, on the web or in the Shisho app, with
+            this username and the password you set.
             {created.requirePasswordReset &&
               " They'll choose a new password the first time they sign in."}
           </p>

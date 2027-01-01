@@ -19,6 +19,7 @@ import com.shishobooks.shisho.core.BookRelated
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.Installation
+import com.shishobooks.shisho.core.PasswordReset
 import com.shishobooks.shisho.core.ProgressLeft
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.ServerAddress
@@ -208,6 +209,13 @@ fun Resources.message(problem: SignInProblem): String = when (problem) {
     is SignInProblem.Overtaken -> getString(R.string.error_overtaken)
     is SignInProblem.NotSaved -> getString(R.string.error_not_saved)
     is SignInProblem.Storage -> getString(R.string.error_storage, problem.cause?.message ?: "")
+    is SignInProblem.NewPassword -> when (problem.problem) {
+        PasswordReset.Problem.TooShort -> getString(R.string.password_too_short)
+        PasswordReset.Problem.TooLong -> getString(R.string.password_too_long)
+        PasswordReset.Problem.Mismatch -> getString(R.string.passwords_mismatch)
+    }
+    // Never shown: the screen asks for the new password instead.
+    is SignInProblem.NeedsNewPassword -> getString(R.string.error_password_reset)
 }
 
 fun Resources.message(error: Throwable, serverVersion: String? = null): String {

@@ -39,6 +39,7 @@ import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
 import com.shishobooks.shisho.core.OpenBookSyncRules
+import com.shishobooks.shisho.core.PasswordReset
 import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
@@ -134,6 +135,15 @@ sealed class SignInProblem(cause: Throwable? = null) : Exception(cause) {
 
     /** The sign-in couldn't be kept on this device. */
     class NotSaved : SignInProblem()
+
+    /** The new password to replace a temporary one with can't be sent as it is. */
+    class NewPassword(val problem: PasswordReset.Problem) : SignInProblem()
+
+    /**
+     * The password is a temporary one an admin set, which signs in only once
+     * it's replaced: the screen asks for a new one. It's never shown.
+     */
+    class NeedsNewPassword : SignInProblem()
 
     /** The account's storage couldn't be opened. */
     class Storage(cause: Throwable) : SignInProblem(cause)
@@ -573,7 +583,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         opened?.start()
         sessionChanged(tab)
         // It was about the sign-in screen this takes the place of.
-        signInProblem = null
+        clearSignInOutcome()
     }
 
     private fun sessionChanged(tab: AppTab) {
@@ -1021,7 +1031,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
                 looks.remove(id)
                 if (signedOutAccount?.id == id) {
                     signedOutAccount = null
-                    signInProblem = null
+                    clearSignInOutcome()
                 }
                 if (serverReplacedAccountId == id) serverReplacedAccountId = null
                 if (endedSignIn?.id == id) endedSignIn = null
@@ -1071,7 +1081,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         } else {
             signInAttempts++
             signingIn = false
-            signInProblem = null
+            clearSignInOutcome()
         }
         if (primary.id == session?.account?.id) {
             closeReader()
@@ -1100,7 +1110,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         val opened = if (account.signedOut) null else credentials[id]?.let { openSessionOrNull(account, it) }
         signedOutAccount = if (opened == null) account else null
         // What went wrong signing in to another account isn't this one's.
-        signInProblem = null
+        clearSignInOutcome()
         show(opened, tab)
         if (opened != null) scope.launch { syncNow() }
     }
@@ -1118,7 +1128,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         addServerClosings++
         signInAttempts++
         signingIn = false
-        signInProblem = null
+        clearSignInOutcome()
     }
 
     private var addServerClosings = 0
@@ -1148,6 +1158,47 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     var signInProblem: SignInProblem? by mutableStateOf(null)
         private set
 
+    /**
+     * The sign-in the screen asks for a new password to finish, because its
+     * password is a temporary one (PasswordReset): as it was sent, so the new
+     * password goes with it to the same server and username even if the
+     * fields changed while it was underway. It's here, in memory only, so
+     * the new password page goes on working when the screen is made again,
+     * as when the phone turns: the screen keeps its password out of saved
+     * state, which Android keeps on disk.
+     */
+    private var pendingReset: PendingReset? by mutableStateOf(null)
+
+    private class PendingReset(val server: String, val username: String, val password: String)
+
+    /** The sign-in screen's password is a temporary one, so it asks for a new one. */
+    val choosingNewPassword: Boolean get() = pendingReset != null
+
+    /** Whose temporary password the sign-in screen asks for a new one for. */
+    val newPasswordUsername: String? get() = pendingReset?.username
+
+    /**
+     * Replaces the temporary password the last sign-in found with
+     * newPassword, and signs in with it.
+     */
+    fun replaceTemporaryPassword(newPassword: String, confirmation: String) {
+        val reset = pendingReset ?: return
+        startSignIn(reset.server, reset.username, reset.password, newPassword, confirmation, offersAddress = false)
+    }
+
+    /** Leaves the new password for the sign-in form, to sign in some other way. */
+    fun leaveNewPassword() {
+        signInAttempts++
+        signingIn = false
+        clearSignInOutcome()
+    }
+
+    /** Forgets what the sign-in screen's last sign-in left: its problem, and a temporary password it found. */
+    private fun clearSignInOutcome() {
+        signInProblem = null
+        pendingReset = null
+    }
+
     /** Tells the screen's last sign-in from one it turned away from. */
     private var signInAttempts = 0
 
@@ -1164,12 +1215,23 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
      * partway, as when the phone turns.
      */
     fun signIn(server: String, username: String, password: String, offersAddress: Boolean = true) {
+        startSignIn(server, username, password, newPassword = null, confirmation = null, offersAddress = offersAddress)
+    }
+
+    private fun startSignIn(server: String, username: String, password: String, newPassword: String?, confirmation: String?, offersAddress: Boolean) {
+        if (newPassword != null) {
+            PasswordReset.problem(newPassword, confirmation.orEmpty())?.let {
+                signInProblem = SignInProblem.NewPassword(it)
+                return
+            }
+        }
         val attempt = ++signInAttempts
         signingIn = true
         signInProblem = null
         addressOffer = null
         scope.launch {
-            // An address of an account already here is offered to it first.
+            // An address of an account already here is offered to it first,
+            // before the temporary password was found out.
             if (offersAddress) {
                 val offer = addressOfferFor(server, username)
                 if (attempt != signInAttempts) return@launch
@@ -1179,17 +1241,21 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
                     return@launch
                 }
             }
-            val problem = openAccount(server, username, password)
+            val problem = openAccount(server, username, password, newPassword)
             if (attempt != signInAttempts) return@launch
             signingIn = false
-            signInProblem = problem
+            if (problem is SignInProblem.NeedsNewPassword) {
+                pendingReset = PendingReset(server, username, password)
+            } else {
+                signInProblem = problem
+            }
         }
     }
 
     /** Opens the account and starts its sync, or returns why it can't. */
-    private suspend fun openAccount(server: String, username: String, password: String): SignInProblem? {
+    private suspend fun openAccount(server: String, username: String, password: String, newPassword: String? = null): SignInProblem? {
         try {
-            signInTo(server, username, password)
+            signInTo(server, username, password, newPassword)
         } catch (problem: SignInProblem) {
             return problem
         }
@@ -1197,7 +1263,7 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
         return null
     }
 
-    private suspend fun signInTo(server: String, username: String, password: String) {
+    private suspend fun signInTo(server: String, username: String, password: String, newPassword: String?) {
         val address = try {
             ServerAddress.parse(server)
         } catch (error: ServerAddress.ProblemException) {
@@ -1219,11 +1285,30 @@ class AppModel(private val context: Context, opensPrimary: Boolean = false) {
                 throw error
             } catch (_: Exception) {
             }
-            client.signIn(username, password)
+            client.signIn(username, password, newPassword)
         } catch (error: ApiError) {
+            if (error is ApiError.PasswordResetRequired && newPassword == null && offersPasswordReset(client)) {
+                throw SignInProblem.NeedsNewPassword()
+            }
             throw SignInProblem.Refused(error)
         }
         changingAccounts.withLock { open(response, address, startedAt, closingsAtStart, launcherOpensAtStart) }
+    }
+
+    /**
+     * The server takes a new password at sign-in (PasswordReset). One from
+     * before has the user change it on the web. The server lists the
+     * capabilities of the protocol it's asked in, so it's asked in the
+     * newest both accept, which the sign-in spoke unless it couldn't read
+     * the server info and fell back to protocol 1. A server that can't be
+     * asked says why, rather than being taken for one from before.
+     */
+    private suspend fun offersPasswordReset(client: ApiClient): Boolean = try {
+        val info = client.serverInfo()
+        client.speak(AppProtocol.choose(info.protocolMin, info.protocolMax))
+        PasswordReset.CAPABILITY in client.serverInfo().capabilities
+    } catch (error: ApiError) {
+        throw SignInProblem.Refused(error)
     }
 
     /**

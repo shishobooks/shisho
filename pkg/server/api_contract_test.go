@@ -84,6 +84,21 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	f.insert(child)
 	f.insert(&models.Plugin{Scope: "contract", ID: "installed", Name: "Installed", Version: "1.0.0", Status: models.PluginStatusActive, InstalledAt: time.Now()})
 	insertPermissionTestUser(f.ctx, t, f.db, "Émile", models.RoleViewer, nil)
+	appReader := insertPermissionTestUser(f.ctx, t, f.db, "appreader", models.RoleViewer, nil)
+	appReaderHash, err := auth.HashPassword("app-reader-password")
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model(appReader).Set("password_hash = ?", appReaderHash).WherePK().Exec(f.ctx)
+	require.NoError(t, err)
+	// A user whose password is a temporary one, which the Shisho app
+	// replaces as it signs in.
+	appResetter := insertPermissionTestUser(f.ctx, t, f.db, "appresetter", models.RoleViewer, nil)
+	appResetterHash, err := auth.HashPassword("app-reset-temporary")
+	require.NoError(t, err)
+	_, err = f.db.NewUpdate().Model(appResetter).
+		Set("password_hash = ?", appResetterHash).
+		Set("must_change_password = ?", true).
+		WherePK().Exec(f.ctx)
+	require.NoError(t, err)
 	// Files on disk for the download and page rejections: a main file of a
 	// type with no generator, a PDF that needs a password, and a CBZ with no
 	// stored page count.
@@ -225,6 +240,7 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	_, err = f.db.NewInsert().Model(asked).Exec(f.ctx)
 	require.NoError(t, err)
 
+	const tooLongPassword = "Password must be at most 72 bytes. Accented letters and emoji take more than one byte each."
 	tests := []struct {
 		name   string
 		method string
@@ -242,6 +258,21 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodGet, path: "/mobile/changes?cursor=0",
 			header: map[string]string{shishoapp.HeaderInstance: "another-instance"},
 			status: http.StatusConflict, code: "server_replaced",
+		},
+		{
+			name:   "Shisho app sign-in with a new password when none is due",
+			method: http.MethodPost, path: "/mobile/sign-in",
+			body:   `{"username":"appreader","password":"app-reader-password","new_password":"a-new-password","installation_id":"i","device_name":"iPhone","app_version":"1.0.0"}`,
+			header: map[string]string{shishoapp.HeaderAppProtocol: strconv.Itoa(shishoapp.Protocol)},
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+		},
+		{
+			name:   "Shisho app sign-in replacing a temporary password with one over the 72 bytes bcrypt uses",
+			method: http.MethodPost, path: "/mobile/sign-in",
+			body: fmt.Sprintf(`{"username":"appresetter","password":"app-reset-temporary","new_password":%q,"installation_id":"i","device_name":"iPhone","app_version":"1.0.0"}`,
+				strings.Repeat("é", 37)),
+			header: map[string]string{shishoapp.HeaderAppProtocol: strconv.Itoa(shishoapp.Protocol)},
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: tooLongPassword,
 		},
 		{
 			name:   "detecting file types in no folders",
@@ -1428,6 +1459,26 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			body:   `{"username":"rob:in","password":"password123"}`,
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 			message: `"username" can only contain letters, numbers, and . _ - @`,
+		},
+		{
+			name:   "Add User with a password over the 72 bytes bcrypt uses",
+			method: http.MethodPost, path: "/api/users",
+			body:   fmt.Sprintf(`{"username":"longpassword","password":%q,"role_id":1}`, strings.Repeat("é", 37)),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: tooLongPassword,
+		},
+		{
+			// A well-formed token reaches the password, which is checked
+			// before the Invite Link is looked up.
+			name:   "accepting an Invite Link with a password over the 72 bytes bcrypt uses",
+			method: http.MethodPost, path: "/api/invites/" + strings.Repeat("A", 43) + "/accept",
+			body:   fmt.Sprintf(`{"username":"longpassword","password":%q}`, strings.Repeat("é", 37)),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: tooLongPassword,
+		},
+		{
+			name:   "resetting a password to one over the 72 bytes bcrypt uses",
+			method: http.MethodPost, path: fmt.Sprintf("/api/users/%d/reset-password", appReader.ID),
+			body:   fmt.Sprintf(`{"new_password":%q}`, strings.Repeat("é", 37)),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: tooLongPassword,
 		},
 		{
 			name:   "Add User with a username another user has",

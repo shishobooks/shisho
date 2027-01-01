@@ -374,6 +374,9 @@ fun UpdateAppLink() {
 
 // Notices
 
+/** How far a NoticeCard's action reaches into the card's padding. */
+private val NOTICE_ACTION_OVERHANG = 12.dp
+
 /** A notice above content: an icon, text, and an optional action. */
 @Composable
 fun NoticeCard(
@@ -385,7 +388,19 @@ fun NoticeCard(
             Icon(icon, 19.dp, Modifier.padding(top = 1.dp), tint)
             Column {
                 Text(text, style = Type.subheadline)
-                if (action != null) action()
+                // The action's tap target is 44 tall, with room over and
+                // under its label; the room under reaches into the card's
+                // padding, so the card has as much space under the label as
+                // over its text. iOS's noticeAction does the same.
+                if (action != null) {
+                    Box(
+                        Modifier.layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val overhang = minOf(NOTICE_ACTION_OVERHANG.roundToPx(), placeable.height)
+                            layout(placeable.width, placeable.height - overhang) { placeable.place(0, 0) }
+                        },
+                    ) { action() }
+                }
             }
         }
     }

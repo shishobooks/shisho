@@ -33,7 +33,7 @@ var flowSeconds = map[string]struct{ ios, android float64 }{
 	"server_set_up_again.yaml":              {ios: 122, android: 54.5},
 	"sign_out_sends_changes.yaml":           {ios: 263.5, android: 141.5},
 	"sleep_timer_end_of_chapter.yaml":       {ios: 137, android: 76.5},
-	"switch_accounts.yaml":                  {ios: 243, android: 194.5},
+	"switch_accounts.yaml":                  {ios: 268, android: 219.5},
 }
 
 func platformSeconds(platform string) map[string]float64 {
