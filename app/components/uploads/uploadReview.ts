@@ -28,13 +28,12 @@ export const isLeftOut = (f: UploadFileResponse) =>
  */
 export const includedFiles = (upload: UploadResponse, bookId: number) =>
   upload.files.filter(
-    (f) =>
-      f.upload_book_id === bookId &&
-      (f.status === "ready" ||
-        f.status === "converting" ||
-        f.status === "added") &&
-      !isLeftOut(f),
+    (f) => f.upload_book_id === bookId && arrived(f) && !isLeftOut(f),
   );
+
+// Arrived, being converted, or added.
+const arrived = (f: UploadFileResponse) =>
+  f.status === "ready" || f.status === "converting" || f.status === "added";
 
 /** The library's Book with id, as the Upload knows it. */
 export const libraryBook = (
@@ -156,7 +155,9 @@ export const joinsLibraryAudiobook = (
   upload: UploadResponse,
   file: UploadFileResponse,
 ) => {
-  const audiobook = audiobookOf(upload, file.id);
+  const audiobook = upload.audiobooks.find(
+    (a) => a.id === file.upload_audiobook_id,
+  );
   return !!audiobook && joinsLibraryFile(audiobook);
 };
 
@@ -192,59 +193,41 @@ export const trackPaths = (files: UploadFileResponse[]): string[] => {
 
 /**
  * Where each Track of a Book's audiobooks is, by file id: among all of
- * them, so those split from one keep the disc folders that tell them apart.
+ * them, so those split from one keep the disc folders that tell them
+ * apart, and those left out as copies too, so leaving one out changes no
+ * Track's name.
  */
 export const audiobookPaths = (
   upload: UploadResponse,
   bookId: number,
 ): Map<number, string> => {
-  const byId = new Map(upload.files.map((f) => [f.id, f]));
-  const included = new Set(includedFiles(upload, bookId).map((f) => f.id));
-  const tracks = audiobooksOf(upload, bookId).flatMap((a) =>
-    a.file_ids.flatMap((id) => {
-      const f = byId.get(id);
-      return f && included.has(id) ? [f] : [];
-    }),
+  const tracks = upload.files.filter(
+    (f) =>
+      f.upload_book_id === bookId &&
+      f.upload_audiobook_id !== null &&
+      arrived(f),
   );
   const paths = trackPaths(tracks);
   return new Map(tracks.map((f, i) => [f.id, paths[i]]));
 };
 
 /**
- * Names Tracks wherever the page shows them, from questions to results:
- * with the folders that tell each from its Book's other Tracks, as
- * audiobookPaths gives them. One left out as a copy is named among those
- * and the Book's other copies left out, so it keeps the name its question
- * gave it. Each Book's names are worked out once, for lists of many.
+ * Names Tracks wherever the page shows them, from questions to results,
+ * as audiobookPaths places them. Each Book's names are worked out once,
+ * for lists of many.
  */
 const trackNamer = (upload: UploadResponse) => {
-  const included = new Map<number, Map<number, string>>();
-  const withLeftOut = new Map<number, Map<number, string>>();
+  const books = new Map<number, Map<number, string>>();
   return (file: UploadFileResponse): string => {
     const own = file.converted_name ?? file.name;
     const bookId = file.upload_book_id;
     if (bookId === null) return own;
-    let paths = included.get(bookId);
+    let paths = books.get(bookId);
     if (!paths) {
       paths = audiobookPaths(upload, bookId);
-      included.set(bookId, paths);
+      books.set(bookId, paths);
     }
-    const inBook = paths.get(file.id);
-    if (inBook) return inBook;
-    let all = withLeftOut.get(bookId);
-    if (!all) {
-      const ids = new Set(paths.keys());
-      const tracks = upload.files.filter(
-        (f) =>
-          f.upload_book_id === bookId &&
-          f.upload_audiobook_id !== null &&
-          (ids.has(f.id) || isLeftOut(f)),
-      );
-      const names = trackPaths(tracks);
-      all = new Map(tracks.map((f, i) => [f.id, names[i]]));
-      withLeftOut.set(bookId, all);
-    }
-    return all.get(file.id) ?? own;
+    return paths.get(file.id) ?? own;
   };
 };
 
@@ -273,8 +256,9 @@ export const audiobookTrackNames = (
   files: UploadFileResponse[],
 ): string[] => {
   const names = trackNames(upload, files);
+  const places = new Map(audiobook.file_ids.map((id, at) => [id, at]));
   return files.map((f, i) => {
-    const at = audiobook.file_ids.indexOf(f.id);
+    const at = places.get(f.id) ?? -1;
     return (
       audiobook.joined?.paths[at] ??
       (audiobook.joins ? audiobook.join_paths[at] : undefined) ??
@@ -291,13 +275,25 @@ export const audiobookTitle = (name: string, tracks: number) =>
   tracks > 1 ? `${name} and ${formatCount(tracks - 1, "more Track")}` : name;
 
 /**
- * A Book's main files whose metadata is filled in: not Tracks joining an
- * audiobook in the library, which keep that File's.
+ * A Book's main files whose metadata is filled in, an audiobook by its
+ * first Track in play order, whose choice the server takes for all of
+ * them. Not Tracks joining an audiobook in the library, which keep that
+ * File's metadata.
  */
-export const filledFiles = (upload: UploadResponse, bookId: number) =>
-  includedFiles(upload, bookId).filter(
-    (f) => !f.supplement && !joinsLibraryAudiobook(upload, f),
+export const filledFiles = (upload: UploadResponse, bookId: number) => {
+  const files = includedFiles(upload, bookId);
+  const included = new Set(files.map((f) => f.id));
+  const inAudiobook = new Set<number>();
+  const leads = new Set<number>();
+  for (const a of audiobooksOf(upload, bookId)) {
+    for (const id of a.file_ids) inAudiobook.add(id);
+    const lead = a.file_ids.find((id) => included.has(id));
+    if (lead !== undefined && !joinsLibraryFile(a)) leads.add(lead);
+  }
+  return files.filter(
+    (f) => !f.supplement && (!inAudiobook.has(f.id) || leads.has(f.id)),
   );
+};
 
 /** An Upload's file as a row of a Track order list, named `name`. */
 export const fileTrackRow = (

@@ -149,6 +149,10 @@ const ReorderDialog = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, serverRows]);
   const hasChanges = orderKey(ordered) !== orderKey(listed);
+  // In the order the user put them, each as the Upload has it now, as its
+  // name once a Track joining the library's File moves.
+  const current = new Map(rows.map((r) => [r.key, r]));
+  const shown = ordered.map((r) => current.get(r.key) ?? r);
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
   const saving = order.isPending;
   const save = async () => {
@@ -191,7 +195,7 @@ const ReorderDialog = ({
           <TrackOrderList
             disabled={saving}
             onReorder={setOrdered}
-            rows={ordered}
+            rows={shown}
           />
         </DialogBody>
         <DialogFooter>

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
 import {
   audiobookTrackNames,
+  bookMetadataChoice,
   keepOwnOrder,
   mainFileLabels,
   mainUnits,
@@ -154,6 +155,23 @@ describe("trackName", () => {
     ).toBe("Disc 1/Track 01.mp3 and 1 more Track");
   });
 
+  it("changes no Track's name when one of them is left out", () => {
+    const files = [
+      track(1, "Two Rivers/Disc 1", "Track 01.mp3", {
+        upload_audiobook_id: 1,
+        copy_answer: "leave_out",
+        copy_of_file_id: 11,
+      }),
+      track(2, "Two Rivers/Disc 2", "Track 01.mp3", {
+        upload_audiobook_id: 2,
+      }),
+    ];
+    expect(trackNames(uploadOf(files, [[1], [2]]), files)).toEqual([
+      "Disc 1/Track 01.mp3",
+      "Disc 2/Track 01.mp3",
+    ]);
+  });
+
   it("tells a left-out audiobook's Tracks apart among themselves", () => {
     const files = [1, 2].map((id) =>
       track(id, `Two Rivers/Disc ${id}`, "Track 01.mp3", {
@@ -165,6 +183,42 @@ describe("trackName", () => {
       "Disc 1/Track 01.mp3",
       "Disc 2/Track 01.mp3",
     ]);
+  });
+});
+
+describe("bookMetadataChoice", () => {
+  it("takes an audiobook's choice from its first Track, as the server does", () => {
+    // Split, its second Track set to Automatic, and combined again.
+    const files = [1, 2].map(
+      (id) =>
+        ({
+          id,
+          upload_book_id: 1,
+          upload_audiobook_id: 1,
+          status: "ready",
+          supplement: false,
+          copy_answer: null,
+          metadata: id === 2 ? "automatic" : null,
+        }) as UploadFileResponse,
+    );
+    const upload = {
+      files,
+      audiobooks: [
+        {
+          id: 1,
+          upload_book_id: 1,
+          file_ids: [1, 2],
+          joins: false,
+          joined: null,
+        },
+      ],
+    } as unknown as UploadResponse;
+    expect(
+      bookMetadataChoice(upload, {
+        id: 1,
+        metadata: "identify",
+      } as UploadBookResponse),
+    ).toBe("identify");
   });
 });
 

@@ -1934,6 +1934,37 @@ describe("UploadPage questions and corrections", () => {
       }
     });
 
+    it("lists main files no details order places in the order they were chosen, as the badges go", async () => {
+      const upload = {
+        ...uploadOf(
+          [book(1, { title: "Dune", details_order: [] })],
+          [
+            track(1, "02 Dune.mp3", "Chapter 2"),
+            track(2, "01 Dune.mp3", "Chapter 1"),
+            file(3, {
+              name: "Dune.pdf",
+              upload_book_id: 1,
+              file_type: "pdf",
+              position: 0,
+            }),
+          ],
+        ),
+        audiobooks: [audiobook()],
+      };
+      const { user } = renderPage({ upload });
+      await flush();
+      expect(
+        screen.getAllByText(/^(PDF|MP3)$/).map((el) => el.textContent),
+      ).toEqual(["PDF", "MP3"]);
+      await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+      expect(
+        screen
+          .getByText("Dune.pdf")
+          .compareDocumentPosition(screen.getByText("Audiobook, 2 Tracks")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
     it("lists an audiobook's Tracks in the order they play, and splits it", async () => {
       const upload = {
         ...uploadOf(
@@ -2789,6 +2820,10 @@ describe("UploadPage metadata", () => {
       screen.queryByRole("combobox", { name: /^Metadata for the audiobook/ }),
     ).toBeNull();
     expect(screen.getAllByText("Keeps the file's metadata")).toHaveLength(2);
+    // Nor for every book, when no other Book fills anything in.
+    expect(
+      screen.queryByRole("combobox", { name: "Metadata for every book" }),
+    ).toBeNull();
   });
 
   it("offers no metadata choice for a Book of supplements alone", async () => {
