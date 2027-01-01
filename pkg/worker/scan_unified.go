@@ -4147,11 +4147,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 
 		// Download cover from URL if coverData is empty and coverUrl is set
 		if filteredMetadata.CoverURL != "" && len(filteredMetadata.CoverData) == 0 {
-			var allowedDomains []string
-			if rt.Manifest().Capabilities.HTTPAccess != nil {
-				allowedDomains = rt.Manifest().Capabilities.HTTPAccess.Domains
-			}
-			plugins.DownloadCoverFromURL(ctx, filteredMetadata, allowedDomains, log)
+			plugins.DownloadCoverFromURL(ctx, filteredMetadata, rt.Manifest().HTTPDomains(), log)
 		}
 
 		enricherSource := models.PluginDataSource(rt.Scope(), rt.PluginID())

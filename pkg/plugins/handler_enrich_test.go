@@ -415,3 +415,18 @@ func TestAggregateEnricherSearches_DropsCoverURLsThePluginCantDownload(t *testin
 		"no-access not http":   "",
 	}, covers)
 }
+
+// Why a cover URL is refused never repeats a token the URL carries, since
+// it's logged.
+func TestCheckCoverURL_KeepsTokensOutOfItsReason(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"https://user:secret@elsewhere.example.com/a.jpg?token=secret",
+		"https://covers.example.com/a.jpg?token=secret\x00",
+	} {
+		err := checkCoverURL(raw, []string{"covers.example.com"})
+		require.Error(t, err, raw)
+		assert.NotContains(t, err.Error(), "secret", raw)
+	}
+}

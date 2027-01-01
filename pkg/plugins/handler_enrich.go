@@ -273,11 +273,17 @@ func aggregateEnricherSearches[T enricherRuntime](
 		}
 
 		df := disabledFields(ctx, rt)
+		// A cover applying the result couldn't download isn't offered,
+		// logged once a search for the plugin rather than for each result.
+		dropped := 0
+		var reason error
 		for _, md := range resp.Results {
-			// A cover applying the result couldn't download isn't offered.
 			if md.CoverURL != "" {
-				if err := checkCoverURL(md.CoverURL, pluginDomains(manifest)); err != nil {
-					log.Warn("dropped a search result's cover URL", LogData(rt.Scope(), rt.PluginID(), logger.Data{"url": md.CoverURL, "error": err.Error()}))
+				if err := checkCoverURL(md.CoverURL, manifest.HTTPDomains()); err != nil {
+					if dropped == 0 {
+						reason = errors.Wrapf(err, "%s", redactURL(md.CoverURL))
+					}
+					dropped++
 					md.CoverURL = ""
 				}
 			}
@@ -288,6 +294,9 @@ func aggregateEnricherSearches[T enricherRuntime](
 				PluginName:     manifest.Name,
 				DisabledFields: df,
 			})
+		}
+		if dropped > 0 {
+			log.Warn("dropped the cover URLs of search results the plugin can't download", LogData(rt.Scope(), rt.PluginID(), logger.Data{"count": dropped, "first": reason.Error()}))
 		}
 	}
 	mediafile.SortByConfidence(response.Results, func(r EnrichSearchResult) *float64 { return r.Confidence })
@@ -300,20 +309,13 @@ func aggregateEnricherSearches[T enricherRuntime](
 func checkCoverURL(rawURL string, allowedDomains []string) error {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
-		return errors.Wrap(err, "failed to parse cover URL")
+		// The error repeats the URL, which can carry a token.
+		return errors.Wrap(redactURLError(err), "failed to parse cover URL")
 	}
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
 		return errors.Errorf("cover URL uses unsupported scheme %q", parsedURL.Scheme)
 	}
 	return errors.Wrap(validateDomain(parsedURL.Host, allowedDomains), "cover URL domain not in plugin's httpAccess.domains")
-}
-
-// pluginDomains are the domains a plugin's manifest lets it reach.
-func pluginDomains(manifest *Manifest) []string {
-	if manifest.Capabilities.HTTPAccess == nil {
-		return nil
-	}
-	return manifest.Capabilities.HTTPAccess.Domains
 }
 
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.
@@ -324,21 +326,23 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 	if len(md.CoverData) > 0 || md.CoverURL == "" {
 		return false
 	}
+	// Logged without the credentials, query, or fragment a token can be in.
+	logURL := redactURL(md.CoverURL)
 
 	if err := checkCoverURL(md.CoverURL, allowedDomains); err != nil {
-		log.Warn("cover URL can't be downloaded", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("cover URL can't be downloaded", logger.Data{"url": logURL, "error": err.Error()})
 		return false
 	}
 
 	client := newPluginHTTPClient(allowedDomains, 30*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, md.CoverURL, nil)
 	if err != nil {
-		log.Warn("failed to create cover download request", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to create cover download request", logger.Data{"url": logURL, "error": redactURLError(err).Error()})
 		return false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Warn("failed to download cover from URL", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to download cover from URL", logger.Data{"url": logURL, "error": redactURLError(err).Error()})
 		return false
 	}
 	defer resp.Body.Close()
@@ -352,7 +356,7 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 	}
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(contentType, "image/") {
 		log.Warn("cover URL returned non-image response", logger.Data{
-			"url":          md.CoverURL,
+			"url":          logURL,
 			"status":       resp.StatusCode,
 			"content_type": contentType,
 		})
@@ -361,7 +365,7 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10 MB max
 	if err != nil {
-		log.Warn("failed to read cover response body", logger.Data{"url": md.CoverURL, "error": err.Error()})
+		log.Warn("failed to read cover response body", logger.Data{"url": logURL, "error": err.Error()})
 		return false
 	}
 

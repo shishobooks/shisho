@@ -123,7 +123,7 @@ func (h *handler) apply(ctx context.Context, book *models.Book, payload PluginAp
 	// not applied.
 	warnings := []string{}
 	if md.CoverURL != "" {
-		if !DownloadCoverFromURL(ctx, md, pluginDomains(rt.Manifest()), log) {
+		if !DownloadCoverFromURL(ctx, md, rt.Manifest().HTTPDomains(), log) {
 			warnings = append(warnings, coverWarning("the cover could not be downloaded"))
 		}
 	}
