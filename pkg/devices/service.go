@@ -475,6 +475,10 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 		columns = append(columns, "name")
 	}
 	typeChanged := opts.DeviceType != nil && *opts.DeviceType != device.DeviceType
+	// A reader moved between CrossPoint and CrossInk, a fork of it, opens
+	// the same files and syncs the same way, so it keeps its rules and
+	// pulls.
+	firmwareSwitch := typeChanged && InCrossPointFamily(device.DeviceType) && InCrossPointFamily(*opts.DeviceType)
 	if typeChanged {
 		device.DeviceType = *opts.DeviceType
 		columns = append(columns, "device_type")
@@ -497,7 +501,7 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 		// A KOReader pull starts a sitting its next push ends. Under another
 		// type, or back from one, that push ends nothing the pull began. The
 		// sessions pulls already made stay.
-		if typeChanged {
+		if typeChanged && !firmwareSwitch {
 			if _, err := tx.NewDelete().Model((*models.KOReaderPull)(nil)).Where("device_id = ?", device.ID).Exec(ctx); err != nil {
 				return errors.WithStack(err)
 			}
@@ -505,7 +509,7 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 		switch {
 		case opts.Rules != nil:
 			return saveRules(ctx, tx, device, opts.Rules.Mode, opts.Rules.Rules)
-		case typeChanged:
+		case typeChanged && !firmwareSwitch:
 			return saveRules(ctx, tx, device, startingRulesMode(device.DeviceType), nil)
 		}
 		return nil

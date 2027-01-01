@@ -955,8 +955,8 @@
     <string name="source_kobo" translatable="false">Kobo</string>
     <string name="source_koreader" translatable="false">KOReader</string>
     <string name="source_audible" translatable="false">Audible</string>
-    <!-- The word joiner keeps the name on one line rather than breaking after the slash. -->
-    <string name="source_crosspoint" translatable="false">CrossPoint/\u2060CrossInk</string>
+    <string name="source_crosspoint" translatable="false">CrossPoint</string>
+    <string name="source_crossink" translatable="false">CrossInk</string>
     <string name="stats_place_reading">%1$s reading</string>
     <string name="stats_place_listening">%1$s listening</string>
     <string name="stats_hint_month">Press and hold the chart to see each month.</string>

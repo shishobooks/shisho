@@ -644,7 +644,8 @@ const ReadingStatsPage = () => {
               (place) =>
                 place.source === "kobo" ||
                 place.source === "koreader" ||
-                place.source === "crosspoint",
+                place.source === "crosspoint" ||
+                place.source === "crossink",
             ) && (
               <p className="mt-6 text-xs text-muted-foreground">
                 Kobo, CrossPoint, CrossInk, and KOReader without the KOReader

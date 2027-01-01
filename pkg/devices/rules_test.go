@@ -288,11 +288,23 @@ func TestCrossPointPreset_DeliversOnlyEPUB(t *testing.T) {
 	}
 }
 
+// CrossInk, CrossPoint's fork, opens the same files and gets the same
+// preset.
+func TestCrossInkPreset_IsCrossPoints(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, PresetRules(DeviceTypeCrossPoint), PresetRules(DeviceTypeCrossInk))
+	assert.Equal(t, RuleOptions(DeviceTypeCrossPoint), RuleOptions(DeviceTypeCrossInk))
+	assert.Equal(t, "CrossPoint", TypeLabel(DeviceTypeCrossPoint))
+	assert.Equal(t, "CrossInk", TypeLabel(DeviceTypeCrossInk))
+}
+
 // CrossPoint and CrossInk download over OPDS and sync through KOReader's
 // progress sync, with no plugin.
 func TestCrossPoint_Connections(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []string{ConnectionOPDS, ConnectionKOReaderSync}, (&Device{DeviceType: DeviceTypeCrossPoint}).ConnectionNames())
+	for _, deviceType := range []string{DeviceTypeCrossPoint, DeviceTypeCrossInk} {
+		assert.Equal(t, []string{ConnectionOPDS, ConnectionKOReaderSync}, (&Device{DeviceType: deviceType}).ConnectionNames(), deviceType)
+	}
 }
 
 // A Device following the default follows later edits to it, and stops once
@@ -423,6 +435,31 @@ func TestService_Update_TypeChangeResetsRules(t *testing.T) {
 	device, err = service.Update(ctx, 1, device.ID, UpdateDeviceOptions{DeviceType: &browser})
 	require.NoError(t, err)
 	assert.Equal(t, RulesModeDefault, device.DeliveryRulesMode)
+}
+
+// A reader moved between CrossPoint and CrossInk opens the same files, so
+// its custom rules stay.
+func TestService_Update_SwitchingFirmwareKeepsRules(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	ctx := context.Background()
+
+	device, err := service.Create(ctx, 1, "A4", DeviceTypeCrossPoint)
+	require.NoError(t, err)
+	custom := []delivery.Rule{rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypeCBZ, models.FileTypeEPUB)}
+	_, err = service.SetRules(ctx, 1, device.ID, RulesModeCustom, custom)
+	require.NoError(t, err)
+
+	crossink := DeviceTypeCrossInk
+	device, err = service.Update(ctx, 1, device.ID, UpdateDeviceOptions{DeviceType: &crossink})
+	require.NoError(t, err)
+	assert.Equal(t, DeviceTypeCrossInk, device.DeviceType)
+	assert.Equal(t, RulesModeCustom, device.DeliveryRulesMode)
+	rules, err := service.Rules(ctx, device)
+	require.NoError(t, err)
+	assert.Equal(t, custom, rules)
 }
 
 // A custom list saved before its type stopped allowing a File Type, such as

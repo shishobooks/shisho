@@ -187,7 +187,7 @@ func TestPocketFirmware(t *testing.T) {
 	marked := s.addMarkedBook()
 	a4, err := s.devices.Create(s.ctx, s.user.ID, "A4", devices.DeviceTypeCrossPoint)
 	require.NoError(t, err)
-	x4, err := s.devices.Create(s.ctx, s.user.ID, "X4", devices.DeviceTypeCrossPoint)
+	x4, err := s.devices.Create(s.ctx, s.user.ID, "X4", devices.DeviceTypeCrossInk)
 	require.NoError(t, err)
 	crosspoint := s.firmware("CrossPoint", a4)
 	crossink := s.firmware("CrossInk", x4)

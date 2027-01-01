@@ -227,7 +227,7 @@ func (h *handler) updateProgress(c echo.Context) error {
 		// The position is saved, which is what the reader would retry for,
 		// so failing to estimate the sitting only logs.
 		if result.Accepted {
-			if err := h.pulls.betweenSyncs(ctx, user.ID, device.ID, params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
+			if err := h.pulls.betweenSyncs(ctx, user.ID, device.ID, sessionSource(device), params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
 				logger.FromContext(ctx).Warn("sync sitting not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 			}
 		}
@@ -313,7 +313,7 @@ func (h *handler) retrieveProgress(c echo.Context) error {
 // or CrossInk Device gets a 204, which both read as no progress. Nothing in
 // their requests tells them from KOReader, so the Device's type decides.
 func noProgress(c echo.Context, device *devices.Device) error {
-	if device.DeviceType == devices.DeviceTypeCrossPoint {
+	if devices.InCrossPointFamily(device.DeviceType) {
 		return errors.WithStack(c.NoContent(http.StatusNoContent))
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, ProgressResponse{}))
@@ -336,7 +336,15 @@ func (h *handler) placeIsFrom(ctx context.Context, userID, fileID int, deviceID 
 // read. Their Reading Sessions run from one sync to the next instead, as
 // pullStore.betweenSyncs records.
 func pullsBracketSittings(device *devices.Device) bool {
-	return device.DeviceType != devices.DeviceTypeCrossPoint
+	return !devices.InCrossPointFamily(device.DeviceType)
+}
+
+// sessionSource is the Reading Source of the Sessions device's syncs make.
+func sessionSource(device *devices.Device) string {
+	if device.DeviceType == devices.DeviceTypeCrossInk {
+		return models.ReadingSourceCrossInk
+	}
+	return models.ReadingSourceCrossPoint
 }
 
 // logUnknownDocument names a document Shisho can't place, for an operator

@@ -605,7 +605,7 @@ describe("ReadingStatsPage", () => {
       }),
     });
     await screen.findByText("Did Not Finish");
-    expect(screen.getByText("CrossPoint/CrossInk")).toBeInTheDocument();
+    expect(screen.getByText("CrossPoint")).toBeInTheDocument();
     expect(screen.getByText(/CrossPoint, CrossInk/)).toHaveTextContent(
       /time from them is estimated/,
     );

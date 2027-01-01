@@ -3,7 +3,6 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
-  CrossPointFirmwarePicker,
   CrossPointSetup,
   CrossPointSyncSetup,
   EReaderBrowserSetup,
@@ -37,6 +36,7 @@ import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isNotFoundError, toastRequestError } from "@/libraries/api";
 import {
   DeviceTypeBrowser,
+  DeviceTypeCrossInk,
   DeviceTypeCrossPoint,
   DeviceTypeKindle,
   DeviceTypeKobo,
@@ -46,7 +46,12 @@ import {
   type DeviceResponse,
   type DeviceType,
 } from "@/types/generated/devices";
-import { CONNECT_CHOICES, connectChoiceFor, uniqueName } from "@/utils/devices";
+import {
+  CONNECT_CHOICES,
+  connectChoiceFor,
+  isCrossPointFamily,
+  uniqueName,
+} from "@/utils/devices";
 import { formatCount } from "@/utils/format";
 
 type Stage = "setup" | "waiting";
@@ -65,8 +70,7 @@ const hasConnected = (device: DeviceResponse) =>
 // the Connected screen can say so.
 const awaitingDevice = (device: DeviceResponse) =>
   !hasConnected(device) ||
-  (device.device_type === DeviceTypeCrossPoint &&
-    !device.sync_last_connected_at);
+  (isCrossPointFamily(device.device_type) && !device.sync_last_connected_at);
 
 // What the device does that the waiting screen is waiting for.
 const WAITING_FOR: Record<DeviceType, string> = {
@@ -74,6 +78,8 @@ const WAITING_FOR: Record<DeviceType, string> = {
   [DeviceTypeKOReader]:
     "Restart KOReader with Wi-Fi on once the plugin is in place.",
   [DeviceTypeCrossPoint]:
+    "Open the OPDS Browser or choose Authenticate on the reader.",
+  [DeviceTypeCrossInk]:
     "Open the OPDS Browser or choose Authenticate on the reader.",
   [DeviceTypeKindle]: "Open the setup URL in the Kindle's web browser.",
   [DeviceTypeOPDS]: "Open the catalog in the reading app.",
@@ -103,6 +109,7 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
         </div>
       );
     case DeviceTypeCrossPoint:
+    case DeviceTypeCrossInk:
       return <CrossPointSetup device={device} />;
     case DeviceTypeOPDS:
       return <OPDSSetup device={device} />;
@@ -110,6 +117,9 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
       return <EReaderBrowserSetup device={device} />;
   }
 };
+
+const CROSSPOINT_FAMILY_NEXT =
+  "The reader sets up downloads and sync in separate menus, so set up both if you haven't: the OPDS Browser for downloading books, and the sync server below for your position.";
 
 // What a connected Device's owner does next, for the types with nothing
 // left to set up.
@@ -120,26 +130,25 @@ const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
     "Bookmark the page the setup URL opened, to come back to your books.",
   // Shown beside its sync setup, below. Either connection connects it, so
   // this doesn't guess which is already set.
-  [DeviceTypeCrossPoint]:
-    "These readers set up downloads and sync in separate menus, so set up both if you haven't: the OPDS Browser for downloading books, and the sync server below for your position.",
+  [DeviceTypeCrossPoint]: CROSSPOINT_FAMILY_NEXT,
+  [DeviceTypeCrossInk]: CROSSPOINT_FAMILY_NEXT,
   [DeviceTypeOPDS]: "Browse and download your books in the reading app.",
   [DeviceTypeBrowser]:
     "Bookmark the page the setup URL opened, to come back to your books.",
   [DeviceTypeShishoApp]: "Your books are in the Shisho app.",
 };
 
-// What to do once a Device has connected. KOReader and CrossPoint have a few
+// What to do once a Device has connected. KOReader, CrossPoint, and CrossInk have a few
 // things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
   // Downloading connects it, which can come before its sync server is set,
   // so the sync setup stays in view.
-  if (device.device_type === DeviceTypeCrossPoint) {
+  if (isCrossPointFamily(device.device_type)) {
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          {CONNECTED_NEXT[device.device_type]}
+          {CROSSPOINT_FAMILY_NEXT}
         </p>
-        <CrossPointFirmwarePicker device={device} />
         <CrossPointSyncSetup device={device} />
       </div>
     );

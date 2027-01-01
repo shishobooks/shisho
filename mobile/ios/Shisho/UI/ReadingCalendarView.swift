@@ -447,8 +447,8 @@ enum CalendarText {
             case .kobo: name = "Kobo"
             case .koreader: name = "KOReader"
             case .audible: name = "Audible"
-            // The word joiner keeps the name on one line rather than breaking after the slash.
-            case .crosspoint: name = "CrossPoint/\u{2060}CrossInk"
+            case .crosspoint: name = "CrossPoint"
+            case .crossink: name = "CrossInk"
             case .unknown(let raw): name = raw
             }
         }

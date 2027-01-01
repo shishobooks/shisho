@@ -1,30 +1,27 @@
 import { CircleCheck, CircleDashed } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import HiddenFolderHelp from "@/components/devices/HiddenFolderHelp";
 import CopyField from "@/components/library/CopyField";
 import LoopbackNote from "@/components/library/LoopbackNote";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { DOCS_URL } from "@/constants/docs";
 import {
   useClearKoboSync,
   useGenerateDeviceShortUrl,
 } from "@/hooks/queries/devices";
 import { useAuth } from "@/hooks/useAuth";
-import {
-  useCrossPointFirmware,
-  type CrossPointFirmware,
-} from "@/hooks/useCrossPointFirmware";
 import { toastRequestError } from "@/libraries/api";
 import {
+  DeviceTypeCrossInk,
+  DeviceTypeCrossPoint,
   DeviceTypeKindle,
   type DeviceResponse,
   type DeviceShortURL,
 } from "@/types/generated/devices";
 import {
+  DEVICE_TYPE_LABELS,
   eReaderBrowserURL,
   koboSyncURL,
   koreaderSyncURL,
@@ -271,70 +268,24 @@ export const KOReaderSyncSetup = ({ device }: { device: DeviceResponse }) => {
 
 // CrossPoint and CrossInk keep the OPDS server and the sync server in
 // separate settings, with the same username and password, and lay those
-// settings out differently. Each setup lists one firmware's steps, in the
-// order its screens show them, once the owner says which it runs.
-
-const FIRMWARE_LABELS: Record<CrossPointFirmware, string> = {
-  crosspoint: "CrossPoint",
-  crossink: "CrossInk",
-};
-
-/** Asks which firmware the reader runs, for the setups to follow. */
-export const CrossPointFirmwarePicker = ({
-  device,
-}: {
-  device: DeviceResponse;
-}) => {
-  const [firmware, setFirmware] = useCrossPointFirmware(device.id);
-  const groupId = useId();
-  return (
-    <div className="space-y-2">
-      <p className="text-sm font-medium" id={`${groupId}-label`}>
-        Which firmware does the reader run?
-      </p>
-      <RadioGroup
-        aria-labelledby={`${groupId}-label`}
-        className="flex gap-6"
-        name={`${groupId}-firmware`}
-        onValueChange={(value) => setFirmware(value as CrossPointFirmware)}
-        value={firmware ?? ""}
-      >
-        {(Object.keys(FIRMWARE_LABELS) as CrossPointFirmware[]).map(
-          (option) => (
-            <div className="flex items-center gap-2" key={option}>
-              <RadioGroupItem id={`${groupId}-${option}`} value={option} />
-              <Label
-                className="cursor-pointer font-normal text-foreground"
-                htmlFor={`${groupId}-${option}`}
-              >
-                {FIRMWARE_LABELS[option]}
-              </Label>
-            </div>
-          ),
-        )}
-      </RadioGroup>
-    </div>
-  );
-};
-
-const ChooseFirmwareNote = () => (
-  <p className="text-sm text-muted-foreground">
-    Choose which firmware the reader runs to see its steps.
-  </p>
-);
+// settings out differently. Each setup lists the Device's firmware's steps,
+// in the order its screens show them.
 
 const stepsClass = "list-decimal space-y-1 pl-5 text-sm text-muted-foreground";
 
 export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
-  const [firmware] = useCrossPointFirmware(device.id);
+  const firmware = device.device_type;
   return (
     <div className="space-y-4">
       <CopyField label="OPDS Server URL" url value={opdsCatalogURL()} />
       {user && <CopyField label="Username" value={user.username} />}
       <CopyField label="Password" value={device.credential} />
-      {firmware === "crosspoint" && (
-        <ol aria-label="CrossPoint OPDS setup" className={stepsClass}>
+      {firmware === DeviceTypeCrossPoint && (
+        <ol
+          aria-label={`${DEVICE_TYPE_LABELS[firmware]} OPDS setup`}
+          className={stepsClass}
+        >
           <li>
             Go to Settings &gt; Connectivity &gt; OPDS Servers and choose Add
             Server.
@@ -350,8 +301,11 @@ export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
           </li>
         </ol>
       )}
-      {firmware === "crossink" && (
-        <ol aria-label="CrossPoint OPDS setup" className={stepsClass}>
+      {firmware === DeviceTypeCrossInk && (
+        <ol
+          aria-label={`${DEVICE_TYPE_LABELS[firmware]} OPDS setup`}
+          className={stepsClass}
+        >
           <li>
             Go to Settings &gt; System &gt; OPDS Servers and choose Add Server.
           </li>
@@ -367,7 +321,6 @@ export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
           </li>
         </ol>
       )}
-      {!firmware && <ChooseFirmwareNote />}
     </div>
   );
 };
@@ -400,15 +353,18 @@ const SyncServerStatus = ({ device }: { device: DeviceResponse }) => (
 
 export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
-  const [firmware] = useCrossPointFirmware(device.id);
+  const firmware = device.device_type;
   return (
     <div className="space-y-4">
       {user && <CopyField label="Username" value={user.username} />}
       <CopyField label="Password" value={device.credential} />
       <CopyField label="Sync Server URL" url value={koreaderSyncURL()} />
-      {firmware === "crosspoint" && (
+      {firmware === DeviceTypeCrossPoint && (
         <>
-          <ol aria-label="CrossPoint sync setup" className={stepsClass}>
+          <ol
+            aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync setup`}
+            className={stepsClass}
+          >
             <li>Go to Settings &gt; Connectivity &gt; CrossPoint Sync.</li>
             <li>
               Enter the username, password, and Sync Server URL above.
@@ -447,9 +403,12 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
           </p>
         </>
       )}
-      {firmware === "crossink" && (
+      {firmware === DeviceTypeCrossInk && (
         <>
-          <ol aria-label="CrossPoint sync setup" className={stepsClass}>
+          <ol
+            aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync setup`}
+            className={stepsClass}
+          >
             <li>Go to Settings &gt; System &gt; Sync Server.</li>
             <li>
               Enter the username, password, and Sync Server URL above.
@@ -490,7 +449,6 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
           </p>
         </>
       )}
-      {!firmware && <ChooseFirmwareNote />}
       <p className="text-sm text-muted-foreground">
         These readers send only your position, so Shisho estimates your reading
         time from when you sync. See the{" "}
@@ -506,7 +464,6 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
 /** Both halves of a CrossPoint or CrossInk Device's setup, in order. */
 export const CrossPointSetup = ({ device }: { device: DeviceResponse }) => (
   <div className="space-y-6">
-    <CrossPointFirmwarePicker device={device} />
     <section aria-labelledby="crosspoint-opds-heading" className="space-y-3">
       <h3 className="text-sm font-medium" id="crosspoint-opds-heading">
         Download books

@@ -12,7 +12,6 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
-  CrossPointFirmwarePicker,
   CrossPointOPDSSetup,
   CrossPointSyncSetup,
   EReaderBrowserSetup,
@@ -77,7 +76,6 @@ import {
   ConnectionKOReaderSync,
   ConnectionOPDS,
   ConnectionShishoApp,
-  DeviceTypeCrossPoint,
   ScopeAll,
   ScopeLibrary,
   ScopeList,
@@ -91,6 +89,7 @@ import {
   connectionLabel,
   DEVICE_TYPE_LABELS,
   deviceTypeLabel,
+  isCrossPointFamily,
   isShishoApp,
 } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
@@ -336,12 +335,9 @@ const ConnectionSetups = ({
   connections: Connection[];
 }) => (
   <>
-    {device.device_type === DeviceTypeCrossPoint && (
-      <CrossPointFirmwarePicker device={device} />
-    )}
     {connections.map((connection) => {
       const Setup =
-        (device.device_type === DeviceTypeCrossPoint &&
+        (isCrossPointFamily(device.device_type) &&
           CROSSPOINT_SETUP[connection]) ||
         CONNECTION_SETUP[connection];
       return (
@@ -613,14 +609,23 @@ const ChangeTypeDialog = ({
                 type.
               </p>
             )}
-            {hasChanges && (
-              <p className="text-sm text-muted-foreground">
-                Its Delivery Rules go back to what a{" "}
-                {DEVICE_TYPE_LABELS[deviceType]} Device starts with, and the
-                ways it connects change to that type&apos;s. Its password stays
-                the same.
-              </p>
-            )}
+            {hasChanges &&
+              // The server keeps the rules between CrossPoint and its fork,
+              // which open the same files.
+              (isCrossPointFamily(device.device_type) &&
+              isCrossPointFamily(deviceType) ? (
+                <p className="text-sm text-muted-foreground">
+                  It keeps its Delivery Rules and password, since CrossPoint and
+                  CrossInk open the same files.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Its Delivery Rules go back to what a{" "}
+                  {DEVICE_TYPE_LABELS[deviceType]} Device starts with, and the
+                  ways it connects change to that type&apos;s. Its password
+                  stays the same.
+                </p>
+              ))}
           </DialogBody>
           <DialogFooter>
             <Button

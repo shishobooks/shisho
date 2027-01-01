@@ -30,6 +30,7 @@ const CONNECTIONS: Record<DeviceType, DeviceResponse["connections"]> = {
   kobo: ["kobo_sync", "ereader_browser"],
   koreader: ["koreader_plugin", "opds", "koreader_sync"],
   crosspoint: ["opds", "koreader_sync"],
+  crossink: ["opds", "koreader_sync"],
   kindle: ["ereader_browser"],
   opds: ["opds"],
   browser: ["ereader_browser"],
@@ -190,7 +191,8 @@ describe("Connect a device", () => {
   it.each([
     [/A Kobo/, "Kobo", "kobo"],
     [/^KOReader/, "KOReader", "koreader"],
-    [/CrossPoint\/CrossInk/, "CrossPoint/CrossInk", "crosspoint"],
+    [/^CrossPoint/, "CrossPoint", "crosspoint"],
+    [/^CrossInk/, "CrossInk", "crossink"],
     [/A Kindle's browser/, "Kindle", "kindle"],
     [/A reading app on a phone or tablet/, "Reading app", "opds"],
     [/Another e-reader's browser/, "E-reader", "browser"],
@@ -292,10 +294,14 @@ describe("Connect a device", () => {
 
     const dialog = await flow();
     expect(
-      within(dialog).getByRole("radio", { name: /CrossPoint\/CrossInk/ }),
-    ).toHaveAccessibleName(/Xteink X4, EEGOREAD A4, or other pocket e-reader/);
-    await choose(user, /CrossPoint\/CrossInk/);
-    await user.click(within(dialog).getByRole("radio", { name: "CrossPoint" }));
+      within(dialog).getByRole("radio", { name: /^CrossPoint/ }),
+    ).toHaveAccessibleName(
+      /Xteink X4, EEGOREAD A4, and other pocket e-readers/,
+    );
+    expect(
+      within(dialog).getByRole("radio", { name: /^CrossInk/ }),
+    ).toHaveAccessibleName(/CrossPoint's fork/);
+    await choose(user, /^CrossPoint/);
     expect(
       within(dialog).getByRole("region", { name: "Download books" }),
     ).toContainElement(
@@ -462,22 +468,16 @@ describe("Connect a device", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps a CrossPoint's sync setup in view when downloading connects it first", async () => {
-    localStorage.clear();
+  it("keeps a CrossInk's sync setup in view when downloading connects it first", async () => {
     const { connect } = stubAPI();
     const user = setupUser();
     renderAt("/user/devices?connect");
 
-    const dialog = await choose(user, /CrossPoint\/CrossInk/);
-    await user.click(within(dialog).getByRole("radio", { name: "CrossInk" }));
+    const dialog = await choose(user, /^CrossInk/);
     connect();
     await eventStream().emit("device.connected", { device_id: "new-1" });
 
     await within(dialog).findByRole("heading", { name: "Connected!" });
-    // The firmware chosen during setup still applies.
-    expect(
-      within(dialog).getByRole("radio", { name: "CrossInk" }),
-    ).toBeChecked();
     expect(
       within(dialog).getByText(/sync server hasn't connected yet/),
     ).toBeInTheDocument();
@@ -493,7 +493,7 @@ describe("Connect a device", () => {
       within(dialog).getByText(/set up both if you haven't/),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByRole("list", { name: "CrossPoint sync setup" }),
+      within(dialog).getByRole("list", { name: "CrossInk sync setup" }),
     ).toHaveTextContent("Set Document Matching to Binary");
     expect(within(dialog).getByLabelText("Sync Server URL")).toHaveTextContent(
       `${window.location.origin}/koreader`,

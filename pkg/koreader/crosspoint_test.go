@@ -66,9 +66,37 @@ func (f *syncFixture) sendFirmware(device *devices.Device, req firmwareRequest, 
 
 func (f *syncFixture) addCrossPoint(name string) *devices.Device {
 	f.t.Helper()
-	device, err := f.devices.Create(f.ctx, f.user.ID, name, devices.DeviceTypeCrossPoint)
+	return f.addDevice(name, devices.DeviceTypeCrossPoint)
+}
+
+func (f *syncFixture) addDevice(name, deviceType string) *devices.Device {
+	f.t.Helper()
+	device, err := f.devices.Create(f.ctx, f.user.ID, name, deviceType)
 	require.NoError(f.t, err)
 	return device
+}
+
+// CrossInk, CrossPoint's fork, shares its sync client: no progress is a 204,
+// and its time between syncs is estimated, under its own name.
+func TestCrossInk_SyncsAsCrossPointDoes(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	x4 := f.addDevice("X4", devices.DeviceTypeCrossInk)
+	file := f.addHandoffEPUB()
+	pull := loadFirmwareRequest(t, "crossink-2.1.0-pull")
+	push := loadFirmwareRequest(t, "crossink-2.1.0-push")
+
+	assert.Equal(t, http.StatusNoContent, f.sendFirmware(x4, pull, epubHash, "", 0).Code)
+	require.Equal(t, http.StatusOK, f.sendFirmware(x4, push, epubHash, betaXPointer, 0.3).Code)
+	f.backdatePull(x4, epubHash, 20*time.Minute)
+	f.sendFirmware(x4, pull, epubHash, "", 0)
+	require.Equal(t, http.StatusOK, f.sendFirmware(x4, push, epubHash, betaXPointer, 0.35).Code)
+
+	sessions := f.sessions(file)
+	require.Len(t, sessions, 1)
+	assert.False(t, sessions[0].Measured)
+	assert.Equal(t, models.ReadingSourceCrossInk, sessions[0].Source)
+	assert.Equal(t, x4.ID, *sessions[0].SourceDeviceID)
 }
 
 // CrossPoint 2.1.0 reads KOReader's "no progress", an empty object, as a

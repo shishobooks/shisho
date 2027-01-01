@@ -9,6 +9,7 @@ import {
   ConnectionOPDS,
   ConnectionShishoApp,
   DeviceTypeBrowser,
+  DeviceTypeCrossInk,
   DeviceTypeCrossPoint,
   DeviceTypeKindle,
   DeviceTypeKobo,
@@ -28,7 +29,8 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   [DeviceTypeKobo]: "Kobo",
   [DeviceTypeKindle]: "Kindle",
   [DeviceTypeKOReader]: "KOReader",
-  [DeviceTypeCrossPoint]: "CrossPoint/CrossInk",
+  [DeviceTypeCrossPoint]: "CrossPoint",
+  [DeviceTypeCrossInk]: "CrossInk",
   [DeviceTypeOPDS]: "OPDS app",
   [DeviceTypeBrowser]: "Browser",
   [DeviceTypeShishoApp]: "Shisho app",
@@ -79,7 +81,12 @@ export const DEVICE_TYPE_OPTIONS: { type: DeviceType; description: string }[] =
     {
       type: DeviceTypeCrossPoint,
       description:
-        "CrossPoint or CrossInk on an Xteink X4, EEGOREAD A4, or other pocket e-reader. Browses over OPDS and syncs your reading position.",
+        "CrossPoint on an Xteink X4, EEGOREAD A4, or other pocket e-reader. Browses over OPDS and syncs your reading position.",
+    },
+    {
+      type: DeviceTypeCrossInk,
+      description:
+        "CrossInk, CrossPoint's fork, on the same pocket e-readers. Browses over OPDS and syncs your reading position.",
     },
     {
       type: DeviceTypeOPDS,
@@ -124,9 +131,17 @@ export const CONNECT_CHOICES: ConnectChoice[] = [
   },
   {
     type: DeviceTypeCrossPoint,
-    label: "CrossPoint/CrossInk",
-    description: "On an Xteink X4, EEGOREAD A4, or other pocket e-reader.",
-    name: "CrossPoint/CrossInk",
+    label: "CrossPoint",
+    description:
+      "Firmware for the Xteink X4, EEGOREAD A4, and other pocket e-readers.",
+    name: "CrossPoint",
+    troubleshootingURL: `${DOCS_URL}/crosspoint#troubleshooting`,
+  },
+  {
+    type: DeviceTypeCrossInk,
+    label: "CrossInk",
+    description: "CrossPoint's fork, for the same pocket e-readers.",
+    name: "CrossInk",
     troubleshootingURL: `${DOCS_URL}/crosspoint#troubleshooting`,
   },
   {
@@ -204,13 +219,20 @@ export const eReaderBrowserURL = (credential: string) =>
 // Device's credential.
 export const opdsCatalogURL = () => `${window.location.origin}/opds/v1/catalog`;
 
+/**
+ * Whether a Device type is CrossPoint or its fork CrossInk, which connect
+ * the same way with their own menus.
+ */
+export const isCrossPointFamily = (deviceType: DeviceType): boolean =>
+  deviceType === DeviceTypeCrossPoint || deviceType === DeviceTypeCrossInk;
+
 // connectionLabel names a Device's connection. CrossPoint and CrossInk use
 // KOReader's sync protocol but not KOReader, so theirs isn't named for it.
 export const connectionLabel = (
   connection: Connection,
   deviceType: DeviceType,
 ): string =>
-  deviceType === DeviceTypeCrossPoint && connection === ConnectionKOReaderSync
+  isCrossPointFamily(deviceType) && connection === ConnectionKOReaderSync
     ? "Progress sync"
     : CONNECTION_LABELS[connection];
 

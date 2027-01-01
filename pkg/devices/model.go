@@ -95,16 +95,20 @@ type DeviceDeliveryRule struct {
 }
 
 const (
-	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeCrossPoint | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
+	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeCrossPoint | typeof DeviceTypeCrossInk | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
 	DeviceTypeKobo     = "kobo"
 	DeviceTypeKindle   = "kindle"
 	DeviceTypeKOReader = "koreader"
-	// DeviceTypeCrossPoint is CrossPoint or CrossInk, firmware for Pocket
-	// readers, which downloads over OPDS and syncs its place through
-	// KOReader's progress sync. Its client differs from KOReader's in ways
-	// the server has to answer for (pkg/koreader), and nothing in a request
-	// tells the two apart, so the Device's type says which it is.
+	// DeviceTypeCrossPoint and DeviceTypeCrossInk are CrossPoint and its
+	// fork CrossInk, firmware for pocket readers, which download over OPDS
+	// and sync their place through KOReader's progress sync. Their client
+	// differs from KOReader's in ways the server has to answer for
+	// (pkg/koreader), and nothing in a request tells them from KOReader, so
+	// the Device's type says which it is. InCrossPointFamily names what the
+	// two share; their types stay apart for their own setup steps and the
+	// extensions each firmware adds.
 	DeviceTypeCrossPoint = "crosspoint"
+	DeviceTypeCrossInk   = "crossink"
 	DeviceTypeOPDS       = "opds"
 	DeviceTypeBrowser    = "browser"
 	// DeviceTypeShishoApp is one installation of the Shisho app, made by
@@ -159,3 +163,9 @@ const (
 	ScopeLibrary = "library"
 	ScopeList    = "list"
 )
+
+// InCrossPointFamily reports whether deviceType is CrossPoint or CrossInk,
+// whose shared sync client Shisho answers the same way.
+func InCrossPointFamily(deviceType string) bool {
+	return deviceType == DeviceTypeCrossPoint || deviceType == DeviceTypeCrossInk
+}

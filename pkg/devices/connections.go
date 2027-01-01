@@ -11,6 +11,7 @@ var typeConnections = map[string][]string{
 	DeviceTypeKindle:     {ConnectionEReaderBrowser},
 	DeviceTypeKOReader:   {ConnectionKOReaderPlugin, ConnectionOPDS, ConnectionKOReaderSync},
 	DeviceTypeCrossPoint: {ConnectionOPDS, ConnectionKOReaderSync},
+	DeviceTypeCrossInk:   {ConnectionOPDS, ConnectionKOReaderSync},
 	DeviceTypeOPDS:       {ConnectionOPDS},
 	DeviceTypeBrowser:    {ConnectionEReaderBrowser},
 	DeviceTypeShishoApp:  {ConnectionShishoApp},

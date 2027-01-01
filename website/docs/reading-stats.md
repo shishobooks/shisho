@@ -46,7 +46,7 @@ Your reading history shows the pace of each Read-through and reading session by 
 - **Genres**, **Tags**, and **Authors**: how many books you finished under each, using the book's current genres, tags, and authors. A book with several genres counts once under each, so their percentages can add up to more than 100%.
 - **Kind**: how many books you finished as ebooks, comics, or audiobooks, from the files you read them in.
 - **Ratings**: how many of the books you finished have each rating.
-- **Where you read**: reading time in the **Shisho web reader**, listening time in the **Shisho web player**, listening you imported from Audible as **Audible**, and time on each of your devices, by name. Time from a device you've since removed shows as **Kobo**, **KOReader**, **CrossPoint/CrossInk**, **Shisho app reader**, or **Shisho app player**.
+- **Where you read**: reading time in the **Shisho web reader**, listening time in the **Shisho web player**, listening you imported from Audible as **Audible**, and time on each of your devices, by name. Time from a device you've since removed shows as **Kobo**, **KOReader**, **CrossPoint**, **CrossInk**, **Shisho app reader**, or **Shisho app player**.
 
 Select a row in **Genres**, **Tags**, **Authors**, **Kind**, or **Ratings** to list only those books under [Finished](#finished), such as the fantasy you read this year. Rows from different breakdowns combine, so a genre and a rating list the books that match both.
 

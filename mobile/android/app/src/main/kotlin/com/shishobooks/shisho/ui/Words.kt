@@ -81,6 +81,7 @@ fun Resources.sourceName(source: ReadingSource, listening: Boolean): String = wh
     ReadingSource.Koreader -> getString(R.string.source_koreader)
     ReadingSource.Audible -> getString(R.string.source_audible)
     ReadingSource.Crosspoint -> getString(R.string.source_crosspoint)
+    ReadingSource.Crossink -> getString(R.string.source_crossink)
     is ReadingSource.Unknown -> source.raw
 }
 

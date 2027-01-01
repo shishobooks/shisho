@@ -202,7 +202,7 @@ type UserBook struct {
 // Reading sources: what reported a Reading Position update or a Reading
 // Session.
 const (
-	//tygo:emit export type ReadingSource = typeof ReadingSourceWebReader | typeof ReadingSourceKOReader | typeof ReadingSourceKobo | typeof ReadingSourceShishoApp | typeof ReadingSourceAudible | typeof ReadingSourceCrossPoint;
+	//tygo:emit export type ReadingSource = typeof ReadingSourceWebReader | typeof ReadingSourceKOReader | typeof ReadingSourceKobo | typeof ReadingSourceShishoApp | typeof ReadingSourceAudible | typeof ReadingSourceCrossPoint | typeof ReadingSourceCrossInk;
 	ReadingSourceWebReader = "web_reader"
 	ReadingSourceKOReader  = "koreader"
 	ReadingSourceKobo      = "kobo"
@@ -211,10 +211,12 @@ const (
 	// ReadingSourceAudible is listening a History Import brought from
 	// Audible's export, whose Sessions know only their day (ADR 0039).
 	ReadingSourceAudible = "audible"
-	// ReadingSourceCrossPoint is a CrossPoint/CrossInk Device's Sessions.
-	// Its positions arrive through KOReader's sync as KOReader's locators,
-	// so they keep ReadingSourceKOReader, which says how to translate them.
+	// ReadingSourceCrossPoint and ReadingSourceCrossInk are a CrossPoint or
+	// CrossInk Device's Sessions. Their positions arrive through KOReader's
+	// sync as KOReader's locators, so they keep ReadingSourceKOReader, which
+	// says how to translate them.
 	ReadingSourceCrossPoint = "crosspoint"
+	ReadingSourceCrossInk   = "crossink"
 )
 
 // ReadingLocator is where in a File a reader is, in exactly one form: an
