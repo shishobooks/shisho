@@ -49,6 +49,24 @@ func (svc *Service) pageChapter(ctx context.Context, fileID, page int) (*string,
 	return title, nil
 }
 
+// timeChapter is the title of the chapter playing seconds into a File
+// whose chapters, in reading order, are list: the last one starting at or
+// before it.
+func timeChapter(list []*models.Chapter, seconds float64) *string {
+	var title *string
+	best := int64(-1)
+	for _, ch := range list {
+		if ch.StartTimestampMs == nil {
+			continue
+		}
+		start := *ch.StartTimestampMs
+		if float64(start) <= seconds*1000 && start >= best {
+			best, title = start, &ch.Title
+		}
+	}
+	return title
+}
+
 // textChapter is the title of the chapter p is in, in book: the last one
 // whose link lands at or before it. A chapter's link is a content document,
 // relative to the table of contents, and maybe an element in it.
@@ -130,12 +148,27 @@ func (c *copies) open(ctx context.Context, copyType string) *reflowable.Book {
 // content that changed, a passage is found again by its text and the text
 // around it, only where that occurs once; a Highlight that isn't is listed
 // as not found, and a Bookmark goes where its fraction of the File falls,
-// as an estimate. Nothing stored changes because of a placement.
+// as an estimate. An audiobook Bookmark is given the chapter playing at
+// its time, from the File's chapters as they are now, so it follows a
+// chapter edit. Nothing stored changes because of a placement.
 func (svc *Service) Respond(ctx context.Context, file *File, annotations []*models.Annotation) []*AnnotationResponse {
 	c := &copies{file: file, books: map[string]*reflowable.Book{}, failed: map[string]bool{}}
+	var chapters []*models.Chapter
+	if models.IsAudiobookFileType(file.FileType) && len(annotations) > 0 {
+		var err error
+		if chapters, err = svc.chapters(ctx, file.ID); err != nil {
+			logger.FromContext(ctx).Warn("bookmarks listed without chapters: the chapters couldn't be read", logger.Data{
+				"file_id": file.ID, "error": err.Error(),
+			})
+		}
+	}
 	out := make([]*AnnotationResponse, 0, len(annotations))
 	for _, a := range annotations {
-		out = append(out, c.respond(ctx, a))
+		r := c.respond(ctx, a)
+		if a.Seconds != nil && r.Chapter == nil {
+			r.Chapter = timeChapter(chapters, *a.Seconds)
+		}
+		out = append(out, r)
 	}
 	return out
 }

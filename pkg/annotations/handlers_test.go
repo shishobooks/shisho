@@ -538,12 +538,17 @@ func TestAnnotationsAreTheUsersOwn(t *testing.T) {
 }
 
 // A Book's Annotations come by File, audiobook Bookmarks included, each
-// placed as in its File's list.
+// placed as in its File's list. An audiobook Bookmark is listed with the
+// chapter playing at its time.
 func TestBookAnnotationsComeByFile(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	epub := f.epub()
 	audiobook := f.addFile(models.FileTypeM4B, filepath.Join(f.dir, "novel.m4b"), nil)
+	partOne := &models.Chapter{FileID: audiobook.ID, SortOrder: 0, Title: "Part One", StartTimestampMs: ptr(int64(0))}
+	f.insert(partOne)
+	f.insert(&models.Chapter{FileID: audiobook.ID, ParentID: &partOne.ID, SortOrder: 0, Title: "The Storm", StartTimestampMs: ptr(int64(10000))})
+	f.insert(&models.Chapter{FileID: audiobook.ID, SortOrder: 1, Title: "Part Two", StartTimestampMs: ptr(int64(60000))})
 	f.addFile(models.FileTypePDF, filepath.Join(f.dir, "none.pdf"), ptr(3))
 	user := f.user("reader")
 	a := newAPI(t, f.db, user)
@@ -567,6 +572,7 @@ func TestBookAnnotationsComeByFile(t *testing.T) {
 	assert.Equal(t, audiobook.ID, groups[1].FileID)
 	require.Len(t, groups[1].Annotations, 1)
 	assert.Equal(t, ptr(12.5), groups[1].Annotations[0].Seconds)
+	assert.Equal(t, ptr("The Storm"), groups[1].Annotations[0].Chapter, "the chapter playing at its time, the deepest one")
 
 	// Audiobook Bookmarks aren't edited through these routes.
 	assertError(t, a.update(groups[1].Annotations[0].ID, map[string]any{"note": "x"}), http.StatusNotFound, "not_found", "")
