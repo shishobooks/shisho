@@ -150,17 +150,19 @@ func (s *scenario) position(file *models.File) *models.ReadingPosition {
 	return position
 }
 
-// sessionCount counts the Reading Sessions the Devices recorded in the File.
-func (s *scenario) sessionCount(file *models.File, devices ...*devices.Device) int {
+// sessions returns the Reading Sessions the Devices recorded in the File.
+func (s *scenario) sessions(file *models.File, devices ...*devices.Device) []*models.ReadingSession {
 	s.t.Helper()
 	ids := make([]string, len(devices))
 	for i, device := range devices {
 		ids[i] = device.ID
 	}
-	n, err := s.db.NewSelect().Model((*models.ReadingSession)(nil)).
-		Where("rs.file_id = ? AND rs.source_device_id IN (?)", file.ID, bun.List(ids)).Count(s.ctx)
+	var sessions []*models.ReadingSession
+	err := s.db.NewSelect().Model(&sessions).
+		Where("rs.file_id = ? AND rs.source_device_id IN (?)", file.ID, bun.List(ids)).
+		Order("rs.started_at").Scan(s.ctx)
 	require.NoError(s.t, err)
-	return int(n)
+	return sessions
 }
 
 // CrossPoint and CrossInk 2.1.0, each with its own Device and the same
@@ -263,12 +265,12 @@ func TestPocketFirmware(t *testing.T) {
 	require.Equal(t, "ok", crosspoint.push(document, at30.Progress, at30.Percentage).Result)
 	assert.Equal(t, at30.Progress, *s.position(marked).XPointer)
 
-	// A push sent twice changes nothing more than once, and syncs record
-	// no reading time: the firmware sends none.
+	// A push sent twice changes nothing more than once. Neither sync moved
+	// the place on from the A4's last one, so neither estimates any time.
 	before := s.outcome(marked)
 	require.Equal(t, "ok", crosspoint.push(document, at30.Progress, at30.Percentage).Result)
 	assert.Equal(t, before, s.outcome(marked))
-	assert.Zero(t, s.sessionCount(marked, a4, x4))
+	assert.Empty(t, s.sessions(marked, a4, x4))
 
 	// With the server unreachable, the push fails and nothing changes; the
 	// next sync sends it.
@@ -287,7 +289,18 @@ func TestPocketFirmware(t *testing.T) {
 	assert.Equal(t, models.ReadThroughOutcomeUnderway, s.outcome(marked))
 	require.Equal(t, "ok", crosspoint.push(document, end.Progress, 0.99).Result)
 	assert.Equal(t, models.ReadThroughOutcomeFinished, s.outcome(marked))
-	assert.Zero(t, s.sessionCount(marked, a4, x4), "a finish adds no estimated Reading Session")
+
+	// Each sync that moved the A4's own place on from its last one, soon
+	// after it, estimates the time between: 30 to 40, 40 to 98, and 98 to 99.
+	// The syncs that followed another reader's place estimate none.
+	estimated := s.sessions(marked, a4, x4)
+	require.Len(t, estimated, 3)
+	for _, session := range estimated {
+		assert.False(t, session.Measured)
+		assert.Equal(t, a4.ID, *session.SourceDeviceID)
+	}
+	assert.InDelta(t, at30.Percentage, estimated[0].StartPercentage, 0.0001)
+	assert.InDelta(t, 0.99, estimated[2].EndPercentage, 0.001)
 
 	// Neither firmware finds the extensions it probes for.
 	for _, probe := range []string{

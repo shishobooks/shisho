@@ -337,8 +337,8 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
         </li>
       </ol>
       <p className="text-sm text-muted-foreground">
-        Shisho keeps your position from these readers but not your reading time,
-        which they don&apos;t send. See the{" "}
+        These readers send only your position, so Shisho estimates your reading
+        time from when you sync. See the{" "}
         <NotWorkingLink href={`${DOCS_URL}/crosspoint`}>
           CrossPoint and CrossInk guide
         </NotWorkingLink>{" "}

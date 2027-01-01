@@ -60,7 +60,7 @@ To stop treating a book as Reference, choose another status. **Remove from Refer
 
 - **KOReader** with the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin) dates reading done offline by when you read it, and syncs KOReader's own [statuses and stars](./koreader.md#statuses-and-ratings) both ways. It marks a book **Read** once its position reaches 99%; see [Finishing a Book](./koreader.md#finishing-a-book).
 - **A Kobo** says outright when you are reading a book and when you finish it, so opening a book on the Kobo starts it even on its first page, and a finish from the Kobo is never undone the way an automatic finish can be.
-- **[CrossPoint and CrossInk](./crosspoint.md#what-syncs)** send only your place, with no reading time.
+- **[CrossPoint and CrossInk](./crosspoint.md#what-syncs)** send only your place, and Shisho estimates your reading time from when they sync.
 - **The [Shisho app](./shisho-app.md)** follows the same rules as the Shisho reader and the web player, and reading or listening done offline is dated by when you did it.
 
 ### Moving Between Readers
@@ -86,6 +86,7 @@ Reading time from the Shisho reader, the Shisho app, and KOReader with the plugi
 
 - **KOReader with the plugin** sends the time its statistics recorded on each page. KOReader leaves out pages you turned past quickly and caps the time counted on any one page; both are **Read page duration limits** under **Reading statistics > Settings** in KOReader.
 - **KOReader without the plugin**, using progress sync, doesn't report how long you read. A session runs from when KOReader pulls your position on opening a book to its last push before you close it.
+- **CrossPoint and CrossInk** send only your place when you sync. A session runs from one sync of a book to the next sync of it on the same reader, when your place moved forward and the two syncs are at most an hour apart. Syncing from another reader in between starts over. Syncing when you open a book and when you stop, or using Sync On Sleep, records more of it.
 - **A Kobo** counts the minutes it spends on each book, but each report arrives as one session, so reading over a few days with Wi-Fi off becomes one session.
 
 ## Reading in Shisho

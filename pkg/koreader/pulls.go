@@ -130,6 +130,29 @@ func (s *pullStore) replay(ctx context.Context, userID int, deviceID, document s
 	return errors.WithStack(err)
 }
 
+// betweenSyncs records userID's push of document from deviceID, at
+// percentage at at, for a Device whose syncs pull moments before they push,
+// such as CrossPoint. Its previous sync of the document, kept as its pull,
+// starts the sitting this one ends: an estimated Reading Session when the
+// place moved on from there within syncGapWindow and was still the one it
+// left, as ownPlace says. Either way this sync starts the next.
+func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, document string, fileID int, at time.Time, percentage float64, ownPlace bool) error {
+	previous, err := s.find(ctx, deviceID, document)
+	if err != nil {
+		return err
+	}
+	if previous != nil && ownPlace && previous.FileID == fileID && previous.Percentage != nil &&
+		percentage > *previous.Percentage && at.After(previous.PulledAt) && at.Sub(previous.PulledAt) <= syncGapWindow {
+		_, err := s.readingService.RecordEstimatedSession(ctx, userID, fileID, models.ReadingSourceKOReader, reading.SessionInput{
+			StartedAt: previous.PulledAt, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return s.record(ctx, deviceID, document, fileID, &percentage, at)
+}
+
 func (s *pullStore) find(ctx context.Context, deviceID, document string) (*models.KOReaderPull, error) {
 	pull := &models.KOReaderPull{}
 	err := s.db.NewSelect().Model(pull).Where("kp.device_id = ? AND kp.document = ?", deviceID, document).Scan(ctx)

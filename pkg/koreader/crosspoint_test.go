@@ -166,30 +166,58 @@ func TestCrossPoint_SecondDeviceGetsTheFirstsPlace(t *testing.T) {
 
 // KOReader pulls on opening a book and pushes on closing it, so a pull and
 // the push after it bracket a sitting. CrossPoint and CrossInk pull moments
-// before they push, in one sync, so the pair is no reading at all: their
-// pushes record the place and no Reading Session.
-func TestCrossPoint_SyncRecordsNoReadingSession(t *testing.T) {
+// before they push, in one sync, and send nothing in between, so the
+// estimate is the time since the reader's previous sync of the book: when
+// the place moved on from where that sync left it, no other reader's place
+// came between, and it was recent enough to be one sitting.
+func TestCrossPoint_SyncsEstimateTheTimeBetween(t *testing.T) {
 	t.Parallel()
 	f := newSyncFixture(t)
 	a4 := f.addCrossPoint("A4")
 	file := f.addHandoffEPUB()
-
 	pull := loadFirmwareRequest(t, "crosspoint-2.1.0-pull")
 	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
-	assert.Equal(t, http.StatusNoContent, f.sendFirmware(a4, pull, epubHash, "", 0).Code)
-	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, betaXPointer, 0.3).Code)
-	f.agePushes()
-	assert.Equal(t, http.StatusOK, f.sendFirmware(a4, pull, epubHash, "", 0).Code)
-	pulls, err := f.db.NewSelect().Model((*models.KOReaderPull)(nil)).Where("kp.device_id = ?", a4.ID).Count(f.ctx)
-	require.NoError(t, err)
-	assert.Zero(t, pulls, "a pull starts no sitting")
-	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, betaXPointer, 0.35).Code)
+	sync := func(percentage float64) {
+		t.Helper()
+		f.sendFirmware(a4, pull, epubHash, "", 0)
+		rec := f.sendFirmware(a4, push, epubHash, betaXPointer, percentage)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
 
-	assert.Empty(t, f.sessions(file))
+	sync(0.3)
+	assert.Empty(t, f.sessions(file), "the first sync has nothing to start from")
+
+	f.backdatePull(a4, epubHash, 20*time.Minute)
+	sync(0.35)
+	sessions := f.sessions(file)
+	require.Len(t, sessions, 1)
+	assert.False(t, sessions[0].Measured)
+	assert.Equal(t, models.ReadingSourceKOReader, sessions[0].Source)
+	assert.Equal(t, a4.ID, *sessions[0].SourceDeviceID)
+	assert.InDelta(t, (20 * time.Minute).Seconds(), sessions[0].EndedAt.Sub(sessions[0].StartedAt).Seconds(), 5)
+	assert.InDelta(t, 0.3, sessions[0].StartPercentage, 1e-9)
+	assert.InDelta(t, 0.35, sessions[0].EndPercentage, 1e-9)
+
+	f.backdatePull(a4, epubHash, 10*time.Minute)
+	sync(0.35)
+	assert.Len(t, f.sessions(file), 1, "the same place again is no reading")
+
+	f.backdatePull(a4, epubHash, 2*time.Hour)
+	sync(0.4)
+	assert.Len(t, f.sessions(file), 1, "a gap that long is the reader put away")
+
+	f.backdatePull(a4, epubHash, 20*time.Minute)
+	sync(0.2)
+	assert.Len(t, f.sessions(file), 1, "going back is no reading")
+
+	f.backdatePull(a4, epubHash, 20*time.Minute)
+	require.Equal(t, http.StatusOK, f.push(epubHash, betaXPointer, 0.5).Code)
+	sync(0.55)
+	assert.Len(t, f.sessions(file), 1, "the time since another reader's place isn't this one's")
+
 	position, err := f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.35, position.Percentage, 1e-9)
-	assert.Equal(t, models.ReadThroughOutcomeUnderway, f.status(file))
+	assert.InDelta(t, 0.55, position.Percentage, 1e-9)
 }
 
 // The standard sync sends no time and no finish, so 99% is the end, as for

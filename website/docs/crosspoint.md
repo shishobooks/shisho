@@ -48,7 +48,7 @@ A sync that can't reach Shisho changes nothing. Sync again once the reader is ba
 |---|---|---|
 | **Your place in an EPUB** | Moves between readers. Each reader lays out pages its own way, so it opens at or near the same passage. | The same |
 | **When you read** | Dated when the sync reaches Shisho, not when you read | The same |
-| **Reading time** | Not recorded: the firmware doesn't send it, so [Reading Stats](./reading-stats.md) show none from these readers | The same |
+| **Reading time** | Estimated from the time between two syncs of a book, as [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains | The same |
 | **Finishing a book** | Syncing a place 99% or more through a book marks it **Read**, as [KOReader's](./koreader.md#finishing-a-book) does | The same |
 | **Statuses, ratings, bookmarks, and highlights** | Not synced | Not synced |
 

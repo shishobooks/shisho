@@ -49,6 +49,12 @@ const (
 	// KOReader spaces the pushes it makes as you read at least 25 seconds
 	// apart, so only a manual push sent twice in a row looks the same.
 	replayWindow = 5 * time.Second
+	// syncGapWindow is how long after one sync of a document a Device whose
+	// syncs pull moments before they push, such as CrossPoint, can sync it
+	// again for the time between to count as one sitting. Those readers
+	// send nothing while a book is open, so the gap also holds the time the
+	// reader sat asleep before it, and a longer one is a reader put away.
+	syncGapWindow = time.Hour
 
 	registerRefused = "Shisho doesn't create accounts here. Add a KOReader Device under Devices in Shisho, then log in with your Shisho username and the Device's password."
 	loginRefused    = "Wrong username or password. Use your Shisho username and the password on your KOReader Device's page in Shisho."
@@ -200,16 +206,27 @@ func (h *handler) updateProgress(c echo.Context) error {
 	sittings := pullsBracketSittings(device)
 	// Asked before the update, which would find itself.
 	replay := false
+	ownPlace := false
 	if sittings {
 		replay, err = h.readingService.DeviceUpdatedSince(ctx, device.ID, now.Add(-replayWindow))
-		if err != nil {
-			return err
-		}
+	} else {
+		ownPlace, err = h.placeIsFrom(ctx, user.ID, file.FileID, device.ID)
 	}
-	if _, err := h.readingService.UpdatePosition(ctx, update); err != nil {
+	if err != nil {
+		return err
+	}
+	result, err := h.readingService.UpdatePosition(ctx, update)
+	if err != nil {
 		return err
 	}
 	if !sittings {
+		// The position is saved, which is what the reader would retry for,
+		// so failing to estimate the sitting only logs.
+		if result.Accepted {
+			if err := h.pulls.betweenSyncs(ctx, user.ID, device.ID, params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
+				logger.FromContext(ctx).Warn("sync sitting not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
+			}
+		}
 		return errors.WithStack(c.JSON(http.StatusOK, response))
 	}
 	// The position is saved, which is what KOReader would retry for, so
@@ -298,11 +315,22 @@ func noProgress(c echo.Context, device *devices.Device) error {
 	return errors.WithStack(c.JSON(http.StatusOK, ProgressResponse{}))
 }
 
+// placeIsFrom reports whether userID's saved place in fileID is the one
+// deviceID last sent, so nothing another reader saved came after it.
+func (h *handler) placeIsFrom(ctx context.Context, userID, fileID int, deviceID string) (bool, error) {
+	position, err := h.readingService.RetrievePosition(ctx, userID, fileID)
+	if err != nil || position == nil || position.SourceDeviceID == nil {
+		return false, err
+	}
+	return *position.SourceDeviceID == deviceID, nil
+}
+
 // pullsBracketSittings reports whether device's pull of a document and the
 // pushes after it bracket a sitting, as KOReader's pull on opening a book and
 // push on closing it do. CrossPoint and CrossInk pull moments before they
 // push, in the same sync, so the pair says nothing about how long anyone
-// read, and their pushes make no Reading Session.
+// read. Their Reading Sessions run from one sync to the next instead, as
+// pullStore.betweenSyncs records.
 func pullsBracketSittings(device *devices.Device) bool {
 	return device.DeviceType != devices.DeviceTypeCrossPoint
 }
