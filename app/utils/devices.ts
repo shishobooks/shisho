@@ -28,7 +28,7 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   [DeviceTypeKobo]: "Kobo",
   [DeviceTypeKindle]: "Kindle",
   [DeviceTypeKOReader]: "KOReader",
-  [DeviceTypeCrossPoint]: "CrossPoint or CrossInk",
+  [DeviceTypeCrossPoint]: "CrossPoint/CrossInk",
   [DeviceTypeOPDS]: "OPDS app",
   [DeviceTypeBrowser]: "Browser",
   [DeviceTypeShishoApp]: "Shisho app",
@@ -124,7 +124,7 @@ export const CONNECT_CHOICES: ConnectChoice[] = [
   },
   {
     type: DeviceTypeCrossPoint,
-    label: "CrossPoint or CrossInk",
+    label: "CrossPoint/CrossInk",
     description: "On an Xteink X4, EEGOREAD A4, or other pocket e-reader.",
     name: "CrossPoint",
     troubleshootingURL: `${DOCS_URL}/crosspoint#troubleshooting`,

@@ -4,11 +4,11 @@
 
 ## Add a Device
 
-Choose **Connect Device** under **Devices** in the user menu, then **CrossPoint or CrossInk**. One Device covers both downloading and syncing, but the firmware keeps them in separate settings, so you enter the same username and Device password twice: once for the OPDS server and once for the sync server. The Device's page shows both, with the menu path for each firmware.
+Choose **Connect Device** under **Devices** in the user menu, then **CrossPoint/CrossInk**. One Device covers both downloading and syncing, but the firmware keeps them in separate settings, so you enter the same username and Device password twice: once for the OPDS server and once for the sync server. The Device's page shows both, with the menu path for each firmware.
 
 Add one Device for each reader. Each one's place then shows under its own name when another reader picks it up.
 
-A CrossPoint or CrossInk Device receives EPUB only, the one format these readers open. KePub, AZW3, and MOBI books are converted to EPUB. Comics aren't sent, because converted to EPUB they are far larger than these readers handle well, but you can add a CBZ rule under the Device's **Delivery Rules** to send them anyway. PDFs and audiobooks can't be sent.
+A CrossPoint/CrossInk Device receives EPUB only, the one format these readers open. KePub, AZW3, and MOBI books are converted to EPUB. Comics aren't sent, because converted to EPUB they are far larger than these readers handle well, but you can add a CBZ rule under the Device's **Delivery Rules** to send them anyway. PDFs and audiobooks can't be sent.
 
 Regenerating the Device password stops the old one working in both places. Enter the new one in the OPDS server and the sync server settings.
 
@@ -92,11 +92,11 @@ Shisho keeps the place that reached it last, whatever its percentage. A reader t
 
 **Symptom:** With no place saved yet, CrossPoint offers remote progress at 0% instead of saying **No remote progress found**.
 
-**Likely cause:** The reader signs in as a KOReader Device, not a CrossPoint or CrossInk Device.
+**Likely cause:** The reader signs in as a KOReader Device, not a CrossPoint/CrossInk Device.
 
 **Verify:** Check the Device's type on its page under **Devices**.
 
-**Fix:** Click **Change Type** on the Device's page and choose **CrossPoint or CrossInk**. Its password stays the same, but its **Delivery Rules** switch to the new type's preset, discarding any custom rules, so note them first if you want them back.
+**Fix:** Click **Change Type** on the Device's page and choose **CrossPoint/CrossInk**. Its password stays the same, but its **Delivery Rules** switch to the new type's preset, discarding any custom rules, so note them first if you want them back.
 
 ### A Book Isn't in the OPDS Browser
 

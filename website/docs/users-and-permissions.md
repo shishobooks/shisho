@@ -184,14 +184,14 @@ Set a device up from Shisho opened at the address your devices use, not `localho
 
 ### Device Types
 
-**Connect Device** picks the type from what you read on: **A Kobo** adds a Kobo Device, **KOReader** a KOReader Device (on any hardware, a Kobo included), **CrossPoint or CrossInk** a CrossPoint or CrossInk Device, **A Kindle's browser** a Kindle Device, **A reading app on a phone or tablet** an OPDS app Device, and **Another e-reader's browser** a Browser Device. The type decides how the Device connects, which file types it can receive, and the [Delivery Rules](#delivery-rules-of-a-device) it starts with:
+**Connect Device** picks the type from what you read on: **A Kobo** adds a Kobo Device, **KOReader** a KOReader Device (on any hardware, a Kobo included), **CrossPoint/CrossInk** a CrossPoint/CrossInk Device, **A Kindle's browser** a Kindle Device, **A reading app on a phone or tablet** an OPDS app Device, and **Another e-reader's browser** a Browser Device. The type decides how the Device connects, which file types it can receive, and the [Delivery Rules](#delivery-rules-of-a-device) it starts with:
 
 | Type | Connects through | Can receive | Starts with |
 |------|------------------|-------------|-------------|
 | **Kobo** | Kobo sync and the eReader browser | KePub, EPUB | Its preset: KePub as KePub, then EPUB as KePub, then CBZ as KePub, then AZW3 as KePub, then MOBI as KePub |
 | **Kindle** | eReader browser | AZW3, MOBI | Its preset: AZW3 as AZW3, then MOBI as MOBI, then EPUB as AZW3, then KePub as AZW3, then CBZ as AZW3 |
 | **KOReader** | The [KOReader plugin](./koreader.md#install-the-koreader-plugin), OPDS, and KOReader's progress sync | Any file type except audiobooks (M4B and MP3), since KOReader can't play them | Your default Delivery Rules |
-| **CrossPoint or CrossInk** | OPDS and the firmware's sync server, for [CrossPoint and CrossInk](./crosspoint.md) | EPUB | Its preset: EPUB as EPUB, then KePub as EPUB, then AZW3 as EPUB, then MOBI as EPUB |
+| **CrossPoint/CrossInk** | OPDS and the firmware's sync server, for [CrossPoint and CrossInk](./crosspoint.md) | EPUB | Its preset: EPUB as EPUB, then KePub as EPUB, then AZW3 as EPUB, then MOBI as EPUB |
 | **OPDS app** | OPDS, for other reading apps such as Thorium, Panels, etc. | Any file type | Your default Delivery Rules |
 | **Browser** | eReader browser, for any other e-reader's web browser | Any file type | Your default Delivery Rules |
 
@@ -228,7 +228,7 @@ A list shared with you can hold books from libraries you cannot access; the Devi
 Each Device has its own [Delivery Rules](./supported-formats.md#delivery-rules), which decide what its eReader browser and OPDS catalog offer and what [Kobo Sync](./kobo-sync.md#what-syncs) sends. Under **Advanced > Delivery Rules** on its page, choose one:
 
 - **My default**: your default rules from **Preferences > Delivery Rules**, without any rule that delivers a file type the Device can't receive. A later edit to your default reaches the Device too. A Kindle following a default that has no rule delivering AZW3 or MOBI receives nothing, and its page says so.
-- **Kobo preset**, **Kindle preset**, or **CrossPoint or CrossInk preset**: the type's preset from the table above, for the types that have one. A Shisho release that changes a preset changes it for every Device following it.
+- **Kobo preset**, **Kindle preset**, or **CrossPoint/CrossInk preset**: the type's preset from the table above, for the types that have one. A Shisho release that changes a preset changes it for every Device following it.
 - **Custom**: the Device's own list, which starts as a copy of what it followed. It needs at least one rule, and a rule can only deliver a file type the Device can receive, so a Kindle can't have a rule that sends EPUB, though one can send EPUB as AZW3. Choosing **My default** or the preset again discards the list.
 
 Under the rules, the Device's page previews how many of the books it reaches the Device receives, and how many it receives nothing of. For a Kobo, Shisho asks before saving a change that switches books on it between KePub and EPUB; see [Kobo Sync](./kobo-sync.md#moving-to-a-different-edition).

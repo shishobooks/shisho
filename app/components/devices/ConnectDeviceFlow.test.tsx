@@ -190,7 +190,7 @@ describe("Connect a device", () => {
   it.each([
     [/A Kobo/, "Kobo", "kobo"],
     [/^KOReader/, "KOReader", "koreader"],
-    [/CrossPoint or CrossInk/, "CrossPoint", "crosspoint"],
+    [/CrossPoint\/CrossInk/, "CrossPoint", "crosspoint"],
     [/A Kindle's browser/, "Kindle", "kindle"],
     [/A reading app on a phone or tablet/, "Reading app", "opds"],
     [/Another e-reader's browser/, "E-reader", "browser"],
@@ -292,9 +292,9 @@ describe("Connect a device", () => {
 
     const dialog = await flow();
     expect(
-      within(dialog).getByRole("radio", { name: /CrossPoint or CrossInk/ }),
+      within(dialog).getByRole("radio", { name: /CrossPoint\/CrossInk/ }),
     ).toHaveAccessibleName(/Xteink X4, EEGOREAD A4, or other pocket e-reader/);
-    await choose(user, /CrossPoint or CrossInk/);
+    await choose(user, /CrossPoint\/CrossInk/);
     expect(
       within(dialog).getByRole("region", { name: "Download books" }),
     ).toContainElement(
@@ -466,7 +466,7 @@ describe("Connect a device", () => {
     const user = setupUser();
     renderAt("/user/devices?connect");
 
-    const dialog = await choose(user, /CrossPoint or CrossInk/);
+    const dialog = await choose(user, /CrossPoint\/CrossInk/);
     connect();
     await eventStream().emit("device.connected", { device_id: "new-1" });
 

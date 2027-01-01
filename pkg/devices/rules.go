@@ -162,7 +162,7 @@ func TypeLabel(deviceType string) string {
 	case DeviceTypeKOReader:
 		return "KOReader"
 	case DeviceTypeCrossPoint:
-		return "CrossPoint or CrossInk"
+		return "CrossPoint/CrossInk"
 	case DeviceTypeOPDS:
 		return "OPDS app"
 	}
