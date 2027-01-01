@@ -132,3 +132,96 @@ export const textBoundRange = (range: Range): Range => {
   }
   return out;
 };
+
+// The elements a reader lays out apart from the text beside them, as the
+// server reads a passage (blockElements in pkg/reflowable).
+const BLOCKS = new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "body",
+  "br",
+  "caption",
+  "dd",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "table",
+  "td",
+  "th",
+  "tr",
+  "ul",
+]);
+
+// The block text belongs to, so two texts in different blocks read apart.
+const blockOf = (node: Node) => {
+  for (let n = node.parentNode; n; n = n.parentNode) {
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      const name = (n as Element).localName.toLowerCase();
+      if (BLOCKS.has(name)) return n;
+    }
+  }
+  return null;
+};
+
+// The text a Bookmark at range's start is listed by, for a File the server
+// can't read: up to max characters, blocks read apart as the reader shows
+// them, stopping at a whole word.
+export const bookmarkText = (range: Range, max: number): string => {
+  const doc = range.startContainer.ownerDocument;
+  if (!doc) return "";
+  const walker = doc.createTreeWalker(
+    range.commonAncestorContainer,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+  );
+  let text = "";
+  let block: Node | null | undefined;
+  for (let n = walker.currentNode; n; n = walker.nextNode()!) {
+    if (!range.intersectsNode(n)) continue;
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      // A line break is a break of its own.
+      if ((n as Element).localName.toLowerCase() === "br") text += " ";
+      continue;
+    }
+    const node = n as Text;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    const here = blockOf(node);
+    if (block !== undefined && here !== block) text += " ";
+    block = here;
+    text += node.data.slice(start, end);
+    if (text.length > max * 2) break;
+  }
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= max) return collapsed;
+  const cut = collapsed.slice(0, max + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 0 ? cut.slice(0, space) : cut.slice(0, max)).trimEnd();
+};
+
+// An Annotation's text as a list shows it: a Bookmark's is the start of what
+// follows its place, so it trails off.
+export const annotationText = (annotation: AnnotationResponse) => {
+  const text = annotation.text?.trim();
+  if (!text) return null;
+  return isBookmark(annotation) ? `${text}…` : text;
+};

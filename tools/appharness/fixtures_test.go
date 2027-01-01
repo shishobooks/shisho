@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +173,9 @@ func TestQAFixturesWriteAudiobooksOfSeveralFiles(t *testing.T) {
 
 // The QA server's MOBI, for checking what the web reader offers in one: a
 // .mobi the scan reads its title, author, and three chapters from.
+// flowRef is a link to a MOBI's flow, numbered in base 32 from 1.
+var flowRef = regexp.MustCompile(`kindle:flow:([0-9A-Va-v]+)`)
+
 func TestQAFixturesWriteAMOBINovel(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -207,6 +212,13 @@ func TestQAFixturesWriteAMOBINovel(t *testing.T) {
 		var text strings.Builder
 		for _, doc := range content.Documents {
 			text.Write(doc.Content)
+			// A link to a style the book doesn't have stops the web reader
+			// opening it.
+			for _, ref := range flowRef.FindAllStringSubmatch(string(doc.Content), -1) {
+				n, err := strconv.ParseInt(ref[1], 32, 64)
+				require.NoError(t, err)
+				assert.LessOrEqual(t, int(n), len(content.Styles), "%s links a style it doesn't have", doc.Name)
+			}
 		}
 		assert.Contains(t, text.String(), "Chapter Three, paragraph 14.")
 	}

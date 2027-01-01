@@ -169,6 +169,31 @@ func TestPassageKeepsTheTextAndSomeOnEachSide(t *testing.T) {
 	assert.Equal(t, " stood on the rocks.", after)
 }
 
+// Blocks a reader shows apart, such as a heading and the paragraph after it,
+// read apart in a passage even with nothing between them in the markup, as
+// a MOBI's documents have, and the passage is found again by that text.
+func TestPassageReadsBlocksApart(t *testing.T) {
+	t.Parallel()
+	book, _ := openDocs(t, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>Chapter One</h1><p>The sea was <em>calm</em>.</p><p>The gulls<br/>were quiet.</p></body></html>`)
+	across := Range{Start: find(t, book, 0, "Chapter").Start, End: find(t, book, 0, "The sea").End}
+	text, before, after := book.Passage(across, 12)
+	assert.Equal(t, "Chapter One The sea", text)
+	assert.Empty(t, before)
+	assert.Equal(t, " was calm. T", after, "inline elements run on")
+
+	sea := find(t, book, 0, "The sea")
+	text, before, _ = book.Passage(sea, 12)
+	assert.Equal(t, "The sea", text, "no space before it")
+	assert.Equal(t, "Chapter One ", before)
+	found, ok := book.Find(text, before, "")
+	require.True(t, ok)
+	assert.Equal(t, sea, found)
+
+	gulls := Range{Start: find(t, book, 0, "The gulls").Start, End: find(t, book, 0, "quiet").End}
+	text, _, _ = book.Passage(gulls, 0)
+	assert.Equal(t, "The gulls were quiet", text, "a line break reads as a space")
+}
+
 // A passage is found again by its text and the text around it only where
 // that occurs exactly once: in a copy whose chapters are split differently,
 // a sentence said twice is found by its context, and isn't found with too

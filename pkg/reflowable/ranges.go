@@ -155,16 +155,24 @@ func hasOffset(token string) bool {
 
 // collapsed is a spine item's text with each run of whitespace read as one
 // space, as a reader shows it, and where each of its characters is in the
-// item's text.
+// item's text. Where one block ends and another starts, as a heading and
+// the paragraph after it, it reads a space even with none in the text; that
+// space is at the same place as the character after it.
 type collapsed struct {
 	text []rune
 	at   []int
 }
 
-func collapse(text []rune) collapsed {
+// collapse reads text with breaks, the offsets where a block starts or ends.
+func collapse(text []rune, breaks map[int]bool) collapsed {
 	var c collapsed
 	space := false
 	for i, r := range text {
+		if breaks[i] && !space && len(c.text) > 0 {
+			c.text = append(c.text, ' ')
+			c.at = append(c.at, i)
+			space = true
+		}
 		if unicode.IsSpace(r) {
 			if space {
 				continue
@@ -187,6 +195,31 @@ func (c collapsed) index(offset int) int {
 	return i
 }
 
+// startIndex is index for where a passage starts: after the space a block's
+// start reads, which belongs to the text before it.
+func (c collapsed) startIndex(offset int) int {
+	i := c.index(offset)
+	if i+1 < len(c.at) && c.at[i+1] == c.at[i] {
+		return i + 1
+	}
+	return i
+}
+
+// collapseItem is spine item i's text collapsed, with its blocks apart.
+func (b *Book) collapseItem(i int) collapsed {
+	it := b.items[i]
+	breaks := map[int]bool{}
+	if it.body != nil {
+		it.body.walk(func(n *node) {
+			// crengine's blocks (xpointer.go), and a line break.
+			if blockElements[n.name] || n.name == "br" {
+				breaks[n.start], breaks[n.end] = true, true
+			}
+		})
+	}
+	return collapse(b.itemText(i), breaks)
+}
+
 // collapsedItems is each spine item's text collapsed, made once per Book, the
 // first time Find needs it: each Highlight in a list that changed edition
 // looks for its text.
@@ -194,7 +227,7 @@ func (b *Book) collapsedItems() []collapsed {
 	b.collapsedOnce.Do(func() {
 		b.collapsed = make([]collapsed, len(b.items))
 		for i := range b.items {
-			b.collapsed[i] = collapse(b.itemText(i))
+			b.collapsed[i] = b.collapseItem(i)
 		}
 	})
 	return b.collapsed
@@ -227,10 +260,10 @@ func (b *Book) Passage(r Range, n int) (text, before, after string) {
 	_, endOffset := b.resolve(r.End)
 	var parts []string
 	for i := r.Start.Spine; i <= r.End.Spine; i++ {
-		c := collapse(b.itemText(i))
+		c := b.collapseItem(i)
 		from, to := 0, len(c.text)
 		if i == r.Start.Spine {
-			from = c.index(startOffset)
+			from = c.startIndex(startOffset)
 			if from > 0 || n == 0 {
 				start := max(0, from-n)
 				before = string(c.text[start:from])
@@ -261,7 +294,7 @@ func (b *Book) Find(text, before, after string) (Range, bool) {
 		return Range{}, false
 	}
 	rawBefore, rawText := []rune(before), []rune(text)
-	needle := collapse(append(append(append([]rune{}, rawBefore...), rawText...), []rune(after)...))
+	needle := collapse(append(append(append([]rune{}, rawBefore...), rawText...), []rune(after)...), nil)
 	textStart := needle.index(len(rawBefore))
 	textEnd := needle.index(len(rawBefore) + len(rawText))
 	if textEnd <= textStart {

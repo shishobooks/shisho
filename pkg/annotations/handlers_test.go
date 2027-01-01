@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,6 +281,10 @@ func TestCreateBookmarkKeepsTheTextAtItsPlace(t *testing.T) {
 	assert.Nil(t, made.Color)
 	require.NotNil(t, made.Text)
 	assert.Contains(t, *made.Text, "The gulls were quiet, and nobody spoke")
+	// It stops at a whole word.
+	rest := "The gulls were quiet, and nobody spoke of the ship that had not come back. The Lighthouse A lighthouse stood on the rocks, its lamp long dark, its keeper long gone."
+	require.True(t, strings.HasPrefix(rest, *made.Text), *made.Text)
+	assert.Equal(t, " ", rest[len(*made.Text):len(*made.Text)+1], "%q ends mid-word", *made.Text)
 	assert.Equal(t, ptr("The Harbor"), made.Chapter)
 	assert.Equal(t, ptr(at), made.CFI)
 	assert.Equal(t, ptr(PlacementExact), made.Placement)

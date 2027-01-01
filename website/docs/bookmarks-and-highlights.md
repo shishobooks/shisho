@@ -25,7 +25,7 @@ The Bookmark button in the reader's header is filled when the page shown has a b
 
 **Bookmarks and Highlights**, beside the table of contents, lists every one in the file with its chapter, text, note, and color. Select one to go there, and [Back to previous location](./reading-and-playback.md#going-back-after-a-jump) returns to where you were. In the PDF and CBZ reader, **Back to page** does the same.
 
-A book's page lists your bookmarks and highlights in all of its files, grouped by file, including audiobook bookmarks made in the player. Select one to open that file's reader there.
+A book's page lists your bookmarks and highlights in all of its files, grouped by file, including audiobook bookmarks made in the player. Select one to open that file's reader there. An audiobook bookmark opens the player where you left off; jump to it from the player's [Bookmarks](./reading-and-playback.md#bookmarks) list.
 
 Bookmarks and highlights belong to one file, so a book's EPUB and its MOBI each keep their own.
 

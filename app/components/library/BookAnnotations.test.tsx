@@ -140,7 +140,7 @@ describe("BookAnnotations", () => {
     const novelItems = within(novel).getAllByRole("listitem");
     expect(novelItems.map((item) => item.textContent)).toEqual([
       "Chapter 1It was a bright cold day.Opening line",
-      "Later on",
+      "Later on…",
       "A passage that changed.Couldn't find this passage",
     ]);
     const highlight = within(novel).getByRole("link", {

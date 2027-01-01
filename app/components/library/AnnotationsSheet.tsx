@@ -19,6 +19,7 @@ import {
 } from "@/hooks/queries/annotations";
 import {
   annotationName,
+  annotationText,
   HIGHLIGHT_LABEL,
   HIGHLIGHT_SWATCH,
   isApproximate,
@@ -75,8 +76,10 @@ const AnnotationsSheet = ({
 
   const row = (annotation: AnnotationResponse, jumpable: boolean) => {
     const name = annotationName(annotation);
+    // The button is named for where it goes; the rest describes it.
+    const detailsId = `annotation-${annotation.id}-details`;
     const body = (
-      <>
+      <span className="block" id={detailsId}>
         {annotation.chapter && (
           <span className="block truncate text-xs text-muted-foreground">
             {annotation.chapter}
@@ -94,7 +97,7 @@ const AnnotationsSheet = ({
                 isHighlight(annotation) ? "line-clamp-4" : "line-clamp-2",
               )}
             >
-              {annotation.text}
+              {annotationText(annotation)}
             </span>
           )
         )}
@@ -109,7 +112,7 @@ const AnnotationsSheet = ({
             marked.
           </span>
         )}
-      </>
+      </span>
     );
     return (
       <li
@@ -134,6 +137,8 @@ const AnnotationsSheet = ({
         )}
         {jumpable ? (
           <Button
+            aria-describedby={detailsId}
+            aria-label={`Go to ${name}`}
             className="min-w-0 flex-1 rounded-sm px-1 py-0.5 text-left hover:bg-accent"
             onClick={() => {
               onJump(annotation);
@@ -141,7 +146,7 @@ const AnnotationsSheet = ({
             }}
             variant="unstyled"
           >
-            <span className="sr-only">Go to {name}</span> {body}
+            {body}
           </Button>
         ) : (
           <div className="min-w-0 flex-1 px-1 py-0.5">{body}</div>
@@ -249,7 +254,7 @@ const AnnotationsSheet = ({
         description={
           editing?.page != null
             ? `Page ${(editing.page + 1).toLocaleString()}`
-            : (editing?.text ?? "")
+            : ((editing && annotationText(editing)) ?? "")
         }
         initialNote={editing?.note}
         isPending={updateAnnotation.isPending}

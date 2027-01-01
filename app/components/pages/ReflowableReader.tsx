@@ -65,6 +65,8 @@ import { useReadingProgress } from "@/hooks/useReadingProgress";
 import { useSavedPosition } from "@/hooks/useSavedPosition";
 import { createSwipeHandlers, isZoomed } from "@/hooks/useSwipeTurn";
 import {
+  annotationText,
+  bookmarkText,
   frameRectToScreen,
   isBookmark,
   isHighlight,
@@ -1547,10 +1549,8 @@ export default function ReflowableReader({
     if (!shown) return;
     // What the server keeps to list a Bookmark by in a File it can't read.
     const text = location?.range
-      ?.toString()
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, BOOKMARK_TEXT_LENGTH);
+      ? bookmarkText(location.range, BOOKMARK_TEXT_LENGTH)
+      : "";
     try {
       await createAnnotation.mutateAsync({
         kind: AnnotationKindBookmark,
@@ -1863,7 +1863,7 @@ export default function ReflowableReader({
         open={annotationsOpen}
       />
       <AnnotationNoteDialog
-        description={noteFor?.text ?? ""}
+        description={(noteFor && annotationText(noteFor)) ?? ""}
         initialNote={noteFor?.note}
         isPending={updateAnnotation.isPending}
         onCloseAutoFocus={(event) => {

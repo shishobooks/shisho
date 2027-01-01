@@ -401,6 +401,9 @@ func (svc *Service) place(ctx context.Context, file *File, annotation *models.An
 	if annotation.Kind == models.AnnotationKindHighlight && strings.TrimSpace(text) == "" {
 		return ErrNoText
 	}
+	if annotation.Kind == models.AnnotationKindBookmark {
+		text, after = wholeWords(text, after)
+	}
 	annotation.Text, annotation.TextBefore, annotation.TextAfter = &text, &before, &after
 	fraction := book.FractionOf(r.Start)
 	annotation.Fraction = &fraction
@@ -410,6 +413,20 @@ func (svc *Service) place(ctx context.Context, file *File, annotation *models.An
 	}
 	annotation.Chapter = chapter
 	return nil
+}
+
+// wholeWords cuts a Bookmark's text back to its last whole word, moving the
+// rest into the text after it, so the list never shows half a word and the
+// two still read together as the book does, for Find.
+func wholeWords(text, after string) (string, string) {
+	cut := len(text)
+	if after != "" && !strings.HasPrefix(after, " ") {
+		if i := strings.LastIndexByte(text, ' '); i > 0 {
+			cut = i
+		}
+	}
+	kept := strings.TrimRight(text[:cut], " ")
+	return kept, text[len(kept):] + after
 }
 
 // RetrieveFor returns userID's Annotation id, or sql.ErrNoRows when userID

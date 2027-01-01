@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import QueryError from "@/components/library/QueryError";
 import { useBookAnnotations } from "@/hooks/queries/annotations";
 import {
+  annotationText,
   HIGHLIGHT_LABEL,
   HIGHLIGHT_SWATCH,
   isUnfound,
@@ -38,7 +39,7 @@ const placeText = (annotation: AnnotationResponse) => {
     return `Page ${(annotation.page + 1).toLocaleString()}`;
   }
   if (annotation.seconds != null) return formatPlayerTime(annotation.seconds);
-  return annotation.text?.trim() || null;
+  return annotationText(annotation);
 };
 
 const AnnotationRow = ({

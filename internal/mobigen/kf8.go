@@ -46,8 +46,12 @@ type KF8Part struct {
 }
 
 const (
+	// defaultKF8Head links the first style, when there is one: a link to a
+	// flow the book doesn't have stops readers such as foliate-js opening
+	// the part.
 	defaultKF8Head = `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Part</title><link href="kindle:flow:0001?mime=text/css" rel="stylesheet" type="text/css"/></head><body aid="0">`
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Part</title>%s</head><body aid="0">`
+	firstStyleLink = `<link href="kindle:flow:0001?mime=text/css" rel="stylesheet" type="text/css"/>`
 	defaultKF8Tail = `</body></html>`
 
 	// posPlaceholder has the length of a resolved kindle:pos link, so
@@ -111,7 +115,11 @@ func layoutKF8(c *KF8Content, firstEmbed int) (*kf8Layout, error) {
 	for p, part := range c.Parts {
 		head, tail := part.Head, part.Tail
 		if head == "" && tail == "" {
-			head, tail = defaultKF8Head, defaultKF8Tail
+			link := ""
+			if len(c.Styles) > 0 {
+				link = firstStyleLink
+			}
+			head, tail = fmt.Sprintf(defaultKF8Head, link), defaultKF8Tail
 		}
 		var err error
 		if head, err = resolve(head); err != nil {
