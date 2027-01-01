@@ -3,7 +3,9 @@
 // through the harness's control endpoint.
 const temporary = typeof TEMPORARY === "undefined" ? "" : TEMPORARY;
 const response = http.post(
-  CONTROL + "/reader-password" + (temporary ? "?temporary=" + encodeURIComponent(temporary) : ""),
+  CONTROL +
+    "/reader-password" +
+    (temporary ? "?temporary=" + encodeURIComponent(temporary) : ""),
   { body: "" },
 );
 if (response.status !== 204) {
