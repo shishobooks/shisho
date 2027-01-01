@@ -26,7 +26,7 @@ Either way, folders the deletion leaves empty are removed too, up to the library
 
 ### Deleting a File
 
-Deleting a file removes the media file, its generated cover, and its file sidecar from disk. If other main files remain, the book remains.
+Deleting a file removes the media file, its generated cover, and its file sidecar from disk. Every user's [bookmarks and highlights](./bookmarks-and-highlights.md) in the file are deleted with it. If other main files remain, the book remains.
 
 If you delete the last main file, Shisho promotes the oldest supplement in a supported format to become the new main file when possible. If no supplement can be promoted, Shisho deletes the remaining supplement files and the book record, and removes the folders left empty as when deleting a book. Review the whole book before confirming deletion of its last main file.
 

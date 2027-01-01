@@ -45,13 +45,13 @@ func TestMergeAudioFiles_UnknownDurationsStillMoveRecords(t *testing.T) {
 	f := newPositionsFixture(t)
 	target := f.addFile(f.book, "part1.mp3")
 	source := f.addFile(f.book, "part2.mp3")
-	f.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 3)`, f.user.ID, source.ID)
+	f.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 3, 'bookmark', 'web')`, f.user.ID, source.ID)
 	f.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 3, 0.3, 'web', ?)`, f.user.ID, source.ID, time.Now().UTC())
 
 	require.NoError(t, MergeAudioFiles(f.ctx, f.db, target.ID, 0, 0, []AudioFileMerge{{FileID: source.ID, ShiftSeconds: 10, DurationSeconds: 0}}))
 
 	var bookmarkSeconds float64
-	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT seconds FROM bookmarks WHERE file_id = ?`, target.ID).Scan(&bookmarkSeconds))
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT seconds FROM annotations WHERE file_id = ?`, target.ID).Scan(&bookmarkSeconds))
 	assert.InDelta(t, 13, bookmarkSeconds, 1e-9)
 	seconds, percentage := f.storedAudioPosition(target.ID)
 	require.NotNil(t, seconds)

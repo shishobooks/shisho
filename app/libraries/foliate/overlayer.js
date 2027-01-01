@@ -49,6 +49,21 @@ export class Overlayer {
         }
         return []
     }
+    // Shisho patch: every key drawn under the point, newest first, so
+    // overlapping highlights can each be chosen.
+    hitTestAll({ x, y }) {
+        const hits = []
+        const arr = Array.from(this.#map.entries())
+        for (let i = arr.length - 1; i >= 0; i--) {
+            const [key, obj] = arr[i]
+            for (const { left, top, right, bottom } of obj.rects)
+                if (top <= y && left <= x && bottom > y && right > x) {
+                    hits.push([key, obj.range])
+                    break
+                }
+        }
+        return hits
+    }
     static underline(rects, options = {}) {
         const { color = 'red', width: strokeWidth = 2, writingMode } = options
         const g = createSVGElement('g')

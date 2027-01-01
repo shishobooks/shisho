@@ -50,27 +50,34 @@ func (svc *Service) List(ctx context.Context, userID, fileID int) ([]*models.Boo
 		Model(&bookmarks).
 		Where("bm.user_id = ?", userID).
 		Where("bm.file_id = ?", fileID).
+		Where("bm.seconds IS NOT NULL").
 		Order("bm.seconds ASC", "bm.id ASC").
 		Scan(ctx)
 	return bookmarks, errors.WithStack(err)
 }
 
-// Create adds a Bookmark for userID at seconds into fileID, made now.
+// Create adds a Bookmark for userID at seconds into fileID, made now in the
+// web player.
 func (svc *Service) Create(ctx context.Context, userID, fileID int, seconds float64, note *string) (*models.Bookmark, error) {
-	return svc.CreateIn(ctx, svc.db, userID, fileID, seconds, note, time.Now())
+	return svc.CreateIn(ctx, svc.db, models.AnnotationSourceWeb, userID, fileID, seconds, note, time.Now())
 }
 
-// CreateIn adds a Bookmark through db, such as a transaction, made at
-// madeAt, which can be earlier than now for one made offline.
-func (svc *Service) CreateIn(ctx context.Context, db bun.IDB, userID, fileID int, seconds float64, note *string,
+// CreateIn adds a Bookmark through db, such as a transaction, made in source
+// at madeAt, which can be earlier than now for one made offline.
+func (svc *Service) CreateIn(ctx context.Context, db bun.IDB, source string, userID, fileID int, seconds float64, note *string,
 	madeAt time.Time) (*models.Bookmark, error) {
 	bookmark := &models.Bookmark{
-		CreatedAt: madeAt,
-		UpdatedAt: madeAt,
-		UserID:    userID,
-		FileID:    fileID,
-		Seconds:   seconds,
-		Note:      NormalizeNote(note),
+		CreatedAt:     madeAt,
+		UpdatedAt:     madeAt,
+		UserID:        userID,
+		FileID:        fileID,
+		Kind:          models.AnnotationKindBookmark,
+		Source:        source,
+		Seconds:       seconds,
+		Note:          NormalizeNote(note),
+		NoteEditedAt:  madeAt,
+		ColorEditedAt: madeAt,
+		RangeEditedAt: madeAt,
 	}
 	_, err := db.NewInsert().Model(bookmark).Exec(ctx)
 	return bookmark, errors.WithStack(err)
@@ -89,6 +96,7 @@ func (svc *Service) RetrieveIn(ctx context.Context, db bun.IDB, userID, id int) 
 		Model(bookmark).
 		Where("bm.id = ?", id).
 		Where("bm.user_id = ?", userID).
+		Where("bm.seconds IS NOT NULL").
 		Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -106,9 +114,10 @@ func (svc *Service) UpdateNote(ctx context.Context, bookmark *models.Bookmark, n
 func (svc *Service) UpdateNoteIn(ctx context.Context, db bun.IDB, bookmark *models.Bookmark, note *string, changedAt time.Time) error {
 	bookmark.Note = NormalizeNote(note)
 	bookmark.UpdatedAt = changedAt
+	bookmark.NoteEditedAt = changedAt
 	_, err := db.NewUpdate().
 		Model(bookmark).
-		Column("note", "updated_at").
+		Column("note", "updated_at", "note_edited_at").
 		WherePK().
 		Exec(ctx)
 	return errors.WithStack(err)
@@ -119,12 +128,36 @@ func (svc *Service) Delete(ctx context.Context, bookmark *models.Bookmark) error
 	return svc.DeleteIn(ctx, svc.db, bookmark)
 }
 
-// DeleteIn removes bookmark through db, such as a transaction.
+// DeleteIn removes bookmark through db, such as a transaction, leaving the
+// record of its delete every Annotation leaves.
 func (svc *Service) DeleteIn(ctx context.Context, db bun.IDB, bookmark *models.Bookmark) error {
-	_, err := db.NewDelete().
-		Model(bookmark).
-		WherePK().
+	return errors.WithStack(RecordDeletion(ctx, db, bookmark.ID, time.Now()))
+}
+
+// RecordDeletion deletes the Annotation id, keeping the record that it was
+// deleted at deletedAt for good (ADR 0042), and marks each source's id for
+// it deleted then too. It's in this package, which pkg/annotations uses,
+// so every path that deletes one keeps the record.
+func RecordDeletion(ctx context.Context, db bun.IDB, id int, deletedAt time.Time) error {
+	deletion := &models.AnnotationDeletion{AnnotationID: id, DeletedAt: deletedAt}
+	_, err := db.NewInsert().Model(deletion).
+		Column("annotation_id", "user_id", "file_id", "deleted_at").
+		Value("user_id", "(SELECT user_id FROM annotations WHERE id = ?)", id).
+		Value("file_id", "(SELECT file_id FROM annotations WHERE id = ?)", id).
+		On("CONFLICT (annotation_id) DO NOTHING").
 		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	_, err = db.NewUpdate().Model((*models.AnnotationSource)(nil)).
+		Set("deleted_at = ?", deletedAt).
+		Set("annotation_id = NULL").
+		Where("annotation_id = ?", id).
+		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	_, err = db.NewDelete().Model((*models.Annotation)(nil)).Where("id = ?", id).Exec(ctx)
 	return errors.WithStack(err)
 }
 

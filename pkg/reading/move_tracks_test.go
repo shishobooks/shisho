@@ -22,7 +22,7 @@ func TestMoveAudioTracks_TimesFollowTheirTrack(t *testing.T) {
 	file := f.addFile(f.book, "01.mp3")
 	now := time.Now().UTC()
 	// The last is at C's start, cut to whole milliseconds as a chapter's is.
-	f.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 10), (?, ?, 150), (?, ?, 350), (?, ?, 299.9996)`,
+	f.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 10, 'bookmark', 'web'), (?, ?, 150, 'bookmark', 'web'), (?, ?, 350, 'bookmark', 'web'), (?, ?, 299.9996, 'bookmark', 'web')`,
 		f.user.ID, file.ID, f.user.ID, file.ID, f.user.ID, file.ID, f.user.ID, file.ID)
 	f.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 150, 0.375, 'web', ?)`, f.user.ID, file.ID, now)
 	f.exec(`INSERT INTO reading_position_updates (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 50, 0.125, 'web', ?)`, f.user.ID, file.ID, now)
@@ -42,7 +42,7 @@ func TestMoveAudioTracks_TimesFollowTheirTrack(t *testing.T) {
 	}))
 
 	var bookmarks []float64
-	require.NoError(t, f.db.NewSelect().Table("bookmarks").Column("seconds").Where("file_id = ?", file.ID).Order("id").Scan(f.ctx, &bookmarks))
+	require.NoError(t, f.db.NewSelect().Table("annotations").Column("seconds").Where("file_id = ?", file.ID).Order("id").Scan(f.ctx, &bookmarks))
 	assert.InDeltaSlice(t, []float64{110, 250, 50, 0}, bookmarks, 1e-9)
 
 	seconds, percentage := f.storedAudioPosition(file.ID)
@@ -87,7 +87,7 @@ func TestMoveAudioTracks_ANewTrackAmongThem(t *testing.T) {
 	f := newPositionsFixture(t)
 	file := f.addFile(f.book, "01.mp3")
 	now := time.Now().UTC()
-	f.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 50), (?, ?, 150)`, f.user.ID, file.ID, f.user.ID, file.ID)
+	f.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 50, 'bookmark', 'web'), (?, ?, 150, 'bookmark', 'web')`, f.user.ID, file.ID, f.user.ID, file.ID)
 	f.exec(`INSERT INTO reading_positions (user_id, file_id, percentage, source, occurred_at) VALUES (?, ?, 0.875, 'web', ?)`, f.user.ID, file.ID, now)
 
 	require.NoError(t, MoveAudioTracks(f.ctx, f.db, file.ID, 400, 500, []AudioTrackMove{
@@ -97,7 +97,7 @@ func TestMoveAudioTracks_ANewTrackAmongThem(t *testing.T) {
 	}))
 
 	var bookmarks []float64
-	require.NoError(t, f.db.NewSelect().Table("bookmarks").Column("seconds").Order("id").Scan(f.ctx, &bookmarks))
+	require.NoError(t, f.db.NewSelect().Table("annotations").Column("seconds").Order("id").Scan(f.ctx, &bookmarks))
 	assert.InDeltaSlice(t, []float64{50, 250}, bookmarks, 1e-9)
 	seconds, percentage := f.storedAudioPosition(file.ID)
 	assert.Nil(t, seconds)
@@ -166,7 +166,7 @@ func TestMoveAudioTracks_WritesOnlyWhatMoves(t *testing.T) {
 	f := newPositionsFixture(t)
 	file := f.addFile(f.book, "01.mp3")
 	now := time.Now().UTC()
-	f.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 10), (?, ?, 250)`, f.user.ID, file.ID, f.user.ID, file.ID)
+	f.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 10, 'bookmark', 'web'), (?, ?, 250, 'bookmark', 'web')`, f.user.ID, file.ID, f.user.ID, file.ID)
 	f.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 400, 1, 'web', ?)`, f.user.ID, file.ID, now)
 	f.exec(`INSERT INTO reading_position_updates (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 300, 0.75, 'web', ?)`, f.user.ID, file.ID, now)
 	f.exec(`INSERT INTO reading_sessions (user_id, file_id, source, started_at, ended_at, start_percentage, end_percentage, measured, kind, duration)
@@ -181,5 +181,5 @@ func TestMoveAudioTracks_WritesOnlyWhatMoves(t *testing.T) {
 	}))
 
 	require.Len(t, recorder.updates, 1, "only the Bookmark in A moves: %v", recorder.updates)
-	assert.Contains(t, recorder.updates[0], "UPDATE bookmarks")
+	assert.Contains(t, recorder.updates[0], "UPDATE annotations")
 }

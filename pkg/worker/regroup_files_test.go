@@ -117,8 +117,8 @@ func TestSplitAudioFile_PinsHoldAndTheRecordMovesByTime(t *testing.T) {
 
 	reader := tc.newReader()
 	now := time.Now().UTC()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1)`, reader.userID, original.ID)
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, ?)`, reader.userID, original.ID, firstDuration+2)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web')`, reader.userID, original.ID)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, ?, 'bookmark', 'web')`, reader.userID, original.ID, firstDuration+2)
 	tc.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, ?, 0.75, 'web', ?)`,
 		reader.userID, original.ID, firstDuration+3, now)
 
@@ -333,7 +333,7 @@ func TestCombineAudioFiles_PinsHoldAndTheRecordCarriesOver(t *testing.T) {
 	bDuration := *b.AudiobookDurationSeconds
 
 	reader := tc.newReader()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1)`, reader.userID, a.ID)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web')`, reader.userID, a.ID)
 	tc.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 2, 0.5, 'web', ?)`,
 		reader.userID, a.ID, time.Now().UTC())
 
@@ -797,7 +797,7 @@ func TestReorderAudioTracks_TheRecordMovesWithItsTrack(t *testing.T) {
 	_, err := tc.db.NewInsert().Model(other).Exec(tc.ctx)
 	require.NoError(t, err)
 	now := time.Now().UTC()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1), (?, ?, ?), (?, ?, ?)`,
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web'), (?, ?, ?, 'bookmark', 'web'), (?, ?, ?, 'bookmark', 'web')`,
 		reader.userID, file.ID, reader.userID, file.ID, dA+1, reader.userID, file.ID, dA+dB+1)
 	tc.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, ?, ?, 'web', ?)`,
 		reader.userID, file.ID, dA+0.5, (dA+0.5)/total, now)
@@ -833,7 +833,7 @@ func TestReorderAudioTracks_TheRecordMovesWithItsTrack(t *testing.T) {
 	assert.InDelta(t, total, *reordered.AudiobookDurationSeconds, 0.01)
 
 	var bookmarks []float64
-	require.NoError(t, tc.db.NewSelect().Table("bookmarks").Column("seconds").Order("id").Scan(tc.ctx, &bookmarks))
+	require.NoError(t, tc.db.NewSelect().Table("annotations").Column("seconds").Order("id").Scan(tc.ctx, &bookmarks))
 	assert.InDeltaSlice(t, []float64{dC + 1, dC + dA + 1, 1}, bookmarks, 0.01)
 
 	var positions []*models.ReadingPosition

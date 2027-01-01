@@ -46,6 +46,7 @@ export * from "./generated/reading";
 export * from "./generated/historyimport";
 export * from "./generated/uploads";
 export * from "./generated/bookmarks";
+export * from "./generated/annotations";
 export * from "./generated/search";
 export * from "./generated/bookpreviews";
 export {

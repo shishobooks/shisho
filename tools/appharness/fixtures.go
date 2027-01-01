@@ -117,7 +117,8 @@ func annexDir(library string) string {
 
 // qaFixtures are Books only the QA server (`mise start:qa`) adds to its
 // first Library, to try audiobooks of several Tracks (ADR 0035) in the web
-// app and the Shisho app, and the QA metadata plugins (qaplugins.go). The
+// app and the Shisho app, a MOBI in the web reader, and the QA metadata
+// plugins (qaplugins.go). The
 // harness's flows never see them: more Books would push the ones the flows
 // look for off a phone's first screen.
 var qaFixtures = []Fixture{
@@ -140,6 +141,9 @@ var qaFixtures = []Fixture{
 		{Path: "CD1/01 Landfall.mp3", Title: "Landfall", Disc: "1/3", Track: "1/1", Duration: 10, HasCover: true},
 		{Path: "CD3/01 The Last Fire.mp3", Title: "The Last Fire", Disc: "3/3", Track: "1/1", Duration: 10},
 	}},
+	// A MOBI with the novel's chapters, for what the web reader offers in
+	// one that it offers in an EPUB, and what it doesn't.
+	{Title: "Harness MOBI Novel", Author: "Ada Writer", FileType: "mobi"},
 	// One MP3 with chapters, which downloads retagged with them.
 	{Title: "Saltmarsh", Author: "Ann Author", FileType: "mp3", Duration: 12,
 		Chapters: []testgen.M4BChapter{{Title: "Reeds", Start: 0}, {Title: "The Heron", Start: 6}}},
@@ -352,7 +356,7 @@ func pruneFixtureCache(cacheRoot, key string) {
 
 // makeFixtures writes each fixture into its own folder under dir, the
 // annex's under annexDir(dir), and the QA server's under qaDir(dir): EPUBs,
-// CBZs of numbered pages, M4Bs and MP3s of tones with known chapters
+// a MOBI, CBZs of numbered pages, M4Bs and MP3s of tones with known chapters
 // (ffmpeg), and a PDF with an outline.
 func makeFixtures(ctx context.Context, dir string) (err error) {
 	defer func() {
@@ -414,6 +418,10 @@ func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 			options.SeriesNumber = one
 		}
 		testgen.GenerateEPUB(t, folder, "novel.epub", options)
+	case "mobi":
+		if err := writeMOBINovel(filepath.Join(folder, "book.mobi"), f.Title, f.Author); err != nil {
+			t.Fatalf("write %s: %v", f.Title, err)
+		}
 	case "cbz":
 		if err := writeComic(filepath.Join(folder, "comic.cbz"), f.Title, f.Author, f.Comic); err != nil {
 			t.Fatalf("write %s: %v", f.Title, err)

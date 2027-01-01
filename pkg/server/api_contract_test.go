@@ -322,6 +322,24 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Only audiobooks have bookmarks.",
 		},
 		{
+			name:   "highlighting a comic",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/annotations", countedCBZFile.ID),
+			body:   `{"kind":"highlight","color":"yellow","page":1}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This File's readers offer only Bookmarks.",
+		},
+		{
+			name:   "bookmarking a page past a comic's last page",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/annotations", countedCBZFile.ID),
+			body:   `{"kind":"bookmark","page":99}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "That place isn't in this File.",
+		},
+		{
+			name:   "editing an annotation that doesn't exist",
+			method: http.MethodPatch, path: "/api/reading/annotations/999999",
+			body:   `{"note":"x"}`,
+			status: http.StatusNotFound, code: "not_found", message: "Annotation not found.",
+		},
+		{
 			name:   "reading the table of contents page of an ebook",
 			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/chapters/from-toc-pages", emptyEPUBFile.ID),
 			body:   `{"pages":[{"page":0,"lines":[]}]}`,

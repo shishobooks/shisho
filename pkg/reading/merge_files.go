@@ -85,7 +85,7 @@ func mergeAudioFile(ctx context.Context, db bun.IDB, target int, duration float6
 		rescale = 1
 	}
 	if _, err := db.ExecContext(ctx,
-		`UPDATE bookmarks SET file_id = ?, seconds = seconds + ? WHERE file_id = ?`,
+		`UPDATE annotations SET file_id = ?, seconds = seconds + ? WHERE file_id = ? AND seconds IS NOT NULL`,
 		target, shift, m.FileID); err != nil {
 		return errors.WithStack(err)
 	}

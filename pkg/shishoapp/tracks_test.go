@@ -183,7 +183,7 @@ func TestJournal_Protocol1RefusesMultiTrackFilesButCountsTheirTime(t *testing.T)
 	userID := f.addUser()
 	now := time.Now().UTC()
 	f.accountSince(userID, now.Add(-time.Hour))
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, created_at, updated_at) VALUES (7, ?, 11, 10, ?, ?)`, userID, now.Add(-time.Hour), now.Add(-time.Hour))
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, created_at, updated_at, kind, source) VALUES (7, ?, 11, 10, ?, ?, 'bookmark', 'web')`, userID, now.Add(-time.Hour), now.Add(-time.Hour))
 	credential := f.signIn()
 	at := now.Add(-time.Minute)
 
@@ -209,7 +209,7 @@ func TestJournal_Protocol1RefusesMultiTrackFilesButCountsTheirTime(t *testing.T)
 	}, results(resp))
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM read_throughs WHERE outcome = 'finished'`))
 	assert.Zero(t, f.count(`SELECT COUNT(*) FROM reading_positions WHERE file_id = 11`))
-	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE id = 7 AND note IS NULL`))
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM annotations WHERE id = 7 AND note IS NULL`))
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_sessions WHERE file_id = 11 AND duration = 300
 		AND ABS(start_percentage - 0.025) < 1e-9 AND ABS(end_percentage - 0.05) < 1e-9`),
 		"the time counts, from 10% to 20% of Part 1, which is 2.5% to 5% of the whole File")
@@ -417,7 +417,7 @@ func TestJournal_Protocol2TakesInMultiTrackFiles(t *testing.T) {
 
 	assert.Equal(t, []string{"place:" + JournalAccepted, "mark:" + JournalAccepted}, results(resp))
 	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM reading_positions WHERE file_id = 11`))
-	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE file_id = 11 AND seconds = 1.5`))
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM annotations WHERE file_id = 11 AND seconds = 1.5`))
 }
 
 // A Track's id, order, size, duration, path, or title reaches the app with

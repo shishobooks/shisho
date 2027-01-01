@@ -61,13 +61,13 @@ func SplitAudioFile(ctx context.Context, db bun.IDB, sourceFileID int, parts []A
 		ID      int     `bun:"id"`
 		Seconds float64 `bun:"seconds"`
 	}
-	if err := db.NewSelect().Table("bookmarks").Column("id", "seconds").Where("file_id = ?", sourceFileID).Scan(ctx, &bookmarks); err != nil {
+	if err := db.NewSelect().Table("annotations").Column("id", "seconds").Where("file_id = ? AND seconds IS NOT NULL", sourceFileID).Scan(ctx, &bookmarks); err != nil {
 		return errors.WithStack(err)
 	}
 	for _, b := range bookmarks {
 		i := partAt(b.Seconds)
 		seconds, _ := within(i, b.Seconds)
-		if _, err := db.ExecContext(ctx, `UPDATE bookmarks SET file_id = ?, seconds = ? WHERE id = ?`, parts[i].FileID, seconds, b.ID); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE annotations SET file_id = ?, seconds = ? WHERE id = ?`, parts[i].FileID, seconds, b.ID); err != nil {
 			return errors.WithStack(err)
 		}
 	}

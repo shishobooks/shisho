@@ -1,0 +1,121 @@
+import { Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { FormDialog } from "@/components/ui/form-dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useFormDialogClose } from "@/hooks/useFormDialogClose";
+
+// Matches the server's limit on an Annotation's note.
+const NOTE_MAX_LENGTH = 2000;
+
+interface AnnotationNoteDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  /** What the note is for, such as the passage it's on. */
+  description: string;
+  initialNote?: string | null;
+  /**
+   * Saves the note; an empty one clears it. Rejects after reporting a
+   * failure, which keeps the dialog open with the draft.
+   */
+  onSave: (note: string) => Promise<unknown>;
+  isPending: boolean;
+  /**
+   * Where focus goes when the dialog closes, for a dialog opened without a
+   * trigger of its own. Call preventDefault() on the event to take over.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
+}
+
+// The note on a Bookmark or Highlight in a book.
+const AnnotationNoteDialog = ({
+  open,
+  onOpenChange,
+  title,
+  description,
+  initialNote,
+  onSave,
+  isPending,
+  onCloseAutoFocus,
+}: AnnotationNoteDialogProps) => {
+  const [note, setNote] = useState("");
+  const [initial, setInitial] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  const prevOpenRef = useRef(false);
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    setNote(initialNote ?? "");
+    setInitial(initialNote ?? "");
+    setSaved(false);
+  }, [open, initialNote]);
+
+  const hasChanges = !saved && note !== initial;
+  const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
+
+  const handleSave = async () => {
+    try {
+      await onSave(note.trim());
+      setSaved(true);
+      requestClose();
+    } catch {
+      // The caller reported it; stay open with the draft.
+    }
+  };
+
+  return (
+    <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
+      <DialogContent className="max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="line-clamp-3">
+            {description}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-2">
+          <Label htmlFor="annotation-note">Note</Label>
+          <Textarea
+            autoFocus
+            id="annotation-note"
+            maxLength={NOTE_MAX_LENGTH}
+            onChange={(e) => setNote(e.target.value)}
+            rows={4}
+            value={note}
+          />
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            onClick={() => onOpenChange(false)}
+            size="sm"
+            variant="outline"
+          >
+            Cancel
+          </Button>
+          <Button
+            disabled={isPending || !hasChanges}
+            onClick={handleSave}
+            size="sm"
+          >
+            {isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </FormDialog>
+  );
+};
+
+export default AnnotationNoteDialog;

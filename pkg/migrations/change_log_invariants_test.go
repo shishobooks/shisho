@@ -71,7 +71,9 @@ var feedTables = map[string][]string{
 	"reading_position_updates": {"INSERT", "UPDATE", "DELETE"},
 	"reading_sessions":         {"INSERT", "UPDATE", "DELETE"},
 	"user_books":               {"INSERT", "UPDATE", "DELETE"},
-	"bookmarks":                {"INSERT", "UPDATE", "DELETE"},
+	// Annotations; the app receives audiobook Bookmarks, as the bookmark
+	// kind.
+	"annotations": {"INSERT", "UPDATE", "DELETE"},
 	// A Reading Position names the Device that sent it. A deleted Device
 	// clears the position's source_device_id, which its own trigger sees.
 	"devices": {"UPDATE"},
@@ -86,6 +88,8 @@ const (
 	reasonLibrary        = "the Library is read from the Book"
 	// An alias belongs to its parent's Library, which never changes.
 	reasonAliasLibrary = "the Library is its parent's"
+	// reasonAnnotationEbook: the app receives only audiobook Bookmarks.
+	reasonAnnotationEbook = "an ebook Annotation's, which the app doesn't receive yet"
 )
 
 // columnsNotCompared are the columns of feedTables that no update trigger
@@ -276,8 +280,27 @@ var columnsNotCompared = map[string]string{
 	"read_throughs.state_changed_at":      "orders late journal events on the server, which the app doesn't read",
 	"read_throughs.end_seq":               "set by the trigger that moves the entry, from the end_day and outcome it compares",
 
-	"bookmarks.id":         reasonPrimaryKey,
-	"bookmarks.updated_at": "when the note last changed, which only the server compares",
+	"annotations.id":         reasonPrimaryKey,
+	"annotations.updated_at": "when it last changed, which only the server compares",
+	// An audiobook Bookmark is a moment and a note. The rest is an ebook
+	// Annotation's, which the app receives with its own ticket.
+	"annotations.kind":                reasonAnnotationEbook,
+	"annotations.color":               reasonAnnotationEbook,
+	"annotations.note_edited_at":      "when the note was last edited, which only the server compares",
+	"annotations.color_edited_at":     "when the color was last edited, which only the server compares",
+	"annotations.range_edited_at":     "when the range was last edited, which only the server compares",
+	"annotations.source":              reasonSource,
+	"annotations.locator":             reasonAnnotationEbook,
+	"annotations.locator_copy":        reasonAnnotationEbook,
+	"annotations.locator_fingerprint": reasonAnnotationEbook,
+	"annotations.page":                reasonAnnotationEbook,
+	"annotations.start_place":         reasonAnnotationEbook,
+	"annotations.end_place":           reasonAnnotationEbook,
+	"annotations.text":                reasonAnnotationEbook,
+	"annotations.text_before":         reasonAnnotationEbook,
+	"annotations.text_after":          reasonAnnotationEbook,
+	"annotations.chapter":             reasonAnnotationEbook,
+	"annotations.fraction":            reasonAnnotationEbook,
 
 	"devices.id":                       reasonPrimaryKey,
 	"devices.user_id":                  "a Device never moves between users",
@@ -326,6 +349,8 @@ var tablesNotInFeed = map[string]string{
 	"app_journal_events":            "which Shisho app journal events were taken in, for ignoring repeats",
 	"app_journal_sessions":          "which Reading Session each Shisho app sitting's snapshots update",
 	"app_journal_bookmarks":         "written with its Bookmark and never changed, so the Bookmark's entry carries it",
+	"annotation_sources":            "which sources know an Annotation by their own ids, which only the server matches",
+	"annotation_deletions":          "deleted Annotations, which the app learns of from the Bookmark's deletion entry",
 	"app_journal_lists":             "written with its List and never changed, so the List's entry carries it",
 	"jobs":                          reasonServer,
 	"library_unopened_files":        "the counts of files Shisho can't open, for the web library page's plugin notice",

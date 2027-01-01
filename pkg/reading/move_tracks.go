@@ -91,7 +91,7 @@ func MoveAudioTracks(ctx context.Context, db bun.IDB, fileID int, oldDuration, n
 		ID      int     `bun:"id"`
 		Seconds float64 `bun:"seconds"`
 	}
-	if err := db.NewSelect().Table("bookmarks").Column("id", "seconds").Where("file_id = ?", fileID).Scan(ctx, &bookmarks); err != nil {
+	if err := db.NewSelect().Table("annotations").Column("id", "seconds").Where("file_id = ? AND seconds IS NOT NULL", fileID).Scan(ctx, &bookmarks); err != nil {
 		return errors.WithStack(err)
 	}
 	for _, b := range bookmarks {
@@ -99,7 +99,7 @@ func MoveAudioTracks(ctx context.Context, db bun.IDB, fileID int, oldDuration, n
 		if same(seconds, b.Seconds) {
 			continue
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE bookmarks SET seconds = ? WHERE id = ?`, seconds, b.ID); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE annotations SET seconds = ? WHERE id = ?`, seconds, b.ID); err != nil {
 			return errors.WithStack(err)
 		}
 	}

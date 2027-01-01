@@ -258,7 +258,7 @@ func TestBookmarks_Rejections(t *testing.T) {
 	restricted := newAPI(t, f.db, restrictedUser)
 	// A Bookmark the restricted user made before losing the library.
 	owned := newAPI(t, f.db, f.user("formerly", f.library.ID)).create(f.audiobook.ID, map[string]any{"seconds": 5})
-	_, err := f.db.ExecContext(context.Background(), `UPDATE bookmarks SET user_id = ? WHERE id = ?`, restrictedUser.ID, owned.ID)
+	_, err := f.db.ExecContext(context.Background(), `UPDATE annotations SET user_id = ? WHERE id = ?`, restrictedUser.ID, owned.ID)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -301,7 +301,7 @@ func TestBookmarks_DatabaseFailureIs500(t *testing.T) {
 	f := newFixture(t)
 	a := newAPI(t, f.db, f.user("listener"))
 	bookmark := a.create(f.audiobook.ID, map[string]any{"seconds": 83})
-	_, err := f.db.ExecContext(context.Background(), `UPDATE bookmarks SET created_at = 'not a time' WHERE id = ?`, bookmark.ID)
+	_, err := f.db.ExecContext(context.Background(), `UPDATE annotations SET created_at = 'not a time' WHERE id = ?`, bookmark.ID)
 	require.NoError(t, err)
 
 	for _, tc := range []struct{ method, path string }{

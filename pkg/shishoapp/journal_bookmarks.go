@@ -61,7 +61,7 @@ func (h *handler) applyBookmarkCreate(ctx context.Context, user *models.User, pr
 		if err != nil || seen {
 			return errors.WithStack(err)
 		}
-		bookmark, err := h.bookmarks.CreateIn(ctx, tx, user.ID, p.FileID, *p.Seconds, p.Note, made)
+		bookmark, err := h.bookmarks.CreateIn(ctx, tx, models.AnnotationSourceApp, user.ID, p.FileID, *p.Seconds, p.Note, made)
 		if err != nil {
 			return err
 		}

@@ -3411,3 +3411,211 @@ describe("ReflowableReader search shortcuts", () => {
     expect(screen.getByRole("main")).not.toHaveClass("fixed");
   });
 });
+
+describe("ReflowableReader Bookmarks and Highlights", () => {
+  type AnnotatedView = HTMLElement & {
+    init: ReturnType<typeof vi.fn>;
+    goTo: ReturnType<typeof vi.fn>;
+    addAnnotation: ReturnType<typeof vi.fn>;
+    lastLocation: { cfi?: string; fraction?: number } | null;
+  };
+
+  const annotation = (fields: object) => ({
+    created_at: SAVED_AT,
+    updated_at: SAVED_AT,
+    file_id: 7,
+    color: null,
+    note: null,
+    page: null,
+    seconds: null,
+    text: null,
+    chapter: null,
+    fraction: null,
+    placement: "exact",
+    ...fields,
+  });
+  let annotations: object[] = [];
+
+  beforeEach(() => {
+    annotations = [];
+    const answer = vi.mocked(API.request).getMockImplementation()!;
+    vi.mocked(API.request).mockImplementation(((
+      method: string,
+      endpoint: string,
+      payload: unknown,
+    ) => {
+      if (method === "GET" && endpoint === "/reading/files/7/annotations") {
+        return Promise.resolve({ highlights: true, annotations });
+      }
+      if (method === "POST" && endpoint === "/reading/files/7/annotations") {
+        return Promise.resolve(annotation({ id: 99, ...(payload as object) }));
+      }
+      if (endpoint.startsWith("/reading/annotations/")) {
+        return Promise.resolve(undefined);
+      }
+      return answer(method, endpoint, payload as never);
+    }) as never);
+  });
+
+  const openBook = async () => {
+    vi.mocked(useUserSettings).mockReturnValue({
+      data: { viewer_hide_chrome: false },
+      isLoading: false,
+    } as never);
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    const { container } = renderReader();
+    const view = container.querySelector(
+      "foliate-view",
+    ) as unknown as AnnotatedView;
+    await vi.waitFor(() => expect(view.init).toHaveBeenCalled());
+    await act(async () => {});
+    return view;
+  };
+
+  const relocate = (view: AnnotatedView, cfi: string, reason = "page") =>
+    act(() => {
+      view.lastLocation = { cfi, fraction: 0.3 };
+      view.dispatchEvent(
+        new CustomEvent("relocate", {
+          detail: { cfi, fraction: 0.3, section: { current: 1 }, reason },
+        }),
+      );
+    });
+
+  const calls = (method: string, endpoint: string) =>
+    vi
+      .mocked(API.request)
+      .mock.calls.filter(([m, e]) => m === method && e === endpoint);
+
+  const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+  it("fills the Bookmark button on a screen with a Bookmark, and removes it", async () => {
+    annotations = [
+      annotation({ id: 1, kind: "bookmark", cfi: "epubcfi(/6/4!/4/2/1:5)" }),
+    ];
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/1:40)");
+    const button = await screen.findByRole("button", {
+      name: "Remove bookmark",
+    });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+
+    await user().click(button);
+    expect(calls("DELETE", "/reading/annotations/1")).toHaveLength(1);
+
+    // Another screen has none.
+    relocate(view, "epubcfi(/6/6!/4/2,/1:0,/1:40)");
+    expect(
+      screen.getByRole("button", { name: "Add bookmark" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("adds a Bookmark where the screen starts", async () => {
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/3:10)");
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    await user().click(screen.getByRole("button", { name: "Add bookmark" }));
+    const [[, , payload]] = calls("POST", "/reading/files/7/annotations");
+    expect(payload).toEqual(
+      expect.objectContaining({
+        kind: "bookmark",
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        client_id: expect.any(String),
+        made_at: expect.any(String),
+      }),
+    );
+  });
+
+  it("draws the Highlights it places, and not one whose passage is gone", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "highlight",
+        color: "pink",
+        cfi: "epubcfi(/6/4!/4/2,/1:0,/1:9)",
+      }),
+      annotation({
+        id: 2,
+        kind: "highlight",
+        color: "blue",
+        cfi: null,
+        placement: "not_found",
+        text: "Gone",
+      }),
+    ];
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(view.addAnnotation).toHaveBeenCalledWith({
+        value: "epubcfi(/6/4!/4/2,/1:0,/1:9)",
+      }),
+    );
+    expect(view.addAnnotation).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps to one from the list, and back, without saving a Reading Position", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "highlight",
+        color: "yellow",
+        cfi: "epubcfi(/6/10!/4/2,/1:0,/1:9)",
+        text: "A lighthouse stood",
+        chapter: "The Lighthouse",
+      }),
+      annotation({
+        id: 2,
+        kind: "highlight",
+        color: "green",
+        cfi: null,
+        placement: "not_found",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      relocate(view, target, "navigation");
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+
+    await u.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    const sheet = await screen.findByRole("dialog", {
+      name: "Bookmarks and Highlights",
+    });
+    expect(within(sheet).getByText("Couldn't find this passage")).toBeVisible();
+    expect(within(sheet).getByText("The gulls were quiet")).toBeVisible();
+    expect(
+      within(sheet).queryByRole("button", { name: /Go to .*gulls/ }),
+    ).toBeNull();
+
+    await u.click(
+      within(sheet).getByRole("button", {
+        name: /Go to highlight "A lighthouse/,
+      }),
+    );
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2,/1:0,/1:9)");
+
+    const back = screen.getByRole("button", {
+      name: "Back to previous location",
+    });
+    await vi.waitFor(() => expect(back).toBeEnabled());
+    await u.click(back);
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/2!/4/2,/1:0,/1:40)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
+});

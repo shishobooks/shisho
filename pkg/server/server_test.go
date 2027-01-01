@@ -275,6 +275,9 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"PUT /api/reading/to-read/order", "POST /api/lists/:id/copy-to-to-read",
 				"GET /api/reading/files/:id/bookmarks", "POST /api/reading/files/:id/bookmarks",
 				"PATCH /api/reading/bookmarks/:id", "DELETE /api/reading/bookmarks/:id",
+				"GET /api/reading/files/:id/annotations", "POST /api/reading/files/:id/annotations",
+				"PATCH /api/reading/annotations/:id", "DELETE /api/reading/annotations/:id",
+				"GET /api/reading/books/:id/annotations",
 				// A History Import's draft, its records, and the Unlinked
 				// Read-through search can be viewed in Demo Mode; uploading,
 				// deciding, applying, and discarding are refused.
@@ -358,6 +361,9 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				{http.MethodPost, "/api/reading/files/42/bookmarks"},
 				{http.MethodPatch, "/api/reading/bookmarks/42"},
 				{http.MethodDelete, "/api/reading/bookmarks/42"},
+				{http.MethodPost, "/api/reading/files/42/annotations"},
+				{http.MethodPatch, "/api/reading/annotations/42"},
+				{http.MethodDelete, "/api/reading/annotations/42"},
 				{http.MethodPost, "/api/reading/imports"},
 				{http.MethodPatch, "/api/reading/imports/draft/rows/42"},
 				{http.MethodPost, "/api/reading/imports/draft/rows/bulk"},

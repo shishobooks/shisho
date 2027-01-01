@@ -43,7 +43,7 @@ type storedBookmark struct {
 
 func (f *fixture) bookmarks() []storedBookmark {
 	f.t.Helper()
-	rows, err := f.db.QueryContext(f.ctx, `SELECT id, user_id, file_id, seconds, note, created_at, updated_at FROM bookmarks ORDER BY id`)
+	rows, err := f.db.QueryContext(f.ctx, `SELECT id, user_id, file_id, seconds, note, created_at, updated_at FROM annotations ORDER BY id`)
 	require.NoError(f.t, err)
 	defer rows.Close()
 	out := []storedBookmark{}
@@ -67,8 +67,8 @@ func TestFeed_CarriesTheUsersOwnBookmarks(t *testing.T) {
 	credential := f.signIn()
 	cursor := f.changes(credential, 0, 0).Cursor
 
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, note, created_at, updated_at) VALUES (7, ?, 5, 83.5, 'the twist', '2026-05-01 10:00:00', '2026-05-01 10:00:00')`, userID)
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, created_at, updated_at) VALUES (8, ?, 5, 10, '2026-05-01 10:00:00', '2026-05-01 10:00:00')`, otherID)
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, note, created_at, updated_at, kind, source) VALUES (7, ?, 5, 83.5, 'the twist', '2026-05-01 10:00:00', '2026-05-01 10:00:00', 'bookmark', 'web')`, userID)
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, created_at, updated_at, kind, source) VALUES (8, ?, 5, 10, '2026-05-01 10:00:00', '2026-05-01 10:00:00', 'bookmark', 'web')`, otherID)
 
 	resp := f.changes(credential, cursor, 0)
 	require.Equal(t, []string{"bookmark:7"}, summary(resp))
@@ -80,18 +80,18 @@ func TestFeed_CarriesTheUsersOwnBookmarks(t *testing.T) {
 	assert.Zero(t, resp.Entries[0].LibraryID)
 
 	// Only a change the app shows moves it.
-	f.exec(`UPDATE bookmarks SET updated_at = '2026-06-01 00:00:00' WHERE id = 7`)
+	f.exec(`UPDATE annotations SET updated_at = '2026-06-01 00:00:00' WHERE id = 7`)
 	assert.Empty(t, f.changes(credential, resp.Cursor, 0).Entries)
-	f.exec(`UPDATE bookmarks SET note = NULL WHERE id = 7`)
+	f.exec(`UPDATE annotations SET note = NULL WHERE id = 7`)
 	next := f.changes(credential, resp.Cursor, 0)
 	require.Equal(t, []string{"bookmark:7"}, summary(next))
 	assert.Nil(t, next.Entries[0].Bookmark.Note)
 
-	f.exec(`DELETE FROM bookmarks WHERE id = 7`)
+	f.exec(`DELETE FROM annotations WHERE id = 7`)
 	assert.Equal(t, []string{"bookmark:7-"}, summary(f.changes(credential, next.Cursor, 0)))
 
 	// Bookmarks go with their File, and the feed says so.
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds) VALUES (9, ?, 5, 20)`, userID)
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, kind, source) VALUES (9, ?, 5, 20, 'bookmark', 'web')`, userID)
 	cursor = f.changes(credential, 0, 0).Cursor
 	f.exec(`DELETE FROM files WHERE id = 5`)
 	assert.Contains(t, summary(f.changes(credential, cursor, 0)), "bookmark:9-")
@@ -158,9 +158,9 @@ func TestJournal_BookmarkNoteAndDelete(t *testing.T) {
 	f.accountSince(userID, now.Add(-2*time.Hour))
 	credential := f.signIn()
 	webEdit := now.Add(-30 * time.Minute)
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, note, created_at, updated_at) VALUES (20, ?, 5, 40, 'web', ?, ?)`,
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, note, created_at, updated_at, kind, source) VALUES (20, ?, 5, 40, 'web', ?, ?, 'bookmark', 'web')`,
 		userID, now.Add(-time.Hour), webEdit)
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, note) VALUES (21, ?, 5, 50, 'theirs')`, otherID)
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, note, kind, source) VALUES (21, ?, 5, 50, 'theirs', 'bookmark', 'web')`, otherID)
 
 	resp := f.journal(credential, now,
 		event("make", JournalEventBookmarkCreate, now.Add(-50*time.Minute), createBookmark("local-1", 5, 10, nil)),
@@ -257,7 +257,7 @@ func TestJournal_AFaultWhileApplyingABookmarkLeavesItToResend(t *testing.T) {
 	assert.Equal(t, []string{"b1:accepted"}, results(f.journal(credential, now, made)))
 	assert.Len(t, f.bookmarks(), 1)
 
-	f.exec(`CREATE TRIGGER fail_deletes BEFORE DELETE ON bookmarks BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	f.exec(`CREATE TRIGGER fail_deletes BEFORE DELETE ON annotations BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
 	gone := event("b2", JournalEventBookmarkDelete, now, byLocal("local-1"))
 	rec = f.journalRaw(credential, now, gone)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -296,7 +296,7 @@ func TestJournal_AStaleNoteSendsTheWinningNoteAgain(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	f.accountSince(userID, now.Add(-2*time.Hour))
 	credential := f.signIn()
-	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, note, created_at, updated_at) VALUES (20, ?, 5, 40, 'web', ?, ?)`,
+	f.exec(`INSERT INTO annotations (id, user_id, file_id, seconds, note, created_at, updated_at, kind, source) VALUES (20, ?, 5, 40, 'web', ?, ?, 'bookmark', 'web')`,
 		userID, now.Add(-time.Hour), now.Add(-10*time.Minute))
 	cursor := f.changes(credential, 0, 0).Cursor
 

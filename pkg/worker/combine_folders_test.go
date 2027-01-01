@@ -48,7 +48,7 @@ func combineAcrossBooks(t *testing.T, tc *testContext, paths []string) (int, flo
 	}
 
 	reader := tc.newReader()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1)`, reader.userID, ids[1])
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web')`, reader.userID, ids[1])
 
 	rec := postJSON(tc.ctx, t, e, "/books/"+strconv.Itoa(bookID)+"/combine-files", books.CombineFilesPayload{FileIDs: ids})
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
@@ -167,7 +167,7 @@ func TestCombineAudioFiles_ReadsAnUnknownLength(t *testing.T) {
 	tc.exec(`UPDATE file_tracks SET duration_seconds = 0 WHERE file_id = ?`, a.ID)
 	tc.exec(`UPDATE files SET audiobook_duration_seconds = NULL WHERE id = ?`, a.ID)
 	reader := tc.newReader()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1)`, reader.userID, b.ID)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web')`, reader.userID, b.ID)
 
 	e := newBooksServer(t, tc)
 	rec := postJSON(tc.ctx, t, e, "/books/"+strconv.Itoa(a.BookID)+"/combine-files", books.CombineFilesPayload{FileIDs: []int{a.ID, b.ID}})
