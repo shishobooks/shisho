@@ -1370,10 +1370,39 @@ describe("BookDetailBody file rows", () => {
     });
 
     await user.click(
-      screen.getByRole("button", { name: "View cover of Deluxe" }),
+      screen.getByRole("button", { name: "View cover of Deluxe (EPUB)" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "Deluxe" });
+    const dialog = screen.getByRole("dialog", { name: "Deluxe (EPUB)" });
     expect(within(dialog).getByAltText("Deluxe cover")).toBeInTheDocument();
+  });
+
+  it("tells apart the covers of two files of one name by their formats", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          { ...epub, display_name: "Dune", cover_image_filename: "c.jpg" },
+          {
+            ...epub,
+            id: epub.id + 1,
+            file_type: "pdf",
+            display_name: "Dune",
+            cover_image_filename: "p.jpg",
+          },
+        ],
+      } as Book,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "View cover of Dune (EPUB)" }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "View cover of Dune (PDF)" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Dune (PDF)" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a coverless comic's first page large, as a thumbnail", async () => {
@@ -1394,9 +1423,9 @@ describe("BookDetailBody file rows", () => {
     });
 
     await user.click(
-      screen.getByRole("button", { name: "View first page of Saga" }),
+      screen.getByRole("button", { name: "View first page of Saga (CBZ)" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "Saga" });
+    const dialog = screen.getByRole("dialog", { name: "Saga (CBZ)" });
     expect(
       within(dialog).getByAltText("Saga first page").getAttribute("src"),
     ).toMatch(/[?&]size=\d+/);

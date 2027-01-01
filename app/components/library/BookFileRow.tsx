@@ -287,6 +287,14 @@ const BookFileRow = ({
   const linkPublisher = !isShareLink;
   // fileLabel falls back to the type when the Share Link payload has no name.
   const name = fileLabel(file);
+  // The name with its format, so two files of one name, as a book's EPUB
+  // and PDF, are told apart, unless the name already says it.
+  const typeName = fileTypeLabel(file.file_type);
+  const namedFile =
+    name === typeName ||
+    name.toLowerCase().endsWith(`.${file.file_type.toLowerCase()}`)
+      ? name
+      : `${name} (${typeName})`;
   const readingAction = isShareLink ? null : getReadingAction(file.file_type);
   const isListen = readingAction === "listen";
   const image = useFileImage(file, getCoverUrl);
@@ -300,8 +308,8 @@ const BookFileRow = ({
           <Button
             aria-label={
               image?.isPage
-                ? `View first page of ${name}`
-                : `View cover of ${name}`
+                ? `View first page of ${namedFile}`
+                : `View cover of ${namedFile}`
             }
             className={cn(
               "flex rounded",
@@ -549,7 +557,7 @@ const BookFileRow = ({
             },
           ]}
           onOpenChange={setCoverOpen}
-          title={name}
+          title={namedFile}
         />
       )}
     </div>
