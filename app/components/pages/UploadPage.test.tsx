@@ -1917,6 +1917,10 @@ describe("UploadPage questions and corrections", () => {
       };
       const { user } = renderPage({ upload });
       await flush();
+      // The row's formats come in the same order.
+      expect(
+        screen.getAllByText(/^(PDF|MP3|EPUB)$/).map((el) => el.textContent),
+      ).toEqual(["PDF", "MP3", "EPUB"]);
       await user.click(screen.getByRole("button", { name: "Files of Dune" }));
       const order = ["Dune.pdf", "Audiobook, 2 Tracks", "Dune.epub"].map(
         (text) => screen.getByText(text),
@@ -2400,6 +2404,25 @@ describe("UploadPage questions and corrections", () => {
         .map((li) => li.textContent);
       expect(names[0]).toContain("Disc 1/Track 01.mp3");
       expect(names[1]).toContain("Disc 2/Track 01.mp3");
+      // Their menus, and the order dialog, name them the same way.
+      expect(
+        screen.getByRole("button", { name: "More for Disc 1/Track 01.mp3" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "More for Disc 2/Track 01.mp3" }),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", {
+          name: "More for the audiobook of Disc 1/Track 01.mp3 and 1 more Track",
+        }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Reorder Tracks" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Disc 1/Track 01.mp3")).toBeVisible();
+      expect(within(dialog).getByText("Disc 2/Track 01.mp3")).toBeVisible();
+      expect(within(dialog).queryByText(/^Dune\//)).not.toBeInTheDocument();
     });
 
     it("keeps the disc folders of an audiobook split into one per disc", async () => {
@@ -2714,6 +2737,56 @@ describe("UploadPage metadata", () => {
     expect(
       screen.getByRole("combobox", { name: "Metadata for every book" }),
     ).toHaveTextContent(/^Mixed$/);
+  });
+
+  it("offers no metadata choice for Tracks joining an audiobook in the library", async () => {
+    const tracks = [1, 2].map((id) =>
+      file(id, {
+        upload_book_id: 1,
+        name: `0${id} Dune.mp3`,
+        file_type: "mp3",
+        upload_audiobook_id: 7,
+      }),
+    );
+    const joining: UploadResponse["audiobooks"][number] = {
+      id: 7,
+      pinned: false,
+      order_confirmed: true,
+      answer: "tracks",
+      join_file_id: 90,
+      upload_book_id: 1,
+      file_ids: [1, 2],
+      file_type: "mp3",
+      asks_order: false,
+      asking_order: false,
+      arriving: false,
+      join: {
+        id: 90,
+        book_id: 41,
+        file_type: "mp3",
+        narrators: [],
+        tracks: [],
+      },
+      asking_join: false,
+      join_order: [],
+      join_paths: ["CD2/01 Dune.mp3", "CD2/02 Dune.mp3"],
+      joined: null,
+    };
+    const upload = {
+      ...uploadOf([book(1, { title: "Dune", target_book_id: 41 })], tracks),
+      audiobooks: [joining],
+    };
+    const { user } = renderPage({ upload, uploadOptions: identifying });
+    await flush();
+
+    expect(
+      screen.queryByRole("combobox", { name: "Metadata for Dune" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Files of Dune" }));
+    expect(
+      screen.queryByRole("combobox", { name: /^Metadata for the audiobook/ }),
+    ).toBeNull();
+    expect(screen.getAllByText("Keeps the file's metadata")).toHaveLength(2);
   });
 
   it("offers no metadata choice for a Book of supplements alone", async () => {
@@ -3204,7 +3277,7 @@ describe("UploadPage metadata", () => {
     await flush();
     const card = screen.getByRole("article", { name: "Dune" });
     expect(
-      within(card).getByText("Its files on Automatic are filled in when added"),
+      within(card).getByText("Files on Automatic are filled in when added"),
     ).toBeInTheDocument();
   });
 
@@ -3531,7 +3604,7 @@ describe("UploadPage metadata", () => {
     expect(names).toEqual(["Dune.epub", "Dune.pdf"]);
   });
 
-  it("says every file keeps its own metadata once the matches are skipped", async () => {
+  it("says every file keeps the file's metadata once the matches are skipped", async () => {
     const upload = {
       ...uploadOf([book(1)], [file(1, { upload_book_id: 1 })]),
       reviewing: true,
@@ -3569,11 +3642,11 @@ describe("UploadPage metadata", () => {
     await flush();
 
     expect(
-      screen.getByText("Every file keeps its own metadata"),
+      screen.getByText("Keeping every file's metadata"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Applied as each book is added")).toBeNull();
     // Said once, by the row, not again by its file.
-    expect(screen.getAllByText("Keeps its own metadata")).toHaveLength(1);
+    expect(screen.getAllByText("Keeps the file's metadata")).toHaveLength(1);
     expect(screen.getByText("Not identified")).toBeInTheDocument();
     expect(
       screen.queryByRole("img", { name: "Sets the book's details" }),

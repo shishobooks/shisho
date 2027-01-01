@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { TrackOrderRow } from "@/components/library/TrackOrderList";
 import {
-  fileTrackRow,
   keepOwnOrder,
   mainFileLabels,
   mainUnits,
   otherBooks,
   outcomesSummary,
+  trackNames,
 } from "@/components/uploads/uploadReview";
 import type {
   UploadBookResponse,
@@ -46,17 +46,76 @@ describe("keepOwnOrder", () => {
   });
 });
 
-describe("fileTrackRow", () => {
-  it("names a converted file as it's added", () => {
-    const f = {
-      id: 1,
-      folder: "Dune",
-      name: "01 Dune.flac",
-      converted_name: "01 Dune.m4b",
-      track_title: "Chapter 1",
-      duration_seconds: 5,
-    } as UploadFileResponse;
-    expect(fileTrackRow(f).path).toBe("Dune/01 Dune.m4b");
+describe("trackName", () => {
+  const track = (
+    id: number,
+    folder: string,
+    name: string,
+    more: Partial<UploadFileResponse> = {},
+  ) =>
+    ({
+      id,
+      folder,
+      name,
+      converted_name: null,
+      upload_book_id: 1,
+      status: "ready",
+      copy_answer: null,
+      copy_of_file_id: null,
+      copy_of_upload_file_id: null,
+      ...more,
+    }) as UploadFileResponse;
+  const uploadOf = (files: UploadFileResponse[], audiobooks: number[][]) =>
+    ({
+      files,
+      audiobooks: audiobooks.map((ids, i) => ({
+        id: i + 1,
+        upload_book_id: 1,
+        file_ids: ids,
+      })),
+    }) as unknown as UploadResponse;
+
+  it("keeps the folders that tell a Book's Tracks apart, and no more", () => {
+    const files = [
+      track(1, "audio/Two Rivers/Disc 1", "Track 01.mp3"),
+      track(2, "audio/Two Rivers/Disc 2", "Track 01.mp3"),
+    ];
+    const upload = uploadOf(files, [[1, 2]]);
+    expect(trackNames(upload, files)).toEqual([
+      "Disc 1/Track 01.mp3",
+      "Disc 2/Track 01.mp3",
+    ]);
+    // Split into one audiobook each, they're still told apart.
+    expect(trackNames(uploadOf(files, [[1], [2]]), files)).toEqual([
+      "Disc 1/Track 01.mp3",
+      "Disc 2/Track 01.mp3",
+    ]);
+  });
+
+  it("names Tracks of one folder by their own names, as they're added", () => {
+    const files = [
+      track(1, "upload-samples/The Quiet Hours", "Opening.flac", {
+        converted_name: "Opening.m4b",
+      }),
+      track(2, "upload-samples/The Quiet Hours", "Closing.mp3"),
+    ];
+    expect(trackNames(uploadOf(files, [[1, 2]]), files)).toEqual([
+      "Opening.m4b",
+      "Closing.mp3",
+    ]);
+  });
+
+  it("tells a left-out audiobook's Tracks apart among themselves", () => {
+    const files = [1, 2].map((id) =>
+      track(id, `Two Rivers/Disc ${id}`, "Track 01.mp3", {
+        copy_answer: "leave_out",
+        copy_of_file_id: 10 + id,
+      }),
+    );
+    expect(trackNames(uploadOf(files, [[1, 2]]), files)).toEqual([
+      "Disc 1/Track 01.mp3",
+      "Disc 2/Track 01.mp3",
+    ]);
   });
 });
 
@@ -80,7 +139,7 @@ describe("outcomesSummary", () => {
         outcome("accepted"),
         outcome("accepted"),
       ]),
-    ).toBe("1 kept its own metadata, 2 identified");
+    ).toBe("1 kept the file's metadata, 2 identified");
   });
 
   it("counts an audiobook's Tracks as its one File", () => {

@@ -101,7 +101,24 @@ export const UploadDropTarget = ({
   const navigate = useNavigate();
   const [over, setOver] = useState(false);
   useEffect(() => {
-    if (!canUpload) return;
+    if (!canUpload) {
+      // Files dropped by a user who can't upload are ignored. Without this
+      // the browser opens or downloads the file, leaving Shisho. A drop
+      // zone of the page that took the drag keeps it.
+      const refuse = (e: DragEvent) => {
+        if (!draggingFiles(e) || e.defaultPrevented) return;
+        e.preventDefault();
+        if (e.type === "dragover" && e.dataTransfer) {
+          e.dataTransfer.dropEffect = "none";
+        }
+      };
+      window.addEventListener("dragover", refuse);
+      window.addEventListener("drop", refuse);
+      return () => {
+        window.removeEventListener("dragover", refuse);
+        window.removeEventListener("drop", refuse);
+      };
+    }
     // dragenter and dragleave fire for every element crossed, so the
     // overlay counts them to know when the drag leaves the window.
     let depth = 0;

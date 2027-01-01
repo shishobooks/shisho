@@ -27,6 +27,8 @@ import {
   keySlot,
   libraryBook,
   shownAsFile,
+  trackName,
+  trackNames,
   type Question,
 } from "@/components/uploads/uploadReview";
 import {
@@ -220,8 +222,10 @@ const CopyQuestion = ({
         </>
       }
       title={
-        wholeAudiobook
-          ? `${file.name} and ${formatCount(tracks - 1, "more Track")}`
+        audiobook
+          ? wholeAudiobook
+            ? `${trackName(upload, audiobookFiles(upload, audiobook)[0] ?? file)} and ${formatCount(tracks - 1, "more Track")}`
+            : trackName(upload, file)
           : (file.converted_name ?? file.name)
       }
       types={[addedType(file)]}
@@ -389,7 +393,10 @@ const OrderQuestion = ({
   const order = useOrderUploadAudiobook();
   const { audiobook, book } = question;
   const files = audiobookFiles(upload, audiobook);
-  const [rows, setRows] = useRows(files.map(fileTrackRow));
+  const names = trackNames(upload, files);
+  const [rows, setRows] = useRows(
+    files.map((f, i) => fileTrackRow(f, names[i])),
+  );
   return (
     <QuestionRow
       answered={audiobook.asking_order ? null : "Order checked"}

@@ -76,6 +76,34 @@ func (s *Service) SplitAudiobook(ctx context.Context, user *models.User, audiobo
 			return ErrStillArriving
 		}
 		files := r.inPlayOrder(a)
+		// The Files it makes keep the order its Tracks played in, which
+		// Positions give once each is a File: its files swap Positions
+		// among themselves, and the Upload's others keep theirs.
+		positions := make([]int, len(files))
+		for i, f := range files {
+			positions[i] = f.Position
+		}
+		slices.Sort(positions)
+		// Positions are unique in an Upload, so those that move wait on
+		// ones no file has first.
+		var moving []int
+		for i, f := range files {
+			if f.Position != positions[i] {
+				moving = append(moving, i)
+			}
+		}
+		for _, final := range []bool{false, true} {
+			for _, i := range moving {
+				f := files[i]
+				f.Position, f.UpdatedAt = -(i + 1), s.now()
+				if final {
+					f.Position = positions[i]
+				}
+				if _, err := tx.NewUpdate().Model(f).Column("position", "updated_at").WherePK().Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+			}
+		}
 		for i, f := range files {
 			into := a
 			if i > 0 {

@@ -429,6 +429,48 @@ func TestUpload_SkippedMatchesKeepTheFilesMetadata(t *testing.T) {
 	assert.Nil(t, f.libraryBook(got.BookID).Description)
 }
 
+// A Scan while the Books are being added, and one after, leave a Book
+// whose match the user skipped as they left it: a plugin that runs for
+// every new file doesn't fill it in.
+func TestUpload_ScansDontFillInWhatTheUserSkipped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{plugins: true})
+	f.installEnricher("alpha", map[string]enricherResult{"Dune": {Description: "Alpha's Dune", Publisher: "Alpha", Confidence: 0.95}}, false)
+	src := t.TempDir()
+	sources := []source{{path: testgen.GenerateEPUB(t, src, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})}}
+	resp := f.review(f.sendAll(f.create(sources...), sources...))
+	f.change("/matches/skip", uploads.SkipMatchesPayload{ChangePayload: at(resp), Skipped: true})
+	scans := 0
+	f.service().SetBeforeImport(func(string) {
+		f.scan()
+		scans++
+	})
+
+	resp = f.addTaking()
+	require.Equal(t, 1, scans)
+	// The same book placed on disk is filled in, so the plugin was there
+	// to fill in the uploaded one.
+	onDisk := filepath.Join(f.libDir, "On disk")
+	require.NoError(t, os.MkdirAll(onDisk, 0o755))
+	testgen.GenerateEPUB(t, onDisk, "Dune.epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}})
+	f.scan()
+	var filled int
+	for _, b := range f.libraryBooks() {
+		if b.Description != nil && *b.Description == "Alpha's Dune" {
+			filled++
+		}
+	}
+	require.Equal(t, 1, filled, "the Scan filled in the file placed on disk")
+	got := metadataOf(t, resp, libraryFile(t, resp, "Dune.epub"))
+	assert.Equal(t, models.UploadMetadataStateSkipped, got.State)
+	b := f.libraryBook(got.BookID)
+	assert.Equal(t, "Dune", b.Title)
+	assert.Nil(t, b.Description)
+	for _, fl := range b.Files {
+		assert.Nil(t, fl.PublisherID, "a Scan filled in the File's publisher")
+	}
+}
+
 // Skipping every match and taking them again leaves the ones the user
 // skipped on their own skipped.
 func TestUpload_TakingTheMatchesAgainKeepsTheOnesSkippedAlone(t *testing.T) {

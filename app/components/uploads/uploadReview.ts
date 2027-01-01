@@ -152,6 +152,18 @@ export const joinsLibraryFile = (audiobook: UploadAudiobookResponse) =>
     !audiobook.asking_join);
 
 /**
+ * Whether a file is a Track joining, or that joined, an audiobook in the
+ * library, which keeps that File's metadata: nothing fills it in.
+ */
+export const joinsLibraryAudiobook = (
+  upload: UploadResponse,
+  file: UploadFileResponse,
+) => {
+  const audiobook = audiobookOf(upload, file.id);
+  return !!audiobook && joinsLibraryFile(audiobook);
+};
+
+/**
  * Whether an audiobook of `count` files is shown as that one file, as a Scan
  * makes it: an audiobook of one Track says nothing more. While others of its
  * folder arrive, it's the audiobook they may join.
@@ -201,16 +213,45 @@ export const audiobookPaths = (
   return new Map(tracks.map((f, i) => [f.id, paths[i]]));
 };
 
-/** An Upload's file as a row of a Track order list. */
-export const fileTrackRow = (f: UploadFileResponse): TrackOrderRow => {
-  const name = f.converted_name ?? f.name;
-  return {
-    key: `file:${f.id}`,
-    path: f.folder ? `${f.folder}/${name}` : name,
-    title: f.track_title,
-    durationSeconds: f.duration_seconds,
-  };
+/**
+ * A Track's name wherever the page shows it, from questions to results:
+ * with the folders that tell it from its Book's other Tracks, as
+ * audiobookPaths gives it, or from its own audiobook's when the Book leaves
+ * it out.
+ */
+export const trackName = (
+  upload: UploadResponse,
+  file: UploadFileResponse,
+): string => {
+  const own = file.converted_name ?? file.name;
+  if (file.upload_book_id === null) return own;
+  const inBook = audiobookPaths(upload, file.upload_book_id).get(file.id);
+  if (inBook) return inBook;
+  const audiobook = audiobookOf(upload, file.id);
+  if (!audiobook) return own;
+  const files = audiobookFiles(upload, audiobook);
+  return trackPaths(files)[files.findIndex((f) => f.id === file.id)] ?? own;
 };
+
+/**
+ * An audiobook's Tracks named as trackName names them, so a list of them
+ * reads as the table does.
+ */
+export const trackNames = (
+  upload: UploadResponse,
+  files: UploadFileResponse[],
+): string[] => files.map((f) => trackName(upload, f));
+
+/** An Upload's file as a row of a Track order list, named `name`. */
+export const fileTrackRow = (
+  f: UploadFileResponse,
+  name: string,
+): TrackOrderRow => ({
+  key: `file:${f.id}`,
+  path: name,
+  title: f.track_title,
+  durationSeconds: f.duration_seconds,
+});
 
 /**
  * Where an audiobook's Tracks go among the library File's it could join,
@@ -235,8 +276,7 @@ export const joinRows = (
     // Where it would go in the Book's folder, beside the File's own.
     const path = audiobook.join_paths[audiobook.file_ids.indexOf(f.id)];
     rows.set(`file:${f.id}`, {
-      ...fileTrackRow(f),
-      ...(path ? { path } : {}),
+      ...fileTrackRow(f, path ?? trackName(upload, f)),
       tag: "New",
     });
   }
@@ -369,7 +409,7 @@ const COUNTED: Record<UploadMetadataResponse["state"], [string, string]> = {
   no_match: ["with no match found", "with no match found"],
   failed: ["couldn't be filled in", "couldn't be filled in"],
   accepted: ["identified", "identified"],
-  skipped: ["kept its own metadata", "kept their own metadata"],
+  skipped: ["kept the file's metadata", "kept the files' metadata"],
 };
 
 /**

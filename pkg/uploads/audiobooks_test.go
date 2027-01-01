@@ -416,6 +416,52 @@ func TestUpload_SplitAndCombinedAudiobooksStayAfterAScan(t *testing.T) {
 	assert.ElementsMatch(t, want, shape())
 }
 
+func TestUpload_SplitAudiobookKeepsItsTrackOrder(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := audiobook(t, src, "Dune", 3)
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Audiobooks, 1)
+	ab := resp.Audiobooks[0]
+	order := []int{file(t, resp, "03 Dune.mp3").ID, file(t, resp, "01 Dune.mp3").ID, file(t, resp, "02 Dune.mp3").ID}
+	resp = f.audiobookChange(ab.ID, "order", uploads.TrackOrderPayload{ChangePayload: at(resp), FileIDs: order})
+
+	resp = f.audiobookChange(ab.ID, "split", at(resp))
+	require.Len(t, resp.Audiobooks, 3)
+	names := func(ids []int) []string {
+		var out []string
+		for _, id := range ids {
+			for _, file := range resp.Files {
+				if file.ID == id {
+					out = append(out, file.Name)
+				}
+			}
+		}
+		return out
+	}
+	// The Files it makes come in the order its Tracks played, on the page
+	// and in the library.
+	assert.Equal(t, []string{"03 Dune.mp3", "01 Dune.mp3", "02 Dune.mp3"}, names(book(t, resp, "Dune").DetailsOrder))
+	var listed []int
+	for _, file := range resp.Files {
+		listed = append(listed, file.ID)
+	}
+	assert.Equal(t, []string{"03 Dune.mp3", "01 Dune.mp3", "02 Dune.mp3"}, names(listed))
+
+	resp = f.add()
+	assert.Equal(t, models.UploadBookStatusAdded, resp.Books[0].Status, resp.Books[0].Error)
+	books := f.libraryBooks()
+	require.Len(t, books, 1)
+	var titles []string
+	for _, file := range f.audioFiles(books[0].ID) {
+		for _, track := range f.fileTracks(file.ID) {
+			titles = append(titles, *track.Title)
+		}
+	}
+	assert.Equal(t, []string{"Chapter 3", "Chapter 1", "Chapter 2"}, titles)
+}
+
 func TestUpload_OnlyAudiobooksOfOneFileTypeCombine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureOptions{})

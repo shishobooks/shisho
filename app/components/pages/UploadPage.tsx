@@ -1,6 +1,6 @@
 // Uploading books from the browser (ADR 0040): files are listed as soon as
 // they're chosen, grouped into Books as they arrive, and added to a Library
-// when the user says so, while the rest keep arriving.
+// when the user says so, once every file has arrived.
 import {
   ArrowLeft,
   Check,
@@ -69,6 +69,7 @@ import {
 import { UploadQuestions } from "@/components/uploads/UploadQuestions";
 import {
   addedType,
+  audiobookFiles,
   audiobookOf,
   audiobooksOf,
   bookLibraryId,
@@ -76,6 +77,7 @@ import {
   describeAdding,
   includedFiles,
   isLeftOut,
+  joinsLibraryAudiobook,
   joinsLibraryBook,
   libraryBook,
   libraryBookId,
@@ -85,6 +87,7 @@ import {
   otherBooks,
   outcomesSummary,
   questionsOf,
+  trackName,
 } from "@/components/uploads/uploadReview";
 import { ReviewBar, ReviewList } from "@/components/uploads/UploadReviewStep";
 import { useBook } from "@/hooks/queries/books";
@@ -766,6 +769,14 @@ const FileMetadata = ({
   const setFileMetadata = useSetUploadFileMetadata();
   const match = matchOfFile(upload, file);
   if (match) return <MetadataOutcome match={match} />;
+  // Tracks joining an audiobook in the library keep its File's metadata.
+  if (!file.supplement && joinsLibraryAudiobook(upload, file)) {
+    return editable && column.identifies(bookLibraryId(upload, book)) ? (
+      <span className="truncate text-muted-foreground">
+        Keeps the file's metadata
+      </span>
+    ) : null;
+  }
   if (
     !editable ||
     file.supplement ||
@@ -827,6 +838,13 @@ const BookRow = ({
   const supplementsOnly = !includedFiles(upload, book.id).some(
     (f) => !f.supplement,
   );
+  // Nor do Tracks joining an audiobook in the library, which keeps its
+  // File's metadata.
+  const joinsOnly =
+    !supplementsOnly &&
+    includedFiles(upload, book.id).every(
+      (f) => f.supplement || joinsLibraryAudiobook(upload, f),
+    );
   // The library's Book its files went or go to, when it's one already
   // there.
   const target = libraryBook(upload, libraryBookId(book));
@@ -847,9 +865,21 @@ const BookRow = ({
     .flatMap((m) => includedFiles(upload, m.id).map((file) => ({ file, m })))
     .sort((a, b) => Number(a.file.supplement) - Number(b.file.supplement));
   const files = rows.map((r) => r.file);
-  // Each format once, with how many of it the Book adds; each file's own
-  // label, numbered as the review numbers it, is on its row.
-  const units = members.flatMap((m) => mainUnits(upload, m.id));
+  // Each format once, with how many of it the Book adds, in the order its
+  // files list below; each file's own label, numbered as the review
+  // numbers it, is on its row.
+  const units = members.flatMap((m) =>
+    mainUnits(upload, m.id)
+      .map((u) => ({
+        u,
+        place: detailsPlace(
+          m,
+          u.files.map((f) => f.id),
+        ),
+      }))
+      .sort((a, b) => a.place - b.place)
+      .map(({ u }) => u),
+  );
   const typeCounts = new Map<string | null, number>();
   for (const u of units) {
     typeCounts.set(u.type, (typeCounts.get(u.type) ?? 0) + 1);
@@ -888,12 +918,7 @@ const BookRow = ({
   // Each Book's main files, an audiobook as one, in the order the review
   // lists them: the one that sets the Book's details first.
   const mainRows = members.flatMap((m) => {
-    const place = (ids: number[]) => {
-      const at = ids
-        .map((id) => m.details_order.indexOf(id))
-        .filter((i) => i >= 0);
-      return at.length ? Math.min(...at) : Number.MAX_SAFE_INTEGER;
-    };
+    const place = (ids: number[]) => detailsPlace(m, ids);
     return [
       ...audiobooksOf(upload, m.id).map((a) => ({
         place: place(a.file_ids),
@@ -1069,8 +1094,11 @@ const BookRow = ({
                   No metadata plugins
                 </span>
               )
-            ) : inReview && supplementsOnly ? null : inReview &&
-              column.canIdentify ? (
+            ) : inReview && supplementsOnly ? null : inReview && joinsOnly ? (
+              <span className="truncate text-muted-foreground">
+                Keeps the file's metadata
+              </span>
+            ) : inReview && column.canIdentify ? (
               <MetadataSelect
                 className="w-full min-w-0 px-2 shadow-none hover:bg-muted @min-[40rem]:-ml-[9px] @min-[40rem]:border-transparent"
                 label={`Metadata for ${book.title}`}
@@ -1094,7 +1122,7 @@ const BookRow = ({
               // Its Files took nothing to fill in, as Tracks added to an
               // audiobook already in the library.
               <span className="truncate text-muted-foreground">
-                Left as it was
+                Kept the file's metadata
               </span>
             ) : null}
           </div>
@@ -1653,6 +1681,15 @@ const ProblemsBody = ({
 
 // Files left out, one row for an audiobook that's a copy: adding it adds
 // every Track. The row is its file that names what it's a copy of.
+// Where a Book's main file, or an audiobook's Tracks, come in the order
+// its details are filled in, the order its files are listed in.
+const detailsPlace = (book: UploadBookResponse, ids: number[]) => {
+  const at = ids
+    .map((id) => book.details_order.indexOf(id))
+    .filter((i) => i >= 0);
+  return at.length ? Math.min(...at) : Number.MAX_SAFE_INTEGER;
+};
+
 const leftOutRows = (files: UploadFileResponse[]) => {
   const rows: { file: UploadFileResponse; tracks: number }[] = [];
   const byAudiobook = new Map<
@@ -1807,12 +1844,16 @@ const Review = ({
         ),
       ).map(({ file: f, tracks }) => {
         const copyOf = libraryBook(upload, f.copy_of_book_id);
+        // Named by its first Track, as its question was.
+        const audiobook = audiobookOf(upload, f.id);
+        const first = audiobook ? audiobookFiles(upload, audiobook)[0] : f;
         return {
           id: f.id,
-          name:
-            tracks > 1
-              ? `${f.name} and ${formatCount(tracks - 1, "more Track")}`
-              : f.name,
+          name: !audiobook
+            ? f.name
+            : tracks > 1
+              ? `${trackName(upload, first ?? f)} and ${formatCount(tracks - 1, "more Track")}`
+              : trackName(upload, f),
           type: f.file_type,
           detail:
             f.copy_of_upload_file_id !== null

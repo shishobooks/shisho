@@ -60,6 +60,7 @@ import {
   moveTo,
   otherBooks,
   shownAsFile,
+  trackNames,
 } from "@/components/uploads/uploadReview";
 import {
   useCombineUploadAudiobooks,
@@ -106,7 +107,9 @@ const ReorderDialog = ({
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) => {
   const order = useOrderUploadAudiobook();
-  const rows = audiobookFiles(upload, audiobook).map(fileTrackRow);
+  const files = audiobookFiles(upload, audiobook);
+  const names = trackNames(upload, files);
+  const rows = files.map((f, i) => fileTrackRow(f, names[i]));
   // The same rows until the Tracks or their order change, as an Upload
   // update for a file still arriving leaves them.
   const rowsKey = rows
@@ -413,10 +416,13 @@ const TrackMenu = ({
   upload,
   book,
   file,
+  name,
 }: {
   upload: UploadResponse;
   book: UploadBookResponse;
   file: UploadFileResponse;
+  /** The Track as the list names it, which can repeat a file name. */
+  name: string;
 }) => {
   const setRole = useSetUploadFileRole();
   const removeFile = useRemoveUploadFile();
@@ -429,11 +435,7 @@ const TrackMenu = ({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          aria-label={`More for ${file.name}`}
-          size="icon-sm"
-          variant="ghost"
-        >
+        <Button aria-label={`More for ${name}`} size="icon-sm" variant="ghost">
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
@@ -620,7 +622,14 @@ export const AudiobookRows = ({
               <span className="text-muted-foreground tabular-nums">
                 {formatFileSize(f.converted_size ?? f.size)}
               </span>
-              {editable && <TrackMenu book={book} file={f} upload={upload} />}
+              {editable && (
+                <TrackMenu
+                  book={book}
+                  file={f}
+                  name={pathOf(f, i)}
+                  upload={upload}
+                />
+              )}
             </li>
           ))}
         </ol>

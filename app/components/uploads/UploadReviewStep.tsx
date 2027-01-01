@@ -116,7 +116,7 @@ export const ReviewBar = ({ upload }: { upload: UploadResponse }) => {
           <>
             <span className="font-medium">
               {allSkipped
-                ? "Every file keeps its own metadata"
+                ? "Keeping every file's metadata"
                 : `${formatCount(taken.length, "match", "matches")} to apply`}
             </span>
             {!allSkipped && (
