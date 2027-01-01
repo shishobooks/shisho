@@ -1,16 +1,23 @@
-import { useState } from "react";
+import { CircleCheck, CircleDashed } from "lucide-react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import HiddenFolderHelp from "@/components/devices/HiddenFolderHelp";
 import CopyField from "@/components/library/CopyField";
 import LoopbackNote from "@/components/library/LoopbackNote";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { DOCS_URL } from "@/constants/docs";
 import {
   useClearKoboSync,
   useGenerateDeviceShortUrl,
 } from "@/hooks/queries/devices";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  useCrossPointFirmware,
+  type CrossPointFirmware,
+} from "@/hooks/useCrossPointFirmware";
 import { toastRequestError } from "@/libraries/api";
 import {
   DeviceTypeKindle,
@@ -24,6 +31,7 @@ import {
   opdsCatalogURL,
   shortURL,
 } from "@/utils/devices";
+import { formatDateTime } from "@/utils/format";
 
 /**
  * LoopbackWarning says, while the page is open at localhost or another
@@ -262,80 +270,227 @@ export const KOReaderSyncSetup = ({ device }: { device: DeviceResponse }) => {
 };
 
 // CrossPoint and CrossInk keep the OPDS server and the sync server in
-// separate settings, so each setup gives both firmwares' menu paths and the
-// same username and password.
+// separate settings, with the same username and password, and lay those
+// settings out differently. Each setup lists one firmware's steps, in the
+// order its screens show them, once the owner says which it runs.
+
+const FIRMWARE_LABELS: Record<CrossPointFirmware, string> = {
+  crosspoint: "CrossPoint",
+  crossink: "CrossInk",
+};
+
+/** Asks which firmware the reader runs, for the setups to follow. */
+export const CrossPointFirmwarePicker = ({
+  device,
+}: {
+  device: DeviceResponse;
+}) => {
+  const [firmware, setFirmware] = useCrossPointFirmware(device.id);
+  const groupId = useId();
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium" id={`${groupId}-label`}>
+        Which firmware does the reader run?
+      </p>
+      <RadioGroup
+        aria-labelledby={`${groupId}-label`}
+        className="flex gap-6"
+        name={`${groupId}-firmware`}
+        onValueChange={(value) => setFirmware(value as CrossPointFirmware)}
+        value={firmware ?? ""}
+      >
+        {(Object.keys(FIRMWARE_LABELS) as CrossPointFirmware[]).map(
+          (option) => (
+            <div className="flex items-center gap-2" key={option}>
+              <RadioGroupItem id={`${groupId}-${option}`} value={option} />
+              <Label
+                className="cursor-pointer font-normal text-foreground"
+                htmlFor={`${groupId}-${option}`}
+              >
+                {FIRMWARE_LABELS[option]}
+              </Label>
+            </div>
+          ),
+        )}
+      </RadioGroup>
+    </div>
+  );
+};
+
+const ChooseFirmwareNote = () => (
+  <p className="text-sm text-muted-foreground">
+    Choose which firmware the reader runs to see its steps.
+  </p>
+);
+
+const stepsClass = "list-decimal space-y-1 pl-5 text-sm text-muted-foreground";
 
 export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
+  const [firmware] = useCrossPointFirmware(device.id);
   return (
     <div className="space-y-4">
       <CopyField label="OPDS Server URL" url value={opdsCatalogURL()} />
       {user && <CopyField label="Username" value={user.username} />}
       <CopyField label="Password" value={device.credential} />
-      <ol
-        aria-label="CrossPoint OPDS setup"
-        className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground"
-      >
-        <li>
-          On CrossPoint, go to Settings &gt; Connectivity &gt; OPDS Servers &gt;
-          Add Server. On CrossInk, go to Settings &gt; System &gt; OPDS Servers
-          &gt; Add Server.
-        </li>
-        <li>
-          Enter a Server Name, such as Shisho, and the OPDS Server URL,
-          username, and password above.
-        </li>
-        <li>
-          Open the OPDS Browser, choose Shisho, and download a book. Your books
-          come as EPUB, the only format these readers open.
-        </li>
-      </ol>
+      {firmware === "crosspoint" && (
+        <ol aria-label="CrossPoint OPDS setup" className={stepsClass}>
+          <li>
+            Go to Settings &gt; Connectivity &gt; OPDS Servers and choose Add
+            Server.
+          </li>
+          <li>
+            Enter a Server Name, such as Shisho, then the OPDS Server URL,
+            username, and password above. Each one saves when you confirm it.
+          </li>
+          <li>
+            On the Home screen, open OPDS Browser, choose Shisho if it asks, and
+            download a book. Your books come as EPUB, the only format these
+            readers open.
+          </li>
+        </ol>
+      )}
+      {firmware === "crossink" && (
+        <ol aria-label="CrossPoint OPDS setup" className={stepsClass}>
+          <li>
+            Go to Settings &gt; System &gt; OPDS Servers and choose Add Server.
+          </li>
+          <li>
+            Enter a Server Name, such as Shisho, then the OPDS Server URL,
+            username, and password above. Each one saves when you confirm it,
+            and the rest can stay as they are.
+          </li>
+          <li>
+            From the Home screen, go to File Transfer &gt; OPDS Browser, choose
+            Shisho if it asks, and download a book. Your books come as EPUB, the
+            only format these readers open.
+          </li>
+        </ol>
+      )}
+      {!firmware && <ChooseFirmwareNote />}
     </div>
   );
 };
 
+// SyncServerStatus says whether the reader's sync server has signed in
+// yet, which Authenticate does, so the owner knows it took.
+const SyncServerStatus = ({ device }: { device: DeviceResponse }) => (
+  <p className="flex items-center gap-2 text-sm" data-testid="sync-status">
+    {device.sync_last_connected_at ? (
+      <>
+        <CircleCheck
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-primary"
+        />
+        Last connected through the sync server{" "}
+        {formatDateTime(device.sync_last_connected_at)}.
+      </>
+    ) : (
+      <>
+        <CircleDashed
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-muted-foreground"
+        />
+        The sync server hasn&apos;t connected yet. Choose Authenticate on the
+        reader.
+      </>
+    )}
+  </p>
+);
+
 export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
+  const [firmware] = useCrossPointFirmware(device.id);
   return (
     <div className="space-y-4">
-      <CopyField label="Sync Server URL" url value={koreaderSyncURL()} />
       {user && <CopyField label="Username" value={user.username} />}
       <CopyField label="Password" value={device.credential} />
-      <ol
-        aria-label="CrossPoint sync setup"
-        className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground"
-      >
-        <li>
-          On CrossPoint, go to Settings &gt; Connectivity &gt; CrossPoint Sync.
-          On CrossInk, go to Settings &gt; System &gt; Sync Server.
-        </li>
-        <li>
-          Enter the Sync Server URL, username, and password above. They&apos;re
-          the same username and password as the OPDS server: this one Device
-          covers both.
-        </li>
-        <li>
-          Set Document Matching to Binary. With Filename, the default, Shisho
-          doesn&apos;t recognize the books it sent.
-        </li>
-        <li>
-          Leave Sync Clippings off on CrossPoint, and Reading Stats, Clippings,
-          and Bookmarks off on CrossInk. Shisho doesn&apos;t sync them, and on
-          CrossPoint, Sync Clippings stops your position syncing at all.
-        </li>
-        <li>
-          Choose Authenticate. Sign Up doesn&apos;t work here: this Device is
-          your account.
-        </li>
-        <li>
-          In a book, choose Sync Progress on CrossPoint or Sync Book on
-          CrossInk. Smart Sync, the default Sync Behavior, keeps whichever
-          position is further along, and Sync On Sleep only sends one further
-          along. To keep one you went back to, set Sync Behavior to Ask Every
-          Time, or Ask on Conflicts on CrossInk, sync, and choose Upload local
-          progress.
-        </li>
-      </ol>
+      <CopyField label="Sync Server URL" url value={koreaderSyncURL()} />
+      {firmware === "crosspoint" && (
+        <>
+          <ol aria-label="CrossPoint sync setup" className={stepsClass}>
+            <li>Go to Settings &gt; Connectivity &gt; CrossPoint Sync.</li>
+            <li>
+              Enter the username, password, and Sync Server URL above.
+              They&apos;re the same username and password as the OPDS server:
+              this one Device covers both.
+            </li>
+            <li>Leave Server Type on CrossPoint.</li>
+            <li>
+              Set Document Matching to Binary. With Filename, the default,
+              Shisho doesn&apos;t recognize the books it sent.
+            </li>
+            <li>
+              Leave Sync Behavior on Smart Sync to keep whichever position is
+              further along, or choose Ask Every Time to pick each time they
+              differ.
+            </li>
+            <li>
+              Leave Sync Clippings off. Shisho doesn&apos;t sync clippings, and
+              with it on, your position doesn&apos;t sync at all.
+            </li>
+            <li>
+              Turn on Sync On Sleep to send your position when the reader
+              sleeps, if you like. It only sends a position further along than
+              Shisho&apos;s.
+            </li>
+            <li>
+              Choose Authenticate. Sign Up doesn&apos;t work here: this Device
+              is your account.
+            </li>
+            <li>In a book, press Confirm and choose Sync Progress.</li>
+          </ol>
+          <SyncServerStatus device={device} />
+          <p className="text-sm text-muted-foreground">
+            To keep a position you went back to, set Sync Behavior to Ask Every
+            Time, sync, and choose Upload local progress.
+          </p>
+        </>
+      )}
+      {firmware === "crossink" && (
+        <>
+          <ol aria-label="CrossPoint sync setup" className={stepsClass}>
+            <li>Go to Settings &gt; System &gt; Sync Server.</li>
+            <li>
+              Enter the username, password, and Sync Server URL above.
+              They&apos;re the same username and password as the OPDS server:
+              this one Device covers both. Enter them before the settings below,
+              since changing them later turns Sync on Sleep off.
+            </li>
+            <li>Leave Server Type on CrossPoint.</li>
+            <li>
+              Choose Authenticate. It says this server syncs progress only,
+              which is expected: Shisho syncs your position, not stats or
+              clippings. Sign Up doesn&apos;t work here: this Device is your
+              account.
+            </li>
+            <li>
+              Under What to Sync, leave Bookmarks off. Reading Stats and
+              Clippings stay off on their own.
+            </li>
+            <li>
+              Under Sync Options, turn on Sync on Sleep to send your position
+              when the reader sleeps on a book page, if you like. Leave Sync
+              Behavior on Smart Sync to keep whichever position is further
+              along, or choose Ask on Conflicts to pick each time they differ.
+            </li>
+            <li>
+              Set Document Matching to Binary and confirm. With Filename, the
+              default, Shisho doesn&apos;t recognize the books it sent.
+            </li>
+            <li>
+              In a book, open the menu and choose Sync Book. File Transfer &gt;
+              Sync Books syncs every book on the reader.
+            </li>
+          </ol>
+          <SyncServerStatus device={device} />
+          <p className="text-sm text-muted-foreground">
+            To keep a position you went back to, set Sync Behavior to Ask on
+            Conflicts, sync, and choose Upload Local Progress.
+          </p>
+        </>
+      )}
+      {!firmware && <ChooseFirmwareNote />}
       <p className="text-sm text-muted-foreground">
         These readers send only your position, so Shisho estimates your reading
         time from when you sync. See the{" "}
@@ -351,6 +506,7 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
 /** Both halves of a CrossPoint or CrossInk Device's setup, in order. */
 export const CrossPointSetup = ({ device }: { device: DeviceResponse }) => (
   <div className="space-y-6">
+    <CrossPointFirmwarePicker device={device} />
     <section aria-labelledby="crosspoint-opds-heading" className="space-y-3">
       <h3 className="text-sm font-medium" id="crosspoint-opds-heading">
         Download books

@@ -564,24 +564,54 @@ describe("DeviceDetail", () => {
     ).toHaveAttribute("href", "https://www.shishobooks.com/docs/koreader");
   });
 
-  it("gives a CrossPoint Device the firmware's own menus, with one password for both", async () => {
+  it("gives a CrossPoint/CrossInk Device each firmware's steps in its screen order, with one password for both", async () => {
+    localStorage.clear();
     setAuth({ user: { username: "robin" } });
     stubAPI(crosspoint());
+    const user = setupUser();
     renderAt("/user/devices/crosspoint-1");
 
-    const opds = await screen.findByRole("list", {
-      name: "CrossPoint OPDS setup",
+    const picker = await screen.findByRole("radiogroup", {
+      name: "Which firmware does the reader run?",
     });
-    expect(opds).toHaveTextContent(
-      "Settings > Connectivity > OPDS Servers > Add Server",
-    );
+    // No steps until the firmware is known, since the menus differ.
+    expect(
+      screen.queryByRole("list", { name: "CrossPoint OPDS setup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("list", { name: "CrossPoint sync setup" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(within(picker).getByRole("radio", { name: "CrossInk" }));
+    let opds = screen.getByRole("list", { name: "CrossPoint OPDS setup" });
     expect(opds).toHaveTextContent("Settings > System > OPDS Servers");
-    const sync = screen.getByRole("list", { name: "CrossPoint sync setup" });
-    expect(sync).toHaveTextContent("Settings > Connectivity > CrossPoint Sync");
+    expect(opds).toHaveTextContent("File Transfer > OPDS Browser");
+    expect(opds).not.toHaveTextContent("Connectivity");
+    let sync = screen.getByRole("list", { name: "CrossPoint sync setup" });
     expect(sync).toHaveTextContent("Settings > System > Sync Server");
-    expect(sync).toHaveTextContent("Set Document Matching to Binary");
+    expect(sync).not.toHaveTextContent("Connectivity");
+    expect(sync).toHaveTextContent("syncs progress only");
+    expect(sync).toHaveTextContent("Sync Book");
+    // CrossInk's screen has Authenticate above Document Matching.
+    const inkSteps = sync.textContent ?? "";
+    expect(inkSteps.indexOf("Authenticate")).toBeLessThan(
+      inkSteps.indexOf("Document Matching"),
+    );
+
+    await user.click(within(picker).getByRole("radio", { name: "CrossPoint" }));
+    opds = screen.getByRole("list", { name: "CrossPoint OPDS setup" });
+    expect(opds).toHaveTextContent("Settings > Connectivity > OPDS Servers");
+    sync = screen.getByRole("list", { name: "CrossPoint sync setup" });
+    expect(sync).toHaveTextContent("Settings > Connectivity > CrossPoint Sync");
+    expect(sync).not.toHaveTextContent("System > Sync Server");
+    expect(sync).toHaveTextContent("Sync Clippings");
     expect(sync).toHaveTextContent("Sign Up doesn't work here");
-    expect(sync).toHaveTextContent("Upload local progress");
+    expect(sync).toHaveTextContent("Sync Progress");
+    // CrossPoint's screen has Document Matching above Authenticate.
+    const pointSteps = sync.textContent ?? "";
+    expect(pointSteps.indexOf("Document Matching")).toBeLessThan(
+      pointSteps.indexOf("Authenticate"),
+    );
 
     expect(screen.getByLabelText("OPDS Server URL")).toHaveTextContent(
       `${window.location.origin}/opds/v1/catalog`,
@@ -605,6 +635,27 @@ describe("DeviceDetail", () => {
       screen.queryByRole("heading", { name: "KOReader progress sync" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "OPDS setup" })).toBeNull();
+  });
+
+  it("says whether a CrossPoint/CrossInk Device's sync server has signed in", async () => {
+    stubAPI(crosspoint({ last_accessed_at: "2026-01-02T00:00:00Z" }));
+    renderAt("/user/devices/crosspoint-1");
+    expect(
+      await screen.findByText(/sync server hasn't connected yet/),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a CrossPoint/CrossInk Device's sync server last signed in", async () => {
+    stubAPI(
+      crosspoint({
+        last_accessed_at: "2026-01-02T00:00:00Z",
+        sync_last_connected_at: "2026-01-02T00:00:00Z",
+      }),
+    );
+    renderAt("/user/devices/crosspoint-1");
+    expect(
+      await screen.findByText(/Last connected through the sync server/),
+    ).toBeInTheDocument();
   });
 
   it("leads a KOReader Device with the KOReader plugin", async () => {

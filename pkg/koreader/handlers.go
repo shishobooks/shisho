@@ -98,7 +98,7 @@ func (h *handler) authenticate(next echo.HandlerFunc) echo.HandlerFunc {
 			return err
 		}
 
-		h.connections.RecordAccess(device)
+		h.connections.RecordSyncAccess(device)
 
 		devices.SetDevice(c, device)
 		auth.SetUser(c, user)

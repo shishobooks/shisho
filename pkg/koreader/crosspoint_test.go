@@ -304,6 +304,10 @@ func TestCrossPoint_Auth(t *testing.T) {
 	rec := f.sendFirmware(a4, auth, "", "", 0)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"authorized":"OK"}`, rec.Body.String())
+	assert.Eventually(t, func() bool {
+		device, err := f.devices.Retrieve(f.ctx, f.user.ID, a4.ID)
+		return err == nil && device.SyncLastConnectedAt != nil
+	}, 5*time.Second, 10*time.Millisecond, "Authenticate records the sync server's connection")
 
 	rec = f.serve(http.MethodGet, "/koreader/users/auth", f.user.Username, a4.Credential+"x", "")
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)

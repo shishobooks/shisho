@@ -295,6 +295,7 @@ describe("Connect a device", () => {
       within(dialog).getByRole("radio", { name: /CrossPoint\/CrossInk/ }),
     ).toHaveAccessibleName(/Xteink X4, EEGOREAD A4, or other pocket e-reader/);
     await choose(user, /CrossPoint\/CrossInk/);
+    await user.click(within(dialog).getByRole("radio", { name: "CrossPoint" }));
     expect(
       within(dialog).getByRole("region", { name: "Download books" }),
     ).toContainElement(
@@ -462,15 +463,31 @@ describe("Connect a device", () => {
   });
 
   it("keeps a CrossPoint's sync setup in view when downloading connects it first", async () => {
+    localStorage.clear();
     const { connect } = stubAPI();
     const user = setupUser();
     renderAt("/user/devices?connect");
 
     const dialog = await choose(user, /CrossPoint\/CrossInk/);
+    await user.click(within(dialog).getByRole("radio", { name: "CrossInk" }));
     connect();
     await eventStream().emit("device.connected", { device_id: "new-1" });
 
     await within(dialog).findByRole("heading", { name: "Connected!" });
+    // The firmware chosen during setup still applies.
+    expect(
+      within(dialog).getByRole("radio", { name: "CrossInk" }),
+    ).toBeChecked();
+    expect(
+      within(dialog).getByText(/sync server hasn't connected yet/),
+    ).toBeInTheDocument();
+
+    // Authenticate on the reader signs the sync server in.
+    connect({ sync_last_connected_at: "2026-01-02T00:01:00Z" });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+    expect(
+      await within(dialog).findByText(/Last connected through the sync server/),
+    ).toBeInTheDocument();
     // Either connection connects it, so the copy doesn't guess which.
     expect(
       within(dialog).getByText(/set up both if you haven't/),

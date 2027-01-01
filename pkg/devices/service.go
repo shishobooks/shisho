@@ -798,6 +798,15 @@ func (s *Service) libraryExists(ctx context.Context, id int) (bool, error) {
 	return exists, errors.WithStack(err)
 }
 
+// RecordSyncConnection notes that device reached Shisho through KOReader's
+// progress sync now, which is also a use of the Device, and reports whether
+// it was the sync server's first connection.
+func (s *Service) RecordSyncConnection(ctx context.Context, device *Device) (bool, error) {
+	return s.touchFirst(ctx, device.ID, "sync_last_connected_at", device.SyncLastConnectedAt != nil, func(q *bun.UpdateQuery) *bun.UpdateQuery {
+		return q.Set("last_accessed_at = ?", time.Now())
+	})
+}
+
 // RecordPluginConnection notes that device reached Shisho through the
 // KOReader plugin now, reporting pluginVersion, and reports whether it was
 // the plugin's first connection.

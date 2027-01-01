@@ -9,8 +9,9 @@ import (
 // Connections records each Device's requests and tells its owner, over the
 // events broker, the first time the Device connects, so the Connect a device
 // flow can switch to "Connected!". A Device connects for the first time on
-// its first authenticated request through any connection, and again, for a
-// KOReader Device, on the KOReader plugin's first connection.
+// its first authenticated request through any connection, and again on its
+// first through KOReader's progress sync or the KOReader plugin, the
+// connections whose setup says when they signed in.
 type Connections struct {
 	service *Service
 	broker  *events.Broker
@@ -34,6 +35,26 @@ func (c *Connections) RecordAccess(device *Device) {
 
 func (c *Connections) recordAccess(ctx context.Context, device *Device) error {
 	first, err := c.service.TouchLastAccessed(ctx, device)
+	if err != nil {
+		return err
+	}
+	if first {
+		c.announce(device)
+	}
+	return nil
+}
+
+// RecordSyncAccess records a request from device through KOReader's
+// progress sync, as RecordAccess does.
+func (c *Connections) RecordSyncAccess(device *Device) {
+	go func() {
+		// As in RecordAccess, a missed touch only leaves it a request behind.
+		_ = c.recordSyncAccess(context.Background(), device)
+	}()
+}
+
+func (c *Connections) recordSyncAccess(ctx context.Context, device *Device) error {
+	first, err := c.service.RecordSyncConnection(ctx, device)
 	if err != nil {
 		return err
 	}

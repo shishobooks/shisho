@@ -14,21 +14,45 @@ Regenerating the Device password stops the old one working in both places. Enter
 
 ## Download Books
 
-1. On CrossPoint, go to **Settings > Connectivity > OPDS Servers > Add Server**. On CrossInk, go to **Settings > System > OPDS Servers > Add Server**.
-2. Enter a **Server Name**, such as Shisho, the **OPDS Server URL** from the Device's page, your Shisho username, and the Device's password.
-3. Open the **OPDS Browser**, choose the server, and download a book.
+Each firmware keeps its OPDS servers in a different menu. Enter the fields in the order the reader shows them; each one saves when you confirm it.
+
+### On CrossPoint
+
+1. Go to **Settings > Connectivity > OPDS Servers** and choose **Add Server**.
+2. Enter a **Server Name**, such as Shisho, then the **OPDS Server URL** from the Device's page, your Shisho username, and the Device's password.
+3. On the Home screen, open **OPDS Browser**, choose the server if it asks, and download a book.
+
+### On CrossInk
+
+1. Go to **Settings > System > OPDS Servers** and choose **Add Server**.
+2. Enter a **Server Name**, such as Shisho, then the **OPDS Server URL** from the Device's page, your Shisho username, and the Device's password. The other fields can stay as they are.
+3. From the Home screen, go to **File Transfer > OPDS Browser**, choose the server if it asks, and download a book.
 
 A book syncs only when its copy came from Shisho, over OPDS or from the web interface, or is an unmodified copy of the file in your library.
 
 ## Sync Your Place
 
-1. On CrossPoint, go to **Settings > Connectivity > CrossPoint Sync**. On CrossInk, go to **Settings > System > Sync Server**.
-2. Enter the **Sync Server URL** from the Device's page, your Shisho username, and the Device's password.
-3. Set **Document Matching** to **Binary**. **Filename**, the default, doesn't match books to Shisho.
-4. Leave **Sync Clippings** off on CrossPoint, and **Reading Stats**, **Clippings**, and **Bookmarks** off on CrossInk. Shisho doesn't sync them, and on CrossPoint, **Sync Clippings** stops your place syncing at all.
-5. Choose **Authenticate**. **Sign Up** doesn't work here, because the Device is your account.
+The Device's page shows when the sync server last signed in, so you can see that **Authenticate** worked.
 
-Leave **Server Type** on **CrossPoint** or **KOSync**.
+### On CrossPoint
+
+1. Go to **Settings > Connectivity > CrossPoint Sync**.
+2. Enter your Shisho username, the Device's password, and the **Sync Server URL** from the Device's page.
+3. Leave **Server Type** on **CrossPoint**.
+4. Set **Document Matching** to **Binary**. **Filename**, the default, doesn't match books to Shisho.
+5. Leave **Sync Clippings** off. Shisho doesn't sync clippings, and with it on, your place doesn't sync at all.
+6. Choose **Authenticate**. **Sign Up** doesn't work here, because the Device is your account.
+
+### On CrossInk
+
+1. Go to **Settings > System > Sync Server**.
+2. Enter your Shisho username, the Device's password, and the **Sync Server URL** from the Device's page. Enter these before the settings below, since changing them later turns **Sync on Sleep** off.
+3. Leave **Server Type** on **CrossPoint**.
+4. Choose **Authenticate**. **Sign Up** doesn't work here, because the Device is your account. The reader says the server syncs progress only, which is expected: Shisho syncs your place, not reading stats or clippings.
+5. Under **What to Sync**, leave **Bookmarks** off. **Reading Stats** and **Clippings** stay off on their own.
+6. Under **Sync Options**, set **Document Matching** to **Binary** and confirm. **Filename**, the default, doesn't match books to Shisho.
+
+**Server Type** changes nothing you'd notice with Shisho today: **KOSync** syncs the same way. **CrossPoint** also asks Shisho about extras it doesn't offer yet, such as bookmarks, and carries on without them.
 
 ### When It Syncs
 
@@ -36,7 +60,7 @@ To sync by hand, open a book's menu and choose **Sync Progress** on CrossPoint o
 
 **Sync Behavior** decides which place wins. **Smart Sync**, the default, takes whichever is further along, the reader's or Shisho's, without asking. **Ask Every Time** on CrossPoint, or **Ask on Conflicts** on CrossInk, offers **Apply remote progress** or **Upload local progress** when they differ.
 
-**Sync On Sleep** sends your place when the reader sleeps, but only when it is further along than Shisho's. It never moves the reader to a place saved elsewhere: sync by hand for that.
+**Sync On Sleep** sends your place when the reader sleeps, but only when it is further along than Shisho's, and on CrossInk only when a book page is showing. It never moves the reader to a place saved elsewhere: sync by hand for that.
 
 So to keep a place you went back to, set **Sync Behavior** to **Ask Every Time** or **Ask on Conflicts**, sync by hand, and choose **Upload local progress**. Otherwise the next sync moves the reader forward again. Under **Smart Sync**, CrossInk's **Sync Books** can also send a further-along place from a book you haven't opened in a while, undoing a move back you made on another device.
 

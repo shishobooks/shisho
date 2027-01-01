@@ -96,3 +96,36 @@ func TestMiddleware_AnnouncesTheFirstRequest(t *testing.T) {
 	evt := receiveEvent(t, ch)
 	assert.Equal(t, events.EventTypeDeviceConnected, evt.Type)
 }
+
+// A sync server sign-in is announced even when the Device reached Shisho
+// over OPDS first, so the setup can say the sync server connected, and it
+// counts as the Device's use too.
+func TestConnections_AnnounceTheSyncServersFirstConnection(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	ctx := context.Background()
+	device, err := service.Create(ctx, 1, "A4", DeviceTypeCrossPoint)
+	require.NoError(t, err)
+	_, err = service.TouchLastAccessed(ctx, device)
+	require.NoError(t, err)
+	device, err = service.Retrieve(ctx, 1, device.ID)
+	require.NoError(t, err)
+	opdsUse := *device.LastAccessedAt
+	broker := events.NewBroker()
+	ch := broker.Subscribe()
+	defer broker.Unsubscribe(ch)
+	connections := NewConnections(service, broker)
+
+	require.NoError(t, connections.recordSyncAccess(ctx, device))
+	evt := receiveEvent(t, ch)
+	assert.Equal(t, events.EventTypeDeviceConnected, evt.Type)
+	device, err = service.Retrieve(ctx, 1, device.ID)
+	require.NoError(t, err)
+	require.NotNil(t, device.SyncLastConnectedAt)
+	assert.False(t, device.LastAccessedAt.Before(opdsUse))
+
+	require.NoError(t, connections.recordSyncAccess(ctx, device))
+	assert.Empty(t, ch, "a later sync announces nothing")
+}

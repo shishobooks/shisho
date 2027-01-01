@@ -12,6 +12,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
+  CrossPointFirmwarePicker,
   CrossPointOPDSSetup,
   CrossPointSyncSetup,
   EReaderBrowserSetup,
@@ -333,24 +334,30 @@ const ConnectionSetups = ({
 }: {
   device: DeviceResponse;
   connections: Connection[];
-}) =>
-  connections.map((connection) => {
-    const Setup =
-      (device.device_type === DeviceTypeCrossPoint &&
-        CROSSPOINT_SETUP[connection]) ||
-      CONNECTION_SETUP[connection];
-    return (
-      <div
-        className="space-y-4 border-t border-border pt-4 first:border-t-0 first:pt-0"
-        key={connection}
-      >
-        <h3 className="text-base font-medium">
-          {connectionLabel(connection, device.device_type)}
-        </h3>
-        <Setup device={device} key={device.credential} />
-      </div>
-    );
-  });
+}) => (
+  <>
+    {device.device_type === DeviceTypeCrossPoint && (
+      <CrossPointFirmwarePicker device={device} />
+    )}
+    {connections.map((connection) => {
+      const Setup =
+        (device.device_type === DeviceTypeCrossPoint &&
+          CROSSPOINT_SETUP[connection]) ||
+        CONNECTION_SETUP[connection];
+      return (
+        <div
+          className="space-y-4 border-t border-border pt-4 first:border-t-0 first:pt-0"
+          key={connection}
+        >
+          <h3 className="text-base font-medium">
+            {connectionLabel(connection, device.device_type)}
+          </h3>
+          <Setup device={device} key={device.credential} />
+        </div>
+      );
+    })}
+  </>
+);
 
 // StatusSection says whether the Device has reached Shisho yet, and when it
 // was last used, with where to look if it never has.

@@ -42,6 +42,10 @@ type Device struct {
 	// through the KOReader plugin. Once it has, its progress sync pushes are
 	// ignored, since the plugin reports the same reading.
 	PluginLastSyncedAt *time.Time `bun:"plugin_last_synced_at" json:"plugin_last_synced_at"`
+	// SyncLastConnectedAt is when the Device last reached Shisho through
+	// KOReader's progress sync, which CrossPoint and CrossInk use too, so a
+	// setup can say its sync server signed in. Nil until it first does.
+	SyncLastConnectedAt *time.Time `bun:"sync_last_connected_at" json:"sync_last_connected_at"`
 	// InstallationID names the Shisho app installation that signed in as a
 	// Shisho app Device. The installation keeps it across signing out and
 	// back in, and its next sign-in takes this Device back (SignInApp).

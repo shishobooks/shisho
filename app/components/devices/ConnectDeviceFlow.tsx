@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
+  CrossPointFirmwarePicker,
   CrossPointSetup,
   CrossPointSyncSetup,
   EReaderBrowserSetup,
@@ -58,6 +59,14 @@ const CONNECTED_POLL_MS = 5000;
 /** Whether a Device has reached Shisho through any of its connections. */
 const hasConnected = (device: DeviceResponse) =>
   Boolean(device.last_accessed_at || device.plugin_last_connected_at);
+
+// Whether the flow still waits to hear from the Device: until it connects,
+// and for CrossPoint and CrossInk, until the sync server also signs in, so
+// the Connected screen can say so.
+const awaitingDevice = (device: DeviceResponse) =>
+  !hasConnected(device) ||
+  (device.device_type === DeviceTypeCrossPoint &&
+    !device.sync_last_connected_at);
 
 // What the device does that the waiting screen is waiting for.
 const WAITING_FOR: Record<DeviceType, string> = {
@@ -130,6 +139,7 @@ const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
         <p className="text-sm text-muted-foreground">
           {CONNECTED_NEXT[device.device_type]}
         </p>
+        <CrossPointFirmwarePicker device={device} />
         <CrossPointSyncSetup device={device} />
       </div>
     );
@@ -209,7 +219,7 @@ const ConnectDeviceFlow = ({
   const createDevice = useCreateDevice();
   const deviceQuery = useDevice(deviceId, {
     refetchInterval: (query) =>
-      open && query.state.data && !hasConnected(query.state.data)
+      open && query.state.data && awaitingDevice(query.state.data)
         ? CONNECTED_POLL_MS
         : false,
   });
