@@ -1,12 +1,14 @@
-import { Check, Copy, NotebookPen, Trash2 } from "lucide-react";
+import { Check, NotebookPen, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import {
   HIGHLIGHT_COLORS,
   HIGHLIGHT_LABEL,
@@ -72,24 +74,19 @@ interface SelectionToolbarProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rect: ScreenRect | null;
-  /** Whether this File's readers offer Highlights. */
-  highlights: boolean;
   onColor: (color: AnnotationColor) => void;
   onNote: () => void;
-  onCopy: () => void;
   pending: boolean;
 }
 
-// The toolbar over selected text: a color highlights it at once, Note
-// highlights it and opens its note, and Copy copies it.
+// The toolbar over selected text: a color highlights it at once, and Note
+// highlights it and opens its note. Copying is the browser's own.
 export function SelectionToolbar({
   open,
   onOpenChange,
   rect,
-  highlights,
   onColor,
   onNote,
-  onCopy,
   pending,
 }: SelectionToolbarProps) {
   return (
@@ -103,23 +100,11 @@ export function SelectionToolbar({
         onOpenAutoFocus={(e) => e.preventDefault()}
         side="top"
       >
-        {highlights && (
-          <>
-            <ColorButtons disabled={pending} onColor={onColor} />
-            <Button
-              disabled={pending}
-              onClick={onNote}
-              size="sm"
-              variant="ghost"
-            >
-              <NotebookPen className="h-4 w-4" />
-              Note
-            </Button>
-          </>
-        )}
-        <Button onClick={onCopy} size="sm" variant="ghost">
-          <Copy className="h-4 w-4" />
-          Copy
+        <ColorButtons disabled={pending} onColor={onColor} />
+        <Separator className="mx-0.5 h-5" orientation="vertical" />
+        <Button disabled={pending} onClick={onNote} size="sm" variant="ghost">
+          <NotebookPen className="h-4 w-4" />
+          Note
         </Button>
       </PopoverContent>
     </Popover>
@@ -180,7 +165,12 @@ export function HighlightPopover({
       {rect && <Anchor rect={rect} />}
       <PopoverContent
         aria-label="Highlight"
-        className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3"
+        // One row of tools, like the toolbar that made it, and its note
+        // under them.
+        className={cn(
+          "max-w-[calc(100vw-2rem)]",
+          shown ? "w-auto p-1" : "w-72 space-y-2 p-3",
+        )}
         collisionPadding={16}
         onOpenAutoFocus={(e) => {
           if (focusOwn()) e.preventDefault();
@@ -189,33 +179,44 @@ export function HighlightPopover({
       >
         {shown ? (
           <>
-            <ColorButtons
-              current={shown.color}
-              disabled={pending}
-              onColor={(color) => onColor(shown, color)}
-            />
-            {shown.note ? (
-              <p className="whitespace-pre-wrap break-words text-sm">
+            <div className="flex items-center gap-1">
+              <ColorButtons
+                current={shown.color}
+                disabled={pending}
+                onColor={(color) => onColor(shown, color)}
+              />
+              <Separator className="mx-0.5 h-5" orientation="vertical" />
+              <ReaderTooltip
+                label={shown.note ? "Edit note" : "Add note"}
+                side="top"
+              >
+                <Button
+                  aria-label={shown.note ? "Edit note" : "Add note"}
+                  onClick={() => onNote(shown)}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <NotebookPen className="h-4 w-4" />
+                </Button>
+              </ReaderTooltip>
+              <ReaderTooltip label="Delete highlight" side="top">
+                <Button
+                  aria-label="Delete highlight"
+                  className="hover:text-destructive"
+                  disabled={pending}
+                  onClick={() => onDelete(shown)}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </ReaderTooltip>
+            </div>
+            {shown.note && (
+              <p className="mt-1 max-h-48 w-0 min-w-full overflow-y-auto whitespace-pre-wrap break-words border-t px-2 pb-1 pt-2 text-sm">
                 {shown.note}
               </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">No note.</p>
             )}
-            <div className="flex items-center justify-between gap-2">
-              <Button onClick={() => onNote(shown)} size="sm" variant="outline">
-                <NotebookPen className="h-4 w-4" />
-                {shown.note ? "Edit note" : "Add note"}
-              </Button>
-              <Button
-                disabled={pending}
-                onClick={() => onDelete(shown)}
-                size="sm"
-                variant="ghost"
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
-              </Button>
-            </div>
           </>
         ) : (
           <>

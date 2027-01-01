@@ -8,6 +8,7 @@ import {
   type Ref,
 } from "react";
 
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -64,16 +65,18 @@ export default function ReaderSearch({
 }: ReaderSearchProps) {
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Search"
-          disabled={!view}
-          size="icon"
-          variant="ghost"
-        >
-          <Search className="h-4 w-4" />
-        </Button>
-      </PopoverTrigger>
+      <ReaderTooltip label="Search the book's text">
+        <PopoverTrigger asChild>
+          <Button
+            aria-label="Search"
+            disabled={!view}
+            size="icon"
+            variant="ghost"
+          >
+            <Search className="h-4 w-4" />
+          </Button>
+        </PopoverTrigger>
+      </ReaderTooltip>
       <PopoverContent
         align="end"
         aria-label="Search in book"

@@ -22,6 +22,7 @@ import AnnotationsSheet from "@/components/library/AnnotationsSheet";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import ProgressMarks from "@/components/library/ProgressMarks";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -846,43 +847,59 @@ export default function PageReader({
             />
           )}
 
-          <Button
-            aria-label="Bookmarks and highlights"
-            disabled={!flow}
-            onClick={() => setAnnotationsOpen(true)}
-            size="icon"
-            variant="ghost"
-          >
-            <NotebookPen className="h-4 w-4" />
-          </Button>
-          <Button
-            // The name says which, so it isn't also a pressed toggle.
-            aria-label={bookmarked ? "Remove bookmark" : "Add bookmark"}
-            disabled={
-              !flow ||
-              !annotations ||
-              createAnnotation.isPending ||
-              deleteAnnotation.isPending
+          <ReaderTooltip label="Your bookmarks in this book">
+            <Button
+              aria-label="Bookmarks and highlights"
+              disabled={!flow}
+              onClick={() => setAnnotationsOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <NotebookPen className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
+          <ReaderTooltip
+            label={
+              bookmarked
+                ? "Remove the bookmark on this page"
+                : "Bookmark this page"
             }
-            onClick={toggleBookmark}
-            size="icon"
-            variant="ghost"
           >
-            <Bookmark
-              className={cn(
-                "h-4 w-4",
-                bookmarked && "fill-current text-primary",
-              )}
-            />
-          </Button>
+            <Button
+              // The name says which, so it isn't also a pressed toggle.
+              aria-label={bookmarked ? "Remove bookmark" : "Add bookmark"}
+              disabled={
+                !flow ||
+                !annotations ||
+                createAnnotation.isPending ||
+                deleteAnnotation.isPending
+              }
+              onClick={toggleBookmark}
+              size="icon"
+              variant="ghost"
+            >
+              <Bookmark
+                className={cn(
+                  "h-4 w-4",
+                  bookmarked && "fill-current text-primary",
+                )}
+              />
+            </Button>
+          </ReaderTooltip>
 
           {/* Settings */}
           <Popover>
-            <PopoverTrigger asChild>
-              <Button aria-label="Reader settings" size="icon" variant="ghost">
-                <Settings className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
+            <ReaderTooltip label="Reader settings">
+              <PopoverTrigger asChild>
+                <Button
+                  aria-label="Reader settings"
+                  size="icon"
+                  variant="ghost"
+                >
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+            </ReaderTooltip>
             <PopoverContent
               align="end"
               className="w-64"

@@ -1,19 +1,19 @@
 # Bookmarks and Highlights
 
-A bookmark marks a place to come back to, and a highlight marks a passage in one of four colors. Either can have a note. You make them in Shisho's [readers](./reading-and-playback.md), and they are saved to your account, so they follow you to any browser.
+A bookmark marks a place to come back to, and a highlight marks a passage in one of four colors. Either can have a note, which Command+Enter (Ctrl+Enter on Windows and Linux) saves as you write it. You make them in Shisho's [readers](./reading-and-playback.md), and they are saved to your account, so they follow you to any browser.
 
 ## What Each Format Offers
 
 | Files | Bookmarks | Highlights |
 | --- | --- | --- |
 | EPUB and KePub | Yes | Yes |
-| MOBI and AZW3 | Yes | No. Selecting text offers **Copy** only. |
+| MOBI and AZW3 | Yes | No |
 | PDF and CBZ | A page | No |
 | M4B and MP3 audiobooks | A moment, from the [audiobook player](./reading-and-playback.md#bookmarks) | No |
 
 ## Highlighting Text
 
-Select text in the ebook reader to show a toolbar with four colors (yellow, pink, blue, and green), **Note**, and **Copy**. Choosing a color highlights the passage at once. **Note** lets you write a note with it, and **Copy** copies the text without highlighting it.
+Select text in the ebook reader to show a toolbar with four colors (yellow, pink, blue, and green) and **Note**. Choosing a color highlights the passage at once, and **Note** highlights it and lets you write a note with it. To copy text without highlighting it, use your browser's copy shortcut or menu.
 
 Select a highlight to see its note, change the note or the color, or delete it.
 

@@ -26,6 +26,7 @@ import ReaderSearch, {
   type ReaderSearchHandle,
 } from "@/components/library/ReaderSearch";
 import ReaderSettingsPanel from "@/components/library/ReaderSettingsPanel";
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -117,7 +118,6 @@ import {
   type ReadingPosition,
   type UserSettingsPayload,
 } from "@/types";
-import { copyText } from "@/utils/clipboard";
 import { fileTitle } from "@/utils/format";
 import {
   readerAtEnd,
@@ -285,6 +285,32 @@ const ZIPPED_TYPES = new Set<string>([FileTypeEPUB, FileTypeKePub]);
 // How much of the text at a Bookmark goes with it, for a File the server
 // can't read itself.
 const BOOKMARK_TEXT_LENGTH = 120;
+
+// How long a click on a word waits for a second one, which selects the
+// word, before it turns the page.
+const DOUBLE_CLICK_MS = 300;
+
+// Whether a point in doc's viewport is on a character of its text, rather
+// than the space around it.
+const onText = (doc: Document, x: number, y: number) => {
+  const withCaret = doc as Document & {
+    caretPositionFromPoint?: (
+      x: number,
+      y: number,
+    ) => { offsetNode: Node; offset: number } | null;
+  };
+  const caret = withCaret.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset ?? 0;
+  if (node?.nodeType !== Node.TEXT_NODE) return false;
+  const around = doc.createRange();
+  around.setStart(node, Math.max(0, offset - 1));
+  around.setEnd(node, Math.min((node as Text).length, offset + 1));
+  return Array.from(around.getClientRects()).some(
+    (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+  );
+};
 
 // Whether cfi is on the screen whose CFI range is shown.
 const onScreen = (cfi: string, shown: string) => {
@@ -964,7 +990,15 @@ export default function ReflowableReader({
     const index = view?.renderer
       ?.getContents?.()
       .find((contents) => contents.doc === doc)?.index;
-    if (!range || !text || index == null || !view?.getCFI) {
+    // Selected text is for highlighting; a File without Highlights leaves
+    // it to the browser, which copies it.
+    if (
+      !highlightsOffered ||
+      !range ||
+      !text ||
+      index == null ||
+      !view?.getCFI
+    ) {
       setSelectionOpen(false);
       return;
     }
@@ -1085,6 +1119,10 @@ export default function ReflowableReader({
       signal: stopListening.signal,
     });
 
+    // A click on a word that turns the page, waiting to see whether it's
+    // the first of a double-click.
+    let pendingTap: ReturnType<typeof setTimeout> | undefined;
+
     const handleLoad = (evt: Event) => {
       const { doc } = (evt as CustomEvent<{ doc: Document }>).detail;
       recordBookAlignment(doc);
@@ -1095,6 +1133,7 @@ export default function ReflowableReader({
         doc.documentElement.style.touchAction = "pan-y pinch-zoom";
       }
       let selectedAtPress = false;
+      let mouseAtPress = false;
       let selectionTimer: ReturnType<typeof setTimeout> | undefined;
       doc.addEventListener("selectionchange", () => {
         clearTimeout(selectionTimer);
@@ -1118,7 +1157,11 @@ export default function ReflowableReader({
       });
       // The press clears a selection before the click arrives, so a tap that
       // dismisses one only shows at the press.
-      doc.addEventListener("pointerdown", () => {
+      doc.addEventListener("pointerdown", (e) => {
+        // A second press makes a double-click, which selects rather than
+        // turns.
+        clearTimeout(pendingTap);
+        mouseAtPress = e.pointerType === "mouse";
         selectedAtPress = doc.getSelection()?.isCollapsed === false;
         dismissedAtPressRef.current = bookEventsRef.current.popoverOpen;
         bookEventsRef.current.closePopovers();
@@ -1156,10 +1199,21 @@ export default function ReflowableReader({
         if (!frame) return;
         const rect = frame.getBoundingClientRect();
         const scale = rect.width / frame.offsetWidth;
-        events.handlePageTap(
-          rect.left + e.clientX * scale,
-          rect.top + e.clientY * scale,
-        );
+        const x = rect.left + e.clientX * scale;
+        const y = rect.top + e.clientY * scale;
+        // A touch selects by a long press, and a click off the text can't
+        // start a word's selection, so only a mouse click on a word waits.
+        if (mouseAtPress && onText(doc, e.clientX, e.clientY)) {
+          // The second click of a double-click never turns, even where it
+          // selected nothing.
+          if (e.detail > 1) return;
+          pendingTap = setTimeout(
+            () => bookEventsRef.current.handlePageTap(x, y),
+            DOUBLE_CLICK_MS,
+          );
+          return;
+        }
+        events.handlePageTap(x, y);
       });
     };
     // foliate's margins are on this page, so a popover closes itself on a
@@ -1194,6 +1248,7 @@ export default function ReflowableReader({
       view.removeEventListener("load", handleLoad);
       view.removeEventListener("pointerdown", handleMarginPress);
       view.removeEventListener("click", handleMarginClick);
+      clearTimeout(pendingTap);
       stopListening.abort();
     };
   }, [viewElement, goNext, goPrev]);
@@ -1520,15 +1575,6 @@ export default function ReflowableReader({
     }
   };
 
-  const copySelection = () => {
-    if (!selection) return;
-    const text = selection.text;
-    clearBookSelection();
-    void copyText(text).then((copied) =>
-      copied ? toast.success("Copied") : toast.error("Couldn't copy the text."),
-    );
-  };
-
   // Adds a Bookmark where the screen starts, the left page of a spread, or
   // removes the ones on the screen.
   const toggleBookmark = async () => {
@@ -1651,15 +1697,17 @@ export default function ReflowableReader({
               value={currentTocValue}
             />
           )}
-          <Button
-            aria-label="Bookmarks and highlights"
-            disabled={!bookReady}
-            onClick={() => setAnnotationsOpen(true)}
-            size="icon"
-            variant="ghost"
-          >
-            <NotebookPen className="h-4 w-4" />
-          </Button>
+          <ReaderTooltip label="Your bookmarks and highlights in this book">
+            <Button
+              aria-label="Bookmarks and highlights"
+              disabled={!bookReady}
+              onClick={() => setAnnotationsOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <NotebookPen className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
           <ReaderSearch
             handleRef={searchRef}
             onFocusBook={focusBook}
@@ -1672,27 +1720,35 @@ export default function ReflowableReader({
                 : null
             }
           />
-          <Button
-            // The name says which, so it isn't also a pressed toggle.
-            aria-label={
-              shownBookmarks.length > 0 ? "Remove bookmark" : "Add bookmark"
+          <ReaderTooltip
+            label={
+              shownBookmarks.length > 0
+                ? "Remove the bookmark on this page"
+                : "Bookmark this page"
             }
-            disabled={
-              !bookReady ||
-              createAnnotation.isPending ||
-              deleteAnnotation.isPending
-            }
-            onClick={toggleBookmark}
-            size="icon"
-            variant="ghost"
           >
-            <Bookmark
-              className={cn(
-                "h-4 w-4",
-                shownBookmarks.length > 0 && "fill-current text-primary",
-              )}
-            />
-          </Button>
+            <Button
+              // The name says which, so it isn't also a pressed toggle.
+              aria-label={
+                shownBookmarks.length > 0 ? "Remove bookmark" : "Add bookmark"
+              }
+              disabled={
+                !bookReady ||
+                createAnnotation.isPending ||
+                deleteAnnotation.isPending
+              }
+              onClick={toggleBookmark}
+              size="icon"
+              variant="ghost"
+            >
+              <Bookmark
+                className={cn(
+                  "h-4 w-4",
+                  shownBookmarks.length > 0 && "fill-current text-primary",
+                )}
+              />
+            </Button>
+          </ReaderTooltip>
           <Popover
             onOpenChange={(open) => {
               setSettingsOpen(open);
@@ -1702,11 +1758,13 @@ export default function ReflowableReader({
             }}
             open={settingsOpen}
           >
-            <PopoverTrigger asChild>
-              <Button aria-label="Settings" size="icon" variant="ghost">
-                <Settings className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
+            <ReaderTooltip label="Reader settings">
+              <PopoverTrigger asChild>
+                <Button aria-label="Settings" size="icon" variant="ghost">
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+            </ReaderTooltip>
             <PopoverContent
               align="end"
               className="w-80 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
@@ -1827,9 +1885,7 @@ export default function ReflowableReader({
         </Popover>
 
         <SelectionToolbar
-          highlights={highlightsOffered}
           onColor={(color) => void highlightSelection(color)}
-          onCopy={copySelection}
           onNote={() => void highlightSelection(AnnotationColorYellow, true)}
           onOpenChange={setSelectionOpen}
           open={selectionOpen && selection != null}

@@ -134,7 +134,7 @@ test.describe("Bookmarks and Highlights", () => {
       selection.addRange(range);
     });
     const toolbar = page.getByRole("dialog", { name: "Selected text" });
-    await expect(toolbar.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "Note" })).toBeVisible();
     await toolbar.getByRole("button", { name: "Highlight pink" }).click();
     await expect
       .poll(async () =>
@@ -194,7 +194,7 @@ test.describe("Bookmarks and Highlights", () => {
 
     // And it's deleted from where it's drawn.
     await frame.locator("p.fixed").click({ position: { x: 8, y: 6 } });
-    await popover.getByRole("button", { name: "Delete" }).click();
+    await popover.getByRole("button", { name: "Delete highlight" }).click();
     await expect.poll(async () => (await listed(page, fileId)).length).toBe(0);
   });
 

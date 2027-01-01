@@ -1151,6 +1151,59 @@ describe("ReflowableReader", () => {
       expect(view.goLeft).not.toHaveBeenCalled();
     });
 
+    // A double-click selects a word; its first click mustn't turn the page
+    // out from under it.
+    describe("with a mouse on a word", () => {
+      const onWord = (doc: Document) => {
+        const text = doc.querySelector("p")!.firstChild!;
+        Object.assign(doc, {
+          caretRangeFromPoint: () => {
+            const r = doc.createRange();
+            r.setStart(text, 1);
+            return r;
+          },
+        });
+        // The frame's own realm, which jsdom gives no layout.
+        Object.assign(doc.defaultView!.Range.prototype, {
+          getClientRects: () => [rect(0, 0, 2000, 2000)],
+        });
+      };
+      const press = (doc: Document, x: number, detail: number) => {
+        const p = doc.querySelector("p")!;
+        act(() => {
+          const down = new Event("pointerdown", { bubbles: true });
+          Object.defineProperty(down, "pointerType", { value: "mouse" });
+          p.dispatchEvent(down);
+          p.dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              clientX: x - FRAME_LEFT,
+              clientY: 400,
+              detail,
+            }),
+          );
+        });
+      };
+
+      it("turn the page once a double-click can't follow", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        expect(view.goRight).not.toHaveBeenCalled();
+        act(() => vi.advanceTimersByTime(500));
+        expect(view.goRight).toHaveBeenCalledTimes(1);
+      });
+
+      it("don't turn the page for a double-click", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        press(doc, 250, 2);
+        act(() => vi.advanceTimersByTime(500));
+        expect(view.goRight).not.toHaveBeenCalled();
+      });
+    });
+
     it("do nothing in the center third with auto-hide off", () => {
       const { view, header, tapBook } = setup(false);
       tapBook(150);
@@ -1630,6 +1683,33 @@ describe("ReflowableReader", () => {
     expect(
       await screen.findByRole("slider", { name: "Font size" }),
     ).toHaveAttribute("aria-valuenow", "16");
+  });
+
+  // An icon alone doesn't say what a button does.
+  it("explains each button in the top bar on hover", async () => {
+    vi.mocked(useUserSettings).mockReturnValue({
+      data: { viewer_hide_chrome: false },
+      isLoading: false,
+    } as never);
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    renderReader();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    for (const [name, tip] of [
+      ["Settings", "Reader settings"],
+      ["Search", "Search the book's text"],
+    ]) {
+      await user.hover(screen.getByRole("button", { name }));
+      act(() => vi.advanceTimersByTime(500));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(tip);
+      await user.unhover(screen.getByRole("button", { name }));
+    }
   });
 });
 
@@ -3443,9 +3523,11 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
     ...fields,
   });
   let annotations: object[] = [];
+  let highlights = true;
 
   beforeEach(() => {
     annotations = [];
+    highlights = true;
     const answer = vi.mocked(API.request).getMockImplementation()!;
     vi.mocked(API.request).mockImplementation(((
       method: string,
@@ -3453,7 +3535,7 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
       payload: unknown,
     ) => {
       if (method === "GET" && endpoint === "/reading/files/7/annotations") {
-        return Promise.resolve({ highlights: true, annotations });
+        return Promise.resolve({ highlights, annotations });
       }
       if (method === "POST" && endpoint === "/reading/files/7/annotations") {
         return Promise.resolve(annotation({ id: 99, ...(payload as object) }));
@@ -3713,6 +3795,74 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
       expect(view.goTo).toHaveBeenCalledWith("epubcfi(/6/10!/4/2/1:0)"),
     );
     expect(screen.getByTestId("location")).toHaveTextContent(/^$/);
+  });
+
+  // Selects the text of a section's paragraph, as a reader's drag does.
+  const selectText = async (view: AnnotatedView) => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = "<p>One two three</p>";
+    // The frame's own realm, which jsdom gives no layout.
+    Object.assign(doc.defaultView!.Range.prototype, {
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 10,
+        width: 50,
+        height: 20,
+      }),
+    });
+    Object.assign(view, { getCFI: () => "epubcfi(/6/4!/4/2,/1:0,/1:3)" });
+    (
+      view as unknown as { renderer: { getContents: () => unknown[] } }
+    ).renderer.getContents = () => [{ doc, index: 1 }];
+    act(() => {
+      view.dispatchEvent(
+        new CustomEvent("load", { detail: { doc, index: 1 } }),
+      );
+    });
+    act(() => {
+      doc.getSelection()!.selectAllChildren(doc.querySelector("p")!);
+      doc.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(300);
+    });
+    return frame;
+  };
+
+  // Copying is the browser's, by its shortcut or menu.
+  it("offers the colors and a note for selected text", async () => {
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    const frame = await selectText(view);
+
+    const toolbar = await screen.findByRole("dialog", {
+      name: "Selected text",
+    });
+    expect(
+      within(toolbar).getByRole("button", { name: "Highlight pink" }),
+    ).toBeVisible();
+    expect(within(toolbar).getByRole("button", { name: "Note" })).toBeVisible();
+    expect(
+      within(toolbar).queryByRole("button", { name: "Copy" }),
+    ).not.toBeInTheDocument();
+    frame.remove();
+  });
+
+  it("shows nothing for selected text in a File without Highlights", async () => {
+    highlights = false;
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    const frame = await selectText(view);
+
+    await act(async () => {});
+    expect(
+      screen.queryByRole("dialog", { name: "Selected text" }),
+    ).not.toBeInTheDocument();
+    frame.remove();
   });
 
   it("offers each of two Highlights on the same words when tapped", async () => {

@@ -75,6 +75,8 @@ const AnnotationNoteDialog = ({
   const hasChanges = !saved && note !== initial;
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
+  const canSave = !isPending && (adding != null || hasChanges);
+
   const handleSave = async () => {
     try {
       await onSave(note.trim());
@@ -101,6 +103,12 @@ const AnnotationNoteDialog = ({
             id="annotation-note"
             maxLength={NOTE_MAX_LENGTH}
             onChange={(e) => setNote(e.target.value)}
+            // Enter is a new line, so Command or Control with it saves.
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+              e.preventDefault();
+              if (canSave) void handleSave();
+            }}
             placeholder={adding ? "Optional" : undefined}
             rows={4}
             value={note}
@@ -114,11 +122,7 @@ const AnnotationNoteDialog = ({
           >
             Cancel
           </Button>
-          <Button
-            disabled={isPending || !(adding || hasChanges)}
-            onClick={handleSave}
-            size="sm"
-          >
+          <Button disabled={!canSave} onClick={handleSave} size="sm">
             {isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
             {adding?.saveLabel ?? "Save"}
           </Button>
