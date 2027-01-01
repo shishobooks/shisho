@@ -435,6 +435,17 @@ func (s *Service) moveFiles(ctx context.Context, tx bun.Tx, upload *models.Uploa
 	// has such a file is one only because the user made it one, which
 	// holds wherever it goes.
 	madeMain := from != nil && r.hasNonPDFMain(from)
+	// Files moved into a Book keep its details, as it's the Book they were
+	// moved to, so the file that set them goes on setting them.
+	if !separate && to.Status == models.UploadBookStatusReview && to.DetailsFileID == nil {
+		if files := r.detailsFiles(to); len(files) > 0 {
+			lead := slices.MinFunc(files, r.detailsOrder(to))
+			to.DetailsFileID, to.UpdatedAt = &lead.ID, s.now()
+			if _, err := tx.NewUpdate().Model(to).Column("details_file_id", "updated_at").WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+	}
 	joinsBook := !separate && r.hasNonPDFMain(to)
 	for _, f := range moving {
 		if !separate && !f.Supplement && !leftOut(f) && r.canBeMain(f) && mainType(f) != models.FileTypePDF {

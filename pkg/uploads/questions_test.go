@@ -1902,3 +1902,28 @@ func TestUpload_MovesEveryFileOfABookIntoAnother(t *testing.T) {
 	assert.Equal(t, seeded.ID, *to.TargetBookID)
 	assert.Nil(t, to.Question)
 }
+
+// A Book moved into another takes that Book's details: its files set them,
+// and its folder is named after it, whichever Book's files came first.
+func TestUpload_MovingABookIntoAnotherKeepsThatBooksDetails(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureOptions{})
+	src := t.TempDir()
+	sources := []source{
+		{path: testgen.GenerateEPUB(t, src, "Deep Work.epub", testgen.EPUBOptions{Title: "Deep Work", Authors: []string{"Cal Newport"}})},
+		{path: testgen.GenerateEPUB(t, src, "Atomic Habits.epub", testgen.EPUBOptions{Title: "Atomic Habits", Authors: []string{"James Clear"}})},
+	}
+	resp := f.sendAll(f.create(sources...), sources...)
+	require.Len(t, resp.Books, 2)
+	atomic := book(t, resp, "Atomic Habits")
+	resp = f.moveBook(resp, book(t, resp, "Deep Work").ID, uploads.MoveBookPayload{UploadBookID: &atomic.ID})
+	moved := bookByID(t, resp, atomic.ID)
+	assert.Equal(t, "Atomic Habits", moved.Title)
+	require.NotEmpty(t, moved.DetailsOrder)
+	assert.Equal(t, file(t, resp, "Atomic Habits.epub").ID, moved.DetailsOrder[0])
+
+	resp = f.add()
+	added := f.libraryBook(*bookByID(t, resp, atomic.ID).BookID)
+	assert.Equal(t, "Atomic Habits", added.Title)
+	assert.Equal(t, "[James Clear] Atomic Habits", filepath.Base(added.Filepath))
+}
