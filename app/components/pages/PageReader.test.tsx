@@ -1400,12 +1400,27 @@ describe("PageReader bookmarks", () => {
     annotations.list = [pageBookmark(1, 1)];
     renderReader(10);
 
+    // A plus says the button adds one.
     expect(
-      screen.getByRole("button", { name: "Add bookmark" }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "Add bookmark" }).querySelector("svg"),
+    ).toHaveClass("lucide-bookmark-plus");
     nextPage();
     const remove = screen.getByRole("button", { name: "Remove bookmark" });
     expect(remove.querySelector("svg")).toHaveClass("fill-current");
+    expect(remove.querySelector("svg")).not.toHaveClass("lucide-bookmark-plus");
+  });
+
+  // A glance at the bar shows where each Bookmark is, and a click goes there.
+  it("marks each bookmarked page along the progress bar", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    annotations.list = [pageBookmark(1, 3)];
+    renderReader(10);
+
+    const mark = await screen.findByTestId("bookmark-mark");
+    expect(parseFloat(mark.style.left)).toBeCloseTo((3 / 9) * 100, 2);
+    expect(mark).toHaveAccessibleName("Bookmark on page 4");
+    await user.click(mark);
+    expect(screen.getByText("Page 4 of 10")).toBeInTheDocument();
   });
 
   it("bookmarks the page shown, 0-indexed, with an id of its own", async () => {

@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   Bookmark,
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
   NotebookPen,
@@ -67,10 +68,12 @@ import { useSavedPosition } from "@/hooks/useSavedPosition";
 import { createSwipeHandlers, isZoomed } from "@/hooks/useSwipeTurn";
 import {
   annotationText,
+  annotationTitle,
   bookmarkText,
   frameRectToScreen,
   isBookmark,
   isHighlight,
+  isUnfound,
   newClientId,
   textBoundRange,
   type ScreenRect,
@@ -288,7 +291,7 @@ const BOOKMARK_TEXT_LENGTH = 120;
 
 // How long a click on a word waits for a second one, which selects the
 // word, before it turns the page.
-const DOUBLE_CLICK_MS = 300;
+const DOUBLE_CLICK_MS = 200;
 
 // Whether a point in doc's viewport is on a character of its text, rather
 // than the space around it.
@@ -1283,8 +1286,8 @@ export default function ReflowableReader({
   // Built once per set of marks, not on every relocate, since each mark is a
   // tooltip of its own.
   const progressMarks = useMemo(
-    () =>
-      chapterMarks.map((mark) => ({
+    () => [
+      ...chapterMarks.map((mark) => ({
         kind: "chapter" as const,
         position: mark.position,
         label: mark.label,
@@ -1295,7 +1298,25 @@ export default function ReflowableReader({
             (viewRef.current as FoliateBookView | null)?.goTo?.(mark.href),
           ),
       })),
-    [chapterMarks, jumpTo],
+      // A Bookmark's fraction is measured as the bar is, by text in an
+      // EPUB and by foliate's own in a MOBI, which sends it. One this copy
+      // can't place has nowhere to go.
+      ...(annotations ?? []).flatMap((annotation) => {
+        const { cfi, fraction } = annotation;
+        if (!isBookmark(annotation) || isUnfound(annotation)) return [];
+        if (cfi == null || fraction == null) return [];
+        return [
+          {
+            kind: "bookmark" as const,
+            position: fraction,
+            label: annotationTitle(annotation),
+            note: annotation.note,
+            onSelect: () => jumpToAnnotation(cfi),
+          },
+        ];
+      }),
+    ],
+    [annotations, chapterMarks, jumpTo, jumpToAnnotation],
   );
 
   // A link to a footnote opens the note in a popover instead of jumping
@@ -1741,12 +1762,11 @@ export default function ReflowableReader({
               size="icon"
               variant="ghost"
             >
-              <Bookmark
-                className={cn(
-                  "h-4 w-4",
-                  shownBookmarks.length > 0 && "fill-current text-primary",
-                )}
-              />
+              {shownBookmarks.length > 0 ? (
+                <Bookmark className="h-4 w-4 fill-current text-primary" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" />
+              )}
             </Button>
           </ReaderTooltip>
           <Popover

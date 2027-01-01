@@ -1189,8 +1189,9 @@ describe("ReflowableReader", () => {
         const { view, doc } = setup(false);
         onWord(doc);
         press(doc, 250, 1);
+        act(() => vi.advanceTimersByTime(150));
         expect(view.goRight).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(500));
+        act(() => vi.advanceTimersByTime(60));
         expect(view.goRight).toHaveBeenCalledTimes(1);
       });
 
@@ -3598,9 +3599,52 @@ describe("ReflowableReader Bookmarks and Highlights", () => {
     await user().click(button);
     expect(calls("DELETE", "/reading/annotations/1")).toHaveLength(1);
 
-    // Another screen has none.
+    expect(button.querySelector("svg")).not.toHaveClass("lucide-bookmark-plus");
+
+    // Another screen has none, and a plus says the button adds one.
     relocate(view, "epubcfi(/6/6!/4/2,/1:0,/1:40)");
-    expect(screen.getByRole("button", { name: "Add bookmark" })).toBeVisible();
+    const add = screen.getByRole("button", { name: "Add bookmark" });
+    expect(add).toBeVisible();
+    expect(add.querySelector("svg")).toHaveClass("lucide-bookmark-plus");
+  });
+
+  // A glance at the bar shows where each Bookmark is, and a click goes there.
+  it("marks each Bookmark along the progress bar", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/8!/4/2/1:0)",
+        fraction: 0.4,
+        text: "The sea was calm",
+      }),
+      // Nowhere to put one not found in this edition.
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: null,
+        fraction: 0.7,
+        placement: "not_found",
+      }),
+      annotation({
+        id: 3,
+        kind: "highlight",
+        color: "pink",
+        cfi: "epubcfi(/6/8!/4/2,/1:0,/1:5)",
+        fraction: 0.5,
+      }),
+    ];
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/1:40)");
+
+    const mark = await screen.findByTestId("bookmark-mark");
+    expect(screen.getAllByTestId("bookmark-mark")).toHaveLength(1);
+    expect(mark).toHaveStyle({ left: "40%" });
+    expect(mark).toHaveAccessibleName('Bookmark "The sea was calm…"');
+    await user().click(mark);
+    await vi.waitFor(() =>
+      expect(view.goTo).toHaveBeenCalledWith("epubcfi(/6/8!/4/2/1:0)"),
+    );
   });
 
   it("adds a Bookmark where the screen starts", async () => {

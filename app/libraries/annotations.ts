@@ -85,6 +85,12 @@ export const annotationName = (annotation: AnnotationResponse) => {
   return `${kind} "${words}${cut || kind === "bookmark" ? "…" : ""}"`;
 };
 
+// An Annotation's name standing alone, as a mark's tooltip shows it.
+export const annotationTitle = (annotation: AnnotationResponse) => {
+  const name = annotationName(annotation);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+
 // A box on screen, in this page's coordinates.
 export interface ScreenRect {
   left: number;

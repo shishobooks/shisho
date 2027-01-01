@@ -45,6 +45,10 @@ interface AnnotationNoteDialogProps {
   autoFocus?: boolean;
 }
 
+// Command on a Mac, iPhone, or iPad, and Control elsewhere, as the
+// keyboard names it.
+const onApple = () => /Mac|iPhone|iPad/.test(navigator.platform);
+
 // The note on a Bookmark or Highlight.
 const AnnotationNoteDialog = ({
   open,
@@ -75,6 +79,7 @@ const AnnotationNoteDialog = ({
   const hasChanges = !saved && note !== initial;
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
+  const apple = onApple();
   const canSave = !isPending && (adding != null || hasChanges);
 
   const handleSave = async () => {
@@ -122,9 +127,21 @@ const AnnotationNoteDialog = ({
           >
             Cancel
           </Button>
-          <Button disabled={!canSave} onClick={handleSave} size="sm">
+          <Button
+            aria-keyshortcuts={apple ? "Meta+Enter" : "Control+Enter"}
+            disabled={!canSave}
+            onClick={handleSave}
+            size="sm"
+          >
             {isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
             {adding?.saveLabel ?? "Save"}
+            {/* For the eye; aria-keyshortcuts names it to a screen reader. */}
+            <kbd
+              aria-hidden="true"
+              className="ml-1 font-sans text-xs opacity-60"
+            >
+              {apple ? "⌘↵" : "Ctrl↵"}
+            </kbd>
           </Button>
         </DialogFooter>
       </DialogContent>

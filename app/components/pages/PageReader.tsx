@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
   NotebookPen,
@@ -51,7 +52,11 @@ import { usePreloadImages } from "@/hooks/usePreloadImages";
 import { useReadingProgress } from "@/hooks/useReadingProgress";
 import { useSavedPosition } from "@/hooks/useSavedPosition";
 import { usePinchZoomed, useSwipeTurn } from "@/hooks/useSwipeTurn";
-import { isBookmark, newClientId } from "@/libraries/annotations";
+import {
+  annotationTitle,
+  isBookmark,
+  newClientId,
+} from "@/libraries/annotations";
 import { toastRequestError } from "@/libraries/api";
 import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
@@ -625,25 +630,47 @@ export default function PageReader({
     openLinkedAnnotation();
   }, [annotations, flow]);
 
+  // The marks go to a Bookmark as the Bookmarks panel does, offering Back,
+  // with the latest pages to come back to.
+  const jumpToPageRef = useRef(jumpToPage);
+  useEffect(() => {
+    jumpToPageRef.current = jumpToPage;
+  });
+
   // Built once per change, not on every page turn, since each mark is a
   // tooltip of its own.
   const progressMarks = useMemo(
     () =>
       totalPages > 1
-        ? flatChapters.flatMap((ch) =>
-            ch.start_page == null
-              ? []
-              : [
-                  {
-                    kind: "chapter" as const,
-                    position: ch.start_page / (totalPages - 1),
-                    label: ch.title,
-                    onSelect: () => goToPage(ch.start_page!),
-                  },
-                ],
-          )
+        ? [
+            ...flatChapters.flatMap((ch) =>
+              ch.start_page == null
+                ? []
+                : [
+                    {
+                      kind: "chapter" as const,
+                      position: ch.start_page / (totalPages - 1),
+                      label: ch.title,
+                      onSelect: () => goToPage(ch.start_page!),
+                    },
+                  ],
+            ),
+            ...(annotations ?? []).flatMap((annotation) => {
+              const { page } = annotation;
+              if (!isBookmark(annotation) || page == null) return [];
+              return [
+                {
+                  kind: "bookmark" as const,
+                  position: page / (totalPages - 1),
+                  label: annotationTitle(annotation),
+                  note: annotation.note,
+                  onSelect: () => jumpToPageRef.current(page),
+                },
+              ];
+            }),
+          ]
         : [],
-    [flatChapters, goToPage, totalPages],
+    [annotations, flatChapters, goToPage, totalPages],
   );
 
   // Keyboard navigation
@@ -878,12 +905,11 @@ export default function PageReader({
               size="icon"
               variant="ghost"
             >
-              <Bookmark
-                className={cn(
-                  "h-4 w-4",
-                  bookmarked && "fill-current text-primary",
-                )}
-              />
+              {bookmarked ? (
+                <Bookmark className="h-4 w-4 fill-current text-primary" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" />
+              )}
             </Button>
           </ReaderTooltip>
 

@@ -10,7 +10,7 @@ EPUB, KePub, MOBI, and AZW3 files open in the same reader, which provides:
 
 - Table-of-contents navigation
 - Previous and next page controls
-- A progress bar that can jump within the book, marked where each chapter starts
+- A progress bar that can jump within the book, marked where each chapter starts and at each bookmark
 - [Search](#searching-inside-a-book) for a word or phrase anywhere in the book
 - [Bookmarks and highlights](./bookmarks-and-highlights.md), with notes
 - [Back and forward](#going-back-after-a-jump) to where you were before following a link, choosing a chapter, or going to a search result
@@ -73,7 +73,7 @@ CBZ and PDF use the same page-based reader. It provides:
 
 - Page and chapter navigation
 - [Page bookmarks](./bookmarks-and-highlights.md#bookmarking-a-page)
-- A clickable page progress bar, marked where each chapter starts
+- A clickable page progress bar, marked where each chapter starts and at each bookmarked page
 - **Fit Height** and **Fit Width** display modes
 - Configurable preloading of nearby pages
 - Optional automatic hiding of controls
@@ -100,7 +100,7 @@ The audiobook player provides:
 - 30-second skip controls
 - Chapter navigation when chapters are available, with each chapter's start marked on the seek bar
 - Playback speed from 0.5x to 4x
-- Bookmarks
+- Bookmarks, each marked on the seek bar
 
 Opening an audiobook returns to where you stopped and starts playing. If your browser blocks that, as it can when you open the player's address directly, press play. See [Resuming Where You Left Off](./reading-tracking.md#resuming-where-you-left-off).
 

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import AnnotationNoteDialog from "./AnnotationNoteDialog";
 
@@ -18,6 +18,10 @@ const renderDialog = (onSave = vi.fn().mockResolvedValue(undefined)) => {
   return onSave;
 };
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("AnnotationNoteDialog", () => {
   it.each([
     ["Command", "{Meta>}{Enter}{/Meta}"],
@@ -30,6 +34,22 @@ describe("AnnotationNoteDialog", () => {
     await user.keyboard(keys);
 
     expect(onSave).toHaveBeenCalledWith("Quiet here.");
+  });
+
+  // The hint is for the eye; the button keeps its plain name.
+  it.each([
+    ["MacIntel", "⌘↵"],
+    ["Win32", "Ctrl↵"],
+  ])("shows the save shortcut on %s", (platform, hint) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    renderDialog();
+
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toHaveTextContent(hint);
+    expect(save).toHaveAttribute(
+      "aria-keyshortcuts",
+      platform === "MacIntel" ? "Meta+Enter" : "Control+Enter",
+    );
   });
 
   it("keeps Enter alone for a new line", async () => {

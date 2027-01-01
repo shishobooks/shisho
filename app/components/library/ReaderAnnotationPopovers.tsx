@@ -165,8 +165,8 @@ export function HighlightPopover({
       {rect && <Anchor rect={rect} />}
       <PopoverContent
         aria-label="Highlight"
-        // One row of tools, like the toolbar that made it, and its note
-        // under them.
+        // The note, then one row of tools like the toolbar that made it,
+        // so the popover isn't heavy at the top.
         className={cn(
           "max-w-[calc(100vw-2rem)]",
           shown ? "w-auto p-1" : "w-72 space-y-2 p-3",
@@ -179,6 +179,11 @@ export function HighlightPopover({
       >
         {shown ? (
           <>
+            {shown.note && (
+              <p className="mb-1 max-h-48 w-0 min-w-full overflow-y-auto whitespace-pre-wrap break-words border-b px-2 pb-2 pt-1 text-sm">
+                {shown.note}
+              </p>
+            )}
             <div className="flex items-center gap-1">
               <ColorButtons
                 current={shown.color}
@@ -212,11 +217,6 @@ export function HighlightPopover({
                 </Button>
               </ReaderTooltip>
             </div>
-            {shown.note && (
-              <p className="mt-1 max-h-48 w-0 min-w-full overflow-y-auto whitespace-pre-wrap break-words border-t px-2 pb-1 pt-2 text-sm">
-                {shown.note}
-              </p>
-            )}
           </>
         ) : (
           <>
