@@ -87,7 +87,7 @@ import {
 } from "@/types/generated/devices";
 import {
   connectChoiceFor,
-  CONNECTION_LABELS,
+  connectionLabel,
   DEVICE_TYPE_LABELS,
   deviceTypeLabel,
   isShishoApp,
@@ -345,7 +345,7 @@ const ConnectionSetups = ({
         key={connection}
       >
         <h3 className="text-base font-medium">
-          {CONNECTION_LABELS[connection]}
+          {connectionLabel(connection, device.device_type)}
         </h3>
         <Setup device={device} key={device.credential} />
       </div>

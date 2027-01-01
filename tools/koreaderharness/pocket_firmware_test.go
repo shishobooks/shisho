@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/devices"
@@ -165,6 +166,19 @@ func (s *scenario) sessions(file *models.File, devices ...*devices.Device) []*mo
 	return sessions
 }
 
+// backdateSync moves the Device's last sync of document ago into the past,
+// so its next one is a sitting later rather than moments after.
+func (s *scenario) backdateSync(device *devices.Device, document string, ago time.Duration) {
+	s.t.Helper()
+	res, err := s.db.NewUpdate().Model((*models.KOReaderPull)(nil)).
+		Set("pulled_at = ?", time.Now().Add(-ago)).
+		Where("device_id = ? AND document = ?", device.ID, document).Exec(s.ctx)
+	require.NoError(s.t, err)
+	n, err := res.RowsAffected()
+	require.NoError(s.t, err)
+	require.Equal(s.t, int64(1), n, "no sync to backdate")
+}
+
 // CrossPoint and CrossInk 2.1.0, each with its own Device and the same
 // credential for OPDS and sync, download the marked EPUB and hand its place
 // to each other and to KOReader, through their own unmodified sync clients.
@@ -277,6 +291,7 @@ func TestPocketFirmware(t *testing.T) {
 	s.down()
 	assert.Equal(t, "network-error", crosspoint.push(document, at40.Progress, at40.Percentage).Result)
 	s.up()
+	s.backdateSync(a4, document, 10*time.Minute)
 	assert.Equal(t, at30.Progress, *s.position(marked).XPointer)
 	require.Equal(t, "ok", crosspoint.push(document, at40.Progress, at40.Percentage).Result)
 	assert.Equal(t, at40.Progress, *s.position(marked).XPointer)
@@ -285,12 +300,14 @@ func TestPocketFirmware(t *testing.T) {
 	ninetyEight, hundred := 98.0, 100.0
 	near := s.run(Args{Command: "goto", File: kobo, Percent: &ninetyEight})
 	end := s.run(Args{Command: "goto", File: kobo, Percent: &hundred})
+	s.backdateSync(a4, document, 10*time.Minute)
 	require.Equal(t, "ok", crosspoint.push(document, near.Progress, 0.98).Result)
 	assert.Equal(t, models.ReadThroughOutcomeUnderway, s.outcome(marked))
+	s.backdateSync(a4, document, 10*time.Minute)
 	require.Equal(t, "ok", crosspoint.push(document, end.Progress, 0.99).Result)
 	assert.Equal(t, models.ReadThroughOutcomeFinished, s.outcome(marked))
 
-	// Each sync that moved the A4's own place on from its last one, soon
+	// Each sync that moved the A4's own place on from its last one, a sitting
 	// after it, estimates the time between: 30 to 40, 40 to 98, and 98 to 99.
 	// The syncs that followed another reader's place estimate none.
 	estimated := s.sessions(marked, a4, x4)

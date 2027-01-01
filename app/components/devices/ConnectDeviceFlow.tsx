@@ -109,8 +109,10 @@ const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
     "Your books arrive on the Kobo each time it syncs, under My Books.",
   [DeviceTypeKindle]:
     "Bookmark the page the setup URL opened, to come back to your books.",
-  // Shown only beside its sync setup, below.
-  [DeviceTypeCrossPoint]: "Download books in the OPDS Browser.",
+  // Shown beside its sync setup, below. Either connection connects it, so
+  // this doesn't guess which is already set.
+  [DeviceTypeCrossPoint]:
+    "These readers set up downloads and sync in separate menus, so set up both if you haven't: the OPDS Browser for downloading books, and the sync server below for your position.",
   [DeviceTypeOPDS]: "Browse and download your books in the reading app.",
   [DeviceTypeBrowser]:
     "Bookmark the page the setup URL opened, to come back to your books.",
@@ -126,8 +128,7 @@ const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          {CONNECTED_NEXT[device.device_type]} If you haven&apos;t yet, set up
-          the sync server so your position syncs.
+          {CONNECTED_NEXT[device.device_type]}
         </p>
         <CrossPointSyncSetup device={device} />
       </div>

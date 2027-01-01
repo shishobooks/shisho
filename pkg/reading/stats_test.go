@@ -661,6 +661,27 @@ func TestStats_TimeIsSplitByWhereItWasRead(t *testing.T) {
 	}, f.stats("?year=2026").Places)
 }
 
+// A Device whose type changed keeps one row, named for it, under the
+// source most of its time came from.
+func TestStats_ADeviceThatChangedTypeIsOnePlace(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	book := createBook(t, f.db, "Dune")
+	ebook := f.addFile(book, models.FileTypeEPUB)
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO devices (id, user_id, name, device_type, credential, created_at, updated_at)
+		VALUES ('pocket-1', ?, 'A4', 'crosspoint', 'cred-pocket-1', ?, ?)`, f.user.ID, time.Now(), time.Now())
+	require.NoError(t, err)
+	device := "pocket-1"
+	day := func(hour string) time.Time { return at(t, "UTC", "2026-03-01 "+hour) }
+	f.session(sessionSpec{file: ebook, start: day("10:00"), end: day("10:10"), source: models.ReadingSourceKOReader, deviceID: &device})
+	f.session(sessionSpec{file: ebook, start: day("12:00"), end: day("12:25"), source: models.ReadingSourceCrossPoint, deviceID: &device})
+
+	name := "A4"
+	assert.Equal(t, []ReadingStatsPlace{
+		{Source: models.ReadingSourceCrossPoint, DeviceID: &device, DeviceName: &name, ReadingSeconds: 2100},
+	}, f.stats("?year=2026").Places)
+}
+
 func TestStats_NeverShowsAnotherUsersReading(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)

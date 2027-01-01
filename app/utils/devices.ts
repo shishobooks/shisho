@@ -79,7 +79,7 @@ export const DEVICE_TYPE_OPTIONS: { type: DeviceType; description: string }[] =
     {
       type: DeviceTypeCrossPoint,
       description:
-        "CrossPoint or CrossInk on a pocket e-reader, such as an Xteink X4. Browses over OPDS and syncs your reading position.",
+        "CrossPoint or CrossInk on an Xteink X4, EEGOREAD A4, or other pocket e-reader. Browses over OPDS and syncs your reading position.",
     },
     {
       type: DeviceTypeOPDS,
@@ -126,7 +126,7 @@ export const CONNECT_CHOICES: ConnectChoice[] = [
     type: DeviceTypeCrossPoint,
     label: "CrossPoint/CrossInk",
     description: "On an Xteink X4, EEGOREAD A4, or other pocket e-reader.",
-    name: "CrossPoint",
+    name: "CrossPoint/CrossInk",
     troubleshootingURL: `${DOCS_URL}/crosspoint#troubleshooting`,
   },
   {
@@ -204,6 +204,16 @@ export const eReaderBrowserURL = (credential: string) =>
 // Device's credential.
 export const opdsCatalogURL = () => `${window.location.origin}/opds/v1/catalog`;
 
+// connectionLabel names a Device's connection. CrossPoint and CrossInk use
+// KOReader's sync protocol but not KOReader, so theirs isn't named for it.
+export const connectionLabel = (
+  connection: Connection,
+  deviceType: DeviceType,
+): string =>
+  deviceType === DeviceTypeCrossPoint && connection === ConnectionKOReaderSync
+    ? "Progress sync"
+    : CONNECTION_LABELS[connection];
+
 // What KOReader's progress sync takes as its custom sync server.
 export const koreaderSyncURL = () => `${window.location.origin}/koreader`;
 
@@ -217,7 +227,7 @@ export const deviceSummary = (device: DeviceResponse): string => {
     return device.app_version ? `App ${device.app_version}` : "Shisho app";
   }
   const connections = device.connections
-    .map((connection) => CONNECTION_LABELS[connection])
+    .map((connection) => connectionLabel(connection, device.device_type))
     .join(" · ");
   return `${scopeLabel(device)} · ${connections}`;
 };

@@ -594,9 +594,15 @@ describe("DeviceDetail", () => {
     for (const password of passwords) {
       expect(password).toHaveTextContent("abcdefghjkmnpqrs");
     }
-    // Not KOReader's steps, whose menus these readers don't have.
+    // Not KOReader's steps or name, which these readers don't have.
     expect(
       screen.queryByRole("list", { name: "KOReader progress sync setup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Progress sync" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "KOReader progress sync" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "OPDS setup" })).toBeNull();
   });

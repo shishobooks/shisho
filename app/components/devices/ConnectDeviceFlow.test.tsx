@@ -190,7 +190,7 @@ describe("Connect a device", () => {
   it.each([
     [/A Kobo/, "Kobo", "kobo"],
     [/^KOReader/, "KOReader", "koreader"],
-    [/CrossPoint\/CrossInk/, "CrossPoint", "crosspoint"],
+    [/CrossPoint\/CrossInk/, "CrossPoint/CrossInk", "crosspoint"],
     [/A Kindle's browser/, "Kindle", "kindle"],
     [/A reading app on a phone or tablet/, "Reading app", "opds"],
     [/Another e-reader's browser/, "E-reader", "browser"],
@@ -471,6 +471,10 @@ describe("Connect a device", () => {
     await eventStream().emit("device.connected", { device_id: "new-1" });
 
     await within(dialog).findByRole("heading", { name: "Connected!" });
+    // Either connection connects it, so the copy doesn't guess which.
+    expect(
+      within(dialog).getByText(/set up both if you haven't/),
+    ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("list", { name: "CrossPoint sync setup" }),
     ).toHaveTextContent("Set Document Matching to Binary");

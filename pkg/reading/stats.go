@@ -375,22 +375,29 @@ func (svc *Service) addSessionTime(ctx context.Context, resp *ReadingStatsRespon
 	}
 
 	// A Device's Sessions keep its id only while it exists, so its name is
-	// found; any that isn't joins its reader's unnamed row.
+	// found; any that isn't joins its reader's unnamed row. A Device whose
+	// type changed has Sessions from more than one source, and keeps one row
+	// under the source most of its time came from.
 	merged := map[[2]string]*place{}
+	largest := map[*place]float64{}
 	var order []*place
 	for _, p := range places {
 		key := [2]string{p.source, ""}
 		if _, ok := names[p.deviceID]; ok {
-			key[1] = p.deviceID
+			key = [2]string{"", p.deviceID}
 		}
 		m := merged[key]
 		if m == nil {
-			m = &place{source: key[0], deviceID: key[1]}
+			m = &place{source: p.source, deviceID: key[1]}
 			merged[key] = m
 			order = append(order, m)
 		}
 		m.reading += p.reading
 		m.listening += p.listening
+		if total := p.reading + p.listening; total > largest[m] || (total == largest[m] && p.source < m.source) {
+			largest[m] = total
+			m.source = p.source
+		}
 	}
 	for _, p := range order {
 		if roundSeconds(p.reading)+roundSeconds(p.listening) == 0 {

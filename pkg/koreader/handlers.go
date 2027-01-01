@@ -55,6 +55,10 @@ const (
 	// send nothing while a book is open, so the gap also holds the time the
 	// reader sat asleep before it, and a longer one is a reader put away.
 	syncGapWindow = time.Hour
+	// shortestSyncGap is the shortest time between two syncs of a document that
+	// counts as a sitting. Syncs closer than that, such as a manual sync and
+	// the sleep sync after it, held no reading.
+	shortestSyncGap = time.Minute
 
 	registerRefused = "Shisho doesn't create accounts here. Add a KOReader Device under Devices in Shisho, then log in with your Shisho username and the Device's password."
 	loginRefused    = "Wrong username or password. Use your Shisho username and the password on your KOReader Device's page in Shisho."

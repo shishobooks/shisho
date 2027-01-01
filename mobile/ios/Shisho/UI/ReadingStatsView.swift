@@ -1228,7 +1228,8 @@ enum StatsText {
             case .kobo: (reader, player) = ("Kobo", nil)
             case .koreader: (reader, player) = ("KOReader", nil)
             case .audible: (reader, player) = ("Audible", nil)
-            case .crosspoint: (reader, player) = ("CrossPoint/CrossInk", nil)
+            // The word joiner keeps the name on one line rather than breaking after the slash.
+            case .crosspoint: (reader, player) = ("CrossPoint/\u{2060}CrossInk", nil)
             case .unknown(let raw): (reader, player) = (raw, nil)
             }
             guard let player else {

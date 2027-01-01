@@ -215,9 +215,12 @@ func TestCrossPoint_SyncsEstimateTheTimeBetween(t *testing.T) {
 	sync(0.55)
 	assert.Len(t, f.sessions(file), 1, "the time since another reader's place isn't this one's")
 
+	sync(0.6)
+	assert.Len(t, f.sessions(file), 1, "syncs moments apart are no sitting")
+
 	position, err := f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.55, position.Percentage, 1e-9)
+	assert.InDelta(t, 0.6, position.Percentage, 1e-9)
 }
 
 // The standard sync sends no time and no finish, so 99% is the end, as for

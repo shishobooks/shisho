@@ -134,15 +134,15 @@ func (s *pullStore) replay(ctx context.Context, userID int, deviceID, document s
 // percentage at at, for a Device whose syncs pull moments before they push,
 // such as CrossPoint. Its previous sync of the document, kept as its pull,
 // starts the sitting this one ends: an estimated Reading Session when the
-// place moved on from there within syncGapWindow and was still the one it
-// left, as ownPlace says. Either way this sync starts the next.
+// place moved on from there between shortestSyncGap and syncGapWindow later and
+// was still the one it left, as ownPlace says. Either way this sync starts the next.
 func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, document string, fileID int, at time.Time, percentage float64, ownPlace bool) error {
 	previous, err := s.find(ctx, deviceID, document)
 	if err != nil {
 		return err
 	}
 	if previous != nil && ownPlace && previous.FileID == fileID && previous.Percentage != nil &&
-		percentage > *previous.Percentage && at.After(previous.PulledAt) && at.Sub(previous.PulledAt) <= syncGapWindow {
+		percentage > *previous.Percentage && at.Sub(previous.PulledAt) >= shortestSyncGap && at.Sub(previous.PulledAt) <= syncGapWindow {
 		_, err := s.readingService.RecordEstimatedSession(ctx, userID, fileID, models.ReadingSourceCrossPoint, reading.SessionInput{
 			StartedAt: previous.PulledAt, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,
 		})
