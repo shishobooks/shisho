@@ -130,7 +130,7 @@ The reverse proxy must pass all of these public route families without rewriting
 - `/api/*` for the application API and event streams
 - `/opds/*` for OPDS feeds
 - `/kobo/*` for Kobo sync
-- `/koreader/*` for KOReader's progress sync and the [KOReader plugin](./koreader.md)
+- `/koreader/*` for KOReader's progress sync, the [KOReader plugin](./koreader.md), and [CrossPoint and CrossInk](./crosspoint.md) sync
 - `/ereader/*` for the eReader browser
 - `/e/*` for short eReader setup URLs
 - `/mobile/*` for the [Shisho app](./shisho-app.md)

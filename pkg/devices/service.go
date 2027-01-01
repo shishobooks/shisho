@@ -67,8 +67,8 @@ func (s *Service) Create(ctx context.Context, userID int, name, deviceType strin
 		Name:       name,
 		DeviceType: deviceType,
 		ScopeType:  ScopeAll,
-		// Kobo and Kindle Devices work as soon as they're added, from
-		// their presets; the others follow the owner's default.
+		// Devices of a type with a preset, such as a Kobo, work as soon
+		// as they're added; the others follow the owner's default.
 		DeliveryRulesMode: startingRulesMode(deviceType),
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -493,6 +493,14 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewUpdate().Model(device).Column(columns...).WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
+		}
+		// A KOReader pull starts a sitting its next push ends. Under another
+		// type, or back from one, that push ends nothing the pull began. The
+		// sessions pulls already made stay.
+		if typeChanged {
+			if _, err := tx.NewDelete().Model((*models.KOReaderPull)(nil)).Where("device_id = ?", device.ID).Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		switch {
 		case opts.Rules != nil:

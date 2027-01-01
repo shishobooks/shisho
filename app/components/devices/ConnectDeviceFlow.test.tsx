@@ -29,6 +29,7 @@ vi.mock("@/utils/location", async (importOriginal) => ({
 const CONNECTIONS: Record<DeviceType, DeviceResponse["connections"]> = {
   kobo: ["kobo_sync", "ereader_browser"],
   koreader: ["koreader_plugin", "opds", "koreader_sync"],
+  crosspoint: ["opds", "koreader_sync"],
   kindle: ["ereader_browser"],
   opds: ["opds"],
   browser: ["ereader_browser"],
@@ -189,6 +190,7 @@ describe("Connect a device", () => {
   it.each([
     [/A Kobo/, "Kobo", "kobo"],
     [/^KOReader/, "KOReader", "koreader"],
+    [/CrossPoint or CrossInk/, "CrossPoint", "crosspoint"],
     [/A Kindle's browser/, "Kindle", "kindle"],
     [/A reading app on a phone or tablet/, "Reading app", "opds"],
     [/Another e-reader's browser/, "E-reader", "browser"],
@@ -280,6 +282,28 @@ describe("Connect a device", () => {
     await user.click(within(dialog).getByRole("radio", { name: "Kindle" }));
     expect(steps()).toHaveTextContent(
       /Eject the e-reader and restart KOReader with Wi-Fi on/,
+    );
+  });
+
+  it("sets up CrossPoint or CrossInk for downloads and sync in one Device", async () => {
+    stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await flow();
+    expect(
+      within(dialog).getByRole("radio", { name: /CrossPoint or CrossInk/ }),
+    ).toHaveAccessibleName(/Xteink X4, EEGOREAD A4, or other pocket e-reader/);
+    await choose(user, /CrossPoint or CrossInk/);
+    expect(
+      within(dialog).getByRole("region", { name: "Download books" }),
+    ).toContainElement(
+      within(dialog).getByRole("list", { name: "CrossPoint OPDS setup" }),
+    );
+    expect(
+      within(dialog).getByRole("region", { name: "Sync your position" }),
+    ).toContainElement(
+      within(dialog).getByRole("list", { name: "CrossPoint sync setup" }),
     );
   });
 
@@ -435,6 +459,24 @@ describe("Connect a device", () => {
     expect(
       within(dialog).getByRole("heading", { name: "Waiting for your device" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a CrossPoint's sync setup in view when downloading connects it first", async () => {
+    const { connect } = stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await choose(user, /CrossPoint or CrossInk/);
+    connect();
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+
+    await within(dialog).findByRole("heading", { name: "Connected!" });
+    expect(
+      within(dialog).getByRole("list", { name: "CrossPoint sync setup" }),
+    ).toHaveTextContent("Set Document Matching to Binary");
+    expect(within(dialog).getByLabelText("Sync Server URL")).toHaveTextContent(
+      `${window.location.origin}/koreader`,
+    );
   });
 
   it("tells a connected KOReader what's left: progress sync, linking books, and where the books are", async () => {

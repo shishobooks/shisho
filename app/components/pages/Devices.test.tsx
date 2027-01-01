@@ -67,6 +67,15 @@ const koreader = (overrides: Partial<DeviceResponse> = {}): DeviceResponse =>
     ...overrides,
   });
 
+const crosspoint = (overrides: Partial<DeviceResponse> = {}): DeviceResponse =>
+  kobo({
+    id: "crosspoint-1",
+    name: "X4",
+    device_type: "crosspoint",
+    connections: ["opds", "koreader_sync"],
+    ...overrides,
+  });
+
 // A Shisho app installation, which signed in from the app. Its credential
 // stays in the app, so the web never gets it.
 const shishoApp = (overrides: Partial<DeviceResponse> = {}): DeviceResponse =>
@@ -553,6 +562,43 @@ describe("DeviceDetail", () => {
     expect(
       screen.getByRole("link", { name: "KOReader setup guide" }),
     ).toHaveAttribute("href", "https://www.shishobooks.com/docs/koreader");
+  });
+
+  it("gives a CrossPoint Device the firmware's own menus, with one password for both", async () => {
+    setAuth({ user: { username: "robin" } });
+    stubAPI(crosspoint());
+    renderAt("/user/devices/crosspoint-1");
+
+    const opds = await screen.findByRole("list", {
+      name: "CrossPoint OPDS setup",
+    });
+    expect(opds).toHaveTextContent(
+      "Settings > Connectivity > OPDS Servers > Add Server",
+    );
+    expect(opds).toHaveTextContent("Settings > System > OPDS Servers");
+    const sync = screen.getByRole("list", { name: "CrossPoint sync setup" });
+    expect(sync).toHaveTextContent("Settings > Connectivity > CrossPoint Sync");
+    expect(sync).toHaveTextContent("Settings > System > Sync Server");
+    expect(sync).toHaveTextContent("Set Document Matching to Binary");
+    expect(sync).toHaveTextContent("Sign Up doesn't work here");
+    expect(sync).toHaveTextContent("Upload local progress");
+
+    expect(screen.getByLabelText("OPDS Server URL")).toHaveTextContent(
+      `${window.location.origin}/opds/v1/catalog`,
+    );
+    expect(screen.getByLabelText("Sync Server URL")).toHaveTextContent(
+      `${window.location.origin}/koreader`,
+    );
+    const passwords = screen.getAllByLabelText("Password");
+    expect(passwords).toHaveLength(2);
+    for (const password of passwords) {
+      expect(password).toHaveTextContent("abcdefghjkmnpqrs");
+    }
+    // Not KOReader's steps, whose menus these readers don't have.
+    expect(
+      screen.queryByRole("list", { name: "KOReader progress sync setup" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "OPDS setup" })).toBeNull();
   });
 
   it("leads a KOReader Device with the KOReader plugin", async () => {

@@ -9,6 +9,7 @@ import {
   ConnectionOPDS,
   ConnectionShishoApp,
   DeviceTypeBrowser,
+  DeviceTypeCrossPoint,
   DeviceTypeKindle,
   DeviceTypeKobo,
   DeviceTypeKOReader,
@@ -27,6 +28,7 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   [DeviceTypeKobo]: "Kobo",
   [DeviceTypeKindle]: "Kindle",
   [DeviceTypeKOReader]: "KOReader",
+  [DeviceTypeCrossPoint]: "CrossPoint or CrossInk",
   [DeviceTypeOPDS]: "OPDS app",
   [DeviceTypeBrowser]: "Browser",
   [DeviceTypeShishoApp]: "Shisho app",
@@ -75,6 +77,11 @@ export const DEVICE_TYPE_OPTIONS: { type: DeviceType; description: string }[] =
         "KOReader on any device. Signs in through the KOReader plugin, browses over OPDS, and syncs your reading position.",
     },
     {
+      type: DeviceTypeCrossPoint,
+      description:
+        "CrossPoint or CrossInk on a pocket e-reader, such as an Xteink X4. Browses over OPDS and syncs your reading position.",
+    },
+    {
       type: DeviceTypeOPDS,
       description:
         "Another reading app that browses an OPDS catalog, such as Thorium, Panels, etc.",
@@ -114,6 +121,13 @@ export const CONNECT_CHOICES: ConnectChoice[] = [
     description: "On a Kobo, Kindle, Android, PocketBook, and others.",
     name: "KOReader",
     troubleshootingURL: `${DOCS_URL}/koreader#troubleshooting`,
+  },
+  {
+    type: DeviceTypeCrossPoint,
+    label: "CrossPoint or CrossInk",
+    description: "On an Xteink X4, EEGOREAD A4, or other pocket e-reader.",
+    name: "CrossPoint",
+    troubleshootingURL: `${DOCS_URL}/crosspoint#troubleshooting`,
   },
   {
     type: DeviceTypeKindle,

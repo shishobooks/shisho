@@ -1,0 +1,323 @@
+package koreader
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shishobooks/shisho/pkg/devices"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// firmwareRequest is one request CrossPoint or CrossInk sent the harness
+// (tools/koreaderharness), kept in testdata/firmware with its credentials
+// and document replaced.
+type firmwareRequest struct {
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers"`
+	Body    json.RawMessage   `json:"body,omitempty"`
+}
+
+func loadFirmwareRequest(t *testing.T, name string) firmwareRequest {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "firmware", name+".json"))
+	require.NoError(t, err)
+	var req firmwareRequest
+	require.NoError(t, json.Unmarshal(raw, &req))
+	return req
+}
+
+// sendFirmware replays req from device, for document, at percentage and
+// progress when they're set. The fixtures stand in "DOCUMENT" for the
+// document and leave the credential out.
+func (f *syncFixture) sendFirmware(device *devices.Device, req firmwareRequest, document, progress string, percentage float64) *httptest.ResponseRecorder {
+	f.t.Helper()
+	body := ""
+	if len(req.Body) > 0 {
+		var fields map[string]any
+		require.NoError(f.t, json.Unmarshal(req.Body, &fields))
+		fields["document"] = document
+		if progress != "" {
+			fields["progress"] = progress
+			fields["percentage"] = percentage
+		}
+		raw, err := json.Marshal(fields)
+		require.NoError(f.t, err)
+		body = string(raw)
+	}
+	r := httptest.NewRequest(req.Method, strings.ReplaceAll(req.Path, "DOCUMENT", document), strings.NewReader(body))
+	for name, value := range req.Headers {
+		r.Header.Set(name, value)
+	}
+	r.Header.Set("x-auth-user", f.user.Username)
+	r.Header.Set("x-auth-key", md5Hex(device.Credential))
+	rec := httptest.NewRecorder()
+	f.e.ServeHTTP(rec, r)
+	return rec
+}
+
+func (f *syncFixture) addCrossPoint(name string) *devices.Device {
+	f.t.Helper()
+	device, err := f.devices.Create(f.ctx, f.user.ID, name, devices.DeviceTypeCrossPoint)
+	require.NoError(f.t, err)
+	return device
+}
+
+// CrossPoint 2.1.0 reads KOReader's "no progress", an empty object, as a
+// position: it takes the missing progress for the text "null" and offers to
+// jump to the start. It and CrossInk both read 204 as no progress, which
+// KOReader reports as a failed sync, so only their Device type gets it.
+func TestCrossPoint_NoProgressIsNoContent(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+
+	for _, name := range []string{"crosspoint-2.1.0-pull", "crossink-2.1.0-pull"} {
+		req := loadFirmwareRequest(t, name)
+		for _, document := range []string{epubHash, "00000000000000000000000000000000"} {
+			rec := f.sendFirmware(a4, req, document, "", 0)
+			assert.Equal(t, http.StatusNoContent, rec.Code, "%s %s: %s", name, document, rec.Body.String())
+			assert.Empty(t, rec.Body.String(), name)
+		}
+	}
+
+	// KOReader keeps its own server's answer.
+	rec := f.pull(epubHash)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{}`, rec.Body.String())
+}
+
+// A position only another copy's form can hold is no progress for the copy
+// the reader has, as for KOReader.
+func TestCrossPoint_UntranslatablePositionIsNoContent(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addFile(f.lib, models.FileTypeCBZ, cbzHash)
+	require.NoError(t, f.hashes.RecordDocumentHash(f.ctx, file.ID, models.FileTypeEPUB, epubHash))
+	require.Equal(t, http.StatusOK, f.push(cbzHash, "20", 0.6).Code)
+
+	rec := f.sendFirmware(a4, loadFirmwareRequest(t, "crosspoint-2.1.0-pull"), epubHash, "", 0)
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+}
+
+// Each firmware's push, as it sent it, saves the place and comes back to the
+// same Device under the name and id it sent.
+func TestCrossPoint_PushesRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ push, pull, device, deviceID string }{
+		{"crosspoint-2.1.0-push", "crosspoint-2.1.0-pull", "CrossPoint", "crosspoint-reader"},
+		{"crosspoint-2.1.0-kosync-push", "crosspoint-2.1.0-pull", "CrossPoint", "crosspoint-reader"},
+		{"crossink-2.1.0-push", "crossink-2.1.0-pull", "CrossInk", "crossink-device"},
+	} {
+		t.Run(tc.push, func(t *testing.T) {
+			t.Parallel()
+			f := newSyncFixture(t)
+			a4 := f.addCrossPoint("A4")
+			file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+
+			rec := f.sendFirmware(a4, loadFirmwareRequest(t, tc.push), epubHash, xpointer, 0.42)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `"document":"`+epubHash+`"`)
+			assert.Equal(t, models.ReadThroughOutcomeUnderway, f.status(file))
+
+			rec = f.sendFirmware(a4, loadFirmwareRequest(t, tc.pull), epubHash, "", 0)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var pulled map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &pulled))
+			assert.Equal(t, xpointer, pulled["progress"])
+			assert.InDelta(t, 0.42, pulled["percentage"], 1e-6)
+			assert.Equal(t, tc.device, pulled["device"])
+			assert.Equal(t, tc.deviceID, pulled["device_id"])
+			assert.Contains(t, pulled, "timestamp")
+		})
+	}
+}
+
+// Every CrossPoint sends the same device_id, as every CrossInk does, so a
+// second reader gets the first's place under its Device's own name and id in
+// Shisho, never the shared one it would take for its own.
+func TestCrossPoint_SecondDeviceGetsTheFirstsPlace(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	other := f.addCrossPoint("X4")
+	f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, loadFirmwareRequest(t, "crosspoint-2.1.0-push"), epubHash, xpointer, 0.42).Code)
+
+	rec := f.sendFirmware(other, loadFirmwareRequest(t, "crosspoint-2.1.0-pull"), epubHash, "", 0)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var pulled ProgressResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &pulled))
+	assert.Equal(t, xpointer, pulled.Progress)
+	assert.Equal(t, "A4", pulled.Device)
+	assert.Equal(t, a4.ID, pulled.DeviceID)
+}
+
+// KOReader pulls on opening a book and pushes on closing it, so a pull and
+// the push after it bracket a sitting. CrossPoint and CrossInk pull moments
+// before they push, in one sync, so the pair is no reading at all: their
+// pushes record the place and no Reading Session.
+func TestCrossPoint_SyncRecordsNoReadingSession(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addHandoffEPUB()
+
+	pull := loadFirmwareRequest(t, "crosspoint-2.1.0-pull")
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+	assert.Equal(t, http.StatusNoContent, f.sendFirmware(a4, pull, epubHash, "", 0).Code)
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, betaXPointer, 0.3).Code)
+	f.agePushes()
+	assert.Equal(t, http.StatusOK, f.sendFirmware(a4, pull, epubHash, "", 0).Code)
+	pulls, err := f.db.NewSelect().Model((*models.KOReaderPull)(nil)).Where("kp.device_id = ?", a4.ID).Count(f.ctx)
+	require.NoError(t, err)
+	assert.Zero(t, pulls, "a pull starts no sitting")
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, betaXPointer, 0.35).Code)
+
+	assert.Empty(t, f.sessions(file))
+	position, err := f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.35, position.Percentage, 1e-9)
+	assert.Equal(t, models.ReadThroughOutcomeUnderway, f.status(file))
+}
+
+// The standard sync sends no time and no finish, so 99% is the end, as for
+// KOReader, and going back within the window reopens the book.
+func TestCrossPoint_NinetyNinePercentFinishes(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[5]/body/p[30]/text().0", 0.9899).Code)
+	assert.Equal(t, models.ReadThroughOutcomeUnderway, f.status(file))
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[5]/body/p[38]/text().0", FinishedAt).Code)
+	assert.Equal(t, models.ReadThroughOutcomeFinished, f.status(file))
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, xpointer, 0.3).Code)
+	assert.Equal(t, models.ReadThroughOutcomeUnderway, f.status(file))
+}
+
+// A push is dated when it arrives, since neither firmware sends when it was
+// read. An older place that arrives after a newer one from another reader
+// wins, moving back or forward alike.
+func TestCrossPoint_LatestArrivalWins(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+
+	require.Equal(t, http.StatusOK, f.push(epubHash, xpointer, 0.43).Code)
+	before := time.Now()
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[3]/body/p[9]/text().0", 0.45).Code)
+	position, err := f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.45, position.Percentage, 1e-9)
+	assert.False(t, position.OccurredAt.Before(before.Truncate(time.Second)), "dated on arrival, not earlier")
+
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[2]/body/p[1]/text().0", 0.2).Code)
+	position, err = f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.2, position.Percentage, 1e-9, "a deliberate move back is kept")
+}
+
+// Both firmware probe for their extensions under the sync server's address
+// before using them. Shisho offers none of them yet, so each probe finds
+// nothing and the firmware keeps to the standard sync.
+func TestCrossPoint_ExtensionsAreNotOffered(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+
+	for _, probe := range []struct{ method, path string }{
+		// CrossPoint's Bookmark and session sync asks for sync_version 2.
+		{http.MethodGet, "/koreader/api/v1/bookmarks/" + epubHash + "?cursor=0&limit=1"},
+		// CrossInk's reading stats, batched positions, and position feed.
+		{http.MethodGet, "/koreader/api/v1/stats/summary"},
+		{http.MethodPut, "/koreader/api/v1/stats/sessions"},
+		{http.MethodPut, "/koreader/api/v1/progress/batch"},
+		{http.MethodGet, "/koreader/api/v1/progress/changes?since=0&limit=1"},
+		{http.MethodGet, "/koreader/api/v1/clippings/" + epubHash + "?cursor=0&limit=1"},
+	} {
+		req := firmwareRequest{Method: probe.method, Path: probe.path, Headers: map[string]string{"Accept": "application/vnd.koreader.v1+json"}}
+		if probe.method == http.MethodPut {
+			req.Body = json.RawMessage(`{}`)
+		}
+		rec := f.sendFirmware(a4, req, epubHash, "", 0)
+		assert.Equal(t, http.StatusNotFound, rec.Code, "%s %s: %s", probe.method, probe.path, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), "sync_version", probe.path)
+	}
+}
+
+// The same credential signs in to OPDS and sync, and a wrong one is refused
+// with the protocol's 401, which both firmware report as a rejected login.
+func TestCrossPoint_Auth(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+
+	auth := loadFirmwareRequest(t, "crosspoint-2.1.0-auth")
+	rec := f.sendFirmware(a4, auth, "", "", 0)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"authorized":"OK"}`, rec.Body.String())
+
+	rec = f.serve(http.MethodGet, "/koreader/users/auth", f.user.Username, a4.Credential+"x", "")
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"message"`)
+}
+
+// A KOReader Device that synced through the plugin ignores progress sync, so
+// as not to count its reading twice. Changed to CrossPoint, it has no plugin,
+// so its pushes are saved.
+func TestCrossPoint_FormerPluginDeviceSaves(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	synced := time.Now().Add(-time.Hour)
+	f.device.PluginLastSyncedAt = &synced
+	_, err := f.db.NewUpdate().Model(f.device).Column("plugin_last_synced_at").WherePK().Exec(f.ctx)
+	require.NoError(t, err)
+	crosspoint := devices.DeviceTypeCrossPoint
+	device, err := f.devices.Update(f.ctx, f.user.ID, f.device.ID, devices.UpdateDeviceOptions{DeviceType: &crosspoint})
+	require.NoError(t, err)
+
+	rec := f.sendFirmware(device, loadFirmwareRequest(t, "crosspoint-2.1.0-push"), epubHash, xpointer, 0.42)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	position, err := f.reading.RetrievePosition(f.ctx, f.user.ID, file.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.42, position.Percentage, 1e-9)
+}
+
+// A KOReader pull starts a sitting that the next push ends. A pull made
+// before the Device became a CrossPoint and back isn't the start of anything
+// pushed after, so that push records no Reading Session.
+func TestCrossPoint_TypeChangeEndsPendingSittings(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	file := f.addHandoffEPUB()
+	require.Equal(t, http.StatusOK, f.push(epubHash, betaXPointer, 0.3).Code)
+	f.agePushes()
+	require.Equal(t, http.StatusOK, f.pull(epubHash).Code)
+	f.backdatePull(f.device, epubHash, time.Hour)
+
+	for _, deviceType := range []string{devices.DeviceTypeCrossPoint, devices.DeviceTypeKOReader} {
+		_, err := f.devices.Update(f.ctx, f.user.ID, f.device.ID, devices.UpdateDeviceOptions{DeviceType: &deviceType})
+		require.NoError(t, err)
+	}
+	require.Equal(t, http.StatusOK, f.push(epubHash, betaXPointer, 0.4).Code)
+
+	assert.Empty(t, f.sessions(file))
+}

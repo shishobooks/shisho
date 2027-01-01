@@ -260,3 +260,107 @@ export const KOReaderSyncSetup = ({ device }: { device: DeviceResponse }) => {
     </div>
   );
 };
+
+// CrossPoint and CrossInk keep the OPDS server and the sync server in
+// separate settings, so each setup gives both firmwares' menu paths and the
+// same username and password.
+
+export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
+  const { user } = useAuth();
+  return (
+    <div className="space-y-4">
+      <CopyField label="OPDS Server URL" url value={opdsCatalogURL()} />
+      {user && <CopyField label="Username" value={user.username} />}
+      <CopyField label="Password" value={device.credential} />
+      <ol
+        aria-label="CrossPoint OPDS setup"
+        className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground"
+      >
+        <li>
+          On CrossPoint, go to Settings &gt; Connectivity &gt; OPDS Servers &gt;
+          Add Server. On CrossInk, go to Settings &gt; System &gt; OPDS Servers
+          &gt; Add Server.
+        </li>
+        <li>
+          Enter a Server Name, such as Shisho, and the OPDS Server URL,
+          username, and password above.
+        </li>
+        <li>
+          Open the OPDS Browser, choose Shisho, and download a book. Your books
+          come as EPUB, the only format these readers open.
+        </li>
+      </ol>
+    </div>
+  );
+};
+
+export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
+  const { user } = useAuth();
+  return (
+    <div className="space-y-4">
+      <CopyField label="Sync Server URL" url value={koreaderSyncURL()} />
+      {user && <CopyField label="Username" value={user.username} />}
+      <CopyField label="Password" value={device.credential} />
+      <ol
+        aria-label="CrossPoint sync setup"
+        className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground"
+      >
+        <li>
+          On CrossPoint, go to Settings &gt; Connectivity &gt; CrossPoint Sync.
+          On CrossInk, go to Settings &gt; System &gt; Sync Server.
+        </li>
+        <li>
+          Enter the Sync Server URL, username, and password above. They&apos;re
+          the same username and password as the OPDS server: this one Device
+          covers both.
+        </li>
+        <li>
+          Set Document Matching to Binary. With Filename, the default, Shisho
+          doesn&apos;t recognize the books it sent.
+        </li>
+        <li>
+          Leave Sync Clippings off on CrossPoint, and Reading Stats, Clippings,
+          and Bookmarks off on CrossInk. Shisho doesn&apos;t sync them, and on
+          CrossPoint, Sync Clippings stops your position syncing at all.
+        </li>
+        <li>
+          Choose Authenticate. Sign Up doesn&apos;t work here: this Device is
+          your account.
+        </li>
+        <li>
+          In a book, choose Sync Progress on CrossPoint or Sync Book on
+          CrossInk. Smart Sync, the default Sync Behavior, and Sync On Sleep
+          keep whichever position is further along. To keep one you went back
+          to, set Sync Behavior to Ask Every Time, or Ask on Conflicts on
+          CrossInk, sync, and choose Upload local progress.
+        </li>
+      </ol>
+      <p className="text-sm text-muted-foreground">
+        Shisho keeps your position from these readers but not your reading time,
+        which they don&apos;t send. See the{" "}
+        <NotWorkingLink href={`${DOCS_URL}/crosspoint`}>
+          CrossPoint and CrossInk guide
+        </NotWorkingLink>{" "}
+        for what syncs.
+      </p>
+    </div>
+  );
+};
+
+/** Both halves of a CrossPoint or CrossInk Device's setup, in order. */
+export const CrossPointSetup = ({ device }: { device: DeviceResponse }) => (
+  <div className="space-y-6">
+    <section aria-labelledby="crosspoint-opds-heading" className="space-y-3">
+      <h3 className="text-sm font-medium" id="crosspoint-opds-heading">
+        Download books
+      </h3>
+      <CrossPointOPDSSetup device={device} />
+    </section>
+    <section aria-labelledby="crosspoint-sync-heading" className="space-y-3">
+      <h3 className="text-sm font-medium" id="crosspoint-sync-heading">
+        Sync your position
+      </h3>
+      <CrossPointSyncSetup device={device} />
+    </section>
+  </div>
+);

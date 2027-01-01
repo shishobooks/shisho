@@ -97,6 +97,23 @@ func TestService_Rules(t *testing.T) {
 			want:        []delivery.Rule{},
 		},
 		{
+			name:       "a new CrossPoint follows its preset",
+			deviceType: DeviceTypeCrossPoint,
+			wantMode:   RulesModePreset,
+			want: []delivery.Rule{
+				rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypeKePub, models.FileTypeEPUB),
+				rule(models.FileTypeAZW3, models.FileTypeEPUB), rule(models.FileTypeMOBI, models.FileTypeEPUB),
+			},
+		},
+		{
+			name:        "a CrossPoint following the default keeps only its EPUB rules",
+			deviceType:  DeviceTypeCrossPoint,
+			mode:        RulesModeDefault,
+			userDefault: []delivery.Rule{rule(models.FileTypeCBZ, models.FileTypeCBZ), rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypePDF, models.FileTypePDF)},
+			wantMode:    RulesModeDefault,
+			want:        []delivery.Rule{rule(models.FileTypeEPUB, models.FileTypeEPUB)},
+		},
+		{
 			name:       "a KOReader following the default drops audiobooks, which it can't play",
 			deviceType: DeviceTypeKOReader,
 			wantMode:   RulesModeDefault,
@@ -245,6 +262,37 @@ func TestRuleOptions_KOReaderOffersNoAudiobook(t *testing.T) {
 	for _, option := range RuleOptions(DeviceTypeKOReader) {
 		assert.False(t, models.IsAudiobookFileType(option.SourceFileType), option.SourceFileType)
 	}
+}
+
+// CrossPoint and CrossInk open only EPUB, so a book with nothing that
+// reaches one isn't delivered, and a comic isn't converted to one unasked:
+// a CBZ's pages make an EPUB far larger than the reader handles well.
+func TestCrossPointPreset_DeliversOnlyEPUB(t *testing.T) {
+	t.Parallel()
+	preset := PresetRules(DeviceTypeCrossPoint)
+	only := func(fileType string) *models.Book {
+		return &models.Book{ID: 1, Files: []*models.File{{ID: 1, BookID: 1, FileType: fileType, FileRole: models.FileRoleMain}}}
+	}
+	for _, fileType := range []string{models.FileTypeEPUB, models.FileTypeKePub, models.FileTypeAZW3, models.FileTypeMOBI} {
+		result := delivery.Resolve(preset, only(fileType))
+		require.Len(t, result.Ebook, 1, fileType)
+		assert.Equal(t, models.FileTypeEPUB, result.Ebook[0].DeliveredFileType, fileType)
+	}
+	for _, fileType := range []string{models.FileTypeCBZ, models.FileTypePDF, models.FileTypeM4B} {
+		assert.Empty(t, delivery.Resolve(preset, only(fileType)).All(), fileType)
+	}
+	for _, option := range RuleOptions(DeviceTypeCrossPoint) {
+		for _, delivered := range option.DeliveredFileTypes {
+			assert.Equal(t, models.FileTypeEPUB, delivered, option.SourceFileType)
+		}
+	}
+}
+
+// CrossPoint and CrossInk download over OPDS and sync through KOReader's
+// progress sync, with no plugin.
+func TestCrossPoint_Connections(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{ConnectionOPDS, ConnectionKOReaderSync}, (&Device{DeviceType: DeviceTypeCrossPoint}).ConnectionNames())
 }
 
 // A Device following the default follows later edits to it, and stops once

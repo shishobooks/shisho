@@ -56,8 +56,20 @@ var typeRules = map[string]deviceTypeRules{
 	// for an acquisition it can't open, so an audiobook would list with
 	// nothing to download.
 	DeviceTypeKOReader: {allowed: models.EbookFileTypes},
-	DeviceTypeOPDS:     {},
-	DeviceTypeBrowser:  {},
+	// CrossPoint and CrossInk open only EPUB. A comic isn't converted for
+	// them unasked: its pages make an EPUB far larger than a Pocket reader
+	// handles well.
+	DeviceTypeCrossPoint: {
+		allowed: []string{models.FileTypeEPUB},
+		preset: []delivery.Rule{
+			{SourceFileType: models.FileTypeEPUB, DeliveredFileType: models.FileTypeEPUB},
+			{SourceFileType: models.FileTypeKePub, DeliveredFileType: models.FileTypeEPUB},
+			{SourceFileType: models.FileTypeAZW3, DeliveredFileType: models.FileTypeEPUB},
+			{SourceFileType: models.FileTypeMOBI, DeliveredFileType: models.FileTypeEPUB},
+		},
+	},
+	DeviceTypeOPDS:    {},
+	DeviceTypeBrowser: {},
 	// The Shisho app downloads Original Files of any File Type and follows
 	// no Delivery Rules (ADR 0022).
 	DeviceTypeShishoApp: {},
@@ -149,6 +161,8 @@ func TypeLabel(deviceType string) string {
 		return "Kindle"
 	case DeviceTypeKOReader:
 		return "KOReader"
+	case DeviceTypeCrossPoint:
+		return "CrossPoint or CrossInk"
 	case DeviceTypeOPDS:
 		return "OPDS app"
 	}

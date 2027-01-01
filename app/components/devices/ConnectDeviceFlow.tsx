@@ -3,6 +3,8 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
+  CrossPointSetup,
+  CrossPointSyncSetup,
   EReaderBrowserSetup,
   KoboSyncSetup,
   LoopbackWarning,
@@ -34,6 +36,7 @@ import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isNotFoundError, toastRequestError } from "@/libraries/api";
 import {
   DeviceTypeBrowser,
+  DeviceTypeCrossPoint,
   DeviceTypeKindle,
   DeviceTypeKobo,
   DeviceTypeKOReader,
@@ -61,6 +64,8 @@ const WAITING_FOR: Record<DeviceType, string> = {
   [DeviceTypeKobo]: "Sync the Kobo once you've saved the file.",
   [DeviceTypeKOReader]:
     "Restart KOReader with Wi-Fi on once the plugin is in place.",
+  [DeviceTypeCrossPoint]:
+    "Open the OPDS Browser or choose Authenticate on the reader.",
   [DeviceTypeKindle]: "Open the setup URL in the Kindle's web browser.",
   [DeviceTypeOPDS]: "Open the catalog in the reading app.",
   [DeviceTypeBrowser]: "Open the setup URL in the e-reader's web browser.",
@@ -88,6 +93,8 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
           </p>
         </div>
       );
+    case DeviceTypeCrossPoint:
+      return <CrossPointSetup device={device} />;
     case DeviceTypeOPDS:
       return <OPDSSetup device={device} />;
     default:
@@ -102,15 +109,30 @@ const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
     "Your books arrive on the Kobo each time it syncs, under My Books.",
   [DeviceTypeKindle]:
     "Bookmark the page the setup URL opened, to come back to your books.",
+  // Shown only beside its sync setup, below.
+  [DeviceTypeCrossPoint]: "Download books in the OPDS Browser.",
   [DeviceTypeOPDS]: "Browse and download your books in the reading app.",
   [DeviceTypeBrowser]:
     "Bookmark the page the setup URL opened, to come back to your books.",
   [DeviceTypeShishoApp]: "Your books are in the Shisho app.",
 };
 
-// What to do once a Device has connected. KOReader has a few things left to
-// set; the rest say where the books are.
+// What to do once a Device has connected. KOReader and CrossPoint have a few
+// things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
+  // Downloading connects it, which can come before its sync server is set,
+  // so the sync setup stays in view.
+  if (device.device_type === DeviceTypeCrossPoint) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          {CONNECTED_NEXT[device.device_type]} If you haven&apos;t yet, set up
+          the sync server so your position syncs.
+        </p>
+        <CrossPointSyncSetup device={device} />
+      </div>
+    );
+  }
   if (device.device_type !== DeviceTypeKOReader) {
     return (
       <p className="text-sm text-muted-foreground">

@@ -12,6 +12,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
+  CrossPointOPDSSetup,
+  CrossPointSyncSetup,
   EReaderBrowserSetup,
   KoboSyncSetup,
   KOReaderSyncSetup,
@@ -74,6 +76,7 @@ import {
   ConnectionKOReaderSync,
   ConnectionOPDS,
   ConnectionShishoApp,
+  DeviceTypeCrossPoint,
   ScopeAll,
   ScopeLibrary,
   ScopeList,
@@ -318,6 +321,12 @@ const CONNECTION_SETUP: Record<
   [ConnectionShishoApp]: ShishoAppSetup,
 };
 
+// CrossPoint and CrossInk have their own menus for the same connections.
+const CROSSPOINT_SETUP: Partial<typeof CONNECTION_SETUP> = {
+  [ConnectionOPDS]: CrossPointOPDSSetup,
+  [ConnectionKOReaderSync]: CrossPointSyncSetup,
+};
+
 const ConnectionSetups = ({
   device,
   connections,
@@ -326,7 +335,10 @@ const ConnectionSetups = ({
   connections: Connection[];
 }) =>
   connections.map((connection) => {
-    const Setup = CONNECTION_SETUP[connection];
+    const Setup =
+      (device.device_type === DeviceTypeCrossPoint &&
+        CROSSPOINT_SETUP[connection]) ||
+      CONNECTION_SETUP[connection];
     return (
       <div
         className="space-y-4 border-t border-border pt-4 first:border-t-0 first:pt-0"

@@ -91,12 +91,18 @@ type DeviceDeliveryRule struct {
 }
 
 const (
-	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
+	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeCrossPoint | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
 	DeviceTypeKobo     = "kobo"
 	DeviceTypeKindle   = "kindle"
 	DeviceTypeKOReader = "koreader"
-	DeviceTypeOPDS     = "opds"
-	DeviceTypeBrowser  = "browser"
+	// DeviceTypeCrossPoint is CrossPoint or CrossInk, firmware for Pocket
+	// readers, which downloads over OPDS and syncs its place through
+	// KOReader's progress sync. Its client differs from KOReader's in ways
+	// the server has to answer for (pkg/koreader), and nothing in a request
+	// tells the two apart, so the Device's type says which it is.
+	DeviceTypeCrossPoint = "crosspoint"
+	DeviceTypeOPDS       = "opds"
+	DeviceTypeBrowser    = "browser"
 	// DeviceTypeShishoApp is one installation of the Shisho app, made by
 	// signing in from the app, never on the web. It has no scope or
 	// Delivery Rules: it reaches every Library its owner can (ADR 0022).
