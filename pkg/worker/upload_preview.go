@@ -125,25 +125,14 @@ func newFile(f *models.File) int {
 // UploadCover is the cover importing req's File fileID would give it: one
 // beside the path it would be placed at, else the one its parser reads.
 func (w *Worker) UploadCover(ctx context.Context, req uploads.PreviewRequest, fileID int) ([]byte, string, error) {
-	library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{ID: &req.LibraryID})
-	if err != nil {
-		return nil, "", err
-	}
-	bookExists := req.TargetBookID != 0
 	for _, pf := range req.Files {
 		if pf.ID != fileID {
-			if !pf.Supplement && pf.JoinFileID == 0 {
-				bookExists = true
-			}
 			continue
 		}
 		if pf.Supplement || pf.JoinFileID != 0 {
 			return nil, "", nil
 		}
 		path := pf.Tracks[0].Path
-		if bookExists && classifiedAsSupplement(w, path, library) {
-			return nil, "", nil
-		}
 		if existing := fileutils.CoverExistsWithBaseName(filepath.Dir(path), filepath.Base(path)+".cover"); existing != "" {
 			data, err := os.ReadFile(existing)
 			if err != nil {
@@ -159,15 +148,6 @@ func (w *Worker) UploadCover(ctx context.Context, req uploads.PreviewRequest, fi
 		return data, mimeType, nil
 	}
 	return nil, "", nil
-}
-
-// classifiedAsSupplement reports whether importing a main file at path
-// into a Book that exists makes it a supplement first, as a PDF named like
-// a map is, which keeps it from the Book's fields and from a cover.
-func classifiedAsSupplement(w *Worker, path string, library *models.Library) bool {
-	return models.FileTypeForPath(path) == models.FileTypePDF &&
-		!isLibraryRoot(filepath.Dir(path), libraryRoots(library)) &&
-		looksLikePDFSupplement(filepath.Base(path), w.config.PDFSupplementFilenames)
 }
 
 // parsePreviewFile reads pf's held files as the import reads them at the
@@ -253,23 +233,16 @@ func (p *uploadPreview) mainFile(ctx context.Context, book *models.Book, pf uplo
 	} else if info, err := os.Stat(pf.Tracks[0].Held); err == nil {
 		file.FilesizeBytes = info.Size()
 	}
-	// One that looks like a map beside the Book's other files is read as a
-	// supplement, then made a main file once imported.
-	classified := bookKnown && classifiedAsSupplement(w, path, p.library)
-	if classified {
-		file.FileRole = models.FileRoleSupplement
-	} else {
-		coverBase := filepath.Base(path) + ".cover"
-		if existing := fileutils.CoverExistsWithBaseName(filepath.Dir(path), coverBase); existing != "" {
-			name, mimeType, source := filepath.Base(existing), fileutils.MimeTypeFromExtension(filepath.Ext(existing)), models.DataSourceExistingCover
-			file.CoverImageFilename, file.CoverMimeType, file.CoverSource = &name, &mimeType, &source
-		} else if data, mimeType, ext := parsedCover(metadata); data != nil {
-			name, source := coverBase+ext, metadata.SourceForField("cover")
-			file.CoverImageFilename, file.CoverMimeType, file.CoverSource = &name, &mimeType, &source
-		}
-		if metadata != nil && metadata.CoverPage != nil {
-			file.CoverPage = metadata.CoverPage
-		}
+	coverBase := filepath.Base(path) + ".cover"
+	if existing := fileutils.CoverExistsWithBaseName(filepath.Dir(path), coverBase); existing != "" {
+		name, mimeType, source := filepath.Base(existing), fileutils.MimeTypeFromExtension(filepath.Ext(existing)), models.DataSourceExistingCover
+		file.CoverImageFilename, file.CoverMimeType, file.CoverSource = &name, &mimeType, &source
+	} else if data, mimeType, ext := parsedCover(metadata); data != nil {
+		name, source := coverBase+ext, metadata.SourceForField("cover")
+		file.CoverImageFilename, file.CoverMimeType, file.CoverSource = &name, &mimeType, &source
+	}
+	if metadata != nil && metadata.CoverPage != nil {
+		file.CoverPage = metadata.CoverPage
 	}
 	if metadata != nil {
 		if metadata.Duration > 0 {
@@ -286,7 +259,7 @@ func (p *uploadPreview) mainFile(ctx context.Context, book *models.Book, pf uplo
 		file.WordCount = metadata.WordCount
 	}
 	book.Files = append(book.Files, file)
-	if !classified && p.ownerID == 0 {
+	if p.ownerID == 0 {
 		p.ownerID = file.ID
 	}
 
@@ -296,7 +269,6 @@ func (p *uploadPreview) mainFile(ctx context.Context, book *models.Book, pf uplo
 			return nil, err
 		}
 	}
-	file.FileRole = models.FileRoleMain
 	return book, nil
 }
 

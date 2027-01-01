@@ -484,6 +484,22 @@ func TestUpload_LooseSupplementPDFMadeMainStaysMain(t *testing.T) {
 	// user made it.
 	resp = f.sendAll(resp, sources[2])
 	assert.False(t, file(t, resp, "Supplement.pdf").Supplement)
+
+	// Added, it's a main file read as one, with its cover and pages, as
+	// the preview said.
+	preview, added := f.previewThenAdd(resp)
+	for name, b := range map[string]*models.Book{"preview": preview, "added": added} {
+		var pdf *models.File
+		for _, lf := range b.Files {
+			if lf.FileType == models.FileTypePDF {
+				pdf = lf
+			}
+		}
+		require.NotNil(t, pdf, name)
+		assert.Equal(t, models.FileRoleMain, pdf.FileRole, name)
+		assert.NotNil(t, pdf.CoverImageFilename, "%s: its cover", name)
+		assert.NotNil(t, pdf.PageCount, "%s: its pages", name)
+	}
 }
 
 func TestUpload_SupplementPDFMovedIntoABookBecomesOne(t *testing.T) {

@@ -94,11 +94,6 @@ func (w *Worker) ImportUpload(ctx context.Context, libraryID int, path string, o
 	if result == nil || result.File == nil || result.Book == nil {
 		return 0, 0, errors.Errorf("%s wasn't imported", path)
 	}
-	if result.File.FileRole == models.FileRoleSupplement {
-		if err := w.bookService.PromoteSupplementToMain(ctx, result.File.ID); err != nil {
-			return 0, 0, err
-		}
-	}
 	return result.File.ID, result.Book.ID, nil
 }
 

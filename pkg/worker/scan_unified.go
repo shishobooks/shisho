@@ -2978,9 +2978,12 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	// pattern + on-disk siblings. Only applies to PDFs in directory-based
 	// books — root-level PDFs always stay main here. Root-level supplement
 	// linking is handled later in the function via discoverRootLevelSupplements
-	// (basename-prefix matching against the main file).
+	// (basename-prefix matching against the main file). An Upload adding
+	// files has already chosen which are supplements, and adds those as
+	// supplements itself, so a file it adds as a main file stays one.
 	classifyAsSupplement := false
-	if fileType == models.FileTypePDF && !isRootLevelFile && looksLikePDFSupplement(filepath.Base(path), w.config.PDFSupplementFilenames) {
+	if fileType == models.FileTypePDF && !isRootLevelFile && uploadImportFrom(ctx) == nil &&
+		looksLikePDFSupplement(filepath.Base(path), w.config.PDFSupplementFilenames) {
 		// Reuse-existing-book optimization: if a book row already lives at
 		// this bookPath, another file in this directory was already imported.
 		// scanFileCreateNew only runs for files not yet in the DB, so the
