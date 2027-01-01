@@ -57,4 +57,46 @@ describe("CoverViewer", () => {
     expect(screen.getByText("Fit")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Side by side/ })).toBeNull();
   });
+
+  it("gives no size for a page, which is drawn at whatever size is asked", async () => {
+    render(
+      <CoverViewer
+        images={[{ ...images[0], page: true }, images[1]]}
+        onOpenChange={() => {}}
+        title="Dune"
+      />,
+    );
+    for (const alt of ["Dune current cover", "Dune new cover"]) {
+      const img = screen.getByAltText(alt);
+      Object.defineProperty(img, "naturalWidth", { value: 792 });
+      Object.defineProperty(img, "naturalHeight", { value: 1024 });
+      fireEvent.load(img);
+    }
+    expect(screen.getAllByText("792 × 1024")).toHaveLength(1);
+  });
+
+  it("zooms toward the point clicked", () => {
+    render(
+      <CoverViewer images={[images[0]]} onOpenChange={() => {}} title="Dune" />,
+    );
+    const img = screen.getByAltText("Dune current cover");
+    const box = img.closest("[data-zoom-box]") as HTMLElement;
+    expect(box).not.toBeNull();
+    // The box is 400 × 600 at the window's corner. The image fits its
+    // height, centered, until zoomed to twice that.
+    box.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+    img.getBoundingClientRect = () => {
+      const zoomed = img.style.height !== "";
+      return zoomed
+        ? new DOMRect(-box.scrollLeft, -box.scrollTop, 800, 1200)
+        : new DOMRect(100, 0, 200, 600);
+    };
+    // A quarter of the way across the image and halfway down.
+    fireEvent.click(img, { clientX: 150, clientY: 300, detail: 1 });
+    expect(screen.getByText("2×")).toBeInTheDocument();
+    // That point, now 200 across and 600 down the image, stays under the
+    // pointer.
+    expect(box.scrollLeft).toBe(50);
+    expect(box.scrollTop).toBe(300);
+  });
 });

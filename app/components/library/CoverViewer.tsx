@@ -1,5 +1,11 @@
 import { ChevronLeft, ZoomIn, ZoomOut } from "lucide-react";
-import { useState } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -16,17 +22,30 @@ export interface CoverViewerImage {
   label: string;
   src: string;
   alt: string;
-  /** A CBZ or PDF page, drawn on white as the page is. */
+  /**
+   * A CBZ or PDF page, drawn on white as the page is. It has no size of
+   * its own to show, as it's drawn at whatever size is asked for.
+   */
   page?: boolean;
 }
 
 const MAX_ZOOM = 4;
 
 /**
+ * A point of the image, as fractions of its width and height, to keep at
+ * a point of the box it scrolls in, in pixels from the box's corner.
+ */
+type ZoomAnchor = { x: number; y: number; boxX: number; boxY: number };
+
+const clamp = (n: number) => Math.min(1, Math.max(0, n));
+
+/**
  * A cover shown as large as the window allows, with zoom. Given more than
  * one, as a cover now and the one a match brings, it shows them side by
- * side with their sizes in pixels, and clicking one zooms into it. Open
- * while mounted, so each opening starts afresh.
+ * side with their sizes in pixels, and clicking one zooms into it. Zooming
+ * keeps the point clicked under the pointer, or the middle of the view
+ * from the buttons. Open while mounted, so each opening starts afresh, and
+ * focus goes back to what had it on opening.
  */
 const CoverViewer = ({
   title,
@@ -43,8 +62,54 @@ const CoverViewer = ({
   const [focused, setFocusedState] = useState<number | null>(() =>
     images.length > 1 ? (start ?? null) : 0,
   );
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoomState] = useState(1);
   const [sizes, setSizes] = useState<Record<string, string>>({});
+  // Opened without a trigger, Radix would leave focus on the page.
+  const [opener] = useState<RefObject<HTMLElement | null>>(() => ({
+    current:
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null,
+  }));
+  const box = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const anchor = useRef<ZoomAnchor | null>(null);
+  // The anchor at a point of the box, in the window's pixels: the middle
+  // of the box when there's none.
+  const anchorAt = (clientX?: number, clientY?: number) => {
+    if (!box.current || !image.current) return null;
+    const b = box.current.getBoundingClientRect();
+    const i = image.current.getBoundingClientRect();
+    const px = clientX ?? b.left + b.width / 2;
+    const py = clientY ?? b.top + b.height / 2;
+    return {
+      x: i.width ? clamp((px - i.left) / i.width) : 0.5,
+      y: i.height ? clamp((py - i.top) / i.height) : 0.5,
+      boxX: px - b.left,
+      boxY: py - b.top,
+    };
+  };
+  const setZoom = (next: number, at: ZoomAnchor | null = anchorAt()) => {
+    anchor.current = next > 1 ? at : null;
+    setZoomState(next);
+  };
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    if (!a || !box.current || !image.current) return;
+    const b = box.current.getBoundingClientRect();
+    const i = image.current.getBoundingClientRect();
+    box.current.scrollLeft += i.left + a.x * i.width - (b.left + a.boxX);
+    box.current.scrollTop += i.top + a.y * i.height - (b.top + a.boxY);
+  }, [zoom]);
+  const zoomAtPointer = (e: MouseEvent) => {
+    if (zoom > 1) {
+      setZoom(1);
+      return;
+    }
+    // From the keyboard, the middle of the view.
+    setZoom(2, e.detail ? anchorAt(e.clientX, e.clientY) : anchorAt());
+  };
   const setFocused = (i: number | null) => {
     setFocusedState(i);
     setZoom(1);
@@ -52,6 +117,7 @@ const CoverViewer = ({
   const one = focused !== null ? images[focused] : undefined;
   const measured =
     (img: CoverViewerImage) => (e: { currentTarget: HTMLImageElement }) => {
+      if (img.page) return;
       const el = e.currentTarget;
       setSizes((s) => ({
         ...s,
@@ -60,7 +126,10 @@ const CoverViewer = ({
     };
   return (
     <Dialog onOpenChange={onOpenChange} open>
-      <DialogContent className="max-h-[95vh] w-[min(95vw,72rem)] max-w-none sm:max-w-none">
+      <DialogContent
+        className="max-h-[95vh] w-[min(95vw,72rem)] max-w-none sm:max-w-none"
+        returnFocusRef={opener}
+      >
         <DialogHeader>
           <DialogTitle className="break-words">
             {title}
@@ -101,7 +170,7 @@ const CoverViewer = ({
                   <Button
                     aria-label="Zoom out"
                     disabled={zoom <= 1}
-                    onClick={() => setZoom((z) => Math.max(1, z - 1))}
+                    onClick={() => setZoom(Math.max(1, zoom - 1))}
                     size="icon-sm"
                     variant="ghost"
                   >
@@ -113,7 +182,7 @@ const CoverViewer = ({
                   <Button
                     aria-label="Zoom in"
                     disabled={zoom >= MAX_ZOOM}
-                    onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + 1))}
+                    onClick={() => setZoom(Math.min(MAX_ZOOM, zoom + 1))}
                     size="icon-sm"
                     variant="ghost"
                   >
@@ -130,6 +199,8 @@ const CoverViewer = ({
                     ? "overflow-auto"
                     : "flex items-center justify-center overflow-hidden",
                 )}
+                data-zoom-box
+                ref={box}
               >
                 <Button
                   aria-label={zoom === 1 ? "Zoom in" : "Zoom out"}
@@ -142,7 +213,7 @@ const CoverViewer = ({
                         // so a wider one scrolls from its left edge.
                         "block w-max min-w-full cursor-zoom-out",
                   )}
-                  onClick={() => setZoom((z) => (z === 1 ? 2 : 1))}
+                  onClick={zoomAtPointer}
                   variant="unstyled"
                 >
                   <img
@@ -155,6 +226,7 @@ const CoverViewer = ({
                       one.page && "bg-white",
                     )}
                     onLoad={measured(one)}
+                    ref={image}
                     src={one.src}
                     style={zoom > 1 ? { height: `${zoom * 75}vh` } : undefined}
                   />

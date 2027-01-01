@@ -83,15 +83,37 @@ func (r *review) metadataOrder(b *models.UploadBook) func(x, y *models.UploadFil
 }
 
 // chosenDetails is the file the user chose to set a Book's details, nil
-// when they chose none or it no longer can, as once it's a supplement.
+// when they chose none or it no longer can, as once it's a supplement. A
+// Track chosen stands for its audiobook, so it's the audiobook's first
+// Track now, whatever order its Tracks were put in since.
 func (r *review) chosenDetails(b *models.UploadBook) *int {
 	if b.DetailsFileID == nil {
 		return nil
 	}
-	if slices.ContainsFunc(r.detailsFiles(b), func(f *models.UploadFile) bool { return f.ID == *b.DetailsFileID }) {
-		return b.DetailsFileID
+	chosen := *b.DetailsFileID
+	for _, a := range r.audiobooksOf(b.ID) {
+		if tracks := r.tracks(a); slices.ContainsFunc(tracks, func(f *models.UploadFile) bool { return f.ID == chosen }) {
+			chosen = tracks[0].ID
+		}
+	}
+	if slices.ContainsFunc(r.detailsFiles(b), func(f *models.UploadFile) bool { return f.ID == chosen }) {
+		return &chosen
 	}
 	return nil
+}
+
+// detailsChoice is chosenDetails as adding a Book finds it: a Track chosen
+// is its audiobook's first Track.
+func detailsChoice(chosen *int, plans []audioPlan) *int {
+	if chosen == nil {
+		return nil
+	}
+	for _, p := range plans {
+		if slices.ContainsFunc(p.tracks, func(f *models.UploadFile) bool { return f.ID == *chosen }) {
+			return &p.tracks[0].ID
+		}
+	}
+	return chosen
 }
 
 // detailsOrder is detailsOrder for one of the review's Books.

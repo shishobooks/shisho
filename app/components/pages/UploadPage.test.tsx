@@ -3276,6 +3276,60 @@ describe("UploadPage metadata", () => {
     expect(within(pdf).queryByRole("img", { name: "Accepted" })).toBeNull();
   });
 
+  it("compares a PDF's cover page with the new one as pages, undimmed", async () => {
+    const { found, upload, matches, preview } = epubAndPdf();
+    matches[1] = {
+      ...matches[1],
+      reviewed: true,
+      results: { results: [{ ...found, cover_page: 2 }], total_plugins: 1 },
+    };
+    const pdfPreview = {
+      ...preview,
+      files: [
+        preview.files[0],
+        {
+          ...preview.files[1],
+          cover_image_filename: "dune.pdf.cover.jpg",
+          cover_page: 0,
+          page_count: 10,
+        },
+      ],
+    };
+    const { user } = renderPage({
+      upload,
+      uploadOptions: identifying,
+      get: (path) =>
+        path === "/uploads/current/matches"
+          ? matches
+          : path === "/uploads/current/books/1/preview"
+            ? pdfPreview
+            : undefined,
+    });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Compare each file" }));
+    const pdf = screen.getByRole("region", { name: "PDF" });
+    const now = within(pdf).getByRole("button", {
+      name: "View the PDF's current cover larger",
+    });
+    // Drawn as it is, as Identify draws it.
+    expect(now).not.toHaveClass("opacity-60");
+
+    await user.click(now);
+    const viewer = screen.getByRole("dialog", { name: /^Dune · PDF/ });
+    await user.click(
+      within(viewer).getByRole("button", { name: /Side by side/ }),
+    );
+    expect(within(viewer).getByAltText("PDF current cover")).toHaveAttribute(
+      "src",
+      expect.stringMatching(/\/files\/2\/pages\/0\?/),
+    );
+    expect(within(viewer).getByAltText("PDF new cover")).toHaveAttribute(
+      "src",
+      expect.stringMatching(/\/files\/2\/pages\/2\?/),
+    );
+  });
+
   it("starts Review on the first file not accepted, found or not, and keeps its search", async () => {
     const { found, upload, matches, preview } = epubAndPdf();
     const { user } = renderPage({

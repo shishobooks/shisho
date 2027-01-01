@@ -178,6 +178,11 @@ type FileView = {
   label: string;
   payload?: PluginApplyPayload;
   currentCover?: string;
+  /**
+   * The current cover as large as the viewer shows it: its page, drawn as
+   * the new one is, when the match brings a page.
+   */
+  currentCoverLarge?: string;
   newCover?: string;
   /** The new cover as large as the viewer shows it. */
   newCoverLarge?: string;
@@ -224,6 +229,12 @@ const useFileViews = ({
         currentCover: file?.cover_image_filename
           ? fileCoverUrl(file)
           : undefined,
+        currentCoverLarge:
+          file?.cover_image_filename &&
+          fields.cover_page != null &&
+          file.cover_page != null
+            ? pageUrl(file, file.cover_page, pageThumbnailSize(VIEWER_COVER_PX))
+            : undefined,
         newCover: payload
           ? payloadCover(file, payload, pageUrl, TABLE_COVER_PX)
           : undefined,
@@ -583,7 +594,6 @@ const Thumb = ({
   src,
   label,
   page,
-  muted,
   stored,
   className,
   onOpen,
@@ -591,7 +601,6 @@ const Thumb = ({
   src?: string;
   label: string;
   page?: boolean;
-  muted?: boolean;
   /** A cover the server keeps, asked for as a thumbnail its box's size. */
   stored?: boolean;
   className: string;
@@ -602,7 +611,6 @@ const Thumb = ({
       aria-label={`View the ${label} larger`}
       className={cn(
         "block shrink-0 cursor-zoom-in overflow-hidden rounded-sm border bg-muted transition hover:ring-2 hover:ring-primary/50",
-        muted && "opacity-60 hover:opacity-100",
         className,
       )}
       onClick={() => onOpen(src)}
@@ -1186,8 +1194,9 @@ const FileCompare = ({
       ? [
           {
             label: view.newCover ? "Current" : "Cover",
-            src: view.currentCover,
+            src: view.currentCoverLarge ?? view.currentCover,
             alt: `${view.label} current cover`,
+            page: !!view.currentCoverLarge,
           },
         ]
       : []),
@@ -1278,7 +1287,6 @@ const FileCompare = ({
                 <Thumb
                   className={cover}
                   label={`${view.label}'s current cover`}
-                  muted={!!view.newCover}
                   onOpen={() => onCover(images, 0)}
                   src={view.currentCover}
                   stored

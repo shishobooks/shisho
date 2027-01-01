@@ -398,7 +398,7 @@ func (s *Service) addBook(ctx context.Context, upload *models.Upload, book *mode
 		opts.ReadFolderAs = readFolderAs
 		return s.addFile(ctx, f, folder, lib, target, keep[f.ID], taken, &bookID, claim, opts)
 	}
-	order := detailsOrder(lib.CoverAspectRatio, book.DetailsFileID)
+	order := detailsOrder(lib.CoverAspectRatio, detailsChoice(book.DetailsFileID, plans))
 	ebooks, audio, supplements := importOrder(files, plans, order)
 	for _, f := range ebooks {
 		if err := addOne(f, ImportOptions{}); err != nil {

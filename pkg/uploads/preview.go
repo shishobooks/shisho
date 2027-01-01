@@ -191,7 +191,7 @@ func (s *Service) previewRequest(ctx context.Context, user *models.User, upload 
 		}
 		return PreviewTrack{ID: -f.ID, Held: s.placements(f)[0].held, Path: final, UpdatedAt: f.UpdatedAt}, nil
 	}
-	ebooks, audio, supplements := importOrder(files, plans, detailsOrder(aspect, adding.DetailsFileID))
+	ebooks, audio, supplements := importOrder(files, plans, detailsOrder(aspect, detailsChoice(adding.DetailsFileID, plans)))
 	for _, f := range ebooks {
 		t, err := track(f)
 		if err != nil {

@@ -2119,10 +2119,23 @@ describe("IdentifyReviewForm component", () => {
       result: makeResult({ cover_page: 2 }),
     });
 
-    await user.click(screen.getByRole("button", { name: "Compare covers" }));
+    const compare = screen.getByRole("button", { name: "Compare covers" });
+    await user.click(compare);
     const viewer = screen.getByRole("dialog", { name: "Some Title" });
-    expect(within(viewer).getByAltText("Current cover")).toBeInTheDocument();
-    expect(within(viewer).getByAltText("New cover")).toBeInTheDocument();
+    // Both pages as the reader renders them, not the cover made on import
+    // beside a page.
+    expect(within(viewer).getByAltText("Current cover")).toHaveAttribute(
+      "src",
+      expect.stringMatching(/\/page\/0\?/),
+    );
+    expect(within(viewer).getByAltText("New cover")).toHaveAttribute(
+      "src",
+      expect.stringMatching(/\/page\/2\?/),
+    );
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Some Title" })).toBeNull();
+    expect(compare).toHaveFocus();
   });
 
   it("says there is nothing to change when the result matches the book", async () => {

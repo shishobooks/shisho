@@ -503,12 +503,19 @@ export function IdentifyReviewForm({
     currentCoverPage,
     isPageBasedCoverChoice,
   } = cover;
-  // The covers side by side, large; a page as a large thumbnail.
+  // The covers side by side, large; a page as a large thumbnail. The
+  // current cover's page is drawn as the new one is, not as the cover made
+  // from it on import, so the two compare alike.
   const [comparingCovers, setComparingCovers] = useState(false);
   const newCoverLargeUrl =
     file && isPageBasedCoverChoice && newCoverPage != null
       ? filePageUrl(file, newCoverPage, pageThumbnailSize(1024))
       : newCoverPreviewUrl;
+  const currentCoverIsPage = isPageBasedCoverChoice && currentCoverPage != null;
+  const currentCoverLargeUrl =
+    file && currentCoverIsPage
+      ? filePageUrl(file, currentCoverPage, pageThumbnailSize(1024))
+      : currentCoverUrl;
   const currentCover = useImageDimensions(
     isPageBasedCoverChoice ? undefined : currentCoverUrl,
   );
@@ -1737,8 +1744,9 @@ export function IdentifyReviewForm({
                     images={[
                       {
                         label: "Current",
-                        src: currentCoverUrl,
+                        src: currentCoverLargeUrl ?? currentCoverUrl,
                         alt: "Current cover",
+                        page: currentCoverIsPage,
                       },
                       {
                         label: "New",
