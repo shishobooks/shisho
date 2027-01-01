@@ -814,24 +814,24 @@ func TestUpload_SupplementsOfAFileWaitingForItsBookWaitWithIt(t *testing.T) {
 	sources := []source{
 		{path: dune(t, src), folder: "Books"},
 		{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Other"},
-		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Other"},
+		{path: writeFile(t, src, "Notes.lit", "a LIT file"), folder: "Other"},
 	}
 	resp := f.create(sources...)
 	f.sendAll(resp, sources[0])
-	release := f.addHeldArriving("Dune (Ace).epub", "Map.pdf")
-	// Another edition and its folder's map arrive while the first is
-	// being added: the edition waits for it, and the map for the edition.
+	release := f.addHeldArriving("Dune (Ace).epub", "Notes.lit")
+	// Another edition and its folder's notes arrive while the first is
+	// being added: the edition waits for it, and the notes for the edition.
 	f.send(file(t, f.current(), "Dune (Ace).epub"), sources[1].path, 1<<20)
-	f.send(file(t, f.current(), "Map.pdf"), sources[2].path, 1<<20)
+	f.send(file(t, f.current(), "Notes.lit"), sources[2].path, 1<<20)
 	f.readyWhileAdding("Dune (Ace).epub")
-	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	assert.Nil(t, f.readyWhileAdding("Notes.lit").UploadBookID)
 	release()
 	f.service().Wait()
 
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	resp = f.current()
-	ace, m := file(t, resp, "Dune (Ace).epub"), file(t, resp, "Map.pdf")
+	ace, m := file(t, resp, "Dune (Ace).epub"), file(t, resp, "Notes.lit")
 	require.NotNil(t, m.UploadBookID)
 	assert.True(t, m.Supplement)
 	assert.Equal(t, ace.UploadBookID, m.UploadBookID)
@@ -845,24 +845,24 @@ func TestUpload_AFolderFileWaitsForAnotherOfItsBooksFilesBeingAdded(t *testing.T
 	sources := []source{
 		{path: dune(t, src), folder: "Dune"},
 		{path: testgen.GenerateEPUB(t, src, "Dune (Ace).epub", testgen.EPUBOptions{Title: "Dune", Authors: []string{"Frank Herbert"}, Description: "Another edition"}), folder: "Dune"},
-		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+		{path: writeFile(t, src, "Notes.lit", "a LIT file"), folder: "Dune"},
 	}
 	resp := f.create(sources...)
 	f.sendAll(resp, sources[0])
-	f.addArriving("Dune (Ace).epub", "Map.pdf")
+	f.addArriving("Dune (Ace).epub", "Notes.lit")
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	// The other edition joins the Book added, and is being added to it
-	// when the map arrives.
+	// when the notes arrive.
 	f.sendAll(f.current(), sources[1])
-	release := f.addHeldArriving("Map.pdf")
-	f.send(file(t, f.current(), "Map.pdf"), sources[2].path, 1<<20)
-	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	release := f.addHeldArriving("Notes.lit")
+	f.send(file(t, f.current(), "Notes.lit"), sources[2].path, 1<<20)
+	assert.Nil(t, f.readyWhileAdding("Notes.lit").UploadBookID)
 	release()
 	f.service().Wait()
 
 	resp = f.current()
-	m := file(t, resp, "Map.pdf")
+	m := file(t, resp, "Notes.lit")
 	require.NotNil(t, m.UploadBookID)
 	assert.True(t, m.Supplement)
 	assert.Equal(t, &books[0].ID, bookByID(t, resp, *m.UploadBookID).TargetBookID)
@@ -1002,7 +1002,9 @@ func (f *fixture) putBack(names ...string) uploads.UploadResponse {
 }
 
 // readyWhileAdding waits for the file named name to be checked while a Book
-// is held mid-add, when Wait would wait for the held Book too.
+// is held mid-add, when Wait would wait for the held Book too. Give it a
+// file that's quick to check, not a PDF, whose check under -race can take
+// longer than the wait.
 func (f *fixture) readyWhileAdding(name string) uploads.UploadFileResponse {
 	f.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -1085,22 +1087,22 @@ func TestUpload_AFolderFileCheckedWhileItsBookIsAddedJoinsIt(t *testing.T) {
 	src := t.TempDir()
 	sources := []source{
 		{path: dune(t, src), folder: "Dune"},
-		{path: testgen.GeneratePDF(t, src, "Map.pdf", testgen.PDFOptions{}), folder: "Dune"},
+		{path: writeFile(t, src, "Notes.lit", "a LIT file"), folder: "Dune"},
 	}
 	resp := f.create(sources...)
 	f.send(file(t, resp, "Dune.epub"), sources[0].path, 1<<20)
 	f.service().Wait()
-	release := f.addHeldArriving("Map.pdf")
-	// The map arrives and is checked while the Book is being added, and
-	// waits for it.
-	f.send(file(t, f.current(), "Map.pdf"), sources[1].path, 1<<20)
-	assert.Nil(t, f.readyWhileAdding("Map.pdf").UploadBookID)
+	release := f.addHeldArriving("Notes.lit")
+	// The notes arrive and are checked while the Book is being added, and
+	// wait for it.
+	f.send(file(t, f.current(), "Notes.lit"), sources[1].path, 1<<20)
+	assert.Nil(t, f.readyWhileAdding("Notes.lit").UploadBookID)
 	release()
 	f.service().Wait()
 	books := f.libraryBooks()
 	require.Len(t, books, 1)
 	resp = f.current()
-	m := file(t, resp, "Map.pdf")
+	m := file(t, resp, "Notes.lit")
 	require.NotNil(t, m.UploadBookID)
 	assert.True(t, m.Supplement)
 	for _, b := range resp.Books {
