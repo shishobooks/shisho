@@ -6,10 +6,9 @@ This directory holds everything that turns a Shisho release into the read-only P
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Dockerfile`                    | Derived image: `FROM ghcr.io/shishobooks/shisho:<release>` plus the Demo Corpus copied in, with `DEMO_MODE=true`.  |
 | `fly.toml`                      | Fly.io app config: one `shared-cpu-1x` 512 MB Machine that suspends when idle.                                     |
-| `docker-compose.yml`            | Authoring setup: the pinned release image without Demo Mode, mounted on a local corpus clone.                      |
 | `../.github/workflows/demo.yml` | Deploys when the Release workflow calls it, on manual dispatch, and when the corpus repository pushes to `master`. |
 
-The media, covers, sidecars, prepared database, and credits live in the separate data repository [`shishobooks/demo-corpus`](https://github.com/shishobooks/demo-corpus). Media never enters this repository. The vocabulary (Demo Mode, Public Demo, Demo Corpus) is defined in `CONTEXT.md`, and the full specification is issue #473.
+The media, covers, sidecars, prepared database, and credits live in the separate data repository [`shishobooks/demo-corpus`](https://github.com/shishobooks/demo-corpus), along with everything for authoring them: the authoring Compose file pinned to the release the database is migrated to, the build script, and the authoring loop in its `README.md`. Corpus changes, release bumps included, need no change here. Media never enters this repository. The vocabulary (Demo Mode, Public Demo, Demo Corpus) is defined in `CONTEXT.md`, and the full specification is issue #473.
 
 ## How a deploy works
 
@@ -19,25 +18,6 @@ The media, covers, sidecars, prepared database, and credits live in the separate
 4. `flyctl deploy` builds `demo/Dockerfile` on Fly's remote builder with the corpus in the build context and rolls the single Machine. The multi-arch manifest tag carries no `v` prefix (`0.0.51`, not `v0.0.51`), so the workflow strips it. Nothing is downloaded at Machine start; the database and media are already in the image.
 
 Demo Mode itself (write-rejecting middleware, skipped workers and plugins, hidden downloads) is application behavior. See `docs/agents/backend/demo-mode.md` and `website/docs/configuration.md`.
-
-## Authoring and updating the corpus
-
-The database is authored with Shisho itself. Nothing scans at demo startup, so whatever you commit is exactly what visitors see.
-
-1. Clone the corpus next to this repository: `git clone https://github.com/shishobooks/demo-corpus.git ../demo-corpus`. The Compose default resolves `../../demo-corpus` from `demo/`, so if it lives elsewhere, or you are working from a worktree, export `DEMO_CORPUS_DIR` with an absolute path before the next step. Otherwise Docker creates empty `library/` and `config/` directories in the wrong place and the instance starts with nothing in it.
-2. Start the authoring instance: `docker compose -f demo/docker-compose.yml up`. This runs the release pinned in the Compose file without Demo Mode, with the corpus `library/` mounted at `/media` and its `config/` at `/config`. Open `http://localhost:5173`. While the container runs, read and change the database only through the instance (the UI or its API), never with `sqlite3` or another client on the host. SQLite's locks and its shared-memory index don't cross Docker Desktop's file sharing, so a host client can't see the container's connection, checkpoints the write-ahead log on exit, and corrupts the database. Stop the container first; a copy of `config/shisho.db` is safe to inspect at any time.
-3. First time only (the corpus already ships a prepared database, so this only applies to a rebuild from scratch):
-   - Complete setup with the throwaway admin credential recorded in the corpus `CORPUS.md`. The database is public, so never use a real password.
-   - Create one library at `/media` with file organization enabled and let the scan finish.
-   - Create user `demo` with the Viewer role and password `shishodemo`, without requiring a password reset. Sign in as `demo` once to confirm the login lands on the library rather than a forced password change.
-4. Curate metadata, series, genres, tags, and descriptions in the UI. Every Book description must end with a one-line credit and license so attribution is visible without leaving the app. Comic issues and episodes are one Book each inside their Series. CBZ covers come from a page inside the archive and cannot be uploaded: to give a comic a proper portrait cover, put the cover image in as the first page (the corpus build script composes one for Pepper&Carrot) and pick it in the cover page selector. To add or replace works, put the files under `library/` (one directory per Book) while the instance runs, wait for the library monitor to import them, and add the work to `CORPUS.md` and `build-corpus.sh`. Avoid a full library scan, which the Compose file disables on a schedule: it re-reads every file whose size or modification time differs from the database. After a fresh clone or checkout that is every file, so a release that reads a format differently can change curated Books. If one runs, check the affected Books in the UI and correct them there before committing. Reverting sidecars alone does not undo it, because the curated values live in `config/shisho.db`.
-5. Stop the container so SQLite checkpoints its write-ahead log (`sqlite3 config/shisho.db 'PRAGMA wal_checkpoint(TRUNCATE)'` makes sure).
-6. Regenerate the `demo` user's sample reading history with `cd reading-history && go run .` in the corpus clone. It replaces whatever reading that user has with the history in its `plan.go`, so rerun it after the library changes, and change the plan rather than reading in the authoring instance. The dates it writes don't need to be current: Demo Mode moves every date in the database at startup and each day after, so that the latest reading falls on yesterday.
-7. Commit and push the corpus repository. `config/cache/` is gitignored; commit `config/shisho.db`, `library/`, covers, and sidecars. The push to `master` sends a `repository_dispatch` to this repository, which redeploys the demo.
-
-When a new Shisho release changes the schema, bump `SHISHO_VERSION` in `docker-compose.yml` and repeat the loop; the demo runs pending migrations at startup, but committing an already-migrated database keeps Machine cold starts short.
-
-Do not add supplements to the corpus. The generated download route serves supplements as originals, and only works that are freely redistributable belong in the demo.
 
 ## Redeploying manually
 
