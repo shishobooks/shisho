@@ -379,3 +379,39 @@ func TestDownloadCoverFromURL_UnsupportedScheme(t *testing.T) {
 	assert.False(t, ok, "should reject non-http/https scheme")
 	assert.Nil(t, md.CoverData, "CoverData should remain nil")
 }
+
+// A cover URL the plugin isn't allowed to download from is left out of its
+// results, so a review never offers a cover applying it can't fetch.
+func TestAggregateEnricherSearches_DropsCoverURLsThePluginCantDownload(t *testing.T) {
+	t.Parallel()
+
+	rt := newFakeEnricher("covers", []string{"epub"})
+	rt.manifest.Capabilities.HTTPAccess = &HTTPAccessCap{Domains: []string{"covers.example.com"}}
+	noAccess := newFakeEnricher("no-access", []string{"epub"})
+	runSearch := func(_ context.Context, r *fakeEnricherRuntime) (*SearchResponse, error) {
+		return &SearchResponse{Results: []mediafile.ParsedMetadata{
+			{Title: r.PluginID() + " allowed", CoverURL: "https://covers.example.com/a.jpg"},
+			{Title: r.PluginID() + " other host", CoverURL: "https://elsewhere.example.com/a.jpg"},
+			{Title: r.PluginID() + " other port", CoverURL: "https://covers.example.com:8443/a.jpg"},
+			{Title: r.PluginID() + " not http", CoverURL: "ftp://covers.example.com/a.jpg"},
+		}}, nil
+	}
+	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
+
+	response := aggregateEnricherSearches(context.Background(), []*fakeEnricherRuntime{rt, noAccess}, "epub", runSearch, disabled, testLogger())
+
+	covers := map[string]string{}
+	for _, r := range response.Results {
+		covers[r.Title] = r.CoverURL
+	}
+	assert.Equal(t, map[string]string{
+		"covers allowed":       "https://covers.example.com/a.jpg",
+		"covers other host":    "",
+		"covers other port":    "",
+		"covers not http":      "",
+		"no-access allowed":    "",
+		"no-access other host": "",
+		"no-access other port": "",
+		"no-access not http":   "",
+	}, covers)
+}

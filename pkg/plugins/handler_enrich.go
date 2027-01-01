@@ -274,6 +274,13 @@ func aggregateEnricherSearches[T enricherRuntime](
 
 		df := disabledFields(ctx, rt)
 		for _, md := range resp.Results {
+			// A cover applying the result couldn't download isn't offered.
+			if md.CoverURL != "" {
+				if err := checkCoverURL(md.CoverURL, pluginDomains(manifest)); err != nil {
+					log.Warn("dropped a search result's cover URL", LogData(rt.Scope(), rt.PluginID(), logger.Data{"url": md.CoverURL, "error": err.Error()}))
+					md.CoverURL = ""
+				}
+			}
 			response.Results = append(response.Results, EnrichSearchResult{
 				ParsedMetadata: md,
 				PluginScope:    md.PluginScope,
@@ -287,6 +294,28 @@ func aggregateEnricherSearches[T enricherRuntime](
 	return response
 }
 
+// checkCoverURL reports why DownloadCoverFromURL would refuse a cover URL
+// before fetching it: one that isn't http or https, or whose host isn't in
+// the plugin's httpAccess.domains.
+func checkCoverURL(rawURL string, allowedDomains []string) error {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return errors.Wrap(err, "failed to parse cover URL")
+	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return errors.Errorf("cover URL uses unsupported scheme %q", parsedURL.Scheme)
+	}
+	return errors.Wrap(validateDomain(parsedURL.Host, allowedDomains), "cover URL domain not in plugin's httpAccess.domains")
+}
+
+// pluginDomains are the domains a plugin's manifest lets it reach.
+func pluginDomains(manifest *Manifest) []string {
+	if manifest.Capabilities.HTTPAccess == nil {
+		return nil
+	}
+	return manifest.Capabilities.HTTPAccess.Domains
+}
+
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.
 // Returns true if the download succeeded, false otherwise. Skips if CoverData is already set (precedence rule).
 // The URL's domain (and any redirect domains) must be in the plugin's httpAccess.domains allowlist,
@@ -296,18 +325,8 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 		return false
 	}
 
-	// Validate the cover URL domain against the plugin's allowed domains
-	parsedURL, err := url.Parse(md.CoverURL)
-	if err != nil {
-		log.Warn("failed to parse cover URL", logger.Data{"url": md.CoverURL, "error": err.Error()})
-		return false
-	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		log.Warn("cover URL uses unsupported scheme", logger.Data{"url": md.CoverURL, "scheme": parsedURL.Scheme})
-		return false
-	}
-	if err := validateDomain(parsedURL.Host, allowedDomains); err != nil {
-		log.Warn("cover URL domain not in plugin's httpAccess.domains", logger.Data{"url": md.CoverURL, "error": err.Error()})
+	if err := checkCoverURL(md.CoverURL, allowedDomains); err != nil {
+		log.Warn("cover URL can't be downloaded", logger.Data{"url": md.CoverURL, "error": err.Error()})
 		return false
 	}
 

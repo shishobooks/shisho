@@ -123,12 +123,7 @@ func (h *handler) apply(ctx context.Context, book *models.Book, payload PluginAp
 	// not applied.
 	warnings := []string{}
 	if md.CoverURL != "" {
-		manifest := rt.Manifest()
-		var allowedDomains []string
-		if manifest.Capabilities.HTTPAccess != nil {
-			allowedDomains = manifest.Capabilities.HTTPAccess.Domains
-		}
-		if !DownloadCoverFromURL(ctx, md, allowedDomains, log) {
+		if !DownloadCoverFromURL(ctx, md, pluginDomains(rt.Manifest()), log) {
 			warnings = append(warnings, coverWarning("the cover could not be downloaded"))
 		}
 	}
