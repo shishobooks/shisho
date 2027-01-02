@@ -12,6 +12,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
+  CrossPointOPDSSetup,
+  CrossPointSyncSetup,
   EReaderBrowserSetup,
   KoboSyncSetup,
   KOReaderSyncSetup,
@@ -84,9 +86,10 @@ import {
 } from "@/types/generated/devices";
 import {
   connectChoiceFor,
-  CONNECTION_LABELS,
+  connectionLabel,
   DEVICE_TYPE_LABELS,
   deviceTypeLabel,
+  isCrossPointFamily,
   isShishoApp,
 } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
@@ -318,27 +321,39 @@ const CONNECTION_SETUP: Record<
   [ConnectionShishoApp]: ShishoAppSetup,
 };
 
+// CrossPoint and CrossInk have their own menus for the same connections.
+const CROSSPOINT_SETUP: Partial<typeof CONNECTION_SETUP> = {
+  [ConnectionOPDS]: CrossPointOPDSSetup,
+  [ConnectionKOReaderSync]: CrossPointSyncSetup,
+};
+
 const ConnectionSetups = ({
   device,
   connections,
 }: {
   device: DeviceResponse;
   connections: Connection[];
-}) =>
-  connections.map((connection) => {
-    const Setup = CONNECTION_SETUP[connection];
-    return (
-      <div
-        className="space-y-4 border-t border-border pt-4 first:border-t-0 first:pt-0"
-        key={connection}
-      >
-        <h3 className="text-base font-medium">
-          {CONNECTION_LABELS[connection]}
-        </h3>
-        <Setup device={device} key={device.credential} />
-      </div>
-    );
-  });
+}) => (
+  <>
+    {connections.map((connection) => {
+      const Setup =
+        (isCrossPointFamily(device.device_type) &&
+          CROSSPOINT_SETUP[connection]) ||
+        CONNECTION_SETUP[connection];
+      return (
+        <div
+          className="space-y-4 border-t border-border pt-4 first:border-t-0 first:pt-0"
+          key={connection}
+        >
+          <h3 className="text-base font-medium">
+            {connectionLabel(connection, device.device_type)}
+          </h3>
+          <Setup device={device} key={device.credential} />
+        </div>
+      );
+    })}
+  </>
+);
 
 // StatusSection says whether the Device has reached Shisho yet, and when it
 // was last used, with where to look if it never has.
@@ -594,14 +609,23 @@ const ChangeTypeDialog = ({
                 type.
               </p>
             )}
-            {hasChanges && (
-              <p className="text-sm text-muted-foreground">
-                Its Delivery Rules go back to what a{" "}
-                {DEVICE_TYPE_LABELS[deviceType]} Device starts with, and the
-                ways it connects change to that type&apos;s. Its password stays
-                the same.
-              </p>
-            )}
+            {hasChanges &&
+              // The server keeps the rules between CrossPoint and its fork,
+              // which open the same files.
+              (isCrossPointFamily(device.device_type) &&
+              isCrossPointFamily(deviceType) ? (
+                <p className="text-sm text-muted-foreground">
+                  It keeps its Delivery Rules and password, since CrossPoint and
+                  CrossInk open the same files.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Its Delivery Rules go back to what a{" "}
+                  {DEVICE_TYPE_LABELS[deviceType]} Device starts with, and the
+                  ways it connects change to that type&apos;s. Its password
+                  stays the same.
+                </p>
+              ))}
           </DialogBody>
           <DialogFooter>
             <Button

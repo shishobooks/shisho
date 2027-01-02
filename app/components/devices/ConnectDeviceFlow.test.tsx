@@ -29,6 +29,8 @@ vi.mock("@/utils/location", async (importOriginal) => ({
 const CONNECTIONS: Record<DeviceType, DeviceResponse["connections"]> = {
   kobo: ["kobo_sync", "ereader_browser"],
   koreader: ["koreader_plugin", "opds", "koreader_sync"],
+  crosspoint: ["koreader_sync", "opds"],
+  crossink: ["koreader_sync", "opds"],
   kindle: ["ereader_browser"],
   opds: ["opds"],
   browser: ["ereader_browser"],
@@ -189,6 +191,8 @@ describe("Connect a device", () => {
   it.each([
     [/A Kobo/, "Kobo", "kobo"],
     [/^KOReader/, "KOReader", "koreader"],
+    [/^CrossPoint/, "CrossPoint", "crosspoint"],
+    [/^CrossInk/, "CrossInk", "crossink"],
     [/A Kindle's browser/, "Kindle", "kindle"],
     [/A reading app on a phone or tablet/, "Reading app", "opds"],
     [/Another e-reader's browser/, "E-reader", "browser"],
@@ -281,6 +285,37 @@ describe("Connect a device", () => {
     expect(steps()).toHaveTextContent(
       /Eject the e-reader and restart KOReader with Wi-Fi on/,
     );
+  });
+
+  it("sets up CrossPoint or CrossInk for downloads and sync in one Device", async () => {
+    stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await flow();
+    expect(
+      within(dialog).getByRole("radio", { name: /^CrossPoint/ }),
+    ).toHaveAccessibleName(
+      /Xteink X4, EEGOREAD A4, and other pocket e-readers/,
+    );
+    expect(
+      within(dialog).getByRole("radio", { name: /^CrossInk/ }),
+    ).toHaveAccessibleName(/CrossPoint's fork/);
+    await choose(user, /^CrossPoint/);
+    const sync = within(dialog).getByRole("region", {
+      name: "Sync your position",
+    });
+    const opds = within(dialog).getByRole("region", { name: "Download books" });
+    expect(sync).toContainElement(
+      within(dialog).getByRole("list", { name: "CrossPoint sync setup" }),
+    );
+    expect(opds).toContainElement(
+      within(dialog).getByRole("list", { name: "CrossPoint OPDS setup" }),
+    );
+    // The reader's settings list its sync server before OPDS Servers.
+    expect(
+      sync.compareDocumentPosition(opds) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("says where a Kobo's hidden .kobo folder is and how to show it", async () => {
@@ -437,6 +472,93 @@ describe("Connect a device", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when each of a CrossInk's connections connects and keeps only the other's setup", async () => {
+    const { connect } = stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await choose(user, /^CrossInk/);
+    connect({ opds_last_connected_at: "2026-01-02T00:00:00Z" });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+
+    await within(dialog).findByRole("heading", { name: "Connected!" });
+    expect(
+      within(dialog).getByText(
+        "CrossInk's OPDS Browser is connected to Shisho.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("list", { name: "CrossInk OPDS setup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Set up the sync server too/),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("list", { name: "CrossInk sync setup" }),
+    ).toHaveTextContent("Set Document Matching to Binary");
+    expect(within(dialog).getByLabelText("Sync Server URL")).toHaveTextContent(
+      `${window.location.origin}/koreader`,
+    );
+
+    // Authenticate on the reader signs the sync server in.
+    connect({
+      opds_last_connected_at: "2026-01-02T00:00:00Z",
+      sync_last_connected_at: "2026-01-02T00:01:00Z",
+    });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+    expect(
+      await within(dialog).findByText(
+        "CrossInk's sync server is connected to Shisho.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "CrossInk's OPDS Browser is connected to Shisho.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("list", { name: "CrossInk sync setup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Sync Server URL"),
+    ).not.toBeInTheDocument();
+    // CrossInk's Sync Options come after Authenticate, so they stay.
+    expect(
+      within(dialog).getByRole("list", {
+        name: "CrossInk sync steps after Authenticate",
+      }),
+    ).toHaveTextContent("Set Document Matching to Binary");
+  });
+
+  it("keeps a CrossPoint's OPDS setup in view when its sync server connects first", async () => {
+    const { connect } = stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await choose(user, /^CrossPoint/);
+    connect({ sync_last_connected_at: "2026-01-02T00:00:00Z" });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+
+    await within(dialog).findByRole("heading", { name: "Connected!" });
+    expect(
+      within(dialog).getByText(
+        "CrossPoint's sync server is connected to Shisho.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("list", { name: "CrossPoint sync setup" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Set up the OPDS Browser too/),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("list", { name: "CrossPoint OPDS setup" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/OPDS Browser hasn't connected yet/),
+    ).toBeInTheDocument();
+  });
+
   it("tells a connected KOReader what's left: progress sync, linking books, and where the books are", async () => {
     const { connect } = stubAPI();
     const user = setupUser();
@@ -536,6 +658,30 @@ describe("Connect a device", () => {
     expect(
       await within(await flow()).findByText("What do you read on?"),
     ).toBeInTheDocument();
+  });
+
+  it("says so when a CrossInk is deleted while the flow waits for its second connection, and stops asking", async () => {
+    const { connect, remove, request } = stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await choose(user, /^CrossInk/);
+    connect({ opds_last_connected_at: "2026-01-02T00:00:00Z" });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+    await within(dialog).findByRole("heading", { name: "Connected!" });
+
+    remove();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(
+      await within(dialog).findByText(/This Device was deleted/),
+    ).toBeInTheDocument();
+    const polls = request.mock.calls.length;
+    await act(async () => {
+      vi.advanceTimersByTime(15000);
+    });
+    expect(request.mock.calls).toHaveLength(polls);
   });
 
   it("notices the device connected even when the event never arrived", async () => {

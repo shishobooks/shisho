@@ -1,0 +1,20 @@
+{
+  "body": {
+    "device": "CrossPoint",
+    "device_id": "crosspoint-reader",
+    "document": "DOCUMENT",
+    "metadata": {
+      "authors": "Shisho Fixtures",
+      "filename": "book.epub",
+      "title": "The Last Train"
+    },
+    "percentage": 0.42,
+    "progress": "/body/DocFragment[3]/body/p[7]/text().0"
+  },
+  "headers": {
+    "Accept": "application/vnd.koreader.v1+json",
+    "Content-Type": "application/json"
+  },
+  "method": "PUT",
+  "path": "/koreader/syncs/progress"
+}

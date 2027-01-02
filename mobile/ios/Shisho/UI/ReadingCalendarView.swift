@@ -447,6 +447,8 @@ enum CalendarText {
             case .kobo: name = "Kobo"
             case .koreader: name = "KOReader"
             case .audible: name = "Audible"
+            case .crosspoint: name = "CrossPoint"
+            case .crossink: name = "CrossInk"
             case .unknown(let raw): name = raw
             }
         }

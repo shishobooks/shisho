@@ -67,8 +67,8 @@ func (s *Service) Create(ctx context.Context, userID int, name, deviceType strin
 		Name:       name,
 		DeviceType: deviceType,
 		ScopeType:  ScopeAll,
-		// Kobo and Kindle Devices work as soon as they're added, from
-		// their presets; the others follow the owner's default.
+		// Devices of a type with a preset, such as a Kobo, work as soon
+		// as they're added; the others follow the owner's default.
 		DeliveryRulesMode: startingRulesMode(deviceType),
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -430,7 +430,9 @@ func (s *Service) GetByOwnerCredentialMD5(ctx context.Context, username, key, co
 // unchanged. Callers check that a scope's library or list is one the owner
 // can see. A new DeviceType puts the Device back on the rules that type
 // starts with, since its own list may name File Types the new type can't
-// receive, unless Rules says what to follow instead.
+// receive, unless Rules says what to follow instead, and drops its pending
+// KOReader pulls. A switch between CrossPoint and CrossInk, which open the
+// same files and sync the same way, keeps both.
 type UpdateDeviceOptions struct {
 	Name       *string
 	DeviceType *string
@@ -475,6 +477,10 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 		columns = append(columns, "name")
 	}
 	typeChanged := opts.DeviceType != nil && *opts.DeviceType != device.DeviceType
+	// A reader moved between CrossPoint and CrossInk, a fork of it, opens
+	// the same files and syncs the same way, so it keeps its rules and
+	// pulls.
+	firmwareSwitch := typeChanged && InCrossPointFamily(device.DeviceType) && InCrossPointFamily(*opts.DeviceType)
 	if typeChanged {
 		device.DeviceType = *opts.DeviceType
 		columns = append(columns, "device_type")
@@ -494,10 +500,18 @@ func (s *Service) Update(ctx context.Context, userID int, id string, opts Update
 		if _, err := tx.NewUpdate().Model(device).Column(columns...).WherePK().Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		// A KOReader pull starts a sitting its next push ends. Under another
+		// type, or back from one, that push ends nothing the pull began. The
+		// sessions pulls already made stay.
+		if typeChanged && !firmwareSwitch {
+			if _, err := tx.NewDelete().Model((*models.KOReaderPull)(nil)).Where("device_id = ?", device.ID).Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
 		switch {
 		case opts.Rules != nil:
 			return saveRules(ctx, tx, device, opts.Rules.Mode, opts.Rules.Rules)
-		case typeChanged:
+		case typeChanged && !firmwareSwitch:
 			return saveRules(ctx, tx, device, startingRulesMode(device.DeviceType), nil)
 		}
 		return nil
@@ -788,6 +802,28 @@ func (s *Service) ClearKoboSyncHistory(ctx context.Context, userID int, id strin
 func (s *Service) libraryExists(ctx context.Context, id int) (bool, error) {
 	exists, err := s.db.NewSelect().Model((*models.Library)(nil)).Where("id = ?", id).Exists(ctx)
 	return exists, errors.WithStack(err)
+}
+
+// RecordSyncConnection notes that device reached Shisho through KOReader's
+// progress sync now, which is also a use of the Device, and reports whether
+// it was the sync server's first connection.
+func (s *Service) RecordSyncConnection(ctx context.Context, device *Device) (bool, error) {
+	return s.touchConnection(ctx, device, "sync_last_connected_at", device.SyncLastConnectedAt != nil)
+}
+
+// RecordOPDSConnection notes that device reached Shisho over OPDS now,
+// which is also a use of the Device, and reports whether it was its first
+// OPDS connection.
+func (s *Service) RecordOPDSConnection(ctx context.Context, device *Device) (bool, error) {
+	return s.touchConnection(ctx, device, "opds_last_connected_at", device.OPDSLastConnectedAt != nil)
+}
+
+// touchConnection sets column, when one of device's connections last
+// reached Shisho, to now, along with its last use, as touchFirst does.
+func (s *Service) touchConnection(ctx context.Context, device *Device, column string, seen bool) (bool, error) {
+	return s.touchFirst(ctx, device.ID, column, seen, func(q *bun.UpdateQuery) *bun.UpdateQuery {
+		return q.Set("last_accessed_at = ?", time.Now())
+	})
 }
 
 // RecordPluginConnection notes that device reached Shisho through the

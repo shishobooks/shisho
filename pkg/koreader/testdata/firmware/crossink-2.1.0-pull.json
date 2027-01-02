@@ -1,0 +1,7 @@
+{
+  "headers": {
+    "Accept": "application/vnd.koreader.v1+json"
+  },
+  "method": "GET",
+  "path": "/koreader/syncs/progress/DOCUMENT?position_kinds=locator,percentage"
+}

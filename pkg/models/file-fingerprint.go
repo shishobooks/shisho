@@ -78,6 +78,12 @@ type KOReaderPull struct {
 	ExtendedAt            *time.Time `json:"extended_at"`
 	PreviousEndedAt       *time.Time `json:"previous_ended_at"`
 	PreviousEndPercentage *float64   `json:"previous_end_percentage"`
+	// For CrossPoint and CrossInk, whose sync pulls moments before it
+	// pushes, PulledAt and Percentage are instead the Device's last push,
+	// and LastPullAt and PriorPullAt its two latest pulls since, which say
+	// when it opened the book again.
+	LastPullAt  *time.Time `json:"last_pull_at"`
+	PriorPullAt *time.Time `json:"prior_pull_at"`
 }
 
 // KOReaderPageRow is one row of a KOReader Device's statistics, sent through

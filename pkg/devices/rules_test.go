@@ -97,6 +97,23 @@ func TestService_Rules(t *testing.T) {
 			want:        []delivery.Rule{},
 		},
 		{
+			name:       "a new CrossPoint follows its preset",
+			deviceType: DeviceTypeCrossPoint,
+			wantMode:   RulesModePreset,
+			want: []delivery.Rule{
+				rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypeKePub, models.FileTypeEPUB),
+				rule(models.FileTypeAZW3, models.FileTypeEPUB), rule(models.FileTypeMOBI, models.FileTypeEPUB),
+			},
+		},
+		{
+			name:        "a CrossPoint following the default keeps only its EPUB rules",
+			deviceType:  DeviceTypeCrossPoint,
+			mode:        RulesModeDefault,
+			userDefault: []delivery.Rule{rule(models.FileTypeCBZ, models.FileTypeCBZ), rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypePDF, models.FileTypePDF)},
+			wantMode:    RulesModeDefault,
+			want:        []delivery.Rule{rule(models.FileTypeEPUB, models.FileTypeEPUB)},
+		},
+		{
 			name:       "a KOReader following the default drops audiobooks, which it can't play",
 			deviceType: DeviceTypeKOReader,
 			wantMode:   RulesModeDefault,
@@ -247,6 +264,51 @@ func TestRuleOptions_KOReaderOffersNoAudiobook(t *testing.T) {
 	}
 }
 
+// CrossPoint and CrossInk open only EPUB, so a book with nothing that
+// reaches one isn't delivered, and a comic isn't converted to one unasked:
+// a CBZ's pages make an EPUB far larger than the reader handles well.
+func TestCrossPointPreset_DeliversOnlyEPUB(t *testing.T) {
+	t.Parallel()
+	preset := PresetRules(DeviceTypeCrossPoint)
+	only := func(fileType string) *models.Book {
+		return &models.Book{ID: 1, Files: []*models.File{{ID: 1, BookID: 1, FileType: fileType, FileRole: models.FileRoleMain}}}
+	}
+	for _, fileType := range []string{models.FileTypeEPUB, models.FileTypeKePub, models.FileTypeAZW3, models.FileTypeMOBI} {
+		result := delivery.Resolve(preset, only(fileType))
+		require.Len(t, result.Ebook, 1, fileType)
+		assert.Equal(t, models.FileTypeEPUB, result.Ebook[0].DeliveredFileType, fileType)
+	}
+	for _, fileType := range []string{models.FileTypeCBZ, models.FileTypePDF, models.FileTypeM4B} {
+		assert.Empty(t, delivery.Resolve(preset, only(fileType)).All(), fileType)
+	}
+	for _, option := range RuleOptions(DeviceTypeCrossPoint) {
+		for _, delivered := range option.DeliveredFileTypes {
+			assert.Equal(t, models.FileTypeEPUB, delivered, option.SourceFileType)
+		}
+	}
+}
+
+// CrossInk, CrossPoint's fork, opens the same files and gets the same
+// preset.
+func TestCrossInkPreset_IsCrossPoints(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, PresetRules(DeviceTypeCrossPoint), PresetRules(DeviceTypeCrossInk))
+	assert.Equal(t, RuleOptions(DeviceTypeCrossPoint), RuleOptions(DeviceTypeCrossInk))
+	assert.Equal(t, "CrossPoint", TypeLabel(DeviceTypeCrossPoint))
+	assert.Equal(t, "CrossInk", TypeLabel(DeviceTypeCrossInk))
+}
+
+// CrossPoint and CrossInk download over OPDS and sync through KOReader's
+// progress sync, with no plugin.
+func TestCrossPoint_Connections(t *testing.T) {
+	t.Parallel()
+	for _, deviceType := range []string{DeviceTypeCrossPoint, DeviceTypeCrossInk} {
+		// Both firmwares list the sync server before OPDS Servers, and setup
+		// follows their menus.
+		assert.Equal(t, []string{ConnectionKOReaderSync, ConnectionOPDS}, (&Device{DeviceType: deviceType}).ConnectionNames(), deviceType)
+	}
+}
+
 // A Device following the default follows later edits to it, and stops once
 // it is customized.
 func TestService_Rules_FollowingTracksTheDefault(t *testing.T) {
@@ -375,6 +437,31 @@ func TestService_Update_TypeChangeResetsRules(t *testing.T) {
 	device, err = service.Update(ctx, 1, device.ID, UpdateDeviceOptions{DeviceType: &browser})
 	require.NoError(t, err)
 	assert.Equal(t, RulesModeDefault, device.DeliveryRulesMode)
+}
+
+// A reader moved between CrossPoint and CrossInk opens the same files, so
+// its custom rules stay.
+func TestService_Update_SwitchingFirmwareKeepsRules(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	ctx := context.Background()
+
+	device, err := service.Create(ctx, 1, "A4", DeviceTypeCrossPoint)
+	require.NoError(t, err)
+	custom := []delivery.Rule{rule(models.FileTypeEPUB, models.FileTypeEPUB), rule(models.FileTypeCBZ, models.FileTypeEPUB)}
+	_, err = service.SetRules(ctx, 1, device.ID, RulesModeCustom, custom)
+	require.NoError(t, err)
+
+	crossink := DeviceTypeCrossInk
+	device, err = service.Update(ctx, 1, device.ID, UpdateDeviceOptions{DeviceType: &crossink})
+	require.NoError(t, err)
+	assert.Equal(t, DeviceTypeCrossInk, device.DeviceType)
+	assert.Equal(t, RulesModeCustom, device.DeliveryRulesMode)
+	rules, err := service.Rules(ctx, device)
+	require.NoError(t, err)
+	assert.Equal(t, custom, rules)
 }
 
 // A custom list saved before its type stopped allowing a File Type, such as

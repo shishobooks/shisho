@@ -49,9 +49,19 @@ const (
 	// KOReader spaces the pushes it makes as you read at least 25 seconds
 	// apart, so only a manual push sent twice in a row looks the same.
 	replayWindow = 5 * time.Second
+	// syncGapWindow is how long after one sync of a document a Device whose
+	// syncs pull moments before they push, such as CrossPoint, can sync it
+	// again for the time between to count as one sitting. Those readers
+	// send nothing while a book is open, so the gap also holds the time the
+	// reader sat asleep before it, and a longer one is a reader put away.
+	syncGapWindow = time.Hour
+	// shortestSyncGap is the shortest time between two syncs of a document that
+	// counts as a sitting. Syncs closer than that, such as a manual sync and
+	// the sleep sync after it, held no reading.
+	shortestSyncGap = time.Minute
 
-	registerRefused = "Shisho doesn't create accounts here. Add a KOReader Device under Devices in Shisho, then log in with your Shisho username and the Device's password."
-	loginRefused    = "Wrong username or password. Use your Shisho username and the password on your KOReader Device's page in Shisho."
+	registerRefused = "Shisho doesn't create accounts here. Add a Device for this reader under Devices in Shisho, then log in with your Shisho username and the Device's password."
+	loginRefused    = "Wrong username or password. Use your Shisho username and the password on this reader's Device page in Shisho."
 )
 
 type handler struct {
@@ -88,7 +98,7 @@ func (h *handler) authenticate(next echo.HandlerFunc) echo.HandlerFunc {
 			return err
 		}
 
-		h.connections.RecordAccess(device)
+		h.connections.RecordSyncAccess(device)
 
 		devices.SetDevice(c, device)
 		auth.SetUser(c, user)
@@ -117,7 +127,8 @@ func (h *handler) authorize(c echo.Context) error {
 // and the book may not be one Shisho has at all.
 //
 // A push of the document this Device last pulled ends a sitting so far,
-// recorded as an estimated Reading Session. Pushes arriving together are
+// recorded as an estimated Reading Session, unless the Device's pulls bracket
+// no sitting (pullsBracketSittings). Pushes arriving together are
 // KOReader replaying what it queued offline: they apply in order, but make
 // no sitting, and the first of them, which arrived before the rest showed it
 // was a replay, loses the session it started.
@@ -146,8 +157,10 @@ func (h *handler) updateProgress(c echo.Context) error {
 	response := UpdateProgressResponse{Document: params.Document, Timestamp: now.Unix()}
 	// A Device syncing through the KOReader plugin reports the same reading
 	// there, with its real time, so a push left on beside it would count it
-	// twice. It's acknowledged, so KOReader stops retrying it.
-	if device.PluginLastSyncedAt != nil {
+	// twice. It's acknowledged, so KOReader stops retrying it. A Device whose
+	// type has no plugin, such as one changed to CrossPoint, keeps the time
+	// it last synced but no longer syncs through it.
+	if device.PluginLastSyncedAt != nil && device.HasConnection(devices.ConnectionKOReaderPlugin) {
 		return errors.WithStack(c.JSON(http.StatusOK, response))
 	}
 
@@ -194,13 +207,33 @@ func (h *handler) updateProgress(c echo.Context) error {
 		update.OccurredAt = &at
 	}
 
+	sittings := pullsBracketSittings(device)
 	// Asked before the update, which would find itself.
-	replay, err := h.readingService.DeviceUpdatedSince(ctx, device.ID, now.Add(-replayWindow))
+	replay := false
+	ownPlace := false
+	if sittings {
+		replay, err = h.readingService.DeviceUpdatedSince(ctx, device.ID, now.Add(-replayWindow))
+	} else {
+		ownPlace, err = h.placeIsFrom(ctx, user.ID, file.FileID, device.ID)
+	}
 	if err != nil {
 		return err
 	}
-	if _, err := h.readingService.UpdatePosition(ctx, update); err != nil {
+	result, err := h.readingService.UpdatePosition(ctx, update)
+	if err != nil {
 		return err
+	}
+	if !sittings {
+		// The position is saved, which is what the reader would retry for,
+		// so failing to estimate the sitting only logs.
+		if result.Accepted {
+			// Not canceled with the request, which could leave the last
+			// push moved on with no Session recorded for it.
+			if err := h.pulls.betweenSyncs(context.WithoutCancel(ctx), user.ID, device.ID, sessionSource(device), params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
+				logger.FromContext(ctx).Warn("sync sitting not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
+			}
+		}
+		return errors.WithStack(c.JSON(http.StatusOK, response))
 	}
 	// The position is saved, which is what KOReader would retry for, so
 	// failing to record the sitting only logs.
@@ -248,7 +281,7 @@ func (h *handler) retrieveProgress(c echo.Context) error {
 	}
 	if file == nil {
 		logUnknownDocument(ctx, device, document, "")
-		return errors.WithStack(c.JSON(http.StatusOK, ProgressResponse{}))
+		return noProgress(c, device)
 	}
 	position, err := h.readingService.RetrievePosition(ctx, user.ID, file.FileID)
 	if err != nil {
@@ -260,14 +293,62 @@ func (h *handler) retrieveProgress(c echo.Context) error {
 	}
 	// The pull only starts a session, which matters less than KOReader
 	// getting the position, so failing to note it doesn't fail the pull.
-	if err := h.pulls.record(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
-		logger.FromContext(ctx).Warn("koreader pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
+	if pullsBracketSittings(device) {
+		if err := h.pulls.record(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
+			logger.FromContext(ctx).Warn("koreader pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
+		}
+	} else if err := h.pulls.notePull(ctx, device.ID, document, file.FileID, time.Now()); err != nil {
+		logger.FromContext(ctx).Warn("sync pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 	}
 	response, err := h.docs.Progress(ctx, user, device, document, file, position)
 	if err != nil {
 		return err
 	}
+	if response == (ProgressResponse{}) {
+		return noProgress(c, device)
+	}
 	return errors.WithStack(c.JSON(http.StatusOK, response))
+}
+
+// noProgress answers a pull with no position to give. KOReader's own server
+// sends an empty object, and KOReader takes any status but 200 for a failed
+// sync. CrossPoint reads an empty object as a position, a missing one it
+// takes for the text "null" at 0%, and offers to move there, so a CrossPoint
+// or CrossInk Device gets a 204, which both read as no progress. Nothing in
+// their requests tells them from KOReader, so the Device's type decides.
+func noProgress(c echo.Context, device *devices.Device) error {
+	if devices.InCrossPointFamily(device.DeviceType) {
+		return errors.WithStack(c.NoContent(http.StatusNoContent))
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, ProgressResponse{}))
+}
+
+// placeIsFrom reports whether userID's saved place in fileID is the one
+// deviceID last sent, so nothing another reader saved came after it.
+func (h *handler) placeIsFrom(ctx context.Context, userID, fileID int, deviceID string) (bool, error) {
+	position, err := h.readingService.RetrievePosition(ctx, userID, fileID)
+	if err != nil || position == nil || position.SourceDeviceID == nil {
+		return false, err
+	}
+	return *position.SourceDeviceID == deviceID, nil
+}
+
+// pullsBracketSittings reports whether device's pull of a document and the
+// pushes after it bracket a sitting, as KOReader's pull on opening a book and
+// push on closing it do. CrossPoint and CrossInk pull moments before they
+// push, in the same sync, so the pair says nothing about how long anyone
+// read. Their Reading Sessions run from one sync to the next instead, as
+// pullStore.betweenSyncs records.
+func pullsBracketSittings(device *devices.Device) bool {
+	return !devices.InCrossPointFamily(device.DeviceType)
+}
+
+// sessionSource is the Reading Source of the Sessions device's syncs make.
+func sessionSource(device *devices.Device) string {
+	if device.DeviceType == devices.DeviceTypeCrossInk {
+		return models.ReadingSourceCrossInk
+	}
+	return models.ReadingSourceCrossPoint
 }
 
 // logUnknownDocument names a document Shisho can't place, for an operator

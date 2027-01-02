@@ -56,17 +56,19 @@ To stop treating a book as Reference, choose another status. **Remove from Refer
 
 ## Reading on Devices
 
-[KOReader](./koreader.md) and a [Kobo](./kobo-sync.md#reading-progress) can sync your reading with Shisho, which starts, resumes, and finishes Read-throughs by the same [rules](#starting-and-finishing-automatically) as reading in Shisho, with these differences:
+[KOReader](./koreader.md), [CrossPoint and CrossInk](./crosspoint.md), and a [Kobo](./kobo-sync.md#reading-progress) can sync your reading with Shisho, which starts, resumes, and finishes Read-throughs by the same [rules](#starting-and-finishing-automatically) as reading in Shisho, with these differences:
 
 - **KOReader** with the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin) dates reading done offline by when you read it, and syncs KOReader's own [statuses and stars](./koreader.md#statuses-and-ratings) both ways. It marks a book **Read** once its position reaches 99%; see [Finishing a Book](./koreader.md#finishing-a-book).
 - **A Kobo** says outright when you are reading a book and when you finish it, so opening a book on the Kobo starts it even on its first page, and a finish from the Kobo is never undone the way an automatic finish can be.
+- **[CrossPoint and CrossInk](./crosspoint.md#what-syncs)** send only your place, and Shisho estimates your reading time from when they sync.
 - **The [Shisho app](./shisho-app.md)** follows the same rules as the Shisho reader and the web player, and reading or listening done offline is dated by when you did it.
 
 ### Moving Between Readers
 
-Your place carries between the Shisho reader, KOReader, and a Kobo in every direction:
+Your place carries between the Shisho reader, KOReader, CrossPoint and CrossInk, and a Kobo in every direction:
 
 - **EPUB and KePub books** carry the exact spot between the Shisho reader, the Shisho app, and KOReader, whether KOReader holds the book as an EPUB or as a KePub.
+- **On [CrossPoint and CrossInk](./crosspoint.md#what-syncs)**, an EPUB opens at or near the same passage, since each lays out pages its own way.
 - **On a Kobo**, places are estimates within the chapter, usually within a page or two. This needs the Kobo to hold the book as a KePub.
 - **Comics and PDFs** carry the page.
 - **MOBI and AZW3 books** don't carry between the Shisho reader and KOReader: KOReader shows no progress for a place the Shisho reader saved.
@@ -84,6 +86,7 @@ Reading time from the Shisho reader, the Shisho app, and KOReader with the plugi
 
 - **KOReader with the plugin** sends the time its statistics recorded on each page. KOReader leaves out pages you turned past quickly and caps the time counted on any one page; both are **Read page duration limits** under **Reading statistics > Settings** in KOReader.
 - **KOReader without the plugin**, using progress sync, doesn't report how long you read. A session runs from when KOReader pulls your position on opening a book to its last push before you close it.
+- **CrossPoint and CrossInk** send only your place when you sync. A session runs from one sync of a book to its next sync on the same reader, when your place moved forward and the two are at most an hour apart, so a sitting longer than an hour with no sync in it records nothing. Syncing when you open a book and when you stop, or using Sync On Sleep, records more of it, though time the reader spends asleep between two syncs counts too.
 - **A Kobo** counts the minutes it spends on each book, but each report arrives as one session, so reading over a few days with Wi-Fi off becomes one session.
 
 ## Reading in Shisho

@@ -504,6 +504,9 @@ jobs:
           path: tmp/koreader/release
           key: koreader-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/koreaderharness/harness.go') }}
       - run: mise test:koreader
+      # The CrossPoint and CrossInk scenario needs their firmware clients
+      # built (mise test:pocket:compat), so CI only checks that it compiles.
+      - run: go vet -tags koreaderharness,pocketfirmware ./tools/koreaderharness
 
   # The pkg/filegen tests that validate generated EPUBs and KePubs with
   # epubcheck skip in the Go Test shards, which don't have it, so they run

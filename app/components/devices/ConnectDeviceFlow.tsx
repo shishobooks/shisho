@@ -3,6 +3,10 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
+  CrossPointOPDSSection,
+  CrossPointSetup,
+  CrossPointSyncFinish,
+  CrossPointSyncSection,
   EReaderBrowserSetup,
   KoboSyncSetup,
   LoopbackWarning,
@@ -34,6 +38,8 @@ import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isNotFoundError, toastRequestError } from "@/libraries/api";
 import {
   DeviceTypeBrowser,
+  DeviceTypeCrossInk,
+  DeviceTypeCrossPoint,
   DeviceTypeKindle,
   DeviceTypeKobo,
   DeviceTypeKOReader,
@@ -42,7 +48,12 @@ import {
   type DeviceResponse,
   type DeviceType,
 } from "@/types/generated/devices";
-import { CONNECT_CHOICES, connectChoiceFor, uniqueName } from "@/utils/devices";
+import {
+  CONNECT_CHOICES,
+  connectChoiceFor,
+  isCrossPointFamily,
+  uniqueName,
+} from "@/utils/devices";
 import { formatCount } from "@/utils/format";
 
 type Stage = "setup" | "waiting";
@@ -56,11 +67,23 @@ const CONNECTED_POLL_MS = 5000;
 const hasConnected = (device: DeviceResponse) =>
   Boolean(device.last_accessed_at || device.plugin_last_connected_at);
 
+// Whether the flow still waits to hear from the Device: until it connects,
+// and for CrossPoint and CrossInk, until both the sync server and the OPDS
+// Browser sign in, so the Connected screen can say each did.
+const awaitingDevice = (device: DeviceResponse) =>
+  !hasConnected(device) ||
+  (isCrossPointFamily(device.device_type) &&
+    !(device.sync_last_connected_at && device.opds_last_connected_at));
+
 // What the device does that the waiting screen is waiting for.
 const WAITING_FOR: Record<DeviceType, string> = {
   [DeviceTypeKobo]: "Sync the Kobo once you've saved the file.",
   [DeviceTypeKOReader]:
     "Restart KOReader with Wi-Fi on once the plugin is in place.",
+  [DeviceTypeCrossPoint]:
+    "Choose Authenticate or open the OPDS Browser on the reader.",
+  [DeviceTypeCrossInk]:
+    "Choose Authenticate or open the OPDS Browser on the reader.",
   [DeviceTypeKindle]: "Open the setup URL in the Kindle's web browser.",
   [DeviceTypeOPDS]: "Open the catalog in the reading app.",
   [DeviceTypeBrowser]: "Open the setup URL in the e-reader's web browser.",
@@ -88,6 +111,9 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
           </p>
         </div>
       );
+    case DeviceTypeCrossPoint:
+    case DeviceTypeCrossInk:
+      return <CrossPointSetup device={device} />;
     case DeviceTypeOPDS:
       return <OPDSSetup device={device} />;
     default:
@@ -97,7 +123,10 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
 
 // What a connected Device's owner does next, for the types with nothing
 // left to set up.
-const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
+const CONNECTED_NEXT: Record<
+  Exclude<DeviceType, "koreader" | "crosspoint" | "crossink">,
+  string
+> = {
   [DeviceTypeKobo]:
     "Your books arrive on the Kobo each time it syncs, under My Books.",
   [DeviceTypeKindle]:
@@ -108,9 +137,55 @@ const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
   [DeviceTypeShishoApp]: "Your books are in the Shisho app.",
 };
 
-// What to do once a Device has connected. KOReader has a few things left to
-// set; the rest say where the books are.
+// What the Connected screen says has connected: for CrossPoint and
+// CrossInk, each of their two connections as it does, and for the rest, the
+// Device.
+const connectedBanners = (device: DeviceResponse): string[] => {
+  if (isCrossPointFamily(device.device_type)) {
+    const banners = [
+      device.sync_last_connected_at &&
+        `${device.name}'s sync server is connected to Shisho.`,
+      device.opds_last_connected_at &&
+        `${device.name}'s OPDS Browser is connected to Shisho.`,
+    ].filter((banner): banner is string => Boolean(banner));
+    if (banners.length > 0) return banners;
+  }
+  return [`${device.name} is connected to Shisho.`];
+};
+
+// What to do once a Device has connected. KOReader, CrossPoint, and
+// CrossInk have a few things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
+  // Either connection connects it first, so the other's setup stays in view
+  // until it connects too. Authenticate signs the sync server in partway
+  // through its steps, so the rest stay in view.
+  if (isCrossPointFamily(device.device_type)) {
+    return (
+      <div className="space-y-4">
+        {device.sync_last_connected_at ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Then, on the reader</p>
+            <CrossPointSyncFinish device={device} />
+          </div>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Set up the sync server too, to sync your position.
+            </p>
+            <CrossPointSyncSection device={device} />
+          </>
+        )}
+        {!device.opds_last_connected_at && (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Set up the OPDS Browser too, to download books.
+            </p>
+            <CrossPointOPDSSection device={device} />
+          </>
+        )}
+      </div>
+    );
+  }
   if (device.device_type !== DeviceTypeKOReader) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -185,17 +260,23 @@ const ConnectDeviceFlow = ({
   const { data: devices } = useDevices();
   const createDevice = useCreateDevice();
   const deviceQuery = useDevice(deviceId, {
+    // A deleted Device stops it, though its data stays cached.
     refetchInterval: (query) =>
-      open && query.state.data && !hasConnected(query.state.data)
+      open &&
+      query.state.data &&
+      !isNotFoundError(query.state.error) &&
+      awaitingDevice(query.state.data)
         ? CONNECTED_POLL_MS
         : false,
   });
   // The app keeps a query's previous data while a new key loads, which here
-  // would be the Device from an earlier run of the flow.
+  // would be the Device from an earlier run of the flow, and after a refetch
+  // fails, which a Device deleted while the flow waits on it does.
   const device =
     deviceQuery.data &&
     !deviceQuery.isPlaceholderData &&
-    deviceQuery.data.id === deviceId
+    deviceQuery.data.id === deviceId &&
+    !isNotFoundError(deviceQuery.error)
       ? deviceQuery.data
       : undefined;
   const groupId = useId();
@@ -255,15 +336,18 @@ const ConnectDeviceFlow = ({
     description = `${device.name} reached Shisho.`;
     body = (
       <div className="space-y-4">
-        <div className="flex items-center gap-3 rounded-md bg-primary/10 p-3">
-          <CircleCheck
-            aria-hidden="true"
-            className="h-6 w-6 shrink-0 text-primary"
-          />
-          <p className="text-sm font-medium">
-            {device.name} is connected to Shisho.
-          </p>
-        </div>
+        {connectedBanners(device).map((banner) => (
+          <div
+            className="flex items-center gap-3 rounded-md bg-primary/10 p-3"
+            key={banner}
+          >
+            <CircleCheck
+              aria-hidden="true"
+              className="h-6 w-6 shrink-0 text-primary"
+            />
+            <p className="text-sm font-medium">{banner}</p>
+          </div>
+        ))}
         <ConnectedNext device={device} />
       </div>
     );
@@ -362,6 +446,7 @@ const ConnectDeviceFlow = ({
           </Label>
           <RadioGroup
             aria-labelledby={`${groupId}-label`}
+            className="grid gap-2 sm:grid-cols-2"
             name="connect-device-choice"
             onValueChange={(value) => choose(value as DeviceType)}
             value={deviceType ?? ""}
@@ -447,7 +532,12 @@ const ConnectDeviceFlow = ({
 
   return (
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="sm:max-w-xl" mobileSheet>
+      <DialogContent
+        // Choosing a device lays its choices out two to a row, which needs
+        // the extra width; the setup steps read better narrower.
+        className={deviceId ? "sm:max-w-xl" : "sm:max-w-2xl"}
+        mobileSheet
+      >
         {deviceId ? (
           content
         ) : (

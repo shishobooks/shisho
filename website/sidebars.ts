@@ -52,7 +52,14 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Integrations",
       collapsed: true,
-      items: ["shisho-app", "opds", "koreader", "kobo-sync", "ereader-browser"],
+      items: [
+        "shisho-app",
+        "opds",
+        "koreader",
+        "crosspoint",
+        "kobo-sync",
+        "ereader-browser",
+      ],
     },
     "troubleshooting",
     {

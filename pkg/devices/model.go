@@ -42,6 +42,14 @@ type Device struct {
 	// through the KOReader plugin. Once it has, its progress sync pushes are
 	// ignored, since the plugin reports the same reading.
 	PluginLastSyncedAt *time.Time `bun:"plugin_last_synced_at" json:"plugin_last_synced_at"`
+	// SyncLastConnectedAt is when the Device last reached Shisho through
+	// KOReader's progress sync, which CrossPoint and CrossInk use too, so a
+	// setup can say its sync server signed in. Nil until it first does.
+	SyncLastConnectedAt *time.Time `bun:"sync_last_connected_at" json:"sync_last_connected_at"`
+	// OPDSLastConnectedAt is when the Device last reached Shisho over OPDS
+	// with its credential, so setup can say the OPDS connection took apart
+	// from the sync server.
+	OPDSLastConnectedAt *time.Time `bun:"opds_last_connected_at" json:"opds_last_connected_at"`
 	// InstallationID names the Shisho app installation that signed in as a
 	// Shisho app Device. The installation keeps it across signing out and
 	// back in, and its next sign-in takes this Device back (SignInApp).
@@ -91,12 +99,22 @@ type DeviceDeliveryRule struct {
 }
 
 const (
-	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
+	//tygo:emit export type DeviceType = typeof DeviceTypeKobo | typeof DeviceTypeKindle | typeof DeviceTypeKOReader | typeof DeviceTypeCrossPoint | typeof DeviceTypeCrossInk | typeof DeviceTypeOPDS | typeof DeviceTypeBrowser | typeof DeviceTypeShishoApp;
 	DeviceTypeKobo     = "kobo"
 	DeviceTypeKindle   = "kindle"
 	DeviceTypeKOReader = "koreader"
-	DeviceTypeOPDS     = "opds"
-	DeviceTypeBrowser  = "browser"
+	// DeviceTypeCrossPoint and DeviceTypeCrossInk are CrossPoint and its
+	// fork CrossInk, firmware for pocket readers, which download over OPDS
+	// and sync their place through KOReader's progress sync. Their client
+	// differs from KOReader's in ways the server has to answer for
+	// (pkg/koreader), and nothing in a request tells them from KOReader, so
+	// the Device's type says which it is. InCrossPointFamily names what the
+	// two share; their types stay apart for their own setup steps and the
+	// extensions each firmware adds.
+	DeviceTypeCrossPoint = "crosspoint"
+	DeviceTypeCrossInk   = "crossink"
+	DeviceTypeOPDS       = "opds"
+	DeviceTypeBrowser    = "browser"
 	// DeviceTypeShishoApp is one installation of the Shisho app, made by
 	// signing in from the app, never on the web. It has no scope or
 	// Delivery Rules: it reaches every Library its owner can (ADR 0022).
@@ -149,3 +167,9 @@ const (
 	ScopeLibrary = "library"
 	ScopeList    = "list"
 )
+
+// InCrossPointFamily reports whether deviceType is CrossPoint or CrossInk,
+// whose shared sync client Shisho answers the same way.
+func InCrossPointFamily(deviceType string) bool {
+	return deviceType == DeviceTypeCrossPoint || deviceType == DeviceTypeCrossInk
+}

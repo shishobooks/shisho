@@ -291,7 +291,7 @@ func TestRegister_AlwaysRefusedWithTheWayForward(t *testing.T) {
 		// 402 is what KOReader expects for a refusal; it shows body.message.
 		require.Equal(t, http.StatusPaymentRequired, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "Devices")
-		assert.Contains(t, rec.Body.String(), "KOReader Device")
+		assert.Contains(t, rec.Body.String(), "Add a Device for this reader")
 	}
 
 	exists, err := f.db.NewSelect().Model((*models.User)(nil)).Where("username = ?", "brand-new").Exists(f.ctx)

@@ -13,11 +13,7 @@ import { useCan } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { isDemoModeError, toastRequestError } from "@/libraries/api";
 import type { AdminDeviceResponse } from "@/types/generated/devices";
-import {
-  CONNECTION_LABELS,
-  deviceTypeLabel,
-  isShishoApp,
-} from "@/utils/devices";
+import { connectionLabel, deviceTypeLabel, isShishoApp } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
 
 // What revoking device does. A Shisho app Device comes back by signing in
@@ -98,7 +94,7 @@ const AdminDevices = () => {
                   {isShishoApp(device)
                     ? device.app_version && ` · App ${device.app_version}`
                     : device.connections.length > 0 &&
-                      ` · ${device.connections.map((c) => CONNECTION_LABELS[c]).join(", ")}`}
+                      ` · ${device.connections.map((c) => connectionLabel(c, device.device_type)).join(", ")}`}
                   {device.last_accessed_at &&
                     ` · Last used ${formatDateTime(device.last_accessed_at)}`}
                 </p>

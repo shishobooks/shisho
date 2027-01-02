@@ -64,6 +64,7 @@ import {
 } from "@/utils/format";
 import {
   countRows,
+  ESTIMATED_SOURCES,
   KIND_LABELS,
   kindRows,
   ratingLabel,
@@ -640,13 +641,13 @@ const ReadingStatsPage = () => {
           </TabsList>
           <TabsContent value="overview">
             {renderBody()}
-            {stats?.places.some(
-              (place) => place.source === "kobo" || place.source === "koreader",
+            {stats?.places.some((place) =>
+              ESTIMATED_SOURCES.has(place.source),
             ) && (
               <p className="mt-6 text-xs text-muted-foreground">
-                Kobo, and KOReader without the KOReader plugin, don't time your
-                reading the way Shisho's web reader and player do, so time from
-                them is estimated.
+                Kobo, CrossPoint, CrossInk, and KOReader without the KOReader
+                plugin don't time your reading the way Shisho's web reader and
+                player do, so time from them is estimated.
               </p>
             )}
           </TabsContent>

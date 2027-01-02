@@ -117,7 +117,7 @@ func (m *Middleware) OPDSAuth(passwordAuth echo.MiddlewareFunc) echo.MiddlewareF
 				return errors.WithStack(err)
 			}
 
-			m.connections.RecordAccess(device)
+			m.connections.RecordOPDSAccess(device)
 
 			SetDevice(c, device)
 			auth.SetUser(c, user)

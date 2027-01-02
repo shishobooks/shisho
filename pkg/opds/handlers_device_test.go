@@ -88,6 +88,22 @@ func TestOPDS_DeviceCredential_FollowingTheDefault(t *testing.T) {
 	}
 }
 
+// A feed fetched with a Device credential records that the Device's OPDS
+// connection reached Shisho, which its setup shows.
+func TestOPDS_DeviceCredential_RecordsTheConnection(t *testing.T) {
+	t.Parallel()
+	f := newDeliveryFixture(t)
+	device := f.addDevice(devices.DeviceTypeCrossInk)
+
+	code, body := f.getAs(device.Credential, "/opds/v1/catalog")
+	require.Equal(t, http.StatusOK, code, body)
+	service := devices.NewService(f.db)
+	assert.Eventually(t, func() bool {
+		got, err := service.Retrieve(context.Background(), device.UserID, device.ID)
+		return err == nil && got.OPDSLastConnectedAt != nil
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 // Signed in with a Device credential, feeds and downloads follow the
 // Device's rules; the account password keeps following the user's default.
 func TestOPDS_DeviceCredential_AppliesTheDeviceRules(t *testing.T) {

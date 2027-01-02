@@ -25,7 +25,7 @@ Reading and listening time includes every session in the range, whether or not i
 
 Time is split into days in your time zone, under **Preferences > Reading > Time zone**, or in UTC while it's unset. Changing your time zone moves time to the days it fell on in the new zone, but never moves a Read-through's start or end date. Listening [imported from Audible](./importing-reading-history.md#from-audible) knows only its day, so it counts on that day in any time zone.
 
-**Kobo time, and KOReader time without the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), is estimated.** [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains how. KOReader time the plugin sends is measured.
+**Kobo time, CrossPoint and CrossInk time, and KOReader time without the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), is estimated.** [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains how. KOReader time the plugin sends is measured.
 
 ## Pace
 
@@ -36,7 +36,7 @@ Time is split into days in your time zone, under **Preferences > Reading > Time 
 - **PDFs**: pages per hour, kept apart from comics since pages of text take far longer.
 - **Audiobooks**: how fast you get through the recording, where **1.5× real time** means 90 minutes of audio in an hour.
 
-Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it that moved forward in a book.
+Only timed sessions count toward Pace: those from the Shisho reader and player, the Shisho app, the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), a Kobo, and listening imported from Audible when Shisho has the audiobook. KOReader time without the plugin, and CrossPoint and CrossInk time, is left out. A session far faster or slower than your usual pace, such as a jump to the end of a book or a book left open while you were away, is left out too. A kind shows no pace until you have five timed sessions of it that moved forward in a book.
 
 Your reading history shows the pace of each Read-through and reading session by the same rules, so a session without a pace doesn't count toward Pace, and a Read-through without one has no session that does.
 
@@ -46,7 +46,7 @@ Your reading history shows the pace of each Read-through and reading session by 
 - **Genres**, **Tags**, and **Authors**: how many books you finished under each, using the book's current genres, tags, and authors. A book with several genres counts once under each, so their percentages can add up to more than 100%.
 - **Kind**: how many books you finished as ebooks, comics, or audiobooks, from the files you read them in.
 - **Ratings**: how many of the books you finished have each rating.
-- **Where you read**: reading time in the **Shisho web reader**, listening time in the **Shisho web player**, listening you imported from Audible as **Audible**, and time on each of your devices, by name. Time from a device you've since removed shows as **Kobo**, **KOReader**, **Shisho app reader**, or **Shisho app player**.
+- **Where you read**: reading time in the **Shisho web reader**, listening time in the **Shisho web player**, listening you imported from Audible as **Audible**, and time on each of your devices, by name. Time from a device you've since removed shows as **Kobo**, **KOReader**, **CrossPoint**, **CrossInk**, **Shisho app reader**, or **Shisho app player**.
 
 Select a row in **Genres**, **Tags**, **Authors**, **Kind**, or **Ratings** to list only those books under [Finished](#finished), such as the fantasy you read this year. Rows from different breakdowns combine, so a genre and a rating list the books that match both.
 
