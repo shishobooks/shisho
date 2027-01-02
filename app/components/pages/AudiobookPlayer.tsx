@@ -1,8 +1,8 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  Bookmark as BookmarkIcon,
   BookmarkPlus,
+  NotebookPen,
   Pause,
   Play,
   RotateCcw,
@@ -23,17 +23,12 @@ import { useNavigate } from "react-router-dom";
 import CoverImage from "@/components/library/CoverImage";
 import CoverPlaceholder from "@/components/library/CoverPlaceholder";
 import ProgressMarks from "@/components/library/ProgressMarks";
+import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import BookmarkNoteDialog from "@/components/player/BookmarkNoteDialog";
 import BookmarksSheet from "@/components/player/BookmarksSheet";
 import PlaybackSpeedControl from "@/components/player/PlaybackSpeedControl";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { useCreateBookmark, useFileBookmarks } from "@/hooks/queries/bookmarks";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -1016,6 +1011,10 @@ export default function AudiobookPlayer({
   const coverUrl = fileCoverUrl(file);
 
   const sliderMax = duration > 0 ? duration : 1;
+  const currentChapter =
+    playback.currentChapterIndex != null
+      ? chapters[playback.currentChapterIndex]
+      : undefined;
 
   return (
     <div className="fixed inset-x-0 bottom-0 top-[var(--banner-height,0px)] bg-background flex flex-col">
@@ -1041,27 +1040,50 @@ export default function AudiobookPlayer({
         >
           {title || "Audiobook"}
         </span>
-        <Button
-          aria-label="Add Bookmark"
-          onClick={() => {
-            setAddingAt(currentTimeRef.current);
-            setAddOpen(true);
-          }}
-          size="sm"
-          variant="ghost"
-        >
-          <BookmarkPlus className="h-4 w-4" />
-          <span className="hidden sm:inline">Add Bookmark</span>
-        </Button>
-        <Button
-          aria-label="Bookmarks"
-          onClick={() => setBookmarksOpen(true)}
-          size="sm"
-          variant="ghost"
-        >
-          <BookmarkIcon className="h-4 w-4" />
-          <span className="hidden sm:inline">Bookmarks</span>
-        </Button>
+        {/* The readers' tools, in their order: chapters, the list, then the
+            bookmark button. */}
+        <div className="flex min-w-0 items-center gap-2">
+          {hasChapters && (
+            <ReaderChapterSelect
+              entries={chapters.map((chapter) => ({
+                value: String(chapter.index),
+                label: chapter.title,
+              }))}
+              onValueChange={(value) => {
+                const chapter = chapters[Number(value)];
+                if (chapter) seekTo(chapter.startSeconds);
+              }}
+              value={
+                playback.currentChapterIndex != null
+                  ? String(playback.currentChapterIndex)
+                  : ""
+              }
+            />
+          )}
+          <ReaderTooltip label="Your bookmarks in this audiobook">
+            <Button
+              aria-label="Bookmarks"
+              onClick={() => setBookmarksOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <NotebookPen className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
+          <ReaderTooltip label="Bookmark this moment">
+            <Button
+              aria-label="Add Bookmark"
+              onClick={() => {
+                setAddingAt(currentTimeRef.current);
+                setAddOpen(true);
+              }}
+              size="icon"
+              variant="ghost"
+            >
+              <BookmarkPlus className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
+        </div>
       </header>
 
       {/* Main content: cover + metadata, stacks on small screens */}
@@ -1102,12 +1124,14 @@ export default function AudiobookPlayer({
         </div>
       </main>
 
-      {/* Player controls: always visible, no auto-hide */}
-      <footer className="border-t bg-background px-4 py-4 md:px-8">
-        <div className="mx-auto max-w-2xl space-y-3">
-          {/* Codec/playback warning. Controls stay usable: the detection is a
-              strong signal, not a hard block. */}
-          {playbackWarning && (
+      {/* Player controls: always visible, no auto-hide. Laid out as the
+          readers' footers are: the bar across the window, the chapter under
+          it, then the buttons. */}
+      <footer className="border-t bg-background">
+        {/* Codec/playback warning. Controls stay usable: the detection is a
+            strong signal, not a hard block. */}
+        {playbackWarning && (
+          <div className="px-4 pt-3">
             <div
               className="flex items-start gap-2 rounded-md border border-destructive/20 bg-destructive/10 p-3 text-sm"
               role="alert"
@@ -1115,37 +1139,11 @@ export default function AudiobookPlayer({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
               <span>{playbackWarning}</span>
             </div>
-          )}
-          {/* Chapter dropdown (only with chapters). Its trigger doubles as the
-              current chapter title, kept in sync with playback via `value`. */}
-          {hasChapters && (
-            <Select
-              onValueChange={(value) => {
-                const chapter = chapters[Number(value)];
-                if (chapter) seekTo(chapter.startSeconds);
-              }}
-              value={
-                playback.currentChapterIndex != null
-                  ? String(playback.currentChapterIndex)
-                  : undefined
-              }
-            >
-              <SelectTrigger aria-label="Chapter" className="w-full min-w-0">
-                <SelectValue placeholder="Select chapter" />
-              </SelectTrigger>
-              <SelectContent>
-                {chapters.map((chapter) => (
-                  <SelectItem key={chapter.index} value={String(chapter.index)}>
-                    <span className="truncate" title={chapter.title}>
-                      {chapter.title}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
-          <div className="relative">
+          </div>
+        )}
+        <div className="flex items-center gap-3 px-4 pt-3 text-xs tabular-nums text-muted-foreground">
+          <span className="min-w-10">{formatPlayerTime(displayTime)}</span>
+          <div className="relative flex-1">
             <Slider
               max={sliderMax}
               min={0}
@@ -1162,78 +1160,81 @@ export default function AudiobookPlayer({
               <ProgressMarks marks={seekMarks} />
             </Slider>
           </div>
+          <span className="min-w-10 text-right">
+            {formatPlayerTime(duration)}
+          </span>
+        </div>
+        {/* The chapter playing, where the readers name theirs, and the speed,
+            which applies at once and is remembered for this Book. */}
+        <div className="flex items-center justify-between gap-2 px-4 pt-1">
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            {currentChapter?.title}
+          </span>
+          <PlaybackSpeedControl
+            onChange={handleSpeedChange}
+            speed={playbackSpeed}
+          />
+        </div>
 
-          <div className="flex items-center justify-between text-xs tabular-nums text-muted-foreground">
-            <span>{formatPlayerTime(displayTime)}</span>
-            {/* Speed control sits between the time labels; it applies the
-                rate immediately and remembers it for this Book. */}
-            <PlaybackSpeedControl
-              onChange={handleSpeedChange}
-              speed={playbackSpeed}
-            />
-            <span>{formatPlayerTime(duration)}</span>
-          </div>
-
-          <div className="flex items-center justify-center gap-2 sm:gap-4">
-            {hasChapters && (
-              <Button
-                aria-label="Previous chapter"
-                disabled={playback.previousChapterTarget == null}
-                onClick={() => {
-                  if (playback.previousChapterTarget != null) {
-                    seekTo(playback.previousChapterTarget);
-                  }
-                }}
-                size="icon"
-                variant="ghost"
-              >
-                <SkipBack className="h-5 w-5" />
-              </Button>
-            )}
+        <div className="flex items-center justify-center gap-2 px-4 pb-3 sm:gap-4">
+          {hasChapters && (
             <Button
-              aria-label="Skip back 30 seconds"
-              onClick={() => seekTo(playback.skipBackTarget)}
+              aria-label="Previous chapter"
+              disabled={playback.previousChapterTarget == null}
+              onClick={() => {
+                if (playback.previousChapterTarget != null) {
+                  seekTo(playback.previousChapterTarget);
+                }
+              }}
               size="icon"
               variant="ghost"
             >
-              <RotateCcw className="h-5 w-5" />
+              <SkipBack className="h-5 w-5" />
             </Button>
+          )}
+          <Button
+            aria-label="Skip back 30 seconds"
+            onClick={() => seekTo(playback.skipBackTarget)}
+            size="icon"
+            variant="ghost"
+          >
+            <RotateCcw className="h-5 w-5" />
+          </Button>
+          <Button
+            aria-label={isPlaying ? "Pause" : "Play"}
+            className={cn("h-14 w-14 rounded-full")}
+            onClick={togglePlay}
+            size="icon"
+          >
+            {isPlaying ? (
+              <Pause className="h-6 w-6" />
+            ) : (
+              <Play className="h-6 w-6" />
+            )}
+          </Button>
+          <Button
+            aria-label="Skip forward 30 seconds"
+            onClick={() => seekTo(playback.skipForwardTarget)}
+            size="icon"
+            variant="ghost"
+          >
+            <RotateCw className="h-5 w-5" />
+          </Button>
+          {hasChapters && (
             <Button
-              aria-label={isPlaying ? "Pause" : "Play"}
-              className={cn("h-14 w-14 rounded-full")}
-              onClick={togglePlay}
-              size="icon"
-            >
-              {isPlaying ? (
-                <Pause className="h-6 w-6" />
-              ) : (
-                <Play className="h-6 w-6" />
-              )}
-            </Button>
-            <Button
-              aria-label="Skip forward 30 seconds"
-              onClick={() => seekTo(playback.skipForwardTarget)}
+              aria-label="Next chapter"
+              disabled={playback.nextChapterTarget == null}
+              onClick={() => {
+                if (playback.nextChapterTarget != null) {
+                  seekTo(playback.nextChapterTarget);
+                }
+              }}
               size="icon"
               variant="ghost"
             >
-              <RotateCw className="h-5 w-5" />
+              <SkipForward className="h-5 w-5" />
             </Button>
-            {hasChapters && (
-              <Button
-                aria-label="Next chapter"
-                disabled={playback.nextChapterTarget == null}
-                onClick={() => {
-                  if (playback.nextChapterTarget != null) {
-                    seekTo(playback.nextChapterTarget);
-                  }
-                }}
-                size="icon"
-                variant="ghost"
-              >
-                <SkipForward className="h-5 w-5" />
-              </Button>
-            )}
-          </div>
+          )}
         </div>
       </footer>
 

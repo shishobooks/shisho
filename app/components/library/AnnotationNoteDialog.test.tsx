@@ -36,16 +36,23 @@ describe("AnnotationNoteDialog", () => {
     expect(onSave).toHaveBeenCalledWith("Quiet here.");
   });
 
-  // The hint is for the eye; the button keeps its plain name.
+  // The hint is for the eye; the button keeps its plain name. The keys are
+  // icons of one weight, so the two read as one hint.
   it.each([
-    ["MacIntel", "⌘↵"],
-    ["Win32", "Ctrl↵"],
-  ])("shows the save shortcut on %s", (platform, hint) => {
+    ["MacIntel", "", ["lucide-command", "lucide-corner-down-left"]],
+    ["Win32", "Ctrl", ["lucide-corner-down-left"]],
+  ])("shows the save shortcut on %s", (platform, text, icons) => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     renderDialog();
 
     const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toHaveTextContent(hint);
+    const hint = save.querySelector("kbd");
+    expect(hint).toHaveTextContent(new RegExp(`^${text}$`));
+    expect(
+      [...hint!.querySelectorAll("svg")].map((svg) =>
+        [...svg.classList].find((c) => c.startsWith("lucide-")),
+      ),
+    ).toEqual(icons);
     expect(save).toHaveAttribute(
       "aria-keyshortcuts",
       platform === "MacIntel" ? "Meta+Enter" : "Control+Enter",

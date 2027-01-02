@@ -112,7 +112,7 @@ Each book remembers its own speed in the browser you set it in, so a fast narrat
 
 ### Bookmarks
 
-A bookmark marks a moment in an audiobook to come back to. Select **Add Bookmark** to mark the current moment, and add a note if you like. Select **Bookmarks** to list them, jump to one, or edit or delete it. Deleting a bookmark cannot be undone.
+A bookmark marks a moment in an audiobook to come back to. Select **Add Bookmark**, the bookmark button in the player's header, to mark the current moment, and add a note if you like. Select **Bookmarks**, beside it, to list them, jump to one, or edit or delete it. Deleting a bookmark cannot be undone.
 
 Bookmarks are saved to your account, so they follow you to any browser and to the [Shisho app](./shisho-app.md#bookmarks). They are private: other users never see yours. Bookmarks belong to one audiobook file, and deleting that file from Shisho deletes its bookmarks too. They also show on the book's page beside the book's other [bookmarks and highlights](./bookmarks-and-highlights.md).
 

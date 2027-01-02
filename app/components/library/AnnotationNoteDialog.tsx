@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { Command, CornerDownLeft, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -129,18 +129,23 @@ const AnnotationNoteDialog = ({
           </Button>
           <Button
             aria-keyshortcuts={apple ? "Meta+Enter" : "Control+Enter"}
+            // Icons at the hint's text size, the spinner's too.
+            className="[&_svg]:size-3"
             disabled={!canSave}
             onClick={handleSave}
             size="sm"
           >
-            {isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+            {isPending && <Loader2 className="mr-2 animate-spin" />}
             {adding?.saveLabel ?? "Save"}
-            {/* For the eye; aria-keyshortcuts names it to a screen reader. */}
+            {/* For the eye; aria-keyshortcuts names it to a screen reader.
+                Icons, not the ⌘ and ↵ characters, which fonts draw at
+                different weights. */}
             <kbd
               aria-hidden="true"
-              className="ml-1 font-sans text-xs opacity-60"
+              className="flex items-center gap-0.5 font-sans text-xs opacity-70"
             >
-              {apple ? "⌘↵" : "Ctrl↵"}
+              {apple ? <Command /> : "Ctrl"}
+              <CornerDownLeft />
             </kbd>
           </Button>
         </DialogFooter>

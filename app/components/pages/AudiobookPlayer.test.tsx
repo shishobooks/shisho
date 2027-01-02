@@ -838,6 +838,25 @@ describe("AudiobookPlayer", () => {
       expect(combobox).not.toHaveTextContent("Chapter One");
     });
 
+    // Laid out as the readers are: the chapter menu with the header's tools,
+    // and the chapter playing named under the bar.
+    it("puts the chapter menu in the header and names the chapter under the seek bar", () => {
+      renderReader({ file: fileWithChapters });
+      const header = screen.getByRole("banner");
+      const footer = screen.getByRole("contentinfo");
+
+      expect(
+        within(header).getByRole("combobox", { name: "Jump to chapter" }),
+      ).toBeInTheDocument();
+      expect(within(footer).queryByRole("combobox")).toBeNull();
+      expect(within(footer).getByText("Chapter One")).toBeInTheDocument();
+
+      const audio = getAudio();
+      audio.currentTime = 1300;
+      fireEvent.timeUpdate(audio);
+      expect(within(footer).getByText("Chapter Two")).toBeInTheDocument();
+    });
+
     it("renders chapter marks along the seek bar at the correct positions", () => {
       const { container } = renderReader({ file: fileWithChapters });
       // The first chapter starts at 0 (no mark); the two later chapters get

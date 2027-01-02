@@ -18,6 +18,11 @@ import {
 import { cn } from "@/libraries/utils";
 import type { AnnotationColor, AnnotationResponse } from "@/types";
 
+// A popover over the book's page, which can be the popover's own color, so a
+// firmer edge and a deeper shadow lift it off the text.
+export const OVER_BOOK =
+  "border-foreground/15 shadow-lg shadow-black/30 dark:shadow-black/70";
+
 function Anchor({ rect }: { rect: ScreenRect }) {
   return (
     <PopoverAnchor asChild>
@@ -94,7 +99,7 @@ export function SelectionToolbar({
       {rect && <Anchor rect={rect} />}
       <PopoverContent
         aria-label="Selected text"
-        className="flex w-auto items-center gap-1 p-1"
+        className={cn("flex w-auto items-center gap-1 p-1", OVER_BOOK)}
         collisionPadding={16}
         // The selection stays in the book, so focus does too.
         onOpenAutoFocus={(e) => e.preventDefault()}
@@ -169,6 +174,7 @@ export function HighlightPopover({
         // so the popover isn't heavy at the top.
         className={cn(
           "max-w-[calc(100vw-2rem)]",
+          OVER_BOOK,
           shown ? "w-auto p-1" : "w-72 space-y-2 p-3",
         )}
         collisionPadding={16}
