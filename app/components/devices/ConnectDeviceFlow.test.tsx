@@ -522,6 +522,12 @@ describe("Connect a device", () => {
     expect(
       within(dialog).queryByLabelText("Sync Server URL"),
     ).not.toBeInTheDocument();
+    // CrossInk's Sync Options come after Authenticate, so they stay.
+    expect(
+      within(dialog).getByRole("list", {
+        name: "CrossInk sync steps after Authenticate",
+      }),
+    ).toHaveTextContent("Set Document Matching to Binary");
   });
 
   it("keeps a CrossPoint's OPDS setup in view when its sync server connects first", async () => {
@@ -651,6 +657,25 @@ describe("Connect a device", () => {
     );
     expect(
       await within(await flow()).findByText("What do you read on?"),
+    ).toBeInTheDocument();
+  });
+
+  it("says so when a CrossInk is deleted while the flow waits for its second connection", async () => {
+    const { connect, remove } = stubAPI();
+    const user = setupUser();
+    renderAt("/user/devices?connect");
+
+    const dialog = await choose(user, /^CrossInk/);
+    connect({ opds_last_connected_at: "2026-01-02T00:00:00Z" });
+    await eventStream().emit("device.connected", { device_id: "new-1" });
+    await within(dialog).findByRole("heading", { name: "Connected!" });
+
+    remove();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(
+      await within(dialog).findByText(/This Device was deleted/),
     ).toBeInTheDocument();
   });
 

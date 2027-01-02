@@ -52,7 +52,7 @@ The Device's page shows when the sync server last signed in, so you can see that
 5. Under **What to Sync**, leave **Bookmarks** off. **Reading Stats** and **Clippings** stay off on their own.
 6. Under **Sync Options**, set **Document Matching** to **Binary** and confirm. **Filename**, the default, doesn't match books to Shisho.
 
-**Server Type** changes nothing you'd notice with Shisho today: **KOSync** syncs the same way. **CrossPoint** also asks Shisho about extras it doesn't offer yet, such as bookmarks, and carries on without them.
+**Server Type** works with Shisho set to either **CrossPoint** or **KOSync**.
 
 ### When It Syncs
 
@@ -68,13 +68,13 @@ A sync that can't reach Shisho changes nothing. Sync again once the reader is ba
 
 ### What Syncs
 
-| | CrossPoint 2.1.0 | CrossInk 2.1.0 |
-|---|---|---|
-| **Your place in an EPUB** | Moves between readers. Each reader lays out pages its own way, so it opens at or near the same passage. | The same |
-| **When you read** | Dated when the sync reaches Shisho, not when you read | The same |
-| **Reading time** | Estimated from the time between two syncs of a book, as [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains | The same |
-| **Finishing a book** | Syncing a place 99% or more through a book marks it **Read**, as [KOReader's](./koreader.md#finishing-a-book) does | The same |
-| **Statuses, ratings, bookmarks, and highlights** | Not synced | Not synced |
+| | CrossPoint 2.1.0 and CrossInk 2.1.0 |
+|---|---|
+| **Your place in an EPUB** | Moves between readers. Each reader lays out pages its own way, so it opens at or near the same passage. |
+| **When you read** | Dated when the sync reaches Shisho, not when you read |
+| **Reading time** | Estimated from the time between two syncs of a book at most an hour apart, as [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains |
+| **Finishing a book** | Syncing a place 99% or more through a book marks it **Read**, as [KOReader's](./koreader.md#finishing-a-book) does |
+| **Statuses, ratings, bookmarks, and highlights** | Not synced |
 
 Each reader counts its own pages, so its percentage can differ from Shisho's at the same spot.
 

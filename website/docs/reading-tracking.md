@@ -86,7 +86,7 @@ Reading time from the Shisho reader, the Shisho app, and KOReader with the plugi
 
 - **KOReader with the plugin** sends the time its statistics recorded on each page. KOReader leaves out pages you turned past quickly and caps the time counted on any one page; both are **Read page duration limits** under **Reading statistics > Settings** in KOReader.
 - **KOReader without the plugin**, using progress sync, doesn't report how long you read. A session runs from when KOReader pulls your position on opening a book to its last push before you close it.
-- **CrossPoint and CrossInk** send only your place when you sync. A session runs from one sync of a book to the next sync of it on the same reader, when your place moved forward and the two syncs are at most an hour apart. A place another reader saves in between starts it over, though another reader only fetching your place doesn't. Syncing when you open a book and when you stop, or using Sync On Sleep, records more of it.
+- **CrossPoint and CrossInk** send only your place when you sync. A session runs from one sync of a book to its next sync on the same reader, when the two are at most an hour apart, so a sitting longer than an hour with no sync in it records nothing. Syncing when you open a book and when you stop, or using Sync On Sleep, records more of it, though time the reader spends asleep between two syncs counts too.
 - **A Kobo** counts the minutes it spends on each book, but each report arrives as one session, so reading over a few days with Wi-Fi off becomes one session.
 
 ## Reading in Shisho

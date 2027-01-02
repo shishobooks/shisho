@@ -66,6 +66,14 @@ const SOURCE_LABELS: Record<ReadingSource, string> = {
   crosspoint: "CrossPoint",
   crossink: "CrossInk",
 };
+// The sources that don't time reading, whose time is estimated, as the
+// stats page's note says.
+export const ESTIMATED_SOURCES: ReadonlySet<ReadingSource> = new Set([
+  "kobo",
+  "koreader",
+  "crosspoint",
+  "crossink",
+]);
 const PLAYER_LABELS: Partial<Record<ReadingSource, string>> = {
   web_reader: "Shisho web player",
   shisho_app: "Shisho app player",

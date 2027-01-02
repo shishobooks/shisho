@@ -269,7 +269,7 @@ func TestRoundTrips(t *testing.T) {
 	assert.Contains(t, strings.Join(wrong.Shown, " "), "Wrong username or password")
 	register := s.run(Args{Command: "register", File: "fresh.epub", Server: s.url + "/koreader", Username: "someone-new", Password: "password"})
 	assert.False(t, register.LoggedIn)
-	assert.Contains(t, strings.Join(register.Shown, " "), "Add a KOReader Device")
+	assert.Contains(t, strings.Join(register.Shown, " "), "Add a Device for this reader")
 	s.login("fresh.epub")
 
 	// Open, push, and the book is Currently Reading.

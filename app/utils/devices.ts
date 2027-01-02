@@ -225,7 +225,9 @@ export const opdsCatalogURL = () => `${window.location.origin}/opds/v1/catalog`;
  * Whether a Device type is CrossPoint or its fork CrossInk, which connect
  * the same way with their own menus.
  */
-export const isCrossPointFamily = (deviceType: DeviceType): boolean =>
+export const isCrossPointFamily = (
+  deviceType: DeviceType,
+): deviceType is typeof DeviceTypeCrossPoint | typeof DeviceTypeCrossInk =>
   deviceType === DeviceTypeCrossPoint || deviceType === DeviceTypeCrossInk;
 
 // connectionLabel names a Device's connection. CrossPoint and CrossInk use

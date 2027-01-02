@@ -130,27 +130,99 @@ func (s *pullStore) replay(ctx context.Context, userID int, deviceID, document s
 	return errors.WithStack(err)
 }
 
-// betweenSyncs records userID's push of document from deviceID, at
-// percentage at at, making any Session under source, for a Device whose syncs pull moments before they push,
-// such as CrossPoint. Its previous sync of the document, kept as its pull,
-// starts the sitting this one ends: an estimated Reading Session when the
-// place moved on from there between shortestSyncGap and syncGapWindow later and
-// was still the one it left, as ownPlace says. Either way this sync starts the next.
+// betweenSyncs records userID's push of document, the copy of fileID, from
+// deviceID at percentage, at at, for a Device whose sync pulls moments
+// before it pushes, such as CrossPoint. The Device's last sync of the
+// document, kept as its pull, starts the sitting this push ends, which is
+// recorded as an estimated Reading Session under source when the place moved
+// on from there, was still the one it left (ownPlace), and at most
+// syncGapWindow passed. A Device reads one book at a time, so the Session
+// starts no earlier than its last sync of any other book, and needs
+// shortestSyncGap left after that. Either way this push starts the next
+// sitting, and only the push that moves the sitting on from the last sync
+// records it, so a retried push can't count the same time twice.
 func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, source, document string, fileID int, at time.Time, percentage float64, ownPlace bool) error {
 	previous, err := s.find(ctx, deviceID, document)
 	if err != nil {
 		return err
 	}
-	if previous != nil && ownPlace && previous.FileID == fileID && previous.Percentage != nil &&
-		percentage > *previous.Percentage && at.Sub(previous.PulledAt) >= shortestSyncGap && at.Sub(previous.PulledAt) <= syncGapWindow {
-		_, err := s.readingService.RecordEstimatedSession(ctx, userID, fileID, source, reading.SessionInput{
-			StartedAt: previous.PulledAt, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,
-		})
-		if err != nil {
-			return err
-		}
+	if previous == nil {
+		return s.record(ctx, deviceID, document, fileID, &percentage, at)
 	}
-	return s.record(ctx, deviceID, document, fileID, &percentage, at)
+	moved, err := s.advance(ctx, previous, fileID, percentage, at)
+	if err != nil || !moved {
+		return err
+	}
+	if !ownPlace || previous.FileID != fileID || previous.Percentage == nil ||
+		percentage <= *previous.Percentage || at.Sub(previous.PulledAt) > syncGapWindow {
+		return nil
+	}
+	start := previous.PulledAt
+	otherSync, err := s.lastOtherSync(ctx, deviceID, document)
+	if err != nil {
+		return err
+	}
+	if otherSync.After(start) {
+		start = otherSync
+	}
+	if at.Sub(start) < shortestSyncGap {
+		return nil
+	}
+	_, err = s.readingService.RecordEstimatedSession(ctx, userID, fileID, source, reading.SessionInput{
+		StartedAt: start, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,
+	})
+	return err
+}
+
+// advance moves previous, a Device's last sync of a document, to this one of
+// fileID at percentage at at, reporting false when another request moved it
+// first.
+func (s *pullStore) advance(ctx context.Context, previous *models.KOReaderPull, fileID int, percentage float64, at time.Time) (bool, error) {
+	result, err := s.db.NewUpdate().Model((*models.KOReaderPull)(nil)).
+		Set("file_id = ?", fileID).
+		Set("pulled_at = ?", at).
+		Set("percentage = ?", percentage).
+		Where("device_id = ? AND document = ?", previous.DeviceID, previous.Document).
+		Where("pulled_at = ?", previous.PulledAt).
+		Exec(ctx)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, errors.WithStack(err)
+}
+
+// syncFound notes a pull of document, the copy of fileID, from deviceID at
+// now, finding the position at percentage, for a Device whose sync pulls
+// before it pushes. A sync that finds its place unchanged uploads nothing,
+// as opening a book and syncing does, so the pull starts the next sitting,
+// but only in place of a last sync too long ago to start one: a later one
+// may be what the push after this pull ends.
+func (s *pullStore) syncFound(ctx context.Context, deviceID, document string, fileID int, percentage *float64, now time.Time) error {
+	if percentage == nil {
+		return nil
+	}
+	previous, err := s.find(ctx, deviceID, document)
+	if err != nil {
+		return err
+	}
+	if previous != nil && previous.FileID == fileID && now.Sub(previous.PulledAt) <= syncGapWindow {
+		return nil
+	}
+	return s.record(ctx, deviceID, document, fileID, percentage, now)
+}
+
+// lastOtherSync is when deviceID last synced a document other than
+// document, or the zero time when it hasn't.
+func (s *pullStore) lastOtherSync(ctx context.Context, deviceID, document string) (time.Time, error) {
+	pull := &models.KOReaderPull{}
+	err := s.db.NewSelect().Model(pull).Column("kp.pulled_at").
+		Where("kp.device_id = ? AND kp.document != ?", deviceID, document).
+		OrderExpr("kp.pulled_at DESC").Limit(1).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return pull.PulledAt, errors.WithStack(err)
 }
 
 func (s *pullStore) find(ctx context.Context, deviceID, document string) (*models.KOReaderPull, error) {

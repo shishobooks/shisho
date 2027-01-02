@@ -60,8 +60,8 @@ const (
 	// the sleep sync after it, held no reading.
 	shortestSyncGap = time.Minute
 
-	registerRefused = "Shisho doesn't create accounts here. Add a KOReader Device under Devices in Shisho, then log in with your Shisho username and the Device's password."
-	loginRefused    = "Wrong username or password. Use your Shisho username and the password on your KOReader Device's page in Shisho."
+	registerRefused = "Shisho doesn't create accounts here. Add a Device for this reader under Devices in Shisho, then log in with your Shisho username and the Device's password."
+	loginRefused    = "Wrong username or password. Use your Shisho username and the password on this reader's Device page in Shisho."
 )
 
 type handler struct {
@@ -295,6 +295,8 @@ func (h *handler) retrieveProgress(c echo.Context) error {
 		if err := h.pulls.record(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
 			logger.FromContext(ctx).Warn("koreader pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 		}
+	} else if err := h.pulls.syncFound(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
+		logger.FromContext(ctx).Warn("sync pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 	}
 	response, err := h.docs.Progress(ctx, user, device, document, file, position)
 	if err != nil {

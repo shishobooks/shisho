@@ -430,7 +430,9 @@ func (s *Service) GetByOwnerCredentialMD5(ctx context.Context, username, key, co
 // unchanged. Callers check that a scope's library or list is one the owner
 // can see. A new DeviceType puts the Device back on the rules that type
 // starts with, since its own list may name File Types the new type can't
-// receive, unless Rules says what to follow instead.
+// receive, unless Rules says what to follow instead, and drops its pending
+// KOReader pulls. A switch between CrossPoint and CrossInk, which open the
+// same files and sync the same way, keeps both.
 type UpdateDeviceOptions struct {
 	Name       *string
 	DeviceType *string
@@ -806,16 +808,20 @@ func (s *Service) libraryExists(ctx context.Context, id int) (bool, error) {
 // progress sync now, which is also a use of the Device, and reports whether
 // it was the sync server's first connection.
 func (s *Service) RecordSyncConnection(ctx context.Context, device *Device) (bool, error) {
-	return s.touchFirst(ctx, device.ID, "sync_last_connected_at", device.SyncLastConnectedAt != nil, func(q *bun.UpdateQuery) *bun.UpdateQuery {
-		return q.Set("last_accessed_at = ?", time.Now())
-	})
+	return s.touchConnection(ctx, device, "sync_last_connected_at", device.SyncLastConnectedAt != nil)
 }
 
 // RecordOPDSConnection notes that device reached Shisho over OPDS now,
 // which is also a use of the Device, and reports whether it was its first
 // OPDS connection.
 func (s *Service) RecordOPDSConnection(ctx context.Context, device *Device) (bool, error) {
-	return s.touchFirst(ctx, device.ID, "opds_last_connected_at", device.OPDSLastConnectedAt != nil, func(q *bun.UpdateQuery) *bun.UpdateQuery {
+	return s.touchConnection(ctx, device, "opds_last_connected_at", device.OPDSLastConnectedAt != nil)
+}
+
+// touchConnection sets column, when one of device's connections last
+// reached Shisho, to now, along with its last use, as touchFirst does.
+func (s *Service) touchConnection(ctx context.Context, device *Device, column string, seen bool) (bool, error) {
+	return s.touchFirst(ctx, device.ID, column, seen, func(q *bun.UpdateQuery) *bun.UpdateQuery {
 		return q.Set("last_accessed_at = ?", time.Now())
 	})
 }

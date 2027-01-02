@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import {
   CrossPointOPDSSection,
   CrossPointSetup,
+  CrossPointSyncFinish,
   CrossPointSyncSection,
   EReaderBrowserSetup,
   KoboSyncSetup,
@@ -122,16 +123,14 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
 
 // What a connected Device's owner does next, for the types with nothing
 // left to set up.
-const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
+const CONNECTED_NEXT: Record<
+  Exclude<DeviceType, "koreader" | "crosspoint" | "crossink">,
+  string
+> = {
   [DeviceTypeKobo]:
     "Your books arrive on the Kobo each time it syncs, under My Books.",
   [DeviceTypeKindle]:
     "Bookmark the page the setup URL opened, to come back to your books.",
-  // Once both connections have, nothing is left to set.
-  [DeviceTypeCrossPoint]:
-    "Download a book in the OPDS Browser, and sync it from the book's menu.",
-  [DeviceTypeCrossInk]:
-    "Download a book in the OPDS Browser, and sync it from the book's menu.",
   [DeviceTypeOPDS]: "Browse and download your books in the reading app.",
   [DeviceTypeBrowser]:
     "Bookmark the page the setup URL opened, to come back to your books.",
@@ -154,32 +153,38 @@ const connectedBanners = (device: DeviceResponse): string[] => {
   return [`${device.name} is connected to Shisho.`];
 };
 
-// What to do once a Device has connected. KOReader, CrossPoint, and CrossInk have a few
-// things left to set; the rest say where the books are.
+// What to do once a Device has connected. KOReader, CrossPoint, and
+// CrossInk have a few things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
   // Either connection connects it first, so the other's setup stays in view
-  // until it connects too.
+  // until it connects too. Authenticate signs the sync server in partway
+  // through its steps, so the rest stay in view.
   if (isCrossPointFamily(device.device_type)) {
-    if (!device.sync_last_connected_at) {
-      return (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Set up the sync server too, to sync your position.
-          </p>
-          <CrossPointSyncSection device={device} />
-        </div>
-      );
-    }
-    if (!device.opds_last_connected_at) {
-      return (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Set up the OPDS Browser too, to download books.
-          </p>
-          <CrossPointOPDSSection device={device} />
-        </div>
-      );
-    }
+    return (
+      <div className="space-y-4">
+        {device.sync_last_connected_at ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Then, on the reader</p>
+            <CrossPointSyncFinish device={device} />
+          </div>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Set up the sync server too, to sync your position.
+            </p>
+            <CrossPointSyncSection device={device} />
+          </>
+        )}
+        {!device.opds_last_connected_at && (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Set up the OPDS Browser too, to download books.
+            </p>
+            <CrossPointOPDSSection device={device} />
+          </>
+        )}
+      </div>
+    );
   }
   if (device.device_type !== DeviceTypeKOReader) {
     return (
@@ -261,11 +266,13 @@ const ConnectDeviceFlow = ({
         : false,
   });
   // The app keeps a query's previous data while a new key loads, which here
-  // would be the Device from an earlier run of the flow.
+  // would be the Device from an earlier run of the flow, and after a refetch
+  // fails, which a Device deleted while the flow waits on it does.
   const device =
     deviceQuery.data &&
     !deviceQuery.isPlaceholderData &&
-    deviceQuery.data.id === deviceId
+    deviceQuery.data.id === deviceId &&
+    !isNotFoundError(deviceQuery.error)
       ? deviceQuery.data
       : undefined;
   const groupId = useId();

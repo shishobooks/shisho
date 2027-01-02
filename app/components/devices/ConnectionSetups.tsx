@@ -23,6 +23,7 @@ import {
 import {
   DEVICE_TYPE_LABELS,
   eReaderBrowserURL,
+  isCrossPointFamily,
   koboSyncURL,
   koreaderSyncURL,
   opdsCatalogURL,
@@ -377,108 +378,121 @@ const SyncServerStatus = ({ device }: { device: DeviceResponse }) => (
   </p>
 );
 
+type Firmware = typeof DeviceTypeCrossPoint | typeof DeviceTypeCrossInk;
+
+// Each firmware's sync steps in its screen's order, split after Authenticate,
+// which signs the sync server in. Settings can come after it, as CrossInk's
+// Sync Options do, so once it has signed in the Connect a device flow keeps
+// the steps after it in view (CrossPointSyncFinish).
+const SYNC_STEPS: Record<
+  Firmware,
+  { untilAuthenticate: React.ReactNode[]; afterAuthenticate: React.ReactNode[] }
+> = {
+  [DeviceTypeCrossPoint]: {
+    untilAuthenticate: [
+      <>Go to Settings &gt; Connectivity &gt; CrossPoint Sync.</>,
+      <>
+        Enter the username, password, and Sync Server URL above. The OPDS server
+        takes the same username and password: this one Device covers both.
+      </>,
+      <>Leave Server Type on CrossPoint.</>,
+      <>
+        Set Document Matching to Binary. With Filename, the default, Shisho
+        doesn&apos;t recognize the books it sent.
+      </>,
+      <>
+        Leave Sync Behavior on Smart Sync to keep whichever position is further
+        along, or choose Ask Every Time to pick each time they differ.
+      </>,
+      <>
+        Leave Sync Clippings off. Shisho doesn&apos;t sync clippings, and with
+        it on, your position doesn&apos;t sync at all.
+      </>,
+      <>
+        Turn on Sync On Sleep to send your position when the reader sleeps, if
+        you like. It only sends a position further along than Shisho&apos;s.
+      </>,
+      <>
+        Choose Authenticate. Sign Up doesn&apos;t work here: this Device is your
+        account.
+      </>,
+    ],
+    afterAuthenticate: [
+      <>
+        Once you&apos;ve downloaded a book, open it, press Confirm, and choose
+        Sync Progress.
+      </>,
+    ],
+  },
+  [DeviceTypeCrossInk]: {
+    untilAuthenticate: [
+      <>Go to Settings &gt; System &gt; Sync Server.</>,
+      <>
+        Enter the username, password, and Sync Server URL above. The OPDS server
+        takes the same username and password: this one Device covers both. Enter
+        them before the settings below, since changing them later turns Sync on
+        Sleep off.
+      </>,
+      <>Leave Server Type on CrossPoint.</>,
+      <>
+        Choose Authenticate. It says this server syncs progress only, which is
+        expected: Shisho syncs your position, not stats or clippings. Sign Up
+        doesn&apos;t work here: this Device is your account.
+      </>,
+    ],
+    afterAuthenticate: [
+      <>
+        Under What to Sync, leave Bookmarks off. Reading Stats and Clippings
+        stay off on their own.
+      </>,
+      <>
+        Under Sync Options, turn on Sync on Sleep to send your position when the
+        reader sleeps on a book page, if you like. Leave Sync Behavior on Smart
+        Sync to keep whichever position is further along, or choose Ask on
+        Conflicts to pick each time they differ.
+      </>,
+      <>
+        Set Document Matching to Binary and confirm. With Filename, the default,
+        Shisho doesn&apos;t recognize the books it sent.
+      </>,
+      <>
+        Once you&apos;ve downloaded a book, open it, open the menu, and choose
+        Sync Book. File Transfer &gt; Sync Books syncs every book on the reader.
+      </>,
+    ],
+  },
+};
+
+// How to keep an earlier position, in each firmware's words.
+const KEEP_EARLIER: Record<Firmware, string> = {
+  [DeviceTypeCrossPoint]:
+    "To keep a position you went back to, set Sync Behavior to Ask Every Time, sync, and choose Upload local progress.",
+  [DeviceTypeCrossInk]:
+    "To keep a position you went back to, set Sync Behavior to Ask on Conflicts, sync, and choose Upload Local Progress.",
+};
+
 export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
   const firmware = device.device_type;
+  if (!isCrossPointFamily(firmware)) return null;
+  const steps = SYNC_STEPS[firmware];
   return (
     <div className="space-y-4">
       {user && <CopyField label="Username" value={user.username} />}
       <CopyField label="Password" value={device.credential} />
       <CopyField label="Sync Server URL" url value={koreaderSyncURL()} />
-      {firmware === DeviceTypeCrossPoint && (
-        <>
-          <ol
-            aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync setup`}
-            className={stepsClass}
-          >
-            <li>Go to Settings &gt; Connectivity &gt; CrossPoint Sync.</li>
-            <li>
-              Enter the username, password, and Sync Server URL above. The OPDS
-              server takes the same username and password: this one Device
-              covers both.
-            </li>
-            <li>Leave Server Type on CrossPoint.</li>
-            <li>
-              Set Document Matching to Binary. With Filename, the default,
-              Shisho doesn&apos;t recognize the books it sent.
-            </li>
-            <li>
-              Leave Sync Behavior on Smart Sync to keep whichever position is
-              further along, or choose Ask Every Time to pick each time they
-              differ.
-            </li>
-            <li>
-              Leave Sync Clippings off. Shisho doesn&apos;t sync clippings, and
-              with it on, your position doesn&apos;t sync at all.
-            </li>
-            <li>
-              Turn on Sync On Sleep to send your position when the reader
-              sleeps, if you like. It only sends a position further along than
-              Shisho&apos;s.
-            </li>
-            <li>
-              Choose Authenticate. Sign Up doesn&apos;t work here: this Device
-              is your account.
-            </li>
-            <li>
-              Once you&apos;ve downloaded a book, open it, press Confirm, and
-              choose Sync Progress.
-            </li>
-          </ol>
-          <SyncServerStatus device={device} />
-          <p className="text-sm text-muted-foreground">
-            To keep a position you went back to, set Sync Behavior to Ask Every
-            Time, sync, and choose Upload local progress.
-          </p>
-        </>
-      )}
-      {firmware === DeviceTypeCrossInk && (
-        <>
-          <ol
-            aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync setup`}
-            className={stepsClass}
-          >
-            <li>Go to Settings &gt; System &gt; Sync Server.</li>
-            <li>
-              Enter the username, password, and Sync Server URL above. The OPDS
-              server takes the same username and password: this one Device
-              covers both. Enter them before the settings below, since changing
-              them later turns Sync on Sleep off.
-            </li>
-            <li>Leave Server Type on CrossPoint.</li>
-            <li>
-              Choose Authenticate. It says this server syncs progress only,
-              which is expected: Shisho syncs your position, not stats or
-              clippings. Sign Up doesn&apos;t work here: this Device is your
-              account.
-            </li>
-            <li>
-              Under What to Sync, leave Bookmarks off. Reading Stats and
-              Clippings stay off on their own.
-            </li>
-            <li>
-              Under Sync Options, turn on Sync on Sleep to send your position
-              when the reader sleeps on a book page, if you like. Leave Sync
-              Behavior on Smart Sync to keep whichever position is further
-              along, or choose Ask on Conflicts to pick each time they differ.
-            </li>
-            <li>
-              Set Document Matching to Binary and confirm. With Filename, the
-              default, Shisho doesn&apos;t recognize the books it sent.
-            </li>
-            <li>
-              Once you&apos;ve downloaded a book, open it, open the menu, and
-              choose Sync Book. File Transfer &gt; Sync Books syncs every book
-              on the reader.
-            </li>
-          </ol>
-          <SyncServerStatus device={device} />
-          <p className="text-sm text-muted-foreground">
-            To keep a position you went back to, set Sync Behavior to Ask on
-            Conflicts, sync, and choose Upload Local Progress.
-          </p>
-        </>
-      )}
+      <ol
+        aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync setup`}
+        className={stepsClass}
+      >
+        {[...steps.untilAuthenticate, ...steps.afterAuthenticate].map(
+          (step, i) => (
+            <li key={i}>{step}</li>
+          ),
+        )}
+      </ol>
+      <SyncServerStatus device={device} />
+      <p className="text-sm text-muted-foreground">{KEEP_EARLIER[firmware]}</p>
       <p className="text-sm text-muted-foreground">
         These readers send only your position, so Shisho estimates your reading
         time from when you sync. See the{" "}
@@ -488,6 +502,31 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
         for what syncs.
       </p>
     </div>
+  );
+};
+
+/**
+ * The sync steps that come after Authenticate, numbered as in the full
+ * setup, for once the sync server has signed in.
+ */
+export const CrossPointSyncFinish = ({
+  device,
+}: {
+  device: DeviceResponse;
+}) => {
+  const firmware = device.device_type;
+  if (!isCrossPointFamily(firmware)) return null;
+  const steps = SYNC_STEPS[firmware];
+  return (
+    <ol
+      aria-label={`${DEVICE_TYPE_LABELS[firmware]} sync steps after Authenticate`}
+      className={stepsClass}
+      start={steps.untilAuthenticate.length + 1}
+    >
+      {steps.afterAuthenticate.map((step, i) => (
+        <li key={i}>{step}</li>
+      ))}
+    </ol>
   );
 };
 

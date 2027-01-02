@@ -251,6 +251,86 @@ func TestCrossPoint_SyncsEstimateTheTimeBetween(t *testing.T) {
 	assert.InDelta(t, 0.6, position.Percentage, 1e-9)
 }
 
+// A sync that finds the place unchanged uploads nothing, as opening a book
+// and syncing does, so its pull starts the next sitting once the last sync is
+// too long ago to.
+func TestCrossPoint_ASyncAfterABreakStartsTheNextSitting(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	pull := loadFirmwareRequest(t, "crosspoint-2.1.0-pull")
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+	checkpoint := func() time.Time {
+		t.Helper()
+		row := &models.KOReaderPull{}
+		require.NoError(t, f.db.NewSelect().Model(row).Where("kp.device_id = ? AND kp.document = ?", a4.ID, epubHash).Scan(f.ctx))
+		return row.PulledAt
+	}
+
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[3]/body/p[9]/text().0", 0.3).Code)
+	f.backdatePull(a4, epubHash, 2*time.Hour)
+	f.sendFirmware(a4, pull, epubHash, "", 0)
+	assert.WithinDuration(t, time.Now(), checkpoint(), time.Minute, "a pull after the window starts over")
+
+	f.backdatePull(a4, epubHash, 20*time.Minute)
+	f.sendFirmware(a4, pull, epubHash, "", 0)
+	assert.WithinDuration(t, time.Now().Add(-20*time.Minute), checkpoint(), time.Minute, "a pull in the window keeps the last sync, which the push after it ends")
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[4]/body/p[2]/text().0", 0.35).Code)
+	assert.Len(t, f.sessions(file), 1)
+}
+
+// A Device reads one book at a time, so a book's sitting starts no earlier
+// than the Device's last sync of another book: the minutes since then went to
+// that one, whether or not they made a Reading Session of their own.
+func TestCrossPoint_EstimatesDontOverlapAcrossBooks(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	const otherHash = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	first := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	second := f.addFile(f.lib, models.FileTypeEPUB, otherHash)
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+	sync := func(document string, percentage float64) {
+		t.Helper()
+		rec := f.sendFirmware(a4, push, document, "/body/DocFragment[3]/body/p[9]/text().0", percentage)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	sync(epubHash, 0.1)
+	sync(otherHash, 0.1)
+	f.backdatePull(a4, epubHash, 50*time.Minute)
+	f.backdatePull(a4, otherHash, 40*time.Minute)
+	sync(epubHash, 0.2)
+	sessions := f.sessions(first)
+	require.Len(t, sessions, 1)
+	assert.WithinDuration(t, time.Now().Add(-40*time.Minute), sessions[0].StartedAt, time.Minute, "from the other book's sync, not this one's")
+
+	sync(otherHash, 0.2)
+	assert.Empty(t, f.sessions(second), "the first book's sync just now took the time")
+}
+
+// A push retried alongside the one it repeats finds the last sync already
+// moved on, so only one of them records the sitting.
+func TestCrossPoint_ARetriedPushCountsOnce(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addCrossPoint("A4")
+	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[3]/body/p[9]/text().0", 0.1).Code)
+	f.backdatePull(a4, epubHash, 20*time.Minute)
+	store := &pullStore{db: f.db, readingService: f.reading}
+	previous, err := store.find(f.ctx, a4.ID, epubHash)
+	require.NoError(t, err)
+
+	moved, err := store.advance(f.ctx, previous, file.ID, 0.2, time.Now())
+	require.NoError(t, err)
+	require.True(t, moved)
+	require.NoError(t, store.betweenSyncs(f.ctx, f.user.ID, a4.ID, models.ReadingSourceCrossPoint, epubHash, file.ID, time.Now(), 0.2, true))
+	assert.Empty(t, f.sessions(file), "the sync it repeats already moved the last sync on")
+}
+
 // The standard sync sends no time and no finish, so 99% is the end, as for
 // KOReader, and going back within the window reopens the book.
 func TestCrossPoint_NinetyNinePercentFinishes(t *testing.T) {
