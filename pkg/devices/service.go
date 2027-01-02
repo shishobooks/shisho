@@ -811,6 +811,15 @@ func (s *Service) RecordSyncConnection(ctx context.Context, device *Device) (boo
 	})
 }
 
+// RecordOPDSConnection notes that device reached Shisho over OPDS now,
+// which is also a use of the Device, and reports whether it was its first
+// OPDS connection.
+func (s *Service) RecordOPDSConnection(ctx context.Context, device *Device) (bool, error) {
+	return s.touchFirst(ctx, device.ID, "opds_last_connected_at", device.OPDSLastConnectedAt != nil, func(q *bun.UpdateQuery) *bun.UpdateQuery {
+		return q.Set("last_accessed_at = ?", time.Now())
+	})
+}
+
 // RecordPluginConnection notes that device reached Shisho through the
 // KOReader plugin now, reporting pluginVersion, and reports whether it was
 // the plugin's first connection.

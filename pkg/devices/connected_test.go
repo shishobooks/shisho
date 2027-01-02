@@ -129,3 +129,36 @@ func TestConnections_AnnounceTheSyncServersFirstConnection(t *testing.T) {
 	require.NoError(t, connections.recordSyncAccess(ctx, device))
 	assert.Empty(t, ch, "a later sync announces nothing")
 }
+
+// An OPDS sign-in is announced even when the sync server reached Shisho
+// first, so the setup can say the OPDS Browser connected too, and it counts
+// as the Device's use.
+func TestConnections_AnnounceTheOPDSFirstConnection(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	ctx := context.Background()
+	device, err := service.Create(ctx, 1, "A4", DeviceTypeCrossInk)
+	require.NoError(t, err)
+	_, err = service.RecordSyncConnection(ctx, device)
+	require.NoError(t, err)
+	device, err = service.Retrieve(ctx, 1, device.ID)
+	require.NoError(t, err)
+	syncUse := *device.LastAccessedAt
+	broker := events.NewBroker()
+	ch := broker.Subscribe()
+	defer broker.Unsubscribe(ch)
+	connections := NewConnections(service, broker)
+
+	require.NoError(t, connections.recordOPDSAccess(ctx, device))
+	evt := receiveEvent(t, ch)
+	assert.Equal(t, events.EventTypeDeviceConnected, evt.Type)
+	device, err = service.Retrieve(ctx, 1, device.ID)
+	require.NoError(t, err)
+	require.NotNil(t, device.OPDSLastConnectedAt)
+	assert.False(t, device.LastAccessedAt.Before(syncUse))
+
+	require.NoError(t, connections.recordOPDSAccess(ctx, device))
+	assert.Empty(t, ch, "a later OPDS request announces nothing")
+}

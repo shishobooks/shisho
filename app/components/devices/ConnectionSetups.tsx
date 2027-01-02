@@ -273,6 +273,31 @@ export const KOReaderSyncSetup = ({ device }: { device: DeviceResponse }) => {
 
 const stepsClass = "list-decimal space-y-1 pl-5 text-sm text-muted-foreground";
 
+// OPDSBrowserStatus says whether the reader's OPDS Browser has signed in
+// yet, which opening it does, as SyncServerStatus does for the sync server.
+const OPDSBrowserStatus = ({ device }: { device: DeviceResponse }) => (
+  <p className="flex items-center gap-2 text-sm" data-testid="opds-status">
+    {device.opds_last_connected_at ? (
+      <>
+        <CircleCheck
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-primary"
+        />
+        Last connected through the OPDS Browser{" "}
+        {formatDateTime(device.opds_last_connected_at)}.
+      </>
+    ) : (
+      <>
+        <CircleDashed
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-muted-foreground"
+        />
+        The OPDS Browser hasn&apos;t connected yet. Open it on the reader.
+      </>
+    )}
+  </p>
+);
+
 export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
   const { user } = useAuth();
   const firmware = device.device_type;
@@ -321,6 +346,7 @@ export const CrossPointOPDSSetup = ({ device }: { device: DeviceResponse }) => {
           </li>
         </ol>
       )}
+      <OPDSBrowserStatus device={device} />
     </div>
   );
 };
@@ -367,9 +393,9 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
           >
             <li>Go to Settings &gt; Connectivity &gt; CrossPoint Sync.</li>
             <li>
-              Enter the username, password, and Sync Server URL above.
-              They&apos;re the same username and password as the OPDS server:
-              this one Device covers both.
+              Enter the username, password, and Sync Server URL above. The OPDS
+              server takes the same username and password: this one Device
+              covers both.
             </li>
             <li>Leave Server Type on CrossPoint.</li>
             <li>
@@ -394,7 +420,10 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
               Choose Authenticate. Sign Up doesn&apos;t work here: this Device
               is your account.
             </li>
-            <li>In a book, press Confirm and choose Sync Progress.</li>
+            <li>
+              Once you&apos;ve downloaded a book, open it, press Confirm, and
+              choose Sync Progress.
+            </li>
           </ol>
           <SyncServerStatus device={device} />
           <p className="text-sm text-muted-foreground">
@@ -411,10 +440,10 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
           >
             <li>Go to Settings &gt; System &gt; Sync Server.</li>
             <li>
-              Enter the username, password, and Sync Server URL above.
-              They&apos;re the same username and password as the OPDS server:
-              this one Device covers both. Enter them before the settings below,
-              since changing them later turns Sync on Sleep off.
+              Enter the username, password, and Sync Server URL above. The OPDS
+              server takes the same username and password: this one Device
+              covers both. Enter them before the settings below, since changing
+              them later turns Sync on Sleep off.
             </li>
             <li>Leave Server Type on CrossPoint.</li>
             <li>
@@ -438,8 +467,9 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
               default, Shisho doesn&apos;t recognize the books it sent.
             </li>
             <li>
-              In a book, open the menu and choose Sync Book. File Transfer &gt;
-              Sync Books syncs every book on the reader.
+              Once you&apos;ve downloaded a book, open it, open the menu, and
+              choose Sync Book. File Transfer &gt; Sync Books syncs every book
+              on the reader.
             </li>
           </ol>
           <SyncServerStatus device={device} />
@@ -461,20 +491,41 @@ export const CrossPointSyncSetup = ({ device }: { device: DeviceResponse }) => {
   );
 };
 
-/** Both halves of a CrossPoint or CrossInk Device's setup, in order. */
+/** A CrossPoint or CrossInk Device's sync server setup, under its heading. */
+export const CrossPointSyncSection = ({
+  device,
+}: {
+  device: DeviceResponse;
+}) => (
+  <section aria-labelledby="crosspoint-sync-heading" className="space-y-3">
+    <h3 className="text-sm font-medium" id="crosspoint-sync-heading">
+      Sync your position
+    </h3>
+    <CrossPointSyncSetup device={device} />
+  </section>
+);
+
+/** A CrossPoint or CrossInk Device's OPDS setup, under its heading. */
+export const CrossPointOPDSSection = ({
+  device,
+}: {
+  device: DeviceResponse;
+}) => (
+  <section aria-labelledby="crosspoint-opds-heading" className="space-y-3">
+    <h3 className="text-sm font-medium" id="crosspoint-opds-heading">
+      Download books
+    </h3>
+    <CrossPointOPDSSetup device={device} />
+  </section>
+);
+
+/**
+ * Both halves of a CrossPoint or CrossInk Device's setup, sync first, as
+ * both firmwares list the sync server before OPDS Servers.
+ */
 export const CrossPointSetup = ({ device }: { device: DeviceResponse }) => (
   <div className="space-y-6">
-    <section aria-labelledby="crosspoint-opds-heading" className="space-y-3">
-      <h3 className="text-sm font-medium" id="crosspoint-opds-heading">
-        Download books
-      </h3>
-      <CrossPointOPDSSetup device={device} />
-    </section>
-    <section aria-labelledby="crosspoint-sync-heading" className="space-y-3">
-      <h3 className="text-sm font-medium" id="crosspoint-sync-heading">
-        Sync your position
-      </h3>
-      <CrossPointSyncSetup device={device} />
-    </section>
+    <CrossPointSyncSection device={device} />
+    <CrossPointOPDSSection device={device} />
   </div>
 );

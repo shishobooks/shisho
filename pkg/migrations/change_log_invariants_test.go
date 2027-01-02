@@ -293,6 +293,7 @@ var columnsNotCompared = map[string]string{
 	"devices.delivery_rules_mode":      reasonDeviceOnlyName,
 	"devices.plugin_last_connected_at": reasonDeviceOnlyName,
 	"devices.sync_last_connected_at":   reasonDeviceOnlyName,
+	"devices.opds_last_connected_at":   reasonDeviceOnlyName,
 	"devices.plugin_version":           reasonDeviceOnlyName,
 	"devices.plugin_last_synced_at":    reasonDeviceOnlyName,
 	"devices.installation_id":          reasonDeviceOnlyName,

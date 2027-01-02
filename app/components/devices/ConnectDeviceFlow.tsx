@@ -3,8 +3,9 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
+  CrossPointOPDSSection,
   CrossPointSetup,
-  CrossPointSyncSetup,
+  CrossPointSyncSection,
   EReaderBrowserSetup,
   KoboSyncSetup,
   LoopbackWarning,
@@ -66,11 +67,12 @@ const hasConnected = (device: DeviceResponse) =>
   Boolean(device.last_accessed_at || device.plugin_last_connected_at);
 
 // Whether the flow still waits to hear from the Device: until it connects,
-// and for CrossPoint and CrossInk, until the sync server also signs in, so
-// the Connected screen can say so.
+// and for CrossPoint and CrossInk, until both the sync server and the OPDS
+// Browser sign in, so the Connected screen can say each did.
 const awaitingDevice = (device: DeviceResponse) =>
   !hasConnected(device) ||
-  (isCrossPointFamily(device.device_type) && !device.sync_last_connected_at);
+  (isCrossPointFamily(device.device_type) &&
+    !(device.sync_last_connected_at && device.opds_last_connected_at));
 
 // What the device does that the waiting screen is waiting for.
 const WAITING_FOR: Record<DeviceType, string> = {
@@ -78,9 +80,9 @@ const WAITING_FOR: Record<DeviceType, string> = {
   [DeviceTypeKOReader]:
     "Restart KOReader with Wi-Fi on once the plugin is in place.",
   [DeviceTypeCrossPoint]:
-    "Open the OPDS Browser or choose Authenticate on the reader.",
+    "Choose Authenticate or open the OPDS Browser on the reader.",
   [DeviceTypeCrossInk]:
-    "Open the OPDS Browser or choose Authenticate on the reader.",
+    "Choose Authenticate or open the OPDS Browser on the reader.",
   [DeviceTypeKindle]: "Open the setup URL in the Kindle's web browser.",
   [DeviceTypeOPDS]: "Open the catalog in the reading app.",
   [DeviceTypeBrowser]: "Open the setup URL in the e-reader's web browser.",
@@ -118,9 +120,6 @@ const SetupSteps = ({ device }: { device: DeviceResponse }) => {
   }
 };
 
-const CROSSPOINT_FAMILY_NEXT =
-  "The reader sets up downloads and sync in separate menus, so set up both if you haven't: the OPDS Browser for downloading books, and the sync server below for your position.";
-
 // What a connected Device's owner does next, for the types with nothing
 // left to set up.
 const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
@@ -128,30 +127,59 @@ const CONNECTED_NEXT: Record<Exclude<DeviceType, "koreader">, string> = {
     "Your books arrive on the Kobo each time it syncs, under My Books.",
   [DeviceTypeKindle]:
     "Bookmark the page the setup URL opened, to come back to your books.",
-  // Shown beside its sync setup, below. Either connection connects it, so
-  // this doesn't guess which is already set.
-  [DeviceTypeCrossPoint]: CROSSPOINT_FAMILY_NEXT,
-  [DeviceTypeCrossInk]: CROSSPOINT_FAMILY_NEXT,
+  // Once both connections have, nothing is left to set.
+  [DeviceTypeCrossPoint]:
+    "Download a book in the OPDS Browser, and sync it from the book's menu.",
+  [DeviceTypeCrossInk]:
+    "Download a book in the OPDS Browser, and sync it from the book's menu.",
   [DeviceTypeOPDS]: "Browse and download your books in the reading app.",
   [DeviceTypeBrowser]:
     "Bookmark the page the setup URL opened, to come back to your books.",
   [DeviceTypeShishoApp]: "Your books are in the Shisho app.",
 };
 
+// What the Connected screen says has connected: for CrossPoint and
+// CrossInk, each of their two connections as it does, and for the rest, the
+// Device.
+const connectedBanners = (device: DeviceResponse): string[] => {
+  if (isCrossPointFamily(device.device_type)) {
+    const banners = [
+      device.sync_last_connected_at &&
+        `${device.name}'s sync server is connected to Shisho.`,
+      device.opds_last_connected_at &&
+        `${device.name}'s OPDS Browser is connected to Shisho.`,
+    ].filter((banner): banner is string => Boolean(banner));
+    if (banners.length > 0) return banners;
+  }
+  return [`${device.name} is connected to Shisho.`];
+};
+
 // What to do once a Device has connected. KOReader, CrossPoint, and CrossInk have a few
 // things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
-  // Downloading connects it, which can come before its sync server is set,
-  // so the sync setup stays in view.
+  // Either connection connects it first, so the other's setup stays in view
+  // until it connects too.
   if (isCrossPointFamily(device.device_type)) {
-    return (
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          {CROSSPOINT_FAMILY_NEXT}
-        </p>
-        <CrossPointSyncSetup device={device} />
-      </div>
-    );
+    if (!device.sync_last_connected_at) {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Set up the sync server too, to sync your position.
+          </p>
+          <CrossPointSyncSection device={device} />
+        </div>
+      );
+    }
+    if (!device.opds_last_connected_at) {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Set up the OPDS Browser too, to download books.
+          </p>
+          <CrossPointOPDSSection device={device} />
+        </div>
+      );
+    }
   }
   if (device.device_type !== DeviceTypeKOReader) {
     return (
@@ -297,15 +325,18 @@ const ConnectDeviceFlow = ({
     description = `${device.name} reached Shisho.`;
     body = (
       <div className="space-y-4">
-        <div className="flex items-center gap-3 rounded-md bg-primary/10 p-3">
-          <CircleCheck
-            aria-hidden="true"
-            className="h-6 w-6 shrink-0 text-primary"
-          />
-          <p className="text-sm font-medium">
-            {device.name} is connected to Shisho.
-          </p>
-        </div>
+        {connectedBanners(device).map((banner) => (
+          <div
+            className="flex items-center gap-3 rounded-md bg-primary/10 p-3"
+            key={banner}
+          >
+            <CircleCheck
+              aria-hidden="true"
+              className="h-6 w-6 shrink-0 text-primary"
+            />
+            <p className="text-sm font-medium">{banner}</p>
+          </div>
+        ))}
         <ConnectedNext device={device} />
       </div>
     );

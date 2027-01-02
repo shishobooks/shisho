@@ -303,7 +303,9 @@ func TestCrossInkPreset_IsCrossPoints(t *testing.T) {
 func TestCrossPoint_Connections(t *testing.T) {
 	t.Parallel()
 	for _, deviceType := range []string{DeviceTypeCrossPoint, DeviceTypeCrossInk} {
-		assert.Equal(t, []string{ConnectionOPDS, ConnectionKOReaderSync}, (&Device{DeviceType: deviceType}).ConnectionNames(), deviceType)
+		// Both firmwares list the sync server before OPDS Servers, and setup
+		// follows their menus.
+		assert.Equal(t, []string{ConnectionKOReaderSync, ConnectionOPDS}, (&Device{DeviceType: deviceType}).ConnectionNames(), deviceType)
 	}
 }
 

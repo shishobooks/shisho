@@ -46,6 +46,10 @@ type Device struct {
 	// KOReader's progress sync, which CrossPoint and CrossInk use too, so a
 	// setup can say its sync server signed in. Nil until it first does.
 	SyncLastConnectedAt *time.Time `bun:"sync_last_connected_at" json:"sync_last_connected_at"`
+	// OPDSLastConnectedAt is when the Device last reached Shisho over OPDS
+	// with its credential, so setup can say the OPDS connection took apart
+	// from the sync server.
+	OPDSLastConnectedAt *time.Time `bun:"opds_last_connected_at" json:"opds_last_connected_at"`
 	// InstallationID names the Shisho app installation that signed in as a
 	// Shisho app Device. The installation keeps it across signing out and
 	// back in, and its next sign-in takes this Device back (SignInApp).

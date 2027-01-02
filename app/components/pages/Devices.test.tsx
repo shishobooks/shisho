@@ -72,7 +72,7 @@ const crosspoint = (overrides: Partial<DeviceResponse> = {}): DeviceResponse =>
     id: "crosspoint-1",
     name: "X4",
     device_type: "crosspoint",
-    connections: ["opds", "koreader_sync"],
+    connections: ["koreader_sync", "opds"],
     ...overrides,
   });
 
@@ -673,6 +673,36 @@ describe("DeviceDetail", () => {
     renderAt("/user/devices/crosspoint-1");
     expect(
       await screen.findByText(/Last connected through the sync server/),
+    ).toBeInTheDocument();
+  });
+
+  it("says whether a CrossInk Device's OPDS Browser has connected", async () => {
+    stubAPI(
+      crosspoint({
+        id: "crossink-1",
+        device_type: "crossink",
+        last_accessed_at: "2026-01-02T00:00:00Z",
+        sync_last_connected_at: "2026-01-02T00:00:00Z",
+      }),
+    );
+    renderAt("/user/devices/crossink-1");
+    expect(
+      await screen.findByText(/OPDS Browser hasn't connected yet/),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a CrossInk Device's OPDS Browser last connected", async () => {
+    stubAPI(
+      crosspoint({
+        id: "crossink-1",
+        device_type: "crossink",
+        last_accessed_at: "2026-01-02T00:00:00Z",
+        opds_last_connected_at: "2026-01-02T00:00:00Z",
+      }),
+    );
+    renderAt("/user/devices/crossink-1");
+    expect(
+      await screen.findByText(/Last connected through the OPDS Browser/),
     ).toBeInTheDocument();
   });
 

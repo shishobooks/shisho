@@ -14,7 +14,7 @@ Regenerating the Device password stops the old one working in both places. Enter
 
 ## Download Books
 
-Each firmware keeps its OPDS servers in a different menu. Enter the fields in the order the reader shows them; each one saves when you confirm it.
+Each firmware keeps its OPDS servers in a different menu. Enter the fields in the order the reader shows them; each one saves when you confirm it. The Device's page shows when the OPDS Browser last connected.
 
 ### On CrossPoint
 
