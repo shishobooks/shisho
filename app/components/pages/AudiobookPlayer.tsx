@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   BookmarkPlus,
   NotebookPen,
   Pause,
@@ -18,12 +17,12 @@ import {
   useState,
   type SyntheticEvent,
 } from "react";
-import { useNavigate } from "react-router-dom";
 
 import CoverImage from "@/components/library/CoverImage";
 import CoverPlaceholder from "@/components/library/CoverPlaceholder";
 import ProgressMarks from "@/components/library/ProgressMarks";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderHeaderTitle from "@/components/library/ReaderHeaderTitle";
 import ReaderTooltip from "@/components/library/ReaderTooltip";
 import BookmarkNoteDialog from "@/components/player/BookmarkNoteDialog";
 import BookmarksSheet from "@/components/player/BookmarksSheet";
@@ -121,7 +120,6 @@ export default function AudiobookPlayer({
   book,
   libraryId,
 }: AudiobookPlayerProps) {
-  const navigate = useNavigate();
   const firstAudioRef = useRef<HTMLAudioElement>(null);
   const secondAudioRef = useRef<HTMLAudioElement>(null);
 
@@ -1020,26 +1018,11 @@ export default function AudiobookPlayer({
     <div className="fixed inset-x-0 bottom-0 top-[var(--banner-height,0px)] bg-background flex flex-col">
       {/* Header with a way out of the player */}
       <header className="flex items-center gap-2 px-4 py-2 border-b">
-        <Button
-          aria-label="Back"
-          onClick={() => {
-            if (book?.id != null) {
-              navigate(`/libraries/${libraryId}/books/${book.id}`);
-            } else {
-              navigate(-1);
-            }
-          }}
-          size="icon"
-          variant="ghost"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <span
-          className="min-w-0 flex-1 truncate text-sm font-medium"
+        <ReaderHeaderTitle
+          bookId={file.book_id}
+          libraryId={libraryId}
           title={title || "Audiobook"}
-        >
-          {title || "Audiobook"}
-        </span>
+        />
         {/* The readers' tools, in their order: chapters, the list, then the
             bookmark button. */}
         <div className="flex min-w-0 items-center gap-2">

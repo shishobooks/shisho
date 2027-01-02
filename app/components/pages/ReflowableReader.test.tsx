@@ -210,7 +210,11 @@ beforeEach(() => {
 // The router's URL, for checking what the reader leaves in it.
 const LocationProbe = () => {
   const location = useLocation();
-  return <div data-testid="location">{location.search}</div>;
+  return (
+    <div data-pathname={location.pathname} data-testid="location">
+      {location.search}
+    </div>
+  );
 };
 
 const renderReader = (
@@ -222,6 +226,7 @@ const renderReader = (
   const file = {
     id: 7,
     book_id: 3,
+    library_id: 2,
     file_type: fileType,
     name,
   } as never;
@@ -258,6 +263,26 @@ describe("ReflowableReader", () => {
       expect(document.title).toBe("Reading: Test Book - Shisho");
     },
   );
+
+  // As the player's: a way out to the book's page, and what's open.
+  it("heads the header with a Back button and the title", async () => {
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    renderReader("epub", "File Name");
+    const header = screen.getByRole("banner");
+    expect(within(header).getByText("File Name")).toBeInTheDocument();
+
+    await userEvent.click(within(header).getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location")).toHaveAttribute(
+      "data-pathname",
+      "/libraries/2/books/3",
+    );
+  });
 
   it("shows the heading as the current entry when the location is under it", async () => {
     mockToc = [

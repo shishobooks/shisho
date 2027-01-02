@@ -17,12 +17,13 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import AnnotationsSheet from "@/components/library/AnnotationsSheet";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import ProgressMarks from "@/components/library/ProgressMarks";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderHeaderTitle from "@/components/library/ReaderHeaderTitle";
 import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -47,6 +48,7 @@ import {
 import { useAutoHideChrome } from "@/hooks/useAutoHideChrome";
 import { pagesToProbe, useDetectedPageFlow } from "@/hooks/useDetectedPageFlow";
 import { useFollowReadingDirection } from "@/hooks/useFollowReadingDirection";
+import { useLeaveReader } from "@/hooks/useLeaveReader";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { usePreloadImages } from "@/hooks/usePreloadImages";
 import { useReadingProgress } from "@/hooks/useReadingProgress";
@@ -240,7 +242,7 @@ export default function PageReader({
   title,
   readingDirection,
 }: PageReaderProps) {
-  const navigate = useNavigate();
+  const leaveReader = useLeaveReader(libraryId, bookId);
   // Right to left reverses every sideways turn: keys, swipes, tap zones, the
   // page buttons, and the progress bar, in either flow. The scrolled flow
   // still stacks its pages top to bottom.
@@ -534,8 +536,8 @@ export default function PageReader({
     (page: number) => {
       if (page < 0 || flow === undefined) return;
       if (page >= totalPages) {
-        // Navigate back to book detail
-        navigate(`/libraries/${libraryId}/books/${bookId}`);
+        // Past the last page, out the way the header's Back goes.
+        leaveReader();
         return;
       }
       setCurrentPage(page);
@@ -543,7 +545,7 @@ export default function PageReader({
         pageRefs.current[page]?.scrollIntoView({ block: "start" });
       }
     },
-    [totalPages, navigate, libraryId, bookId, flow, scrolled],
+    [totalPages, leaveReader, flow, scrolled],
   );
 
   // The user's Bookmarks and Highlights in the File. A page-based File has
@@ -848,12 +850,17 @@ export default function PageReader({
       {/* Header */}
       <header
         className={cn(
-          "flex items-center justify-end px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
+          "flex items-center gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
           hideChrome &&
             "fixed top-[var(--banner-height,0px)] inset-x-0 z-20 transition-transform duration-300",
           hideChrome && !chromeVisible && "-translate-y-full",
         )}
       >
+        <ReaderHeaderTitle
+          bookId={bookId}
+          libraryId={libraryId}
+          title={title || "Reader"}
+        />
         <div className="flex items-center gap-2">
           {/* Chapter dropdown */}
           {flatChapters.length > 0 && (

@@ -1,7 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
 import { toast } from "sonner";
 import {
   afterEach,
@@ -203,7 +208,11 @@ beforeEach(() => {
 function LocationProbe() {
   const location = useLocation();
   return (
-    <output data-state={JSON.stringify(location.state)} data-testid="location">
+    <output
+      data-pathname={location.pathname}
+      data-state={JSON.stringify(location.state)}
+      data-testid="location"
+    >
       {location.search}
     </output>
   );
@@ -245,6 +254,21 @@ describe("PageReader title", () => {
     settings.mutate = vi.fn();
     renderReader(10, "File Name");
     expect(document.title).toBe("Reading: File Name - Shisho");
+  });
+
+  // As the player's: a way out to the book's page, and what's open.
+  it("heads the header with a Back button and the title", async () => {
+    settings.mutate = vi.fn();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader(10, "File Name");
+    const header = screen.getByRole("banner");
+    expect(within(header).getByText("File Name")).toBeInTheDocument();
+
+    await user.click(within(header).getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location")).toHaveAttribute(
+      "data-pathname",
+      "/libraries/1/books/7",
+    );
   });
 });
 
@@ -1062,6 +1086,40 @@ describe("PageReader position", () => {
   const nextPage = () =>
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   const flush = () => act(() => vi.advanceTimersByTime(0));
+
+  // Opened with nothing before it, past the last page is the book's page,
+  // in place of the reader rather than on top of it (useLeaveReader).
+  it("leaves for the book's page past the last page", () => {
+    position.savedPage = 1;
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/libraries/:libraryId/books/:bookId/files/:fileId/read",
+          element: (
+            <PageReader
+              bookId={7}
+              fileId={42}
+              getPageUrl={getPageUrl}
+              libraryId="1"
+              totalPages={2}
+            />
+          ),
+        },
+        { path: "/libraries/:libraryId/books/:bookId", element: <p>book</p> },
+      ],
+      { initialEntries: ["/libraries/1/books/7/files/42/read"] },
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    nextPage();
+
+    expect(router.state.location.pathname).toBe("/libraries/1/books/7");
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
 
   it("opens at the saved page and saves nothing for opening there", () => {
     position.savedPage = 12;

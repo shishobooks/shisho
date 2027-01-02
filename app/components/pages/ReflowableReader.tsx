@@ -24,6 +24,7 @@ import {
   SelectionToolbar,
 } from "@/components/library/ReaderAnnotationPopovers";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderHeaderTitle from "@/components/library/ReaderHeaderTitle";
 import ReaderSearch, {
   type ReaderSearchHandle,
 } from "@/components/library/ReaderSearch";
@@ -1699,13 +1700,18 @@ export default function ReflowableReader({
     <div className="fixed inset-x-0 bottom-0 top-[var(--banner-height,0px)] bg-background flex flex-col">
       <header
         className={cn(
-          "flex items-center justify-end gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
+          "flex items-center gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
           overlayChrome &&
             "fixed top-[var(--banner-height,0px)] inset-x-0 z-20 transition-transform duration-300",
           overlayChrome && !chromeVisible && "-translate-y-full",
         )}
         ref={headerRef}
       >
+        <ReaderHeaderTitle
+          bookId={file.book_id}
+          libraryId={file.library_id}
+          title={title || "Reader"}
+        />
         <div className="flex min-w-0 items-center gap-2">
           {toc.length > 0 && (
             <ReaderChapterSelect
