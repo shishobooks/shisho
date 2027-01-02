@@ -20,6 +20,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useFormDialogClose } from "@/hooks/useFormDialogClose";
+import { isApplePlatform } from "@/utils/readerKeys";
 
 // Matches the server's limit on an Annotation's note.
 const NOTE_MAX_LENGTH = 2000;
@@ -50,10 +51,6 @@ interface AnnotationNoteDialogProps {
   /** Focus the note when the dialog opens. */
   autoFocus?: boolean;
 }
-
-// Command on a Mac, iPhone, or iPad, and Control elsewhere, as the
-// keyboard names it.
-const onApple = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
 // The note on a Bookmark or Highlight.
 const AnnotationNoteDialog = ({
@@ -108,7 +105,7 @@ const AnnotationNoteDialog = ({
   const hasChanges = !saved && note !== initial;
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
-  const apple = onApple();
+  const apple = isApplePlatform();
   const canSave = !isPending && (adding != null || hasChanges);
 
   const handleSave = async () => {
@@ -144,6 +141,9 @@ const AnnotationNoteDialog = ({
               if (canSave) void handleSave();
             }}
             placeholder={adding ? "Optional" : undefined}
+            // What goes on being typed while it saves would be lost as the
+            // dialog closes.
+            readOnly={isPending}
             ref={setField}
             rows={4}
             value={note}
@@ -172,7 +172,8 @@ const AnnotationNoteDialog = ({
                 different weights. */}
             <kbd
               aria-hidden="true"
-              className="flex items-center gap-0.5 font-sans text-xs font-semibold opacity-80"
+              // Only where there's likely a keyboard to press it on.
+              className="hidden items-center gap-0.5 font-sans text-xs font-semibold opacity-80 [@media(pointer:fine)]:flex"
             >
               {apple ? <Command strokeWidth={2.75} /> : "Ctrl"}
               <CornerDownLeft strokeWidth={2.75} />

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useNavigationHistory } from "@/contexts/NavigationHistory";
@@ -14,8 +14,13 @@ export const useLeaveReader = (libraryId: number | string, bookId: number) => {
   const navigate = useNavigate();
   const history = useNavigationHistory();
   const { pathname } = useLocation();
+  // Asked again before the reader is gone, by a held key on the last page
+  // or a second click, a second step Back would pass the book's page.
+  const leavingRef = useRef(false);
 
   return useCallback(() => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
     const bookPage = `/libraries/${libraryId}/books/${bookId}`;
     const previous = history?.previousPathnames() ?? [];
     const steps = previous.findIndex((p) => p !== pathname);

@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { useLeaveReader } from "@/hooks/useLeaveReader";
 
@@ -18,11 +19,24 @@ export default function ReaderHeaderTitle({
 }: ReaderHeaderTitleProps) {
   const leave = useLeaveReader(libraryId, bookId);
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <Button aria-label="Back" onClick={leave} size="icon" variant="ghost">
-        <ArrowLeft className="h-5 w-5" />
-      </Button>
-      <span className="min-w-0 truncate text-sm font-medium" title={title}>
+    <div className="flex min-w-9 flex-1 items-center gap-2">
+      <ReaderTooltip label="Back to the book">
+        <Button
+          aria-label="Back"
+          className="shrink-0"
+          onClick={leave}
+          size="icon"
+          variant="ghost"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </Button>
+      </ReaderTooltip>
+      {/* A phone's header holds the buttons and the chapter, with no room
+          left for a title worth reading. */}
+      <span
+        className="hidden min-w-0 truncate text-sm font-medium sm:block"
+        title={title}
+      >
         {title}
       </span>
     </div>

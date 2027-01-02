@@ -23,7 +23,17 @@ export default function ReaderTooltip({
 }: ReaderTooltipProps) {
   return (
     <Tooltip delayDuration={400}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger
+        asChild
+        // Focus handed back to the button, as a popover or dialog it opened
+        // closes after a click, would open it at once and leave it over the
+        // book. Only focus the keyboard moved names the button.
+        onFocus={(e) => {
+          if (!e.currentTarget.matches(":focus-visible")) e.preventDefault();
+        }}
+      >
+        {children}
+      </TooltipTrigger>
       <TooltipContent collisionPadding={16} side={side}>
         {label}
       </TooltipContent>

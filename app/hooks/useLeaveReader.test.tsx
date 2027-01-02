@@ -10,9 +10,22 @@ import { useLeaveReader } from "./useLeaveReader";
 const BackButton = () => {
   const leave = useLeaveReader(2, 7);
   return (
-    <button onClick={leave} type="button">
-      Back
-    </button>
+    <>
+      <button onClick={leave} type="button">
+        Back
+      </button>
+      {/* A key held on the last page, or a second click before the reader
+          goes, asks again. */}
+      <button
+        onClick={() => {
+          leave();
+          leave();
+        }}
+        type="button"
+      >
+        Leave twice
+      </button>
+    </>
   );
 };
 
@@ -95,6 +108,17 @@ describe("useLeaveReader", () => {
     await visit(router, `${READER}?page=1`, `${READER}?page=4`);
 
     await clickBack();
+
+    expect(at(router)).toBe("/libraries/2/books/7");
+    expect(router.state.historyAction).toBe("POP");
+  });
+
+  it("goes Back only once when asked again before it has left", async () => {
+    const router = setup(["/libraries/2"]);
+    await visit(router, "/libraries/2/books/7", READER);
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Leave twice" }));
 
     expect(at(router)).toBe("/libraries/2/books/7");
   });

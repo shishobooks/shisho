@@ -33,7 +33,9 @@ const BookmarkNoteDialog = ({
     <AnnotationNoteDialog
       {...props}
       adding={mode === "add" ? { saveLabel: "Add Bookmark" } : undefined}
-      autoFocus={false}
+      // A Bookmark is added to come back to, often with no note, while an
+      // edit is for the note.
+      autoFocus={mode === "edit"}
       description={
         mode === "add"
           ? `Mark ${time} to come back to.`

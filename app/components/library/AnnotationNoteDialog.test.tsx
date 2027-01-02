@@ -27,7 +27,7 @@ describe("AnnotationNoteDialog", () => {
     ["Command", "{Meta>}{Enter}{/Meta}"],
     ["Control", "{Control>}{Enter}{/Control}"],
   ])("saves on %s+Enter", async (_, keys) => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const onSave = renderDialog();
     await user.type(screen.getByLabelText("Note"), "Quiet here.");
 
@@ -102,8 +102,24 @@ describe("AnnotationNoteDialog", () => {
     );
   });
 
+  // What's typed while a save runs would be gone once it closes the dialog.
+  it("holds the note still while it saves", () => {
+    render(
+      <AnnotationNoteDialog
+        description="The sea was calm."
+        initialNote="Quiet here."
+        isPending
+        onOpenChange={vi.fn()}
+        onSave={vi.fn()}
+        open
+        title="Highlight Note"
+      />,
+    );
+    expect(screen.getByLabelText("Note")).toHaveAttribute("readonly");
+  });
+
   it("keeps Enter alone for a new line", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const onSave = renderDialog();
     await user.type(screen.getByLabelText("Note"), "One{Enter}Two");
 
@@ -112,7 +128,7 @@ describe("AnnotationNoteDialog", () => {
   });
 
   it("saves nothing on Command+Enter without a change", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const onSave = renderDialog();
     await user.click(screen.getByLabelText("Note"));
 

@@ -1,6 +1,6 @@
 # Bookmarks and Highlights
 
-A bookmark marks a place to come back to, and a highlight marks a passage in one of four colors. Either can have a note, which Command+Enter (Ctrl+Enter on Windows and Linux) saves as you write it. You make them in Shisho's [readers](./reading-and-playback.md), and they are saved to your account, so they follow you to any browser.
+A bookmark marks a place to come back to, and a highlight marks a passage in one of four colors. Either can have a note. You make them in Shisho's [readers](./reading-and-playback.md), and they are saved to your account, so they follow you to any browser.
 
 ## What Each Format Offers
 

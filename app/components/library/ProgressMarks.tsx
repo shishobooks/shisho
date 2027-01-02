@@ -158,7 +158,9 @@ function ProgressMarks({
               // outlined in the page's color so it shows on the filled part
               // of the bar as well as the empty part.
               <Bookmark
-                className="h-5 w-5 shrink-0 fill-primary stroke-background"
+                // Wider than a mark squeezed beside its neighbor, so the
+                // mark's own button takes the press.
+                className="pointer-events-none h-5 w-5 shrink-0 fill-primary stroke-background"
                 strokeWidth={2}
               />
             )}

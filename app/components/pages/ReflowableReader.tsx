@@ -1127,6 +1127,11 @@ export default function ReflowableReader({
     // A click on a word that turns the page, waiting to see whether it's
     // the first of a double-click.
     let pendingTap: ReturnType<typeof setTimeout> | undefined;
+    // A turn by the keys, the footer, or a jump lands first, and the click
+    // mustn't turn again from there.
+    view.addEventListener("relocate", () => clearTimeout(pendingTap), {
+      signal: stopListening.signal,
+    });
 
     const handleLoad = (evt: Event) => {
       const { doc } = (evt as CustomEvent<{ doc: Document }>).detail;

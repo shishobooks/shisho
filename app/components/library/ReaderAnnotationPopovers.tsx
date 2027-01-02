@@ -58,7 +58,7 @@ function ColorButtons({
           disabled={disabled}
           key={color}
           onClick={() => onColor(color)}
-          size="icon-sm"
+          size="icon-sm-touch"
           variant="ghost"
         >
           <span
@@ -204,7 +204,7 @@ export function HighlightPopover({
                 <Button
                   aria-label={shown.note ? "Edit note" : "Add note"}
                   onClick={() => onNote(shown)}
-                  size="icon-sm"
+                  size="icon-sm-touch"
                   variant="ghost"
                 >
                   <NotebookPen className="h-4 w-4" />
@@ -216,7 +216,7 @@ export function HighlightPopover({
                   className="hover:text-destructive"
                   disabled={pending}
                   onClick={() => onDelete(shown)}
-                  size="icon-sm"
+                  size="icon-sm-touch"
                   variant="ghost"
                 >
                   <Trash2 className="h-4 w-4" />

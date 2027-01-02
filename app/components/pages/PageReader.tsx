@@ -861,7 +861,7 @@ export default function PageReader({
           libraryId={libraryId}
           title={title || "Reader"}
         />
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {/* Chapter dropdown */}
           {flatChapters.length > 0 && (
             <ReaderChapterSelect

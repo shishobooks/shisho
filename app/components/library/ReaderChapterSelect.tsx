@@ -48,7 +48,9 @@ const ReaderChapterSelect = ({
     <Select disabled={disabled} onValueChange={onValueChange} value={value}>
       <SelectTrigger
         aria-label="Jump to chapter"
-        className="w-auto max-w-[50vw] gap-2 [&>span]:truncate"
+        // On a narrow header the chapter gives way, well before the
+        // buttons beside it would.
+        className="w-auto min-w-0 max-w-[50vw] shrink-[100] gap-2 [&>span]:truncate"
         onKeyDown={markKeyboard}
         onPointerDown={markPointer}
         title={current?.label}

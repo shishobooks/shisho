@@ -277,7 +277,9 @@ describe("ReflowableReader", () => {
     const header = screen.getByRole("banner");
     expect(within(header).getByText("File Name")).toBeInTheDocument();
 
-    await userEvent.click(within(header).getByRole("button", { name: "Back" }));
+    await userEvent
+      .setup({ advanceTimers: vi.advanceTimersByTime })
+      .click(within(header).getByRole("button", { name: "Back" }));
     expect(screen.getByTestId("location")).toHaveAttribute(
       "data-pathname",
       "/libraries/2/books/3",
@@ -1214,9 +1216,10 @@ describe("ReflowableReader", () => {
         const { view, doc } = setup(false);
         onWord(doc);
         press(doc, 250, 1);
-        act(() => vi.advanceTimersByTime(150));
+        // Well short of the wait, as the fake clock also runs with real time.
+        act(() => vi.advanceTimersByTime(100));
         expect(view.goRight).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(60));
+        act(() => vi.advanceTimersByTime(110));
         expect(view.goRight).toHaveBeenCalledTimes(1);
       });
 
@@ -1225,6 +1228,19 @@ describe("ReflowableReader", () => {
         onWord(doc);
         press(doc, 250, 1);
         press(doc, 250, 2);
+        act(() => vi.advanceTimersByTime(500));
+        expect(view.goRight).not.toHaveBeenCalled();
+      });
+
+      it("don't turn the page once it has moved some other way", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        act(() => {
+          view.dispatchEvent(
+            new CustomEvent("relocate", { detail: { fraction: 0.5 } }),
+          );
+        });
         act(() => vi.advanceTimersByTime(500));
         expect(view.goRight).not.toHaveBeenCalled();
       });
