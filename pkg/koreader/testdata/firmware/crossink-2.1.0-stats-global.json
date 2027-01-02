@@ -14,21 +14,8 @@
     "pages": 3,
     "completed": 0,
     "counter_id": "5b2f0c8e41d7a9036e1c4f8b2a7d9e05",
-    "tod": [
-      0,
-      0,
-      0,
-      148
-    ],
-    "dow": [
-      0,
-      0,
-      0,
-      0,
-      0,
-      148,
-      0
-    ],
+    "tod": [0, 0, 0, 148],
+    "dow": [0, 0, 0, 0, 0, 148, 0],
     "anchor_day": 9862,
     "streak": 1,
     "history_b64": "BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
