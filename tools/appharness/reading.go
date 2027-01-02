@@ -113,8 +113,9 @@ type bookmark struct {
 	CreatedAt int64 `json:"created_at"`
 }
 
-// readBookmarks reads the Bookmarks in the Book titled title from the
-// server's database, read-only, in time order.
+// readBookmarks reads the audiobook Bookmarks in the Book titled title from
+// the server's database, read-only, in time order. They are the Annotations
+// of the Bookmark kind at a moment.
 func readBookmarks(ctx context.Context, path, title string) ([]bookmark, error) {
 	connector, err := sqliteconn.NewConnector("file:"+path+"?mode=ro", "PRAGMA busy_timeout = 5000")
 	if err != nil {
@@ -125,8 +126,9 @@ func readBookmarks(ctx context.Context, path, title string) ([]bookmark, error) 
 
 	rows, err := db.QueryContext(ctx, `
 		SELECT bm.seconds, COALESCE(bm.note, ''), CAST(strftime('%s', bm.created_at) AS INTEGER)
-		FROM bookmarks bm JOIN files f ON f.id = bm.file_id JOIN books b ON b.id = f.book_id
-		WHERE b.title = ? ORDER BY bm.seconds`, title)
+		FROM annotations bm JOIN files f ON f.id = bm.file_id JOIN books b ON b.id = f.book_id
+		WHERE b.title = ? AND bm.kind = 'bookmark' AND bm.seconds IS NOT NULL
+		ORDER BY bm.seconds`, title)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -142,9 +144,10 @@ func readBookmarks(ctx context.Context, path, title string) ([]bookmark, error) 
 	return out, errors.WithStack(rows.Err())
 }
 
-// clearBookmarks deletes the Bookmarks in the Book titled title, so a flow
-// that checks the ones it makes starts without any an earlier flow left.
-// The change log's triggers record the deletions, so the feed sends them.
+// clearBookmarks deletes the audiobook Bookmarks in the Book titled title,
+// so a flow that checks the ones it makes starts without any an earlier flow
+// left. The change log's triggers record the deletions, so the feed sends
+// them.
 func clearBookmarks(ctx context.Context, path, title string) error {
 	db, err := openServerDB(path)
 	if err != nil {
@@ -152,7 +155,7 @@ func clearBookmarks(ctx context.Context, path, title string) error {
 	}
 	defer db.Close()
 	_, err = db.ExecContext(ctx, `
-		DELETE FROM bookmarks WHERE file_id IN (
+		DELETE FROM annotations WHERE kind = 'bookmark' AND seconds IS NOT NULL AND file_id IN (
 			SELECT f.id FROM files f JOIN books b ON b.id = f.book_id WHERE b.title = ?)`, title)
 	return errors.WithStack(err)
 }
