@@ -15,6 +15,7 @@ import (
 	"github.com/robinjoseph08/golib/echo/v4/health"
 	"github.com/robinjoseph08/golib/echo/v4/middleware/recovery"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/annotations"
 	"github.com/shishobooks/shisho/pkg/appsettings"
 	"github.com/shishobooks/shisho/pkg/audnexus"
 	"github.com/shishobooks/shisho/pkg/auth"
@@ -481,6 +482,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	reading.RegisterRoutes(readingGroup, db)
 	historyimport.RegisterRoutes(readingGroup, db)
 	bookmarks.RegisterRoutes(readingGroup, db)
+	annotations.RegisterRoutes(readingGroup, db)
 
 	// Genres routes
 	genresGroup := e.Group("/genres")

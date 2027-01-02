@@ -382,15 +382,18 @@ func startEmulator(ctx context.Context, name string, args ...string) (*emulator,
 	return e, nil
 }
 
-// waitBooted waits until the device has booted and its package manager
-// answers. An install can still fail for a while after, so installWhenReady
-// retries it.
+// waitBooted waits until the device has booted, its package manager answers,
+// and its shared storage can be read. An install can still fail for a while
+// after, so installWhenReady retries it. Storage is mounted after the boot is
+// reported, and a push into it before then fails with an I/O error.
 func (e *emulator) waitBooted(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, emulatorReadyTimeout)
 	defer cancel()
 	for {
 		if booted, err := e.shell(ctx, "getprop", "sys.boot_completed"); err == nil && strings.TrimSpace(booted) == "1" {
-			if _, err := e.shell(ctx, "pm", "path", "android"); err == nil {
+			_, pmErr := e.shell(ctx, "pm", "path", "android")
+			_, storageErr := e.shell(ctx, "ls", androidDownloads)
+			if pmErr == nil && storageErr == nil {
 				return nil
 			}
 		}

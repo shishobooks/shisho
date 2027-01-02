@@ -1,7 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
 import { toast } from "sonner";
 import {
   afterEach,
@@ -14,11 +19,14 @@ import {
 } from "vitest";
 
 import { POSITION_SAVE_DELAY_MS } from "@/hooks/useReadingProgress";
+import { ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import { rejectingMutate, REJECTION_MESSAGE } from "@/testing/mutations";
 import {
+  AnnotationKindBookmark,
   ReadingDirectionLTR,
   ReadingDirectionRTL,
+  type AnnotationResponse,
   type PageFlow,
   type ReadingDirection,
 } from "@/types";
@@ -113,6 +121,48 @@ vi.mock("@/hooks/queries/reading", () => ({
   useSetPageFlow: () => ({ mutate: flow.mutate }),
 }));
 
+// The File's Annotations and the calls made to change them.
+const annotations = vi.hoisted(() => ({
+  list: [] as unknown[],
+  create: vi.fn(),
+  remove: vi.fn(),
+}));
+
+vi.mock("@/hooks/queries/annotations", () => ({
+  useFileAnnotations: () => ({
+    data: { highlights: false, annotations: annotations.list },
+    error: null,
+    isEnabled: true,
+  }),
+  useCreateAnnotation: () => ({
+    mutateAsync: annotations.create,
+    isPending: false,
+  }),
+  useDeleteAnnotation: () => ({
+    mutate: annotations.remove,
+    mutateAsync: annotations.remove,
+    isPending: false,
+  }),
+  useUpdateAnnotation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+const pageBookmark = (id: number, page: number): AnnotationResponse => ({
+  id,
+  created_at: "2027-01-01T00:00:00Z",
+  updated_at: "2027-01-01T00:00:00Z",
+  file_id: 42,
+  kind: AnnotationKindBookmark,
+  color: null,
+  note: null,
+  page,
+  seconds: null,
+  text: null,
+  chapter: null,
+  fraction: null,
+  cfi: null,
+  placement: null,
+});
+
 vi.mock("@/hooks/useDetectedPageFlow", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useDetectedPageFlow")>()),
   useDetectedPageFlow: (urls: string[] | null) => {
@@ -142,6 +192,7 @@ afterEach(() => {
   position.savedPercentageOnly = null;
   position.loading = false;
   position.loadFails = false;
+  annotations.list = [];
 });
 
 beforeEach(() => {
@@ -149,13 +200,19 @@ beforeEach(() => {
   // The last test's reader closes after its afterEach, and saves its session.
   position.saves = [];
   settings.mutate = vi.fn();
+  annotations.create = vi.fn().mockResolvedValue(undefined);
+  annotations.remove = vi.fn().mockResolvedValue(undefined);
 });
 
 // Shows the reader's URL query, which it updates as the page changes.
 function LocationProbe() {
   const location = useLocation();
   return (
-    <output data-state={JSON.stringify(location.state)} data-testid="location">
+    <output
+      data-pathname={location.pathname}
+      data-state={JSON.stringify(location.state)}
+      data-testid="location"
+    >
       {location.search}
     </output>
   );
@@ -197,6 +254,21 @@ describe("PageReader title", () => {
     settings.mutate = vi.fn();
     renderReader(10, "File Name");
     expect(document.title).toBe("Reading: File Name - Shisho");
+  });
+
+  // As the player's: a way out to the book's page, and what's open.
+  it("heads the header with a Back button and the title", async () => {
+    settings.mutate = vi.fn();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader(10, "File Name");
+    const header = screen.getByRole("banner");
+    expect(within(header).getByText("File Name")).toBeInTheDocument();
+
+    await user.click(within(header).getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location")).toHaveAttribute(
+      "data-pathname",
+      "/libraries/1/books/7",
+    );
   });
 });
 
@@ -1015,6 +1087,40 @@ describe("PageReader position", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   const flush = () => act(() => vi.advanceTimersByTime(0));
 
+  // Opened with nothing before it, past the last page is the book's page,
+  // in place of the reader rather than on top of it (useLeaveReader).
+  it("leaves for the book's page past the last page", () => {
+    position.savedPage = 1;
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/libraries/:libraryId/books/:bookId/files/:fileId/read",
+          element: (
+            <PageReader
+              bookId={7}
+              fileId={42}
+              getPageUrl={getPageUrl}
+              libraryId="1"
+              totalPages={2}
+            />
+          ),
+        },
+        { path: "/libraries/:libraryId/books/:bookId", element: <p>book</p> },
+      ],
+      { initialEntries: ["/libraries/1/books/7/files/42/read"] },
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    nextPage();
+
+    expect(router.state.location.pathname).toBe("/libraries/1/books/7");
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
   it("opens at the saved page and saves nothing for opening there", () => {
     position.savedPage = 12;
     renderReader(20);
@@ -1340,5 +1446,219 @@ describe("PageReader position", () => {
 
       expect(position.saves[0]).toMatchObject({ page: 19, at_end: true });
     });
+  });
+});
+
+describe("PageReader bookmarks", () => {
+  const nextPage = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  const pageSaves = () => position.saves.filter((save) => "page" in save);
+
+  it("fills the bookmark button on a bookmarked page only", () => {
+    annotations.list = [pageBookmark(1, 1)];
+    renderReader(10);
+
+    // A plus says the button adds one.
+    expect(
+      screen.getByRole("button", { name: "Add bookmark" }).querySelector("svg"),
+    ).toHaveClass("lucide-bookmark-plus");
+    nextPage();
+    const remove = screen.getByRole("button", { name: "Remove bookmark" });
+    expect(remove.querySelector("svg")).toHaveClass("fill-current");
+    expect(remove.querySelector("svg")).not.toHaveClass("lucide-bookmark-plus");
+  });
+
+  // A glance at the bar shows where each Bookmark is, and a click goes there.
+  it("marks each bookmarked page along the progress bar", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    annotations.list = [pageBookmark(1, 3)];
+    renderReader(10);
+
+    const mark = await screen.findByTestId("bookmark-mark");
+    expect(parseFloat(mark.style.left)).toBeCloseTo((3 / 9) * 100, 2);
+    expect(mark).toHaveAccessibleName("Bookmark on page 4");
+    await user.click(mark);
+    expect(screen.getByText("Page 4 of 10")).toBeInTheDocument();
+  });
+
+  it("bookmarks the page shown, 0-indexed, with an id of its own", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 4;
+    renderReader(10);
+
+    await user.click(screen.getByRole("button", { name: "Add bookmark" }));
+
+    expect(annotations.create).toHaveBeenCalledWith({
+      kind: AnnotationKindBookmark,
+      page: 4,
+      client_id: expect.any(String),
+      made_at: expect.any(String),
+    });
+    expect(pageSaves()).toEqual([]);
+  });
+
+  it("removes every bookmark on the page shown", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [
+      pageBookmark(1, 1),
+      pageBookmark(2, 2),
+      pageBookmark(3, 2),
+    ];
+    renderReader(10);
+
+    await user.click(screen.getByRole("button", { name: "Remove bookmark" }));
+
+    expect(annotations.remove.mock.calls).toEqual([[2], [3]]);
+    expect(annotations.create).not.toHaveBeenCalled();
+  });
+
+  it("toasts when a bookmark can't be added", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const error = vi.spyOn(toast, "error");
+    annotations.create = vi
+      .fn()
+      .mockRejectedValue(
+        new ShishoAPIError(REJECTION_MESSAGE, "internal", 500),
+      );
+    renderReader(10);
+
+    await user.click(screen.getByRole("button", { name: "Add bookmark" }));
+
+    expect(error).toHaveBeenCalledWith(REJECTION_MESSAGE, undefined);
+  });
+
+  it("jumps to a bookmark from the list without saving a position, and offers a way back", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 7)];
+    renderReader(10);
+
+    await user.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Go to bookmark on page 8/ }),
+    );
+
+    expect(screen.getByText("Page 8 of 10")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove bookmark" }),
+    ).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS));
+    expect(pageSaves()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Back to page 3" }));
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS));
+    expect(pageSaves()).toEqual([]);
+  });
+
+  it("keeps the way back to the page last read across jumps", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 5), pageBookmark(2, 7)];
+    renderReader(10);
+    const goTo = async (name: RegExp) => {
+      await user.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      await user.click(screen.getByRole("button", { name }));
+    };
+
+    await goTo(/Go to bookmark on page 8/);
+    await goTo(/Go to bookmark on page 6/);
+    await user.click(screen.getByRole("button", { name: "Back to page 3" }));
+
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS));
+    expect(pageSaves()).toEqual([]);
+  });
+
+  it("is home again when a Bookmark takes it back where it jumped from", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 7), pageBookmark(2, 2)];
+    renderReader(10);
+    const goTo = async (name: RegExp) => {
+      await user.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      await user.click(screen.getByRole("button", { name }));
+    };
+
+    await goTo(/Go to bookmark on page 8/);
+    await goTo(/Go to bookmark on page 3/);
+
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Back to page/ })).toBeNull();
+    // Reading there counts again.
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(position.saves).toEqual([
+      expect.objectContaining({ session: expect.anything() }),
+    ]);
+  });
+
+  it("counts no reading time with the list open or at a page jumped to", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(1, 7)];
+    renderReader(10);
+
+    await user.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    act(() => vi.advanceTimersByTime(60_000));
+    await user.click(
+      screen.getByRole("button", { name: /Go to bookmark on page 8/ }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(position.saves).toEqual([]);
+  });
+
+  it("saves the next page turned to after a jump as reading", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    annotations.list = [pageBookmark(1, 7)];
+    renderReader(10);
+
+    await user.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Go to bookmark on page 8/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(pageSaves()).toHaveLength(1);
+    expect(pageSaves()[0]).toMatchObject({ page: 8 });
+  });
+
+  it("opens at the bookmark the URL names, once, without saving a position", () => {
+    position.savedPage = 2;
+    annotations.list = [pageBookmark(5, 6)];
+    renderReader(10, undefined, "/?annotation=5");
+
+    expect(screen.getByText("Page 7 of 10")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("?page=6");
+    act(() => vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS));
+    expect(pageSaves()).toEqual([]);
+    expect(
+      screen.getByRole("button", { name: "Back to page 3" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens at the saved page when the bookmark the URL names is gone", () => {
+    position.savedPage = 2;
+    renderReader(10, undefined, "/?annotation=5");
+
+    expect(screen.getByText("Page 3 of 10")).toBeInTheDocument();
+    expect(pageSaves()).toEqual([]);
   });
 });

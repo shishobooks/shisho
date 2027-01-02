@@ -258,7 +258,7 @@ func TestBookmarks_Rejections(t *testing.T) {
 	restricted := newAPI(t, f.db, restrictedUser)
 	// A Bookmark the restricted user made before losing the library.
 	owned := newAPI(t, f.db, f.user("formerly", f.library.ID)).create(f.audiobook.ID, map[string]any{"seconds": 5})
-	_, err := f.db.ExecContext(context.Background(), `UPDATE bookmarks SET user_id = ? WHERE id = ?`, restrictedUser.ID, owned.ID)
+	_, err := f.db.ExecContext(context.Background(), `UPDATE annotations SET user_id = ? WHERE id = ?`, restrictedUser.ID, owned.ID)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -301,7 +301,7 @@ func TestBookmarks_DatabaseFailureIs500(t *testing.T) {
 	f := newFixture(t)
 	a := newAPI(t, f.db, f.user("listener"))
 	bookmark := a.create(f.audiobook.ID, map[string]any{"seconds": 83})
-	_, err := f.db.ExecContext(context.Background(), `UPDATE bookmarks SET created_at = 'not a time' WHERE id = ?`, bookmark.ID)
+	_, err := f.db.ExecContext(context.Background(), `UPDATE annotations SET created_at = 'not a time' WHERE id = ?`, bookmark.ID)
 	require.NoError(t, err)
 
 	for _, tc := range []struct{ method, path string }{
@@ -330,4 +330,24 @@ func TestBookmarks_FileLookupFailureIs500(t *testing.T) {
 		rec := a.do(tc.method, fmt.Sprintf("/files/%d/bookmarks", f.audiobook.ID), tc.body)
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s: %s", tc.method, rec.Body.String())
 	}
+}
+
+// Two deletes of one Bookmark at once both find it, and the one that finds
+// it gone already records nothing and succeeds.
+func TestBookmarks_DeletedTwiceAtOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	a := newAPI(t, f.db, f.user("listener"))
+	created := a.create(f.audiobook.ID, map[string]any{"seconds": 12})
+	bookmark := &models.Bookmark{}
+	require.NoError(t, f.db.NewSelect().Model(bookmark).Where("bm.id = ?", created.ID).Scan(ctx))
+
+	svc := NewService(f.db)
+	require.NoError(t, svc.Delete(ctx, bookmark))
+	require.NoError(t, svc.Delete(ctx, bookmark), "the second finds it gone")
+
+	n, err := f.db.NewSelect().Model((*models.AnnotationDeletion)(nil)).Where("annotation_id = ?", created.ID).Count(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, int(n))
 }

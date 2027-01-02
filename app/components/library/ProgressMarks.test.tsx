@@ -119,6 +119,14 @@ describe("ProgressMarks bookmarks", () => {
     expect(lefts()).toEqual(["25%"]);
   });
 
+  // Its shape says at a glance that it's a bookmark, not another chapter.
+  it("draws a bookmark as a bookmark", () => {
+    render(<ProgressMarks marks={[bookmark(0.6)]} />);
+    expect(
+      screen.getByTestId("bookmark-mark").querySelector("svg"),
+    ).toHaveClass("lucide-bookmark");
+  });
+
   it("shows a bookmark right by either end, where a chapter mark would sit on the bar's end", () => {
     // A bookmark seconds into a long book.
     render(<ProgressMarks marks={[bookmark(0.0001), bookmark(0.9999)]} />);

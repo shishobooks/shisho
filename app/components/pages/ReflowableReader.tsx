@@ -1,21 +1,35 @@
 import {
   AlertCircle,
+  Bookmark,
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
+  NotebookPen,
   Redo2,
   Settings,
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
 import { useTheme } from "@/components/contexts/Theme/context";
+import AnnotationNoteDialog from "@/components/library/AnnotationNoteDialog";
+import AnnotationsSheet from "@/components/library/AnnotationsSheet";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import ProgressMarks from "@/components/library/ProgressMarks";
+import {
+  HighlightPopover,
+  OVER_BOOK,
+  SelectionToolbar,
+} from "@/components/library/ReaderAnnotationPopovers";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderHeaderTitle from "@/components/library/ReaderHeaderTitle";
 import ReaderSearch, {
   type ReaderSearchHandle,
 } from "@/components/library/ReaderSearch";
 import ReaderSettingsPanel from "@/components/library/ReaderSettingsPanel";
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -30,6 +44,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  useCreateAnnotation,
+  useDeleteAnnotation,
+  useFileAnnotations,
+  useUpdateAnnotation,
+} from "@/hooks/queries/annotations";
 import { useFileTextLengths } from "@/hooks/queries/reading";
 import {
   useReflowableBook,
@@ -40,6 +60,7 @@ import {
   useUserSettings,
 } from "@/hooks/queries/settings";
 import { isMouseMove, useAutoHideChrome } from "@/hooks/useAutoHideChrome";
+import { useFoliateHighlights } from "@/hooks/useFoliateHighlights";
 import { useImportedFonts, useImportedFontUrl } from "@/hooks/useImportedFonts";
 import { useLocationHistory } from "@/hooks/useLocationHistory";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -48,11 +69,24 @@ import { useReadingProgress } from "@/hooks/useReadingProgress";
 import { useSavedPosition } from "@/hooks/useSavedPosition";
 import { createSwipeHandlers, isZoomed } from "@/hooks/useSwipeTurn";
 import {
+  annotationText,
+  annotationTitle,
+  bookmarkText,
+  frameRectToScreen,
+  isBookmark,
+  isHighlight,
+  isUnfound,
+  newClientId,
+  textBoundRange,
+  type ScreenRect,
+} from "@/libraries/annotations";
+import {
   requestErrorMessage,
   ShishoAPIError,
   toastRequestError,
 } from "@/libraries/api";
 import type { FoliateEPUB } from "@/libraries/foliate/epub.js";
+import * as CFI from "@/libraries/foliate/epubcfi.js";
 import type { FoliateMOBI } from "@/libraries/foliate/mobi.js";
 import { openRangeEPUB } from "@/libraries/rangeEpub";
 import { BuildTimeoutError, RangeFile } from "@/libraries/rangeFile";
@@ -78,8 +112,13 @@ import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
 import { canKeepWholeBook } from "@/libraries/wholeBook";
 import {
+  AnnotationColorYellow,
+  AnnotationKindBookmark,
+  AnnotationKindHighlight,
   FileTypeEPUB,
   FileTypeKePub,
+  type AnnotationColor,
+  type AnnotationResponse,
   type File,
   type ReadingPosition,
   type UserSettingsPayload,
@@ -117,9 +156,18 @@ interface RelocateDetail {
   reason?: string;
 }
 
+// What foliate draws a section's annotations with (overlayer.js).
+interface FoliateOverlayer {
+  hitTestAll?: (point: { x: number; y: number }) => Array<[string, Range]>;
+}
+
 type FoliateRenderer = EndRenderer & {
   page?: number;
-  getContents?: () => Array<{ doc: Document; index?: number }>;
+  getContents?: () => Array<{
+    doc: Document;
+    index?: number;
+    overlayer?: FoliateOverlayer;
+  }>;
   setStyles?: (styles: string | [string, string]) => void;
   getAttribute?: (name: string) => string | null;
   setAttribute?: (name: string, value: string) => void;
@@ -134,6 +182,10 @@ type FoliateRenderer = EndRenderer & {
 type FoliateBookView = HTMLElement & {
   renderer?: FoliateRenderer;
   goTo?: (target: string) => unknown;
+  // The CFI of a range in a section.
+  getCFI?: (index: number, range?: Range) => string;
+  // Where the reader is: the CFI of what the screen shows, and its range.
+  lastLocation?: { cfi?: string; range?: Range | null } | null;
   book?: FoliateBook;
   // Where each section starts along the book, from 0 to 1.
   getSectionFractions?: () => number[];
@@ -235,6 +287,62 @@ const loadErrorMessage = (err: Error) =>
 // EPUBs; the others are MOBI and AZW3.
 const ZIPPED_TYPES = new Set<string>([FileTypeEPUB, FileTypeKePub]);
 
+// How much of the text at a Bookmark goes with it, for a File the server
+// can't read itself.
+const BOOKMARK_TEXT_LENGTH = 120;
+
+// How long a click on a word waits for a second one, which selects the
+// word, before it turns the page.
+const DOUBLE_CLICK_MS = 200;
+
+// Whether a point in doc's viewport is on a character of its text, rather
+// than the space around it.
+const onText = (doc: Document, x: number, y: number) => {
+  const withCaret = doc as Document & {
+    caretPositionFromPoint?: (
+      x: number,
+      y: number,
+    ) => { offsetNode: Node; offset: number } | null;
+  };
+  const caret = withCaret.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset ?? 0;
+  if (node?.nodeType !== Node.TEXT_NODE) return false;
+  const around = doc.createRange();
+  around.setStart(node, Math.max(0, offset - 1));
+  around.setEnd(node, Math.min((node as Text).length, offset + 1));
+  return Array.from(around.getClientRects()).some(
+    (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+  );
+};
+
+// Whether cfi is on the screen whose CFI range is shown.
+const onScreen = (cfi: string, shown: string) => {
+  try {
+    return (
+      CFI.compare(CFI.collapse(shown), cfi) <= 0 &&
+      CFI.compare(cfi, CFI.collapse(shown, true)) <= 0
+    );
+  } catch {
+    return false;
+  }
+};
+
+// Text selected in the book, for the selection toolbar.
+interface BookSelection {
+  doc: Document;
+  cfi: string;
+  text: string;
+  rect: ScreenRect;
+}
+
+// Highlights under a tap, for the Highlight popover.
+interface TappedHighlights {
+  cfis: string[];
+  rect: ScreenRect;
+}
+
 export default function ReflowableReader({
   file,
   bookTitle,
@@ -328,9 +436,10 @@ export default function ReflowableReader({
   useEffect(() => {
     lengthsRef.current = textLengths.data?.lengths ?? null;
   }, [textLengths.data]);
-  const { opened, moved, recordActivity } = useReadingProgress(file.id, {
-    enabled: !positionFailed,
-  });
+  const { opened, moved, recordActivity, setAway } = useReadingProgress(
+    file.id,
+    { enabled: !positionFailed },
+  );
   // True while the book opens at its saved location, which isn't reading.
   const restoringRef = useRef(true);
   // The section it opened in, whose first screen isn't past the start yet.
@@ -376,6 +485,151 @@ export default function ReflowableReader({
     },
     [jump],
   );
+  // Bookmarks and Highlights. Making, editing, or jumping to one isn't
+  // reading: none of it saves a Reading Position or counts as a move.
+  const annotationsQuery = useFileAnnotations(file.id);
+  const annotations = annotationsQuery.data?.annotations;
+  const highlightsOffered = annotationsQuery.data?.highlights ?? false;
+  const createAnnotation = useCreateAnnotation(file.id);
+  const updateAnnotation = useUpdateAnnotation(file.id);
+  const deleteAnnotation = useDeleteAnnotation(file.id);
+  const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  const [selection, setSelection] = useState<BookSelection | null>(null);
+  const [selectionOpen, setSelectionOpen] = useState(false);
+  const [tapped, setTapped] = useState<TappedHighlights | null>(null);
+  const [tappedOpen, setTappedOpen] = useState(false);
+  const [chosenId, setChosenId] = useState<number | null>(null);
+  // The Annotation whose note is open, which stays set while the dialog
+  // closes.
+  const [noteFor, setNoteFor] = useState<AnnotationResponse | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  // The CFI range of what the screen shows.
+  const [shownCfi, setShownCfi] = useState<string | null>(null);
+  // A jump to an Annotation starts a detour, which lasts until the reader
+  // moves on its own, as by turning a page: no move saves meanwhile, not
+  // the jump's, nor Back's or Forward's among the places the detour went,
+  // and while the reader isn't home, where it jumped from, no reading time
+  // counts. skipMoveRef is set while one of those moves lands.
+  const skipMoveRef = useRef(false);
+  const homeRef = useRef<string | null>(null);
+  // How many steps Back and Forward can take within the detour.
+  const detourBackRef = useRef(0);
+  const detourForwardRef = useRef(0);
+  const [away, setAwayState] = useState(false);
+  const awayRef = useRef(false);
+  const setAwayNow = useCallback((value: boolean) => {
+    awayRef.current = value;
+    setAwayState(value);
+  }, []);
+  const endDetour = useCallback(() => {
+    homeRef.current = null;
+    detourBackRef.current = 0;
+    detourForwardRef.current = 0;
+    setAwayNow(false);
+  }, [setAwayNow]);
+  // An Annotation the page was opened at, as the Book page links to one.
+  // It's taken from the URL once, so a reload opens at the saved place.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [openAnnotationId] = useState(
+    () => Number(searchParams.get("annotation")) || null,
+  );
+  useEffect(() => {
+    if (!searchParams.has("annotation")) return;
+    const rest = new URLSearchParams(searchParams);
+    rest.delete("annotation");
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams]);
+  const openedAnnotationRef = useRef(false);
+
+  const tappedHighlights = useMemo(
+    () =>
+      // Each Highlight there, two on the same words included.
+      (tapped?.cfis ?? []).flatMap(
+        (cfi) =>
+          annotations?.filter((a) => isHighlight(a) && a.cfi === cfi) ?? [],
+      ),
+    [tapped, annotations],
+  );
+  const chosenHighlight =
+    tappedHighlights.find((a) => a.id === chosenId) ?? null;
+  // The Bookmarks on the screen shown, which fill the Bookmark button.
+  const shownBookmarks = useMemo(
+    () =>
+      shownCfi
+        ? (annotations ?? []).filter(
+            (a) => isBookmark(a) && a.cfi && onScreen(a.cfi, shownCfi),
+          )
+        : [],
+    [annotations, shownCfi],
+  );
+
+  const jumpToAnnotation = useCallback(
+    (cfi: string) => {
+      const view = viewRef.current as FoliateBookView | null;
+      const before = {
+        home: homeRef.current,
+        away: awayRef.current,
+      };
+      const home = before.home ?? view?.lastLocation?.cfi ?? null;
+      homeRef.current = home;
+      // Away from when it's asked for, however long the section takes.
+      setAwayNow(home != null && !onScreen(cfi, home));
+      jump(async () => {
+        skipMoveRef.current = true;
+        try {
+          await view?.goTo?.(cfi);
+        } finally {
+          skipMoveRef.current = false;
+        }
+      })
+        .then((recorded) => {
+          if (!recorded) return;
+          detourBackRef.current += 1;
+          detourForwardRef.current = 0;
+        })
+        .catch((err: unknown) => {
+          console.warn("ReflowableReader: couldn't jump", err);
+          homeRef.current = before.home;
+          setAwayNow(before.away);
+        });
+    },
+    [jump, setAwayNow],
+  );
+
+  // Back or Forward within a detour saves nothing, and is home again only
+  // at the place the detour started from. Whether it's within one is
+  // settled once the moves before it have landed.
+  const { goBackThen, goForwardThen } = locations;
+  const detourMove = useCallback(
+    (direction: "back" | "forward") => {
+      const [from, to] =
+        direction === "back"
+          ? [detourBackRef, detourForwardRef]
+          : [detourForwardRef, detourBackRef];
+      const step = { home: null as string | null };
+      const prepare = () => {
+        step.home = from.current > 0 ? homeRef.current : null;
+        skipMoveRef.current = step.home != null;
+      };
+      const go = direction === "back" ? goBackThen : goForwardThen;
+      void go(prepare).then((target) => {
+        skipMoveRef.current = false;
+        if (step.home == null || target == null) return;
+        from.current -= 1;
+        to.current += 1;
+        setAwayNow(target !== step.home);
+      });
+    },
+    [goBackThen, goForwardThen, setAwayNow],
+  );
+  const goBack = useCallback(() => detourMove("back"), [detourMove]);
+  const goForward = useCallback(() => detourMove("forward"), [detourMove]);
+
+  // Time making, editing, or jumping among Annotations isn't reading.
+  useEffect(() => {
+    setAway(away || annotationsOpen || noteOpen || selectionOpen || tappedOpen);
+  }, [setAway, away, annotationsOpen, noteOpen, selectionOpen, tappedOpen]);
+
   // The section and page foliate last reported.
   const placeRef = useRef("");
   const headerRef = useRef<HTMLElement | null>(null);
@@ -406,15 +660,33 @@ export default function ReflowableReader({
   const dismissedAtPressRef = useRef(false);
   // A press in the book's frame never reaches this page, where a popover
   // listens for presses outside it, so the book's listeners close them.
-  const popoverOpen = settingsOpen || footnoteOpen;
+  const popoverOpen =
+    settingsOpen || footnoteOpen || selectionOpen || tappedOpen;
   const closePopovers = useCallback(() => {
     setSettingsOpen(false);
     setFootnoteOpen(false);
+    setSelectionOpen(false);
+    setTappedOpen(false);
   }, []);
   // An open footnote is part of the book, so it looks like the page.
   const noteStyle =
     footnote &&
     footnoteStyle(pageSettings, noteFontFace, footnote.bookFontFamily);
+
+  useFoliateHighlights(viewElement, bookReady, annotations);
+
+  // Opened at an Annotation, the reader goes there from the saved place, so
+  // Back returns to it.
+  useEffect(() => {
+    if (!bookReady || !openAnnotationId || !annotations) return;
+    if (openedAnnotationRef.current) return;
+    openedAnnotationRef.current = true;
+    const target = annotations.find((a) => a.id === openAnnotationId);
+    if (target?.cfi) jumpToAnnotation(target.cfi);
+    else if (target) {
+      toast.info("Couldn't find this passage in this edition of the book.");
+    }
+  }, [bookReady, openAnnotationId, annotations, jumpToAnnotation]);
 
   // Load the book into foliate once both it and the saved location are
   // available.
@@ -452,6 +724,7 @@ export default function ReflowableReader({
     let cancelled = false;
     setBookReady(false);
     resetLocations();
+    endDetour();
     setRtl(false);
     setLoadError(null);
 
@@ -588,6 +861,7 @@ export default function ReflowableReader({
     lengthsSettled,
     opened,
     resetLocations,
+    endDetour,
   ]);
 
   // A book read by part can't go on once a read fails for good: the server's
@@ -708,6 +982,68 @@ export default function ReflowableReader({
     else toggleChrome();
   };
 
+  // Text selected in a section shows the selection toolbar over it, once the
+  // selection stops changing.
+  const selectionChanged = (doc: Document) => {
+    const selected = doc.getSelection();
+    const range =
+      selected && !selected.isCollapsed && selected.rangeCount > 0
+        ? textBoundRange(selected.getRangeAt(0))
+        : null;
+    const text = range?.toString().trim();
+    const view = viewRef.current as FoliateBookView | null;
+    const index = view?.renderer
+      ?.getContents?.()
+      .find((contents) => contents.doc === doc)?.index;
+    // Selected text is for highlighting; a File without Highlights leaves
+    // it to the browser, which copies it.
+    if (
+      !highlightsOffered ||
+      !range ||
+      !text ||
+      index == null ||
+      !view?.getCFI
+    ) {
+      setSelectionOpen(false);
+      return;
+    }
+    let cfi: string;
+    try {
+      cfi = view.getCFI(index, range);
+    } catch (err) {
+      console.warn("ReflowableReader: couldn't place the selection", err);
+      return;
+    }
+    setSelection({
+      doc,
+      cfi,
+      text,
+      rect: frameRectToScreen(doc, range.getBoundingClientRect()),
+    });
+    setSelectionOpen(true);
+  };
+
+  // A tap on drawn Highlights opens them, rather than turning the page.
+  const tapHighlights = (doc: Document, e: MouseEvent) => {
+    const view = viewRef.current as FoliateBookView | null;
+    const overlayer = view?.renderer
+      ?.getContents?.()
+      .find((contents) => contents.doc === doc)?.overlayer;
+    const hits = (
+      overlayer?.hitTestAll?.({ x: e.clientX, y: e.clientY }) ?? []
+    ).filter(([cfi]) =>
+      annotations?.some((a) => isHighlight(a) && a.cfi === cfi),
+    );
+    if (hits.length === 0) return false;
+    setTapped({
+      cfis: hits.map(([cfi]) => cfi),
+      rect: frameRectToScreen(doc, hits[0][1].getBoundingClientRect()),
+    });
+    setChosenId(null);
+    setTappedOpen(true);
+    return true;
+  };
+
   // Events inside the book's iframe never reach the window, so the listeners
   // that foliate's "load" event adds to each section read the latest values
   // through this ref.
@@ -720,6 +1056,8 @@ export default function ReflowableReader({
     recordActivity,
     popoverOpen,
     closePopovers,
+    selectionChanged,
+    tapHighlights,
   });
   useEffect(() => {
     bookEventsRef.current = {
@@ -731,6 +1069,8 @@ export default function ReflowableReader({
       recordActivity,
       popoverOpen,
       closePopovers,
+      selectionChanged,
+      tapHighlights,
     };
   });
 
@@ -784,6 +1124,15 @@ export default function ReflowableReader({
       signal: stopListening.signal,
     });
 
+    // A click on a word that turns the page, waiting to see whether it's
+    // the first of a double-click.
+    let pendingTap: ReturnType<typeof setTimeout> | undefined;
+    // A turn by the keys, the footer, or a jump lands first, and the click
+    // mustn't turn again from there.
+    view.addEventListener("relocate", () => clearTimeout(pendingTap), {
+      signal: stopListening.signal,
+    });
+
     const handleLoad = (evt: Event) => {
       const { doc } = (evt as CustomEvent<{ doc: Document }>).detail;
       recordBookAlignment(doc);
@@ -794,6 +1143,15 @@ export default function ReflowableReader({
         doc.documentElement.style.touchAction = "pan-y pinch-zoom";
       }
       let selectedAtPress = false;
+      let mouseAtPress = false;
+      let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+      doc.addEventListener("selectionchange", () => {
+        clearTimeout(selectionTimer);
+        selectionTimer = setTimeout(
+          () => bookEventsRef.current.selectionChanged(doc),
+          250,
+        );
+      });
       // Input inside the book's frame never reaches the window, where the
       // reading-session tracker listens.
       for (const name of ACTIVITY_EVENTS) {
@@ -809,7 +1167,11 @@ export default function ReflowableReader({
       });
       // The press clears a selection before the click arrives, so a tap that
       // dismisses one only shows at the press.
-      doc.addEventListener("pointerdown", () => {
+      doc.addEventListener("pointerdown", (e) => {
+        // A second press makes a double-click, which selects rather than
+        // turns.
+        clearTimeout(pendingTap);
+        mouseAtPress = e.pointerType === "mouse";
         selectedAtPress = doc.getSelection()?.isCollapsed === false;
         dismissedAtPressRef.current = bookEventsRef.current.popoverOpen;
         bookEventsRef.current.closePopovers();
@@ -834,6 +1196,7 @@ export default function ReflowableReader({
         if (target?.closest?.("a[href]")) return;
         if (dismissed) return;
         if (doc.getSelection()?.isCollapsed === false) return;
+        if (events.tapHighlights(doc, e)) return;
         if (isScrolled()) {
           events.toggleChrome();
           return;
@@ -846,10 +1209,21 @@ export default function ReflowableReader({
         if (!frame) return;
         const rect = frame.getBoundingClientRect();
         const scale = rect.width / frame.offsetWidth;
-        events.handlePageTap(
-          rect.left + e.clientX * scale,
-          rect.top + e.clientY * scale,
-        );
+        const x = rect.left + e.clientX * scale;
+        const y = rect.top + e.clientY * scale;
+        // A touch selects by a long press, and a click off the text can't
+        // start a word's selection, so only a mouse click on a word waits.
+        if (mouseAtPress && onText(doc, e.clientX, e.clientY)) {
+          // The second click of a double-click never turns, even where it
+          // selected nothing.
+          if (e.detail > 1) return;
+          pendingTap = setTimeout(
+            () => bookEventsRef.current.handlePageTap(x, y),
+            DOUBLE_CLICK_MS,
+          );
+          return;
+        }
+        events.handlePageTap(x, y);
       });
     };
     // foliate's margins are on this page, so a popover closes itself on a
@@ -884,6 +1258,7 @@ export default function ReflowableReader({
       view.removeEventListener("load", handleLoad);
       view.removeEventListener("pointerdown", handleMarginPress);
       view.removeEventListener("click", handleMarginClick);
+      clearTimeout(pendingTap);
       stopListening.abort();
     };
   }, [viewElement, goNext, goPrev]);
@@ -918,8 +1293,8 @@ export default function ReflowableReader({
   // Built once per set of marks, not on every relocate, since each mark is a
   // tooltip of its own.
   const progressMarks = useMemo(
-    () =>
-      chapterMarks.map((mark) => ({
+    () => [
+      ...chapterMarks.map((mark) => ({
         kind: "chapter" as const,
         position: mark.position,
         label: mark.label,
@@ -930,7 +1305,25 @@ export default function ReflowableReader({
             (viewRef.current as FoliateBookView | null)?.goTo?.(mark.href),
           ),
       })),
-    [chapterMarks, jumpTo],
+      // A Bookmark's fraction is measured as the bar is, by text in an
+      // EPUB and by foliate's own in a MOBI, which sends it. One this copy
+      // can't place has nowhere to go.
+      ...(annotations ?? []).flatMap((annotation) => {
+        const { cfi, fraction } = annotation;
+        if (!isBookmark(annotation) || isUnfound(annotation)) return [];
+        if (cfi == null || fraction == null) return [];
+        return [
+          {
+            kind: "bookmark" as const,
+            position: fraction,
+            label: annotationTitle(annotation),
+            note: annotation.note,
+            onSelect: () => jumpToAnnotation(cfi),
+          },
+        ];
+      }),
+    ],
+    [annotations, chapterMarks, jumpTo, jumpToAnnotation],
   );
 
   // A link to a footnote opens the note in a popover instead of jumping
@@ -1037,8 +1430,12 @@ export default function ReflowableReader({
       const detail = (evt as CustomEvent<RelocateDetail>).detail;
       if (!detail) return;
       // An open footnote points at a spot on the page it came from, which a
-      // move or a re-layout leaves.
+      // move or a re-layout leaves, as do the selection toolbar and a
+      // tapped Highlight.
       setFootnoteOpen(false);
+      setSelectionOpen(false);
+      setTappedOpen(false);
+      if (detail.cfi) setShownCfi(detail.cfi);
       if (typeof detail.fraction === "number") setFraction(detail.fraction);
       setCurrentTocHref(detail.tocItem?.href ?? null);
       setCurrentTocLabel(detail.tocItem?.label ?? null);
@@ -1051,10 +1448,12 @@ export default function ReflowableReader({
       const samePlace = place === placeRef.current;
       placeRef.current = place;
       if (detail.reason === "snap" && samePlace) return;
-      // Opening at the saved location and re-layouts aren't moves.
+      // Opening at the saved location and re-layouts aren't moves, and
+      // neither is a jump to a Bookmark or Highlight.
       if (restoringRef.current || detail.reason === "anchor" || !detail.cfi) {
         return;
       }
+      if (skipMoveRef.current) return;
       const foliate = view as HTMLElement & {
         renderer?: FoliateRenderer;
         book?: { sections?: Array<{ linear?: string }> };
@@ -1067,6 +1466,8 @@ export default function ReflowableReader({
       ) {
         return;
       }
+      // A move of the reader's own ends a detour.
+      if (homeRef.current != null) endDetour();
       moved({
         cfi: detail.cfi,
         percentage: detail.fraction ?? 0,
@@ -1081,7 +1482,7 @@ export default function ReflowableReader({
 
     view.addEventListener("relocate", handleRelocate);
     return () => view.removeEventListener("relocate", handleRelocate);
-  }, [bookReady, moved]);
+  }, [bookReady, moved, endDetour]);
 
   // Push the display settings to foliate. foliate re-lays out the section
   // and returns to the same place, which it reports as an "anchor" relocate.
@@ -1173,6 +1574,100 @@ export default function ReflowableReader({
     jumpTo(() => view?.goToFraction?.(e.key === "Home" ? 0 : 1));
   };
 
+  const clearBookSelection = () => {
+    selection?.doc.getSelection()?.removeAllRanges();
+    setSelectionOpen(false);
+  };
+
+  // Highlights the selected text, and with withNote opens its note.
+  const highlightSelection = async (
+    color: AnnotationColor,
+    withNote = false,
+  ) => {
+    if (!selection) return;
+    try {
+      const made = await createAnnotation.mutateAsync({
+        kind: AnnotationKindHighlight,
+        color,
+        cfi: selection.cfi,
+        client_id: newClientId(),
+        made_at: new Date().toISOString(),
+      });
+      clearBookSelection();
+      if (withNote && made) {
+        setNoteFor(made);
+        setNoteOpen(true);
+      }
+    } catch (error) {
+      toastRequestError(error, "Failed to highlight");
+    }
+  };
+
+  // Adds a Bookmark where the screen starts, the left page of a spread, or
+  // removes the ones on the screen.
+  const toggleBookmark = async () => {
+    if (shownBookmarks.length > 0) {
+      try {
+        await Promise.all(
+          shownBookmarks.map((bookmark) =>
+            deleteAnnotation.mutateAsync(bookmark.id),
+          ),
+        );
+      } catch (error) {
+        toastRequestError(error, "Failed to remove bookmark");
+      }
+      return;
+    }
+    const location = (viewRef.current as FoliateBookView | null)?.lastLocation;
+    const shown = location?.cfi ?? shownCfi;
+    if (!shown) return;
+    // What the server keeps to list a Bookmark by in a File it can't read.
+    const text = location?.range
+      ? bookmarkText(location.range, BOOKMARK_TEXT_LENGTH)
+      : "";
+    try {
+      await createAnnotation.mutateAsync({
+        kind: AnnotationKindBookmark,
+        cfi: CFI.collapse(shown),
+        text: text || undefined,
+        chapter: currentTocLabel ?? undefined,
+        fraction: Math.max(0, Math.min(1, fraction)),
+        client_id: newClientId(),
+        made_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      toastRequestError(error, "Failed to add bookmark");
+    }
+  };
+
+  const recolor = (highlight: AnnotationResponse, color: AnnotationColor) =>
+    updateAnnotation.mutate(
+      { annotationId: highlight.id, payload: { color } },
+      {
+        onError: (error) => toastRequestError(error, "Failed to change color"),
+      },
+    );
+
+  const deleteHighlight = (highlight: AnnotationResponse) =>
+    deleteAnnotation.mutate(highlight.id, {
+      onSuccess: () => setTappedOpen(false),
+      onError: (error) =>
+        toastRequestError(error, "Failed to delete highlight"),
+    });
+
+  const saveNote = async (note: string) => {
+    if (!noteFor) return;
+    try {
+      await updateAnnotation.mutateAsync({
+        annotationId: noteFor.id,
+        payload: { note },
+      });
+    } catch (error) {
+      toastRequestError(error, "Failed to save note");
+      throw error;
+    }
+  };
+
   // The number is a whole percent; the bar moves with each page.
   const progressPercent = useMemo(() => Math.round(fraction * 100), [fraction]);
   const progressWidth = fraction * 100;
@@ -1210,13 +1705,18 @@ export default function ReflowableReader({
     <div className="fixed inset-x-0 bottom-0 top-[var(--banner-height,0px)] bg-background flex flex-col">
       <header
         className={cn(
-          "flex items-center justify-end gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
+          "flex items-center gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
           overlayChrome &&
             "fixed top-[var(--banner-height,0px)] inset-x-0 z-20 transition-transform duration-300",
           overlayChrome && !chromeVisible && "-translate-y-full",
         )}
         ref={headerRef}
       >
+        <ReaderHeaderTitle
+          bookId={file.book_id}
+          libraryId={file.library_id}
+          title={title || "Reader"}
+        />
         <div className="flex min-w-0 items-center gap-2">
           {toc.length > 0 && (
             <ReaderChapterSelect
@@ -1230,6 +1730,17 @@ export default function ReflowableReader({
               value={currentTocValue}
             />
           )}
+          <ReaderTooltip label="Your bookmarks and highlights in this book">
+            <Button
+              aria-label="Bookmarks and highlights"
+              disabled={!bookReady}
+              onClick={() => setAnnotationsOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <NotebookPen className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
           <ReaderSearch
             handleRef={searchRef}
             onFocusBook={focusBook}
@@ -1242,6 +1753,34 @@ export default function ReflowableReader({
                 : null
             }
           />
+          <ReaderTooltip
+            label={
+              shownBookmarks.length > 0
+                ? "Remove the bookmark on this page"
+                : "Bookmark this page"
+            }
+          >
+            <Button
+              // The name says which, so it isn't also a pressed toggle.
+              aria-label={
+                shownBookmarks.length > 0 ? "Remove bookmark" : "Add bookmark"
+              }
+              disabled={
+                !bookReady ||
+                createAnnotation.isPending ||
+                deleteAnnotation.isPending
+              }
+              onClick={toggleBookmark}
+              size="icon"
+              variant="ghost"
+            >
+              {shownBookmarks.length > 0 ? (
+                <Bookmark className="h-4 w-4 fill-current text-primary" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" />
+              )}
+            </Button>
+          </ReaderTooltip>
           <Popover
             onOpenChange={(open) => {
               setSettingsOpen(open);
@@ -1251,11 +1790,13 @@ export default function ReflowableReader({
             }}
             open={settingsOpen}
           >
-            <PopoverTrigger asChild>
-              <Button aria-label="Settings" size="icon" variant="ghost">
-                <Settings className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
+            <ReaderTooltip label="Reader settings">
+              <PopoverTrigger asChild>
+                <Button aria-label="Settings" size="icon" variant="ghost">
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+            </ReaderTooltip>
             <PopoverContent
               align="end"
               className="w-80 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
@@ -1342,7 +1883,10 @@ export default function ReflowableReader({
           )}
           <PopoverContent
             aria-label="Footnote"
-            className="w-80 max-w-[calc(100vw-2rem)] max-h-[min(50vh,var(--radix-popover-content-available-height))] overflow-y-auto"
+            className={cn(
+              "w-80 max-w-[calc(100vw-2rem)] max-h-[min(50vh,var(--radix-popover-content-available-height))] overflow-y-auto",
+              OVER_BOOK,
+            )}
             // Keeps the 16px page gutter on a phone, where a reference near
             // the edge would otherwise push the popover against it.
             collisionPadding={16}
@@ -1374,7 +1918,57 @@ export default function ReflowableReader({
             </Button>
           </PopoverContent>
         </Popover>
+
+        <SelectionToolbar
+          onColor={(color) => void highlightSelection(color)}
+          onNote={() => void highlightSelection(AnnotationColorYellow, true)}
+          onOpenChange={setSelectionOpen}
+          open={selectionOpen && selection != null}
+          pending={createAnnotation.isPending}
+          rect={selection?.rect ?? null}
+        />
+        <HighlightPopover
+          chosen={chosenHighlight}
+          highlights={tappedHighlights}
+          onChoose={(highlight) => setChosenId(highlight.id)}
+          onColor={recolor}
+          onDelete={deleteHighlight}
+          onNote={(highlight) => {
+            setTappedOpen(false);
+            setNoteFor(highlight);
+            setNoteOpen(true);
+          }}
+          onOpenChange={setTappedOpen}
+          open={tappedOpen && tappedHighlights.length > 0}
+          pending={updateAnnotation.isPending || deleteAnnotation.isPending}
+          rect={tapped?.rect ?? null}
+        />
       </main>
+
+      <AnnotationsSheet
+        fileId={file.id}
+        onJump={(annotation) => {
+          if (annotation.cfi) jumpToAnnotation(annotation.cfi);
+        }}
+        onOpenChange={setAnnotationsOpen}
+        open={annotationsOpen}
+      />
+      <AnnotationNoteDialog
+        description={(noteFor && annotationText(noteFor)) ?? ""}
+        initialNote={noteFor?.note}
+        isPending={updateAnnotation.isPending}
+        onCloseAutoFocus={(event) => {
+          // The book keeps the keys.
+          event.preventDefault();
+          focusBook();
+        }}
+        onOpenChange={setNoteOpen}
+        onSave={saveNote}
+        open={noteOpen}
+        title={
+          noteFor && isBookmark(noteFor) ? "Bookmark Note" : "Highlight Note"
+        }
+      />
 
       <footer
         className={cn(
@@ -1396,7 +1990,7 @@ export default function ReflowableReader({
             disabled={!bookReady || !locations.canGoBack}
             hint="Back to where you were before a jump, such as a link, a chapter, or a search result"
             label="Back to previous location"
-            onClick={locations.goBack}
+            onClick={goBack}
           >
             <Undo2 className="h-4 w-4" />
           </LocationButton>
@@ -1422,7 +2016,7 @@ export default function ReflowableReader({
             disabled={!bookReady || !locations.canGoForward}
             hint="Forward to where you were when you went back"
             label="Forward to next location"
-            onClick={locations.goForward}
+            onClick={goForward}
           >
             <Redo2 className="h-4 w-4" />
           </LocationButton>

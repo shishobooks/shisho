@@ -35,6 +35,7 @@ type_mappings:
   models.User: "User"
   models.HistoryImport: "HistoryImport"
   models.Role: "Role"
+  models.Annotation: "Annotation"
 
 packages:
   - path: "github.com/shishobooks/shisho/pkg/covers"
@@ -221,6 +222,12 @@ packages:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"
     output_path: "app/types/generated/bookmarks.ts"
+    include_files:
+      - types.go
+  - path: "github.com/shishobooks/shisho/pkg/annotations"
+    output_path: "app/types/generated/annotations.ts"
+    frontmatter: |
+      import { Annotation, AnnotationColor, AnnotationKind, FileType } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/settings"

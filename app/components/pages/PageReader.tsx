@@ -1,4 +1,12 @@
-import { ChevronLeft, ChevronRight, Settings } from "lucide-react";
+import {
+  Bookmark,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  NotebookPen,
+  Settings,
+  Undo2,
+} from "lucide-react";
 import React, {
   memo,
   useCallback,
@@ -9,11 +17,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
+import AnnotationsSheet from "@/components/library/AnnotationsSheet";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import ProgressMarks from "@/components/library/ProgressMarks";
 import ReaderChapterSelect from "@/components/library/ReaderChapterSelect";
+import ReaderHeaderTitle from "@/components/library/ReaderHeaderTitle";
+import ReaderTooltip from "@/components/library/ReaderTooltip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -23,6 +34,11 @@ import {
 } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import {
+  useCreateAnnotation,
+  useDeleteAnnotation,
+  useFileAnnotations,
+} from "@/hooks/queries/annotations";
 import { useFileChapters } from "@/hooks/queries/chapters";
 import { useBookReading, useSetPageFlow } from "@/hooks/queries/reading";
 import {
@@ -32,17 +48,25 @@ import {
 import { useAutoHideChrome } from "@/hooks/useAutoHideChrome";
 import { pagesToProbe, useDetectedPageFlow } from "@/hooks/useDetectedPageFlow";
 import { useFollowReadingDirection } from "@/hooks/useFollowReadingDirection";
+import { useLeaveReader } from "@/hooks/useLeaveReader";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { usePreloadImages } from "@/hooks/usePreloadImages";
 import { useReadingProgress } from "@/hooks/useReadingProgress";
 import { useSavedPosition } from "@/hooks/useSavedPosition";
 import { usePinchZoomed, useSwipeTurn } from "@/hooks/useSwipeTurn";
+import {
+  annotationTitle,
+  isBookmark,
+  newClientId,
+} from "@/libraries/annotations";
 import { toastRequestError } from "@/libraries/api";
 import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
 import {
+  AnnotationKindBookmark,
   ReadingDirectionRTL,
   ThumbnailSize256,
+  type AnnotationResponse,
   type Chapter,
   type PageFlow,
   type ReadingDirection,
@@ -218,7 +242,7 @@ export default function PageReader({
   title,
   readingDirection,
 }: PageReaderProps) {
-  const navigate = useNavigate();
+  const leaveReader = useLeaveReader(libraryId, bookId);
   // Right to left reverses every sideways turn: keys, swipes, tap zones, the
   // page buttons, and the progress bar, in either flow. The scrolled flow
   // still stacks its pages top to bottom.
@@ -241,6 +265,10 @@ export default function PageReader({
       fromLink:
         named &&
         !(location.state as { readerPage?: boolean } | null)?.readerPage,
+      // A Bookmark to go to once the File's Annotations load, as the Book
+      // page links to. It's kept here since the page the reader writes to
+      // the URL replaces it.
+      annotationId: searchParams.get("annotation"),
     };
   });
   const urlNamedPage = opening.fromLink;
@@ -264,17 +292,21 @@ export default function PageReader({
       setCurrentPage(clampPage(savedAt));
     }
   }
-  const { opened, openedFromLink, moved } = useReadingProgress(fileId, {
-    enabled: !positionFailed,
-    // A page can pass in seconds, like a webtoon's strips, or take several
-    // screens, so the scrolled flow counts reading time per screen, as
-    // foliate numbers them.
-    getScreen: () => {
-      const main = mainRef.current;
-      if (flow !== "scrolled" || !main || main.clientHeight === 0) return null;
-      return Math.floor(main.scrollTop / main.clientHeight + 0.5);
+  const { opened, openedFromLink, moved, setAway } = useReadingProgress(
+    fileId,
+    {
+      enabled: !positionFailed,
+      // A page can pass in seconds, like a webtoon's strips, or take several
+      // screens, so the scrolled flow counts reading time per screen, as
+      // foliate numbers them.
+      getScreen: () => {
+        const main = mainRef.current;
+        if (flow !== "scrolled" || !main || main.clientHeight === 0)
+          return null;
+        return Math.floor(main.scrollTop / main.clientHeight + 0.5);
+      },
     },
-  });
+  );
 
   // Image loading state
   const [imageLoading, setImageLoading] = useState(true);
@@ -316,9 +348,17 @@ export default function PageReader({
   // with no input yet is pages settling as they load, not reading.
   const openedRef = useRef(false);
   const inputSeenRef = useRef(false);
+  // A jump to a Bookmark isn't reading, so the page it lands on, and any the
+  // scrolled flow settles on after it, report nothing until the reader's next
+  // input. The next page turn saves as usual.
+  const jumpedRef = useRef(false);
+  // The reader is at a page it jumped to and hasn't turned from there, which
+  // isn't reading: no reading time counts.
+  const [awayAtJump, setAwayAtJump] = useState(false);
   useEffect(() => {
     const seen = () => {
       inputSeenRef.current = true;
+      jumpedRef.current = false;
     };
     const options = { capture: true, passive: true };
     for (const name of ACTIVITY_EVENTS) {
@@ -338,6 +378,8 @@ export default function PageReader({
     };
     if (openedRef.current) {
       if (scrolled && !inputSeenRef.current) return;
+      if (jumpedRef.current) return;
+      setAwayAtJump(false);
       moved(position, scrolled ? undefined : { saveAfterMs: 0 });
       return;
     }
@@ -494,8 +536,8 @@ export default function PageReader({
     (page: number) => {
       if (page < 0 || flow === undefined) return;
       if (page >= totalPages) {
-        // Navigate back to book detail
-        navigate(`/libraries/${libraryId}/books/${bookId}`);
+        // Past the last page, out the way the header's Back goes.
+        leaveReader();
         return;
       }
       setCurrentPage(page);
@@ -503,28 +545,134 @@ export default function PageReader({
         pageRefs.current[page]?.scrollIntoView({ block: "start" });
       }
     },
-    [totalPages, navigate, libraryId, bookId, flow, scrolled],
+    [totalPages, leaveReader, flow, scrolled],
   );
+
+  // The user's Bookmarks and Highlights in the File. A page-based File has
+  // only page Bookmarks.
+  const fileAnnotations = useFileAnnotations(fileId);
+  const annotations = fileAnnotations.data?.annotations;
+  const createAnnotation = useCreateAnnotation(fileId);
+  const deleteAnnotation = useDeleteAnnotation(fileId);
+  const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  // Time jumping among or making Bookmarks isn't reading.
+  useEffect(() => {
+    setAway(awayAtJump || annotationsOpen);
+  }, [setAway, awayAtJump, annotationsOpen]);
+  const bookmarksHere =
+    annotations?.filter(
+      (annotation) => isBookmark(annotation) && annotation.page === currentPage,
+    ) ?? [];
+  const bookmarked = bookmarksHere.length > 0;
+
+  const toggleBookmark = async () => {
+    if (bookmarked) {
+      try {
+        await Promise.all(
+          bookmarksHere.map((annotation) =>
+            deleteAnnotation.mutateAsync(annotation.id),
+          ),
+        );
+      } catch (error) {
+        toastRequestError(error, "Failed to remove bookmark");
+      }
+      return;
+    }
+    try {
+      await createAnnotation.mutateAsync({
+        kind: AnnotationKindBookmark,
+        page: currentPage,
+        client_id: newClientId(),
+        made_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      toastRequestError(error, "Failed to add bookmark");
+    }
+  };
+
+  // Where the reader was before jumping to Bookmarks, for the way back: the
+  // page it last read, however many jumps it has made since. Going back is a
+  // page turn like any other, which saves nothing new from there.
+  const [jumpedFrom, setJumpedFrom] = useState<number | null>(null);
+  const jumpToPage = (page: number) => {
+    const target = clampPage(page);
+    if (flow === undefined || target === currentPage) return;
+    jumpedRef.current = true;
+    if (awayAtJump && target === jumpedFrom) {
+      // Back where it jumped from, by another Bookmark: as Back goes.
+      setJumpedFrom(null);
+      setAwayAtJump(false);
+    } else {
+      if (!awayAtJump) setJumpedFrom(currentPage);
+      setAwayAtJump(true);
+    }
+    goToPage(target);
+  };
+  const jumpToAnnotation = (annotation: AnnotationResponse) => {
+    if (annotation.page != null) jumpToPage(annotation.page);
+  };
+  const goBack = () => {
+    if (jumpedFrom == null) return;
+    setJumpedFrom(null);
+    setAwayAtJump(false);
+    goToPage(jumpedFrom);
+  };
+
+  // A Bookmark named in the URL opens once per mount, when both it and a
+  // page are there to go from.
+  const linkedAnnotationRef = useRef(opening.annotationId);
+  const openLinkedAnnotation = useEffectEvent(() => {
+    const id = linkedAnnotationRef.current;
+    if (id == null || !annotations || flow === undefined) return;
+    linkedAnnotationRef.current = null;
+    const annotation = annotations.find((a) => String(a.id) === id);
+    if (annotation) jumpToAnnotation(annotation);
+  });
+  useEffect(() => {
+    openLinkedAnnotation();
+  }, [annotations, flow]);
+
+  // The marks go to a Bookmark as the Bookmarks panel does, offering Back,
+  // with the latest pages to come back to.
+  const jumpToPageRef = useRef(jumpToPage);
+  useEffect(() => {
+    jumpToPageRef.current = jumpToPage;
+  });
 
   // Built once per change, not on every page turn, since each mark is a
   // tooltip of its own.
   const progressMarks = useMemo(
     () =>
       totalPages > 1
-        ? flatChapters.flatMap((ch) =>
-            ch.start_page == null
-              ? []
-              : [
-                  {
-                    kind: "chapter" as const,
-                    position: ch.start_page / (totalPages - 1),
-                    label: ch.title,
-                    onSelect: () => goToPage(ch.start_page!),
-                  },
-                ],
-          )
+        ? [
+            ...flatChapters.flatMap((ch) =>
+              ch.start_page == null
+                ? []
+                : [
+                    {
+                      kind: "chapter" as const,
+                      position: ch.start_page / (totalPages - 1),
+                      label: ch.title,
+                      onSelect: () => goToPage(ch.start_page!),
+                    },
+                  ],
+            ),
+            ...(annotations ?? []).flatMap((annotation) => {
+              const { page } = annotation;
+              if (!isBookmark(annotation) || page == null) return [];
+              return [
+                {
+                  kind: "bookmark" as const,
+                  position: page / (totalPages - 1),
+                  label: annotationTitle(annotation),
+                  note: annotation.note,
+                  onSelect: () => jumpToPageRef.current(page),
+                },
+              ];
+            }),
+          ]
         : [],
-    [flatChapters, goToPage, totalPages],
+    [annotations, flatChapters, goToPage, totalPages],
   );
 
   // Keyboard navigation
@@ -702,13 +850,18 @@ export default function PageReader({
       {/* Header */}
       <header
         className={cn(
-          "flex items-center justify-end px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
+          "flex items-center gap-2 px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
           hideChrome &&
             "fixed top-[var(--banner-height,0px)] inset-x-0 z-20 transition-transform duration-300",
           hideChrome && !chromeVisible && "-translate-y-full",
         )}
       >
-        <div className="flex items-center gap-2">
+        <ReaderHeaderTitle
+          bookId={bookId}
+          libraryId={libraryId}
+          title={title || "Reader"}
+        />
+        <div className="flex min-w-0 items-center gap-2">
           {/* Chapter dropdown */}
           {flatChapters.length > 0 && (
             <ReaderChapterSelect
@@ -728,13 +881,58 @@ export default function PageReader({
             />
           )}
 
+          <ReaderTooltip label="Your bookmarks in this book">
+            <Button
+              aria-label="Bookmarks and highlights"
+              disabled={!flow}
+              onClick={() => setAnnotationsOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <NotebookPen className="h-4 w-4" />
+            </Button>
+          </ReaderTooltip>
+          <ReaderTooltip
+            label={
+              bookmarked
+                ? "Remove the bookmark on this page"
+                : "Bookmark this page"
+            }
+          >
+            <Button
+              // The name says which, so it isn't also a pressed toggle.
+              aria-label={bookmarked ? "Remove bookmark" : "Add bookmark"}
+              disabled={
+                !flow ||
+                !annotations ||
+                createAnnotation.isPending ||
+                deleteAnnotation.isPending
+              }
+              onClick={toggleBookmark}
+              size="icon"
+              variant="ghost"
+            >
+              {bookmarked ? (
+                <Bookmark className="h-4 w-4 fill-current text-primary" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" />
+              )}
+            </Button>
+          </ReaderTooltip>
+
           {/* Settings */}
           <Popover>
-            <PopoverTrigger asChild>
-              <Button aria-label="Reader settings" size="icon" variant="ghost">
-                <Settings className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
+            <ReaderTooltip label="Reader settings">
+              <PopoverTrigger asChild>
+                <Button
+                  aria-label="Reader settings"
+                  size="icon"
+                  variant="ghost"
+                >
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+            </ReaderTooltip>
             <PopoverContent
               align="end"
               className="w-64"
@@ -863,6 +1061,12 @@ export default function PageReader({
           </Popover>
         </div>
       </header>
+      <AnnotationsSheet
+        fileId={fileId}
+        onJump={jumpToAnnotation}
+        onOpenChange={setAnnotationsOpen}
+        open={annotationsOpen}
+      />
 
       {/* Page Display */}
       <main
@@ -1061,10 +1265,18 @@ export default function PageReader({
         {/* Navigation buttons */}
         <div className="flex items-center justify-between px-4 py-2">
           {pageButton(sideTurns[0])}
-          <span className="text-sm text-muted-foreground">
-            Page {(currentPage + 1).toLocaleString()} of{" "}
-            {totalPages.toLocaleString()}
-          </span>
+          <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2">
+            <span className="text-sm text-muted-foreground">
+              Page {(currentPage + 1).toLocaleString()} of{" "}
+              {totalPages.toLocaleString()}
+            </span>
+            {jumpedFrom != null && (
+              <Button onClick={goBack} size="sm" variant="ghost">
+                <Undo2 className="h-4 w-4" />
+                Back to page {(jumpedFrom + 1).toLocaleString()}
+              </Button>
+            )}
+          </div>
           {pageButton(sideTurns[1])}
         </div>
       </footer>

@@ -1,3 +1,4 @@
+import { Bookmark } from "lucide-react";
 import { memo } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -127,7 +128,8 @@ function ProgressMarks({
           <Button
             aria-label={mark.note ? `${mark.label}: ${mark.note}` : mark.label}
             className={cn(
-              "pointer-events-auto absolute top-1/2 flex h-4 w-3 -translate-y-1/2 items-center justify-center",
+              "pointer-events-auto absolute top-1/2 flex -translate-y-1/2 items-center justify-center",
+              mark.kind === "chapter" ? "h-4 w-3" : "h-6 w-5",
               rtl ? "translate-x-1/2" : "-translate-x-1/2",
             )}
             data-testid={`${mark.kind}-mark`}
@@ -152,9 +154,15 @@ function ProgressMarks({
             {mark.kind === "chapter" ? (
               <span className="h-3 w-0.5 shrink-0 rounded-full bg-muted-foreground/60" />
             ) : (
-              // Ringed in the page's color, so it shows on the filled part
+              // A bookmark's own shape, so it reads as one at a glance,
+              // outlined in the page's color so it shows on the filled part
               // of the bar as well as the empty part.
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-primary ring-2 ring-background" />
+              <Bookmark
+                // Wider than a mark squeezed beside its neighbor, so the
+                // mark's own button takes the press.
+                className="pointer-events-none h-5 w-5 shrink-0 fill-primary stroke-background"
+                strokeWidth={2}
+              />
             )}
           </Button>
         );

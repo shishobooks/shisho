@@ -10,8 +10,9 @@ EPUB, KePub, MOBI, and AZW3 files open in the same reader, which provides:
 
 - Table-of-contents navigation
 - Previous and next page controls
-- A progress bar that can jump within the book, marked where each chapter starts
+- A progress bar that can jump within the book, marked where each chapter starts and at each bookmark
 - [Search](#searching-inside-a-book) for a word or phrase anywhere in the book
+- [Bookmarks and highlights](./bookmarks-and-highlights.md), with notes
 - [Back and forward](#going-back-after-a-jump) to where you were before following a link, choosing a chapter, or going to a search result
 - [Display settings](#display-settings) for the font, size, spacing, margins, theme, and layout
 - Footnotes that open in a popover beside the text
@@ -39,7 +40,7 @@ In fixed-layout books, search goes to the page of each match but doesn't highlig
 
 ### Going Back After a Jump
 
-Following a link, choosing a chapter, selecting a spot on the progress bar, selecting **Go to note** in a footnote, and going to a search result are jumps. To return to where you were before a jump, select **Back to previous location**, the arrow at the left end of the progress bar, however many pages you've turned since. **Forward to next location**, at the right end, returns to where you were when you went back.
+Following a link, choosing a chapter, selecting a spot on the progress bar, selecting **Go to note** in a footnote, going to a search result, and going to a bookmark or highlight are jumps. To return to where you were before a jump, select **Back to previous location**, the arrow at the left end of the progress bar, however many pages you've turned since. **Forward to next location**, at the right end, returns to where you were when you went back.
 
 Turning pages is never a jump, and a search counts as one jump however many results you step through. The places to go back and forward to start over each time you open the book.
 
@@ -71,7 +72,8 @@ Select **Import font** to add a TTF, OTF, or WOFF2 font file you have. The font 
 CBZ and PDF use the same page-based reader. It provides:
 
 - Page and chapter navigation
-- A clickable page progress bar, marked where each chapter starts
+- [Page bookmarks](./bookmarks-and-highlights.md#bookmarking-a-page)
+- A clickable page progress bar, marked where each chapter starts and at each bookmarked page
 - **Fit Height** and **Fit Width** display modes
 - Configurable preloading of nearby pages
 - Optional automatic hiding of controls
@@ -98,7 +100,7 @@ The audiobook player provides:
 - 30-second skip controls
 - Chapter navigation when chapters are available, with each chapter's start marked on the seek bar
 - Playback speed from 0.5x to 4x
-- Bookmarks
+- Bookmarks, each marked on the seek bar
 
 Opening an audiobook returns to where you stopped and starts playing. If your browser blocks that, as it can when you open the player's address directly, press play. See [Resuming Where You Left Off](./reading-tracking.md#resuming-where-you-left-off).
 
@@ -110,9 +112,9 @@ Each book remembers its own speed in the browser you set it in, so a fast narrat
 
 ### Bookmarks
 
-A bookmark marks a moment in an audiobook to come back to. Select **Add Bookmark** to mark the current moment, and add a note if you like. Select **Bookmarks** to list them, jump to one, or edit or delete it. Deleting a bookmark cannot be undone.
+A bookmark marks a moment in an audiobook to come back to. Select the bookmark button in the player's header to mark the current moment, and add a note if you like. Select the notebook button beside it to list them, jump to one, or edit or delete it. Deleting a bookmark cannot be undone.
 
-Bookmarks are saved to your account, so they follow you to any browser and to the [Shisho app](./shisho-app.md#bookmarks). They are private: other users never see yours. Bookmarks belong to one audiobook file, and deleting that file from Shisho deletes its bookmarks too.
+Bookmarks are saved to your account, so they follow you to any browser and to the [Shisho app](./shisho-app.md#bookmarks). They are private: other users never see yours. Bookmarks belong to one audiobook file, and deleting that file from Shisho deletes its bookmarks too. They also show on the book's page beside the book's other [bookmarks and highlights](./bookmarks-and-highlights.md).
 
 ## Reader Settings
 

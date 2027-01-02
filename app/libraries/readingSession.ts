@@ -19,7 +19,8 @@ const MAX_SITTING_MS = 24 * 60 * 60 * 1000;
 
 // Why a session ended. "close" is the page unloading, so whoever delivers
 // it needs a request that survives unload.
-export type SessionEndReason = "idle" | "hidden" | "close" | "stop" | "paused";
+export type SessionEndReason =
+  "idle" | "hidden" | "close" | "stop" | "paused" | "away";
 
 // What counts as time spent: "activity" is a visible page with recent input,
 // for reading; "playback" is audio playing, whatever the tab is doing.
@@ -83,6 +84,7 @@ export class ReadingSessionTracker {
   private sitting: Sitting | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
+  private away = false;
 
   constructor(options: ReadingSessionTrackerOptions) {
     this.options = options;
@@ -134,6 +136,17 @@ export class ReadingSessionTracker {
     }
   }
 
+  // The reader is away from reading, or back, as it is while making or
+  // jumping to a Bookmark or Highlight. Going away ends the session, so
+  // time away can't stretch one, and no session runs until the reader is
+  // back.
+  setAway(away: boolean) {
+    if (this.away === away) return;
+    this.away = away;
+    if (away) this.end("away", Date.now());
+    else this.recordActivity();
+  }
+
   // This sitting of listening so far, or null before anything has played.
   listening(): { since: string; seconds: number } | null {
     if (!this.sitting) return null;
@@ -148,6 +161,7 @@ export class ReadingSessionTracker {
   recordActivity = () => {
     if (
       !this.started ||
+      this.away ||
       this.options.timing === "playback" ||
       document.visibilityState !== "visible"
     ) {

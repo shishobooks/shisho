@@ -92,6 +92,41 @@ describe("ReadingSessionTracker", () => {
     ]);
   });
 
+  it("counts nothing while away from reading, as with Bookmarks and Highlights", () => {
+    tracker.start();
+    vi.advanceTimersByTime(30_000);
+    tracker.setAway(true);
+    vi.advanceTimersByTime(minutes(1));
+    tracker.recordActivity();
+    vi.advanceTimersByTime(minutes(1));
+    tracker.setAway(false);
+    vi.advanceTimersByTime(20_000);
+    tracker.setAway(true);
+    vi.advanceTimersByTime(40_000);
+    setVisibility("hidden");
+
+    // Each stretch of reading is a session of its own, so time spent
+    // away, as past midnight, can't stretch one across it.
+    expect(ended).toEqual([
+      {
+        session: expect.objectContaining({
+          started_at: at(0),
+          ended_at: at(30_000),
+          duration: 30,
+        }),
+        reason: "away",
+      },
+      {
+        session: expect.objectContaining({
+          started_at: at(150_000),
+          ended_at: at(170_000),
+          duration: 20,
+        }),
+        reason: "away",
+      },
+    ]);
+  });
+
   it("counts nothing for a page left within five seconds", () => {
     tracker.start();
     vi.advanceTimersByTime(4_000);

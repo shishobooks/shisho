@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IDBFactory } from "fake-indexeddb";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import {
   afterEach,
@@ -207,21 +207,34 @@ beforeEach(() => {
   }) as never);
 });
 
+// The router's URL, for checking what the reader leaves in it.
+const LocationProbe = () => {
+  const location = useLocation();
+  return (
+    <div data-pathname={location.pathname} data-testid="location">
+      {location.search}
+    </div>
+  );
+};
+
 const renderReader = (
   fileType = "epub",
   name?: string,
   client = new QueryClient(),
+  url = "/",
 ) => {
   const file = {
     id: 7,
     book_id: 3,
+    library_id: 2,
     file_type: fileType,
     name,
   } as never;
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <ReflowableReader bookTitle="Test Book" file={file} />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -250,6 +263,28 @@ describe("ReflowableReader", () => {
       expect(document.title).toBe("Reading: Test Book - Shisho");
     },
   );
+
+  // As the player's: a way out to the book's page, and what's open.
+  it("heads the header with a Back button and the title", async () => {
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    renderReader("epub", "File Name");
+    const header = screen.getByRole("banner");
+    expect(within(header).getByText("File Name")).toBeInTheDocument();
+
+    await userEvent
+      .setup({ advanceTimers: vi.advanceTimersByTime })
+      .click(within(header).getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location")).toHaveAttribute(
+      "data-pathname",
+      "/libraries/2/books/3",
+    );
+  });
 
   it("shows the heading as the current entry when the location is under it", async () => {
     mockToc = [
@@ -1143,6 +1178,74 @@ describe("ReflowableReader", () => {
       expect(view.goLeft).not.toHaveBeenCalled();
     });
 
+    // A double-click selects a word; its first click mustn't turn the page
+    // out from under it.
+    describe("with a mouse on a word", () => {
+      const onWord = (doc: Document) => {
+        const text = doc.querySelector("p")!.firstChild!;
+        Object.assign(doc, {
+          caretRangeFromPoint: () => {
+            const r = doc.createRange();
+            r.setStart(text, 1);
+            return r;
+          },
+        });
+        // The frame's own realm, which jsdom gives no layout.
+        Object.assign(doc.defaultView!.Range.prototype, {
+          getClientRects: () => [rect(0, 0, 2000, 2000)],
+        });
+      };
+      const press = (doc: Document, x: number, detail: number) => {
+        const p = doc.querySelector("p")!;
+        act(() => {
+          const down = new Event("pointerdown", { bubbles: true });
+          Object.defineProperty(down, "pointerType", { value: "mouse" });
+          p.dispatchEvent(down);
+          p.dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              clientX: x - FRAME_LEFT,
+              clientY: 400,
+              detail,
+            }),
+          );
+        });
+      };
+
+      it("turn the page once a double-click can't follow", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        // Well short of the wait, as the fake clock also runs with real time.
+        act(() => vi.advanceTimersByTime(100));
+        expect(view.goRight).not.toHaveBeenCalled();
+        act(() => vi.advanceTimersByTime(110));
+        expect(view.goRight).toHaveBeenCalledTimes(1);
+      });
+
+      it("don't turn the page for a double-click", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        press(doc, 250, 2);
+        act(() => vi.advanceTimersByTime(500));
+        expect(view.goRight).not.toHaveBeenCalled();
+      });
+
+      it("don't turn the page once it has moved some other way", () => {
+        const { view, doc } = setup(false);
+        onWord(doc);
+        press(doc, 250, 1);
+        act(() => {
+          view.dispatchEvent(
+            new CustomEvent("relocate", { detail: { fraction: 0.5 } }),
+          );
+        });
+        act(() => vi.advanceTimersByTime(500));
+        expect(view.goRight).not.toHaveBeenCalled();
+      });
+    });
+
     it("do nothing in the center third with auto-hide off", () => {
       const { view, header, tapBook } = setup(false);
       tapBook(150);
@@ -1622,6 +1725,33 @@ describe("ReflowableReader", () => {
     expect(
       await screen.findByRole("slider", { name: "Font size" }),
     ).toHaveAttribute("aria-valuenow", "16");
+  });
+
+  // An icon alone doesn't say what a button does.
+  it("explains each button in the top bar on hover", async () => {
+    vi.mocked(useUserSettings).mockReturnValue({
+      data: { viewer_hide_chrome: false },
+      isLoading: false,
+    } as never);
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    renderReader();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    for (const [name, tip] of [
+      ["Settings", "Reader settings"],
+      ["Search", "Search the book's text"],
+    ]) {
+      await user.hover(screen.getByRole("button", { name }));
+      act(() => vi.advanceTimersByTime(500));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(tip);
+      await user.unhover(screen.getByRole("button", { name }));
+    }
   });
 });
 
@@ -3409,5 +3539,522 @@ describe("ReflowableReader search shortcuts", () => {
     // page's top margin, as it does with auto-hide off.
     expect(screen.getByRole("banner")).not.toHaveClass("fixed");
     expect(screen.getByRole("main")).not.toHaveClass("fixed");
+  });
+});
+
+describe("ReflowableReader Bookmarks and Highlights", () => {
+  type AnnotatedView = HTMLElement & {
+    init: ReturnType<typeof vi.fn>;
+    goTo: ReturnType<typeof vi.fn>;
+    addAnnotation: ReturnType<typeof vi.fn>;
+    lastLocation: { cfi?: string; fraction?: number } | null;
+  };
+
+  const annotation = (fields: object) => ({
+    created_at: SAVED_AT,
+    updated_at: SAVED_AT,
+    file_id: 7,
+    color: null,
+    note: null,
+    page: null,
+    seconds: null,
+    text: null,
+    chapter: null,
+    fraction: null,
+    placement: "exact",
+    ...fields,
+  });
+  let annotations: object[] = [];
+  let highlights = true;
+
+  beforeEach(() => {
+    annotations = [];
+    highlights = true;
+    const answer = vi.mocked(API.request).getMockImplementation()!;
+    vi.mocked(API.request).mockImplementation(((
+      method: string,
+      endpoint: string,
+      payload: unknown,
+    ) => {
+      if (method === "GET" && endpoint === "/reading/files/7/annotations") {
+        return Promise.resolve({ highlights, annotations });
+      }
+      if (method === "POST" && endpoint === "/reading/files/7/annotations") {
+        return Promise.resolve(annotation({ id: 99, ...(payload as object) }));
+      }
+      if (endpoint.startsWith("/reading/annotations/")) {
+        return Promise.resolve(undefined);
+      }
+      return answer(method, endpoint, payload as never);
+    }) as never);
+  });
+
+  const openBook = async (url?: string) => {
+    vi.mocked(useUserSettings).mockReturnValue({
+      data: { viewer_hide_chrome: false },
+      isLoading: false,
+    } as never);
+    vi.mocked(useReflowableBook).mockReturnValue({
+      data: new Blob(["x"], { type: "application/epub+zip" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+    const { container } = renderReader("epub", undefined, undefined, url);
+    const view = container.querySelector(
+      "foliate-view",
+    ) as unknown as AnnotatedView;
+    await vi.waitFor(() => expect(view.init).toHaveBeenCalled());
+    await act(async () => {});
+    return view;
+  };
+
+  const relocate = (view: AnnotatedView, cfi: string, reason = "page") =>
+    act(() => {
+      view.lastLocation = { cfi, fraction: 0.3 };
+      view.dispatchEvent(
+        new CustomEvent("relocate", {
+          detail: { cfi, fraction: 0.3, section: { current: 1 }, reason },
+        }),
+      );
+    });
+
+  const calls = (method: string, endpoint: string) =>
+    vi
+      .mocked(API.request)
+      .mock.calls.filter(([m, e]) => m === method && e === endpoint);
+
+  const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+  it("fills the Bookmark button on a screen with a Bookmark, and removes it", async () => {
+    annotations = [
+      annotation({ id: 1, kind: "bookmark", cfi: "epubcfi(/6/4!/4/2/1:5)" }),
+    ];
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/1:40)");
+    const button = await screen.findByRole("button", {
+      name: "Remove bookmark",
+    });
+
+    await user().click(button);
+    expect(calls("DELETE", "/reading/annotations/1")).toHaveLength(1);
+
+    expect(button.querySelector("svg")).not.toHaveClass("lucide-bookmark-plus");
+
+    // Another screen has none, and a plus says the button adds one.
+    relocate(view, "epubcfi(/6/6!/4/2,/1:0,/1:40)");
+    const add = screen.getByRole("button", { name: "Add bookmark" });
+    expect(add).toBeVisible();
+    expect(add.querySelector("svg")).toHaveClass("lucide-bookmark-plus");
+  });
+
+  // A glance at the bar shows where each Bookmark is, and a click goes there.
+  it("marks each Bookmark along the progress bar", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/8!/4/2/1:0)",
+        fraction: 0.4,
+        text: "The sea was calm",
+      }),
+      // Nowhere to put one not found in this edition.
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: null,
+        fraction: 0.7,
+        placement: "not_found",
+      }),
+      annotation({
+        id: 3,
+        kind: "highlight",
+        color: "pink",
+        cfi: "epubcfi(/6/8!/4/2,/1:0,/1:5)",
+        fraction: 0.5,
+      }),
+    ];
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/1:40)");
+
+    const mark = await screen.findByTestId("bookmark-mark");
+    expect(screen.getAllByTestId("bookmark-mark")).toHaveLength(1);
+    expect(mark).toHaveStyle({ left: "40%" });
+    expect(mark).toHaveAccessibleName('Bookmark "The sea was calm…"');
+    await user().click(mark);
+    await vi.waitFor(() =>
+      expect(view.goTo).toHaveBeenCalledWith("epubcfi(/6/8!/4/2/1:0)"),
+    );
+  });
+
+  it("adds a Bookmark where the screen starts", async () => {
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/4!/4/2,/1:0,/3:10)");
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    await user().click(screen.getByRole("button", { name: "Add bookmark" }));
+    const [[, , payload]] = calls("POST", "/reading/files/7/annotations");
+    expect(payload).toEqual(
+      expect.objectContaining({
+        kind: "bookmark",
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        client_id: expect.any(String),
+        made_at: expect.any(String),
+      }),
+    );
+  });
+
+  it("draws the Highlights it places, and not one whose passage is gone", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "highlight",
+        color: "pink",
+        cfi: "epubcfi(/6/4!/4/2,/1:0,/1:9)",
+      }),
+      annotation({
+        id: 2,
+        kind: "highlight",
+        color: "blue",
+        cfi: null,
+        placement: "not_found",
+        text: "Gone",
+      }),
+    ];
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(view.addAnnotation).toHaveBeenCalledWith({
+        value: "epubcfi(/6/4!/4/2,/1:0,/1:9)",
+      }),
+    );
+    expect(view.addAnnotation).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps to one from the list, and back, without saving a Reading Position", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "highlight",
+        color: "yellow",
+        cfi: "epubcfi(/6/10!/4/2,/1:0,/1:9)",
+        text: "A lighthouse stood",
+        chapter: "The Lighthouse",
+      }),
+      annotation({
+        id: 2,
+        kind: "highlight",
+        color: "green",
+        cfi: null,
+        placement: "not_found",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      relocate(view, target, "navigation");
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+
+    await u.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    const sheet = await screen.findByRole("dialog", {
+      name: "Bookmarks and Highlights",
+    });
+    expect(within(sheet).getByText("Couldn't find this passage")).toBeVisible();
+    expect(within(sheet).getByText("The gulls were quiet")).toBeVisible();
+    expect(
+      within(sheet).queryByRole("button", { name: /Go to .*gulls/ }),
+    ).toBeNull();
+
+    await u.click(
+      within(sheet).getByRole("button", {
+        name: /Go to highlight "A lighthouse/,
+      }),
+    );
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2,/1:0,/1:9)");
+
+    const back = screen.getByRole("button", {
+      name: "Back to previous location",
+    });
+    await vi.waitFor(() => expect(back).toBeEnabled());
+    await u.click(back);
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/2!/4/2,/1:0,/1:40)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
+
+  it("saves nothing going back and forward among places it jumped to", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/10!/4/2/1:0)",
+        text: "A lighthouse stood",
+      }),
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/14!/4/2/1:0)",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      relocate(view, target, "navigation");
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    const goTo = async (name: RegExp) => {
+      await u.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      const sheet = await screen.findByRole("dialog", {
+        name: "Bookmarks and Highlights",
+      });
+      await u.click(within(sheet).getByRole("button", { name }));
+      await act(async () => {});
+    };
+    const back = () =>
+      screen.getByRole("button", { name: "Back to previous location" });
+    const forward = () =>
+      screen.getByRole("button", { name: "Forward to next location" });
+
+    await goTo(/Go to bookmark "A lighthouse/);
+    await goTo(/Go to bookmark "The gulls/);
+    await vi.waitFor(() => expect(back()).toBeEnabled());
+    await u.click(back());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+    await u.click(back());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/2!/4/2,/1:0,/1:40)");
+    await vi.waitFor(() => expect(forward()).toBeEnabled());
+    await u.click(forward());
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+
+    // Turning a page there is reading, which saves.
+    relocate(view, "epubcfi(/6/12!/4/2,/1:0,/1:40)");
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toHaveLength(1);
+  });
+
+  it("counts no reading time with the list open", async () => {
+    const view = await openBook();
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    await u.click(
+      screen.getByRole("button", { name: "Bookmarks and highlights" }),
+    );
+    await screen.findByRole("dialog", { name: "Bookmarks and Highlights" });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
+  });
+
+  it("opens at the Annotation the URL names, and drops it from the URL", async () => {
+    annotations = [
+      annotation({ id: 5, kind: "bookmark", cfi: "epubcfi(/6/10!/4/2/1:0)" }),
+    ];
+    const view = await openBook("/?annotation=5");
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    await vi.waitFor(() =>
+      expect(view.goTo).toHaveBeenCalledWith("epubcfi(/6/10!/4/2/1:0)"),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(/^$/);
+  });
+
+  // Selects the text of a section's paragraph, as a reader's drag does.
+  const selectText = async (view: AnnotatedView) => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = "<p>One two three</p>";
+    // The frame's own realm, which jsdom gives no layout.
+    Object.assign(doc.defaultView!.Range.prototype, {
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 10,
+        width: 50,
+        height: 20,
+      }),
+    });
+    Object.assign(view, { getCFI: () => "epubcfi(/6/4!/4/2,/1:0,/1:3)" });
+    (
+      view as unknown as { renderer: { getContents: () => unknown[] } }
+    ).renderer.getContents = () => [{ doc, index: 1 }];
+    act(() => {
+      view.dispatchEvent(
+        new CustomEvent("load", { detail: { doc, index: 1 } }),
+      );
+    });
+    act(() => {
+      doc.getSelection()!.selectAllChildren(doc.querySelector("p")!);
+      doc.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(300);
+    });
+    return frame;
+  };
+
+  // Copying is the browser's, by its shortcut or menu.
+  it("offers the colors and a note for selected text", async () => {
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    const frame = await selectText(view);
+
+    const toolbar = await screen.findByRole("dialog", {
+      name: "Selected text",
+    });
+    expect(
+      within(toolbar).getByRole("button", { name: "Highlight pink" }),
+    ).toBeVisible();
+    expect(within(toolbar).getByRole("button", { name: "Note" })).toBeVisible();
+    expect(
+      within(toolbar).queryByRole("button", { name: "Copy" }),
+    ).not.toBeInTheDocument();
+    frame.remove();
+  });
+
+  it("shows nothing for selected text in a File without Highlights", async () => {
+    highlights = false;
+    const view = await openBook();
+    await vi.waitFor(() =>
+      expect(calls("GET", "/reading/files/7/annotations")).not.toHaveLength(0),
+    );
+    const frame = await selectText(view);
+
+    await act(async () => {});
+    expect(
+      screen.queryByRole("dialog", { name: "Selected text" }),
+    ).not.toBeInTheDocument();
+    frame.remove();
+  });
+
+  it("offers each of two Highlights on the same words when tapped", async () => {
+    const cfi = "epubcfi(/6/4!/4/2,/1:0,/1:9)";
+    annotations = [
+      annotation({ id: 1, kind: "highlight", color: "pink", cfi, text: "One" }),
+      annotation({ id: 2, kind: "highlight", color: "blue", cfi, text: "One" }),
+    ];
+    const view = await openBook();
+    await vi.waitFor(() => expect(view.addAnnotation).toHaveBeenCalled());
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = "<p>One two three</p>";
+    const hit = {
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 10,
+        right: 60,
+        bottom: 30,
+        width: 50,
+        height: 20,
+        x: 10,
+        y: 10,
+      }),
+    };
+    (
+      view as unknown as { renderer: { getContents: () => unknown[] } }
+    ).renderer.getContents = () => [
+      { doc, index: 1, overlayer: { hitTestAll: () => [[cfi, hit]] } },
+    ];
+    act(() => {
+      view.dispatchEvent(
+        new CustomEvent("load", { detail: { doc, index: 1 } }),
+      );
+    });
+    act(() => {
+      doc
+        .querySelector("p")!
+        .dispatchEvent(
+          new MouseEvent("click", { bubbles: true, clientX: 20, clientY: 20 }),
+        );
+    });
+
+    const popover = await screen.findByRole("dialog", { name: "Highlight" });
+    expect(
+      within(popover).getByText("These highlights overlap. Choose one."),
+    ).toBeVisible();
+    expect(
+      within(popover).getAllByRole("button", { name: /One/ }),
+    ).toHaveLength(2);
+    frame.remove();
+  });
+
+  it("saves nothing going back after a Bookmark took it home", async () => {
+    annotations = [
+      annotation({
+        id: 1,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/10!/4/2/1:0)",
+        text: "A lighthouse stood",
+      }),
+      annotation({
+        id: 2,
+        kind: "bookmark",
+        cfi: "epubcfi(/6/2!/4/2/1:5)",
+        text: "The gulls were quiet",
+      }),
+    ];
+    const view = await openBook();
+    view.goTo.mockImplementation((target: string) => {
+      // A Bookmark on the first screen lands on that screen.
+      relocate(
+        view,
+        target === "epubcfi(/6/2!/4/2/1:5)"
+          ? "epubcfi(/6/2!/4/2,/1:0,/1:40)"
+          : target,
+        "navigation",
+      );
+      return Promise.resolve();
+    });
+    relocate(view, "epubcfi(/6/2!/4/2,/1:0,/1:40)", "anchor");
+    const u = user();
+    const goTo = async (name: RegExp) => {
+      await u.click(
+        screen.getByRole("button", { name: "Bookmarks and highlights" }),
+      );
+      const sheet = await screen.findByRole("dialog", {
+        name: "Bookmarks and Highlights",
+      });
+      await u.click(within(sheet).getByRole("button", { name }));
+      await act(async () => {});
+    };
+
+    await goTo(/Go to bookmark "A lighthouse/);
+    await goTo(/Go to bookmark "The gulls/);
+    const back = screen.getByRole("button", {
+      name: "Back to previous location",
+    });
+    await vi.waitFor(() => expect(back).toBeEnabled());
+    await u.click(back);
+    await act(async () => {});
+    expect(view.goTo).toHaveBeenLastCalledWith("epubcfi(/6/10!/4/2/1:0)");
+
+    await act(async () => {
+      vi.advanceTimersByTime(POSITION_SAVE_DELAY_MS * 2);
+    });
+    expect(calls("POST", "/reading/files/7/position")).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ package reflowable
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/url"
@@ -10,11 +11,13 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/kepub"
 	"github.com/shishobooks/shisho/pkg/models"
+	"golang.org/x/sync/singleflight"
 )
 
 // ErrNotFound is returned for a position that names nothing in the book: a
@@ -36,6 +39,11 @@ type Book struct {
 	opf *node
 	// itemrefs are the spine's itemrefs, in order.
 	itemrefs []*node
+
+	fingerprintOnce sync.Once
+	fingerprint     string
+	collapsedOnce   sync.Once
+	collapsed       []collapsed
 }
 
 // item is one spine item.
@@ -61,19 +69,19 @@ func (it *item) length() int {
 // as precise as its fraction, which other copies and other forms read.
 type Place struct {
 	// Spine is the 0-based index of the spine item.
-	Spine int
+	Spine int `json:"spine"`
 	// Offset is how many code points of the item's text come before the
 	// place.
-	Offset int
+	Offset int `json:"offset"`
 	// Fraction is how far through the item's text the place is, from 0 to 1.
-	Fraction float64
+	Fraction float64 `json:"fraction"`
 	// Element is set for a place at an image, or another element the
 	// browser draws with no text of its own: which of those at Offset it
 	// is, from 1. A reader on a page that starts with an image names the
 	// image, and Offset alone is the text after it, a page on. Forms that
 	// can't name an element, and estimates, place it at that text.
-	Element int
-	Exact   bool
+	Element int  `json:"element,omitempty"`
+	Exact   bool `json:"exact"`
 }
 
 // Estimate is p as a spine item and a fraction through its text, which
@@ -134,18 +142,41 @@ func Open(ctx context.Context, path, fileType, copyType string) (*Book, error) {
 	if book := books.get(key); book != nil {
 		return book, nil
 	}
-	archive, err := zip.OpenReader(path)
-	if err != nil {
+	// Requests opening one book at once, as a reader's opening does, share
+	// one read, which finishes for the others when one of them is canceled.
+	// A canceled request stops waiting for it.
+	if err := ctx.Err(); err != nil {
 		return nil, errors.WithStack(err)
 	}
-	defer archive.Close()
-	book, err := read(ctx, &archive.Reader, m)
-	if err != nil {
-		return nil, err
+	shared := reads.DoChan(fmt.Sprintf("%v", key), func() (any, error) {
+		if book := books.get(key); book != nil {
+			return book, nil
+		}
+		archive, err := zip.OpenReader(path)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		defer archive.Close()
+		book, err := read(context.WithoutCancel(ctx), &archive.Reader, m)
+		if err != nil {
+			return nil, err
+		}
+		books.put(key, book)
+		return book, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, errors.WithStack(ctx.Err())
+	case result := <-shared:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return result.Val.(*Book), nil
 	}
-	books.put(key, book)
-	return book, nil
 }
+
+// reads are the Books being read now.
+var reads singleflight.Group
 
 func read(ctx context.Context, archive *zip.Reader, m markup) (*Book, error) {
 	files := map[string]*zip.File{}

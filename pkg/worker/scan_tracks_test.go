@@ -516,7 +516,7 @@ func TestScanTracks_SplitM4BMergesWithReadingRecord(t *testing.T) {
 	reader := tc.newReader()
 	now := time.Now().UTC()
 	older, newer := now.Add(-time.Hour), now
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1)`, reader.userID, second.ID)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1, 'bookmark', 'web')`, reader.userID, second.ID)
 	tc.exec(`INSERT INTO reading_sessions (user_id, file_id, source, started_at, ended_at, start_percentage, end_percentage, measured, kind)
 		VALUES (?, ?, 'web', ?, ?, 0, 0.5, 1, 'listening')`, reader.userID, second.ID, older, older)
 	tc.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 1, 0.25, 'web', ?)`, reader.userID, first.ID, older)
@@ -539,7 +539,7 @@ func TestScanTracks_SplitM4BMergesWithReadingRecord(t *testing.T) {
 	require.Len(t, tc.listBooks(), 1)
 
 	var bookmarkSeconds float64
-	require.NoError(t, tc.db.NewSelect().Table("bookmarks").Column("seconds").Where("file_id = ?", merged.ID).Scan(tc.ctx, &bookmarkSeconds))
+	require.NoError(t, tc.db.NewSelect().Table("annotations").Column("seconds").Where("file_id = ?", merged.ID).Scan(tc.ctx, &bookmarkSeconds))
 	assert.InDelta(t, firstDuration+1, bookmarkSeconds, 0.01)
 
 	var sessionFileID int
@@ -955,7 +955,7 @@ func TestScanTracks_RenamedFolderKeepsMultiTrackFile(t *testing.T) {
 	require.Len(t, files, 1)
 	id := files[0].ID
 	reader := tc.newReader()
-	tc.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 1.5)`, reader.userID, id)
+	tc.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 1.5, 'bookmark', 'web')`, reader.userID, id)
 
 	after := filepath.Join(libraryPath, "After")
 	require.NoError(t, os.Rename(dir, after))
@@ -970,7 +970,7 @@ func TestScanTracks_RenamedFolderKeepsMultiTrackFile(t *testing.T) {
 	require.Len(t, allBooks, 1)
 	assert.Equal(t, after, allBooks[0].Filepath)
 	var bookmarks int
-	require.NoError(t, tc.db.QueryRowContext(tc.ctx, `SELECT COUNT(*) FROM bookmarks WHERE file_id = ?`, id).Scan(&bookmarks))
+	require.NoError(t, tc.db.QueryRowContext(tc.ctx, `SELECT COUNT(*) FROM annotations WHERE file_id = ?`, id).Scan(&bookmarks))
 	assert.Equal(t, 1, bookmarks)
 }
 

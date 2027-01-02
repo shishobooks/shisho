@@ -65,7 +65,8 @@ const requestedPaths = async (
       if (path === SHARING_SETTINGS) {
         return { enabled: true, require_expiration: false };
       }
-      return path.startsWith("/reading/books/")
+      return path.startsWith("/reading/books/") &&
+        !path.endsWith("/annotations")
         ? { read_throughs: [], session_counts: {}, paces: {}, positions: [] }
         : [];
     });
@@ -107,6 +108,12 @@ describe("BookDetailBody requests", () => {
         "/settings/review-criteria",
       ]),
     );
+  });
+
+  it("loads the user's bookmarks and highlights for Books Read", async () => {
+    setAuth({ permissions: ["books:read"] });
+
+    expect(await requestedPaths()).toContain("/reading/books/7/annotations");
   });
 
   it("loads the user's default Delivery Rules with no permission", async () => {

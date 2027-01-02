@@ -4,10 +4,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shishobooks/shisho/pkg/mobi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,4 +169,58 @@ func TestQAFixturesWriteAudiobooksOfSeveralFiles(t *testing.T) {
 	scratch, err := os.ReadDir(ft.scratch)
 	require.NoError(t, err)
 	assert.NotEmpty(t, scratch, "the MP3 generator's scratch files go in the fixtures' scratch folder")
+}
+
+// flowRef is a link to a MOBI's flow, numbered in base 32 from 1.
+var flowRef = regexp.MustCompile(`kindle:flow:([0-9A-Va-v]+)`)
+
+// The QA server's MOBI, for checking what the web reader offers in one: a
+// .mobi the scan reads its title, author, and three chapters from.
+func TestQAFixturesWriteAMOBINovel(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ft := fixtureT{ctx: t.Context(), scratch: t.TempDir()}
+	one := 1.0
+	var found bool
+	for _, f := range qaFixtures {
+		if f.FileType != "mobi" {
+			continue
+		}
+		found = true
+		writeFixture(ft, filepath.Join(dir, f.Title), f, &one)
+		meta, err := mobi.Parse(filepath.Join(dir, f.Title, "book.mobi"))
+		require.NoError(t, err)
+		assert.Equal(t, "Harness MOBI Novel", meta.Title)
+		if assert.Len(t, meta.Authors, 1) {
+			assert.Equal(t, f.Author, meta.Authors[0].Name)
+		}
+		titles := make([]string, 0, len(meta.Chapters))
+		for _, chapter := range meta.Chapters {
+			titles = append(titles, chapter.Title)
+		}
+		assert.Equal(t, novelChapters, titles)
+
+		// The web reader reads it as a book of the three chapters' text.
+		file, err := os.Open(filepath.Join(dir, f.Title, "book.mobi"))
+		require.NoError(t, err)
+		defer file.Close()
+		info, err := file.Stat()
+		require.NoError(t, err)
+		content, err := mobi.ReadContent(t.Context(), file, info.Size())
+		require.NoError(t, err)
+		assert.Len(t, content.TOC, len(novelChapters))
+		var text strings.Builder
+		for _, doc := range content.Documents {
+			text.Write(doc.Content)
+			// A link to a style the book doesn't have stops the web reader
+			// opening it.
+			for _, ref := range flowRef.FindAllStringSubmatch(string(doc.Content), -1) {
+				n, err := strconv.ParseInt(ref[1], 32, 64)
+				require.NoError(t, err)
+				assert.LessOrEqual(t, int(n), len(content.Styles), "%s links a style it doesn't have", doc.Name)
+			}
+		}
+		assert.Contains(t, text.String(), "Chapter Three, paragraph 14.")
+	}
+	assert.True(t, found, "qaFixtures has a MOBI")
 }

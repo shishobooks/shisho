@@ -17,6 +17,7 @@ import { toast } from "sonner";
 
 import MonoValue from "@/components/common/MonoValue";
 import AddToListPopover from "@/components/library/AddToListPopover";
+import BookAnnotations from "@/components/library/BookAnnotations";
 import BookDetailHeader from "@/components/library/BookDetailHeader";
 import { BookEditDialog } from "@/components/library/BookEditDialog";
 import BookFileRow from "@/components/library/BookFileRow";
@@ -614,6 +615,9 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
       )}
 
       {!isShareLink && <ReadingHistory bookId={book.id} title={book.title} />}
+
+      {/* The user's own, so a Share Link recipient never sees them. */}
+      {!isShareLink && <BookAnnotations book={book} />}
 
       {/* Under 1280px the Related panel follows the files: they matter more.
           It renders twice, one copy hidden by CSS at each width, so it can

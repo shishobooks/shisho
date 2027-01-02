@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/filegen"
@@ -244,5 +245,30 @@ func TestOpenRefusesACopyItCantModel(t *testing.T) {
 	} {
 		_, err := Open(context.Background(), epubPath, pair[0], pair[1])
 		assert.ErrorIs(t, err, ErrNotTranslatable, "%s as %s", pair[0], pair[1])
+	}
+}
+
+// Requests opening one book at once get the same Book from one read, and a
+// request already canceled gets its error without holding up the others.
+func TestOpenSharesOneReadAndHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	epubPath, _ := buildFixture(t, "handoff")
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Open(canceled, epubPath, models.FileTypeEPUB, models.FileTypeEPUB)
+	require.ErrorIs(t, err, context.Canceled)
+
+	var wg sync.WaitGroup
+	got := make([]*Book, 4)
+	for i := range got {
+		wg.Go(func() {
+			book, err := Open(context.Background(), epubPath, models.FileTypeEPUB, models.FileTypeEPUB)
+			assert.NoError(t, err)
+			got[i] = book
+		})
+	}
+	wg.Wait()
+	for _, book := range got {
+		assert.Same(t, got[0], book)
 	}
 }

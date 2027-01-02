@@ -519,7 +519,7 @@ func TestUpload_AddsAMissingDiscAsTracksAndMovesBookmarks(t *testing.T) {
 	before := f.fileTracks(audio[0].ID)
 	require.Len(t, before, 2)
 	// Half a second into Disc 3.
-	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Seconds: before[0].DurationSeconds + 0.5}
+	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Kind: models.AnnotationKindBookmark, Source: models.AnnotationSourceWeb, Seconds: before[0].DurationSeconds + 0.5}
 	_, err := f.db.NewInsert().Model(mark).Exec(f.ctx)
 	require.NoError(t, err)
 
@@ -657,7 +657,7 @@ func TestUpload_TakingBackAJoinAgainKeepsTheLibrarysFile(t *testing.T) {
 	audio := f.audioFiles(seeded.ID)
 	require.Len(t, audio, 1)
 	before := f.fileTracks(audio[0].ID)
-	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Seconds: before[0].DurationSeconds + 0.5}
+	mark := &models.Bookmark{UserID: f.user.ID, FileID: audio[0].ID, Kind: models.AnnotationKindBookmark, Source: models.AnnotationSourceWeb, Seconds: before[0].DurationSeconds + 0.5}
 	_, err := f.db.NewInsert().Model(mark).Exec(f.ctx)
 	require.NoError(t, err)
 

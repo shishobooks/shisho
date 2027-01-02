@@ -18,7 +18,7 @@ func TestSplitAudioFile_MovesTheRecordByTime(t *testing.T) {
 	second := f.addFile(f.book, "02.mp3")
 	third := f.addFile(f.book, "03.mp3")
 	now := time.Now().UTC()
-	f.exec(`INSERT INTO bookmarks (user_id, file_id, seconds) VALUES (?, ?, 10), (?, ?, 150), (?, ?, 350)`,
+	f.exec(`INSERT INTO annotations (user_id, file_id, seconds, kind, source) VALUES (?, ?, 10, 'bookmark', 'web'), (?, ?, 150, 'bookmark', 'web'), (?, ?, 350, 'bookmark', 'web')`,
 		f.user.ID, source.ID, f.user.ID, source.ID, f.user.ID, source.ID)
 	f.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 150, 0.375, 'web', ?)`, f.user.ID, source.ID, now)
 	f.exec(`INSERT INTO reading_position_updates (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 50, 0.125, 'web', ?), (?, ?, 300, 0.75, 'web', ?)`,
@@ -35,7 +35,7 @@ func TestSplitAudioFile_MovesTheRecordByTime(t *testing.T) {
 	}))
 
 	bookmarks := map[int][]float64{}
-	rows, err := f.db.QueryContext(f.ctx, `SELECT file_id, seconds FROM bookmarks ORDER BY seconds`)
+	rows, err := f.db.QueryContext(f.ctx, `SELECT file_id, seconds FROM annotations ORDER BY seconds`)
 	require.NoError(t, err)
 	for rows.Next() {
 		var id int

@@ -26,6 +26,7 @@ The demo runs with [Demo Mode](./configuration.md#demo-mode) on, which rejects e
 
 - Editing books, files, metadata, series, and lists, including cover uploads, rescans, and deletion.
 - Sharing a list with other users.
+- Saving [bookmarks and highlights](./bookmarks-and-highlights.md): the readers and the audiobook player show their tools, but nothing is saved.
 - Tracking reading: reading status, ratings, reading history, and To Read controls are visible but disabled. The readers don't remember your place or [track your reading](./reading-tracking.md#reading-in-shisho), so a book always opens at the start, or where the sample reading left off.
 - Downloading files, supplements, conversions, and bulk downloads.
 - Administration: libraries, users, roles, plugins, and security settings.

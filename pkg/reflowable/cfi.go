@@ -47,6 +47,13 @@ func elementSteps(it *item, el *node) string {
 // foliate has a page to turn to. A place at an image is the image's own
 // element, which foliate turns to the page showing.
 func (b *Book) CFI(p Place) string {
+	return b.cfiAt(p, false)
+}
+
+// cfiAt is CFI, or for the end of a range, the CFI of just after the last
+// text drawn before p, so a passage ending at a paragraph's end doesn't
+// reach into the next one.
+func (b *Book) cfiAt(p Place, end bool) string {
 	it, offset := b.resolve(p)
 	if it == nil {
 		return ""
@@ -71,6 +78,21 @@ func (b *Book) CFI(p Place) string {
 	// widens the range back onto that character. With no drawn text at all,
 	// it's the last text node.
 	var target, lastDrawn *node
+	if end {
+		it.body.walk(func(n *node) {
+			if !n.isText() {
+				return
+			}
+			first := drawnFrom(n)
+			if first == len(n.text) || n.start+first >= offset {
+				return
+			}
+			target = n
+		})
+		if target != nil {
+			offset = min(offset, target.start+drawnTo(target))
+		}
+	}
 	it.body.walk(func(n *node) {
 		if !n.isText() || target != nil {
 			return

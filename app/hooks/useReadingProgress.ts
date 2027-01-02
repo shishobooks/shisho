@@ -111,6 +111,7 @@ export const useReadingProgress = (
   const closedRef = useRef(false);
   const lastImmediateSaveRef = useRef(0);
   const playingRef = useRef(false);
+  const awayRef = useRef(false);
 
   const save = useCallback(
     (session?: SessionPayload, keepalive = false) => {
@@ -217,7 +218,9 @@ export const useReadingProgress = (
         const screen = getScreenRef.current?.();
         return screen != null ? `s:${screen}` : pageOf(current);
       },
-      onSessionEnd: (session, reason) => save(session, reason !== "idle"),
+      // Only a session ending as the page goes has to outlive it.
+      onSessionEnd: (session, reason) =>
+        save(session, reason !== "idle" && reason !== "away"),
     });
     trackerRef.current = tracker;
     // Registered after the tracker's, so a session ending on hide or close
@@ -228,6 +231,7 @@ export const useReadingProgress = (
     const flush = () => save(undefined, true);
     tracker.start();
     tracker.setPlaying(playingRef.current);
+    tracker.setAway(awayRef.current);
     document.addEventListener("visibilitychange", flushIfHidden);
     window.addEventListener("pagehide", flush);
     return () => {
@@ -327,11 +331,25 @@ export const useReadingProgress = (
     [active, save],
   );
 
+  // The reader is away from reading, as while making, editing, or jumping
+  // to a Bookmark or Highlight, or back: no reading time counts meanwhile.
+  const setAway = useCallback((away: boolean) => {
+    awayRef.current = away;
+    trackerRef.current?.setAway(away);
+  }, []);
+
   // Input the reader saw where the window doesn't, such as inside the
   // book's frame.
   const recordActivity = useCallback(() => {
     trackerRef.current?.recordActivity();
   }, []);
 
-  return { opened, openedFromLink, moved, recordActivity, setPlaying };
+  return {
+    opened,
+    openedFromLink,
+    moved,
+    recordActivity,
+    setAway,
+    setPlaying,
+  };
 };

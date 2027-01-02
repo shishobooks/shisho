@@ -12,6 +12,7 @@ import type {
   UpdateBookmarkPayload,
 } from "@/types";
 
+import { QueryKey as AnnotationsQueryKey } from "./annotations";
 import { useRequires } from "./permissions";
 
 export enum QueryKey {
@@ -45,6 +46,21 @@ export const useFileBookmarks = (
   });
 };
 
+// The player's list, and the Book page's list of Annotations, which shows
+// audiobook Bookmarks too.
+const invalidateBookmarks = (
+  queryClient: ReturnType<typeof useQueryClient>,
+  fileId: number,
+) =>
+  Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: [QueryKey.FileBookmarks, fileId],
+    }),
+    queryClient.invalidateQueries({
+      queryKey: [AnnotationsQueryKey.BookAnnotations],
+    }),
+  ]);
+
 export const useCreateBookmark = (fileId: number) => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -56,10 +72,7 @@ export const useCreateBookmark = (fileId: number) => {
       ),
     // Waiting for the refetch keeps the mutation pending until the list
     // shows the change, so a second click can't act on a stale row.
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.FileBookmarks, fileId],
-      }),
+    onSuccess: () => invalidateBookmarks(queryClient, fileId),
   });
 };
 
@@ -80,10 +93,7 @@ export const useUpdateBookmark = (fileId: number) => {
       ),
     // Waiting for the refetch keeps the mutation pending until the list
     // shows the change, so a second click can't act on a stale row.
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.FileBookmarks, fileId],
-      }),
+    onSuccess: () => invalidateBookmarks(queryClient, fileId),
   });
 };
 
@@ -94,9 +104,6 @@ export const useDeleteBookmark = (fileId: number) => {
       API.request<void>("DELETE", `/reading/bookmarks/${bookmarkId}`),
     // Waiting for the refetch keeps the mutation pending until the list
     // shows the change, so a second click can't act on a stale row.
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.FileBookmarks, fileId],
-      }),
+    onSuccess: () => invalidateBookmarks(queryClient, fileId),
   });
 };

@@ -50,7 +50,7 @@ export function useLocationHistory(view: HTMLElement | null) {
   // Runs `task` once the moves before it and any page turn have landed,
   // unless another Book opened meanwhile.
   const takeTurn = useCallback(
-    (task: () => Promise<void>) => {
+    <T>(task: () => Promise<T>): Promise<T | undefined> => {
       const book = bookRef.current;
       const turn = turnRef.current
         .then(() => (view as HistoryBook | null)?.renderer?.settled?.())
@@ -83,9 +83,9 @@ export function useLocationHistory(view: HTMLElement | null) {
   }, [view]);
 
   /**
-   * Makes a jump, recording where it left from if it moved the page.
-   * Jumps in one `group`, such as one search's results, record one entry.
-   * A failed jump records nothing and rejects.
+   * Makes a jump, recording where it left from if it moved the page, and
+   * resolves to whether it did. Jumps in one `group`, such as one search's
+   * results, record one entry. A failed jump records nothing and rejects.
    */
   const jump = useCallback(
     (go: () => unknown, group?: object) =>
@@ -101,18 +101,24 @@ export function useLocationHistory(view: HTMLElement | null) {
         // however short, such as to the page just before or a short scroll
         // up, so going back has somewhere to return to.
         const landed = hereRef.current;
-        if (!landed || landed === origin || landed.cfi === origin.cfi) return;
+        if (!landed || landed === origin || landed.cfi === origin.cfi) {
+          return false;
+        }
         history.recordJump(origin.cfi, group);
         sync();
+        return true;
       }),
     [takeTurn, sync],
   );
 
+  // prepare runs in the move's turn, once the moves before it have landed,
+  // just before it goes. The move resolves to where it went, or null.
   const move = useCallback(
-    (direction: "back" | "forward") =>
-      takeTurn(async () => {
+    (direction: "back" | "forward", prepare?: () => void) =>
+      takeTurn(async (): Promise<string | null> => {
+        prepare?.();
         const here = hereRef.current;
-        if (!view || !here) return;
+        if (!view || !here) return null;
         const history = historyRef.current;
         const before = history.save();
         const target =
@@ -120,7 +126,7 @@ export function useLocationHistory(view: HTMLElement | null) {
             ? history.back(here.cfi)
             : history.forward(here.cfi);
         sync();
-        if (target === null) return;
+        if (target === null) return null;
         try {
           // A move like any other, which the reader saves as the Reading
           // Position.
@@ -133,7 +139,11 @@ export function useLocationHistory(view: HTMLElement | null) {
             sync();
           }
         }
-      }).catch(warn),
+        return target;
+      }).catch((err: unknown) => {
+        warn(err);
+        return null;
+      }),
     [view, takeTurn, sync],
   );
 
@@ -142,6 +152,19 @@ export function useLocationHistory(view: HTMLElement | null) {
     jump,
     reset,
     goBack: useCallback(() => void move("back"), [move]),
+    /**
+     * Goes back, resolving to where once the move has landed, or null for
+     * nowhere. prepare runs once the moves before it have landed.
+     */
+    goBackThen: useCallback(
+      (prepare?: () => void) => move("back", prepare),
+      [move],
+    ),
     goForward: useCallback(() => void move("forward"), [move]),
+    /** Goes forward, as goBackThen goes back. */
+    goForwardThen: useCallback(
+      (prepare?: () => void) => move("forward", prepare),
+      [move],
+    ),
   };
 }

@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import {
@@ -106,6 +113,7 @@ beforeEach(() => {
   delivery.pending = false;
   review.criteria = { book_fields: [], audio_fields: [] };
   relatedTabs.tabs = [{ key: "series", label: "Series" }];
+  annotations.groups = [];
 });
 
 const { idle, review, resync, deletion } = vi.hoisted(() => ({
@@ -194,6 +202,11 @@ vi.mock("@/hooks/queries/reading", () => ({
     ...idle(),
     ...(clearing.position ? { mutateAsync: clearing.position } : {}),
   }),
+}));
+// BookAnnotations.test.tsx covers the section; here it only gets data.
+const annotations = vi.hoisted(() => ({ groups: [] as unknown[] }));
+vi.mock("@/hooks/queries/annotations", () => ({
+  useBookAnnotations: () => ({ data: annotations.groups, error: null }),
 }));
 vi.mock("@/hooks/queries/plugins", () => ({
   usePluginIdentifierTypes: () => ({ data: [] }),
@@ -359,6 +372,36 @@ describe("BookDetailBody in Share Link context", () => {
       expect(el.closest("a")).toBeNull();
     }
     expect(screen.queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("hides the user's bookmarks and highlights", () => {
+    annotations.groups = [
+      {
+        file_id: 42,
+        file_type: "epub",
+        annotations: [
+          {
+            ...timestamps,
+            id: 1,
+            file_id: 42,
+            kind: "bookmark",
+            text: "A marked place",
+          },
+        ],
+      },
+    ];
+    renderBody();
+    expect(
+      screen.getByRole("heading", { name: "Bookmarks and Highlights" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    renderBody({ shareLink });
+
+    expect(
+      screen.queryByRole("heading", { name: "Bookmarks and Highlights" }),
+    ).toBeNull();
+    expect(screen.queryByText("A marked place")).toBeNull();
   });
 
   it("renders the file publisher as plain text", async () => {

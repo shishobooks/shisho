@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/internal/mobigen"
 )
 
 // novelChapters are the reader's fixture's chapters, in the table of
@@ -299,4 +300,45 @@ func pageColor(page int) string {
 	default:
 		return "#fbcfe8"
 	}
+}
+
+// writeMOBINovel writes the QA server's MOBI: the novel's chapters, as
+// paragraphs of plain text, in a .mobi holding both a MOBI6 and a KF8 book,
+// as Calibre writes one, with a table of contents listing each chapter in
+// both.
+func writeMOBINovel(path, title, author string) error {
+	parts := make([]mobigen.KF8Part, 0, len(novelChapters))
+	toc := make([]mobigen.TOCEntry, 0, len(novelChapters))
+	var mobi6 strings.Builder
+	mobi6.WriteString("<html><head></head><body>")
+	for i, chapter := range novelChapters {
+		id := fmt.Sprintf("ch%d", i+1)
+		var body strings.Builder
+		for p := 1; p <= novelParagraphs; p++ {
+			fmt.Fprintf(&body, "<p>%s, paragraph %d. %s</p>", chapter, p, filler)
+		}
+		parts = append(parts, mobigen.KF8Part{Fragments: []string{
+			fmt.Sprintf(`<h1 id="%s">%s</h1>%s`, id, chapter, body.String()),
+		}})
+		toc = append(toc, mobigen.TOCEntry{Title: chapter, Target: id})
+		if i > 0 {
+			mobi6.WriteString("<mbp:pagebreak/>")
+		}
+		fmt.Fprintf(&mobi6, "{{%s}}<h1>%s</h1>%s", id, chapter, body.String())
+	}
+	mobi6.WriteString("</body></html>")
+	data, err := mobigen.Build(mobigen.Options{
+		Kind:     mobigen.KindCombo,
+		Title:    title,
+		Authors:  []string{author},
+		Language: "en",
+		HasCover: true,
+		TOC:      toc,
+		KF8:      &mobigen.KF8Content{Parts: parts},
+		MOBI6:    &mobigen.MOBI6Content{Text: mobi6.String()},
+	})
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(os.WriteFile(path, data, 0o600))
 }

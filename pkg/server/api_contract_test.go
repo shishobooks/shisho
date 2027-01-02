@@ -26,6 +26,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/downloadcache"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/shishobooks/shisho/pkg/reflowable"
 	"github.com/shishobooks/shisho/pkg/roles"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
@@ -132,6 +133,14 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	require.NoError(t, zw.Close())
 	emptyEPUBFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain, Filepath: testgen.WriteFile(t, fileBook.Filepath, "empty.epub", emptyEPUB.Bytes()), FilesizeBytes: 1}
 	f.insert(emptyEPUBFile)
+	novelPath := testgen.GenerateEPUB(t, fileBook.Filepath, "novel.epub", testgen.EPUBOptions{Title: "Novel"})
+	novelFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain, Filepath: novelPath, FilesizeBytes: 1}
+	f.insert(novelFile)
+	novel, err := reflowable.Open(context.Background(), novelPath, models.FileTypeEPUB, models.FileTypeEPUB)
+	require.NoError(t, err)
+	sentence, ok := novel.Find("a test chapter", "", "")
+	require.True(t, ok)
+	pointInNovel := novel.CFI(sentence.Start)
 	cbzPath := testgen.GenerateCBZ(t, fileBook.Filepath, "comic.cbz", testgen.CBZOptions{Title: "Comic"})
 	cbzFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeCBZ, FileRole: models.FileRoleMain, Filepath: cbzPath, FilesizeBytes: 1}
 	f.insert(cbzFile)
@@ -320,6 +329,30 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/bookmarks", emptyEPUBFile.ID),
 			body:   `{"seconds":83}`,
 			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Only audiobooks have bookmarks.",
+		},
+		{
+			name:   "highlighting a comic",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/annotations", countedCBZFile.ID),
+			body:   `{"kind":"highlight","color":"yellow","page":1}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This File's readers offer only Bookmarks.",
+		},
+		{
+			name:   "highlighting no text",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/annotations", novelFile.ID),
+			body:   fmt.Sprintf(`{"kind":"highlight","color":"yellow","cfi":%q}`, pointInNovel),
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "A Highlight needs some text to mark.",
+		},
+		{
+			name:   "bookmarking a page past a comic's last page",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/annotations", countedCBZFile.ID),
+			body:   `{"kind":"bookmark","page":99}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "That place isn't in this File.",
+		},
+		{
+			name:   "editing an annotation that doesn't exist",
+			method: http.MethodPatch, path: "/api/reading/annotations/999999",
+			body:   `{"note":"x"}`,
+			status: http.StatusNotFound, code: "not_found", message: "Annotation not found.",
 		},
 		{
 			name:   "reading the table of contents page of an ebook",
