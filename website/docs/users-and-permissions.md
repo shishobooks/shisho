@@ -184,7 +184,7 @@ Set a device up from Shisho opened at the address your devices use, not `localho
 
 ### Device Types
 
-**Connect Device** picks the type from what you read on: **A Kobo** adds a Kobo Device, **KOReader** a KOReader Device (on any hardware, a Kobo included), **CrossPoint** a CrossPoint Device, **CrossInk** a CrossInk Device, **A Kindle's browser** a Kindle Device, **A reading app on a phone or tablet** an OPDS app Device, and **Another e-reader's browser** a Browser Device. The type decides how the Device connects, which file types it can receive, and the [Delivery Rules](#delivery-rules-of-a-device) it starts with:
+**Connect Device** picks the type from what you read on: **A Kobo** adds a Kobo Device, **KOReader** a KOReader Device (on any hardware, a Kobo included), **CrossPoint** a CrossPoint Device, **CrossInk** a CrossInk Device, **A Kindle's browser** a Kindle Device, **Another e-reader's browser** a Browser Device, and **A reading app on a phone or tablet** an OPDS app Device. The type decides how the Device connects, which file types it can receive, and the [Delivery Rules](#delivery-rules-of-a-device) it starts with:
 
 | Type | Connects through | Can receive | Starts with |
 |------|------------------|-------------|-------------|

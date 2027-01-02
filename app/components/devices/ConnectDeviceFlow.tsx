@@ -404,6 +404,7 @@ const ConnectDeviceFlow = ({
           </Label>
           <RadioGroup
             aria-labelledby={`${groupId}-label`}
+            className="grid gap-2 sm:grid-cols-2"
             name="connect-device-choice"
             onValueChange={(value) => choose(value as DeviceType)}
             value={deviceType ?? ""}
@@ -489,7 +490,12 @@ const ConnectDeviceFlow = ({
 
   return (
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="sm:max-w-xl" mobileSheet>
+      <DialogContent
+        // Choosing a device lays its choices out two to a row, which needs
+        // the extra width; the setup steps read better narrower.
+        className={deviceId ? "sm:max-w-xl" : "sm:max-w-2xl"}
+        mobileSheet
+      >
         {deviceId ? (
           content
         ) : (

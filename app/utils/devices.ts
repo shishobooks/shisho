@@ -113,12 +113,15 @@ export interface ConnectChoice {
 
 // What the Connect a device flow offers, in plain words, each mapped to the
 // Device type it creates.
+// The choices show two to a row, so each pair sits beside its neighbor:
+// Kobo's note points at KOReader next to it, and the two firmwares and the
+// two browsers pair up. Keep related choices adjacent when adding one.
 export const CONNECT_CHOICES: ConnectChoice[] = [
   {
     type: DeviceTypeKobo,
     label: "A Kobo",
     description:
-      "Kobo's own built-in reader. Books sync to it over Wi-Fi. Using KOReader on your Kobo? Choose KOReader.",
+      "Kobo's own built-in reader, synced over Wi-Fi. Using KOReader on your Kobo? Choose KOReader.",
     name: "Kobo",
     troubleshootingURL: `${DOCS_URL}/kobo-sync#troubleshooting`,
   },
@@ -152,20 +155,19 @@ export const CONNECT_CHOICES: ConnectChoice[] = [
     troubleshootingURL: `${DOCS_URL}/ereader-browser#troubleshooting`,
   },
   {
+    type: DeviceTypeBrowser,
+    label: "Another e-reader's browser",
+    description: "The web browser of a Boox, PocketBook, or other e-reader.",
+    name: "E-reader",
+    troubleshootingURL: `${DOCS_URL}/ereader-browser#troubleshooting`,
+  },
+  {
     type: DeviceTypeOPDS,
     label: "A reading app on a phone or tablet",
     description:
       "An app that can add an OPDS catalog, such as Panels or Thorium.",
     name: "Reading app",
     troubleshootingURL: `${DOCS_URL}/opds#troubleshooting`,
-  },
-  {
-    type: DeviceTypeBrowser,
-    label: "Another e-reader's browser",
-    description:
-      "Download books in the web browser of a Boox, PocketBook, or other e-reader.",
-    name: "E-reader",
-    troubleshootingURL: `${DOCS_URL}/ereader-browser#troubleshooting`,
   },
 ];
 
