@@ -349,6 +349,15 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 			if err := claimSitting(ctx, tx, u, underway.ID, listeningSince); err != nil {
 				return err
 			}
+			// Sessions the Device sent in the File before this update, from
+			// the days the Read-through now covers, belong to it, as they
+			// would sent after it. Other sessions off any Read-through, such
+			// as ones marking the Book Reference took off, stay off.
+			if u.DeviceID != nil {
+				if err := placeDeviceSessions(ctx, tx, u.UserID, bookID, u.FileID, *u.DeviceID, underway, occurredAt); err != nil {
+					return err
+				}
+			}
 			result.Started = true
 		// Reading from before the pause, sent late as a device's offline
 		// queue does, saves the place but doesn't undo the pause.
@@ -644,39 +653,9 @@ func insertSession(ctx context.Context, tx bun.Tx, userID, fileID int, source st
 	if err != nil {
 		return 0, errors.WithStack(err)
 	}
-	day, err := userDay(ctx, tx, userID, session.StartedAt)
+	sessionReadThrough, err := spanReadThrough(ctx, tx, userID, fileID, file.BookID, session.StartedAt, session.EndedAt, rt)
 	if err != nil {
 		return 0, err
-	}
-	var sessionReadThrough *int
-	if rt != nil && coversDay(rt, day) {
-		sessionReadThrough = &rt.ID
-	}
-	// An update sent during the session, such as the one it came with, says
-	// which read it was part of, even when that read began after midnight.
-	if sessionReadThrough == nil {
-		var ranDuring int
-		err := tx.NewSelect().
-			Model((*models.ReadingPositionUpdate)(nil)).
-			Column("rpu.read_through_id").
-			Where("rpu.user_id = ? AND rpu.file_id = ? AND rpu.read_through_id IS NOT NULL", userID, fileID).
-			Where("rpu.occurred_at >= ? AND rpu.occurred_at <= ?", session.StartedAt, session.EndedAt.Add(sessionTrail)).
-			OrderExpr("rpu.id DESC").
-			Limit(1).
-			Scan(ctx, &ranDuring)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, errors.WithStack(err)
-		}
-		if err == nil {
-			sessionReadThrough = &ranDuring
-		}
-	}
-	if sessionReadThrough == nil {
-		placed, err := readThroughAt(ctx, tx, userID, file.BookID, session.StartedAt)
-		if err != nil {
-			return 0, err
-		}
-		sessionReadThrough = readThroughID(placed)
 	}
 	fileType := file.FileType
 	duration := int(session.EndedAt.Sub(session.StartedAt).Round(time.Second) / time.Second)
@@ -700,6 +679,41 @@ func insertSession(ctx context.Context, tx bun.Tx, userID, fileID int, source st
 	}
 	_, err = tx.NewInsert().Model(inserted).Exec(ctx)
 	return inserted.ID, errors.WithStack(err)
+}
+
+// spanReadThrough is the Read-through a session in fileID from start to end
+// goes on, placed as recordSession describes, with rt the one underway, or
+// nil for none.
+func spanReadThrough(ctx context.Context, tx bun.Tx, userID, fileID, bookID int, start, end time.Time, rt *models.ReadThrough) (*int, error) {
+	day, err := userDay(ctx, tx, userID, start)
+	if err != nil {
+		return nil, err
+	}
+	if rt != nil && coversDay(rt, day) {
+		return &rt.ID, nil
+	}
+	// An update sent during the session, such as the one it came with, says
+	// which read it was part of, even when that read began after midnight.
+	var ranDuring int
+	err = tx.NewSelect().
+		Model((*models.ReadingPositionUpdate)(nil)).
+		Column("rpu.read_through_id").
+		Where("rpu.user_id = ? AND rpu.file_id = ? AND rpu.read_through_id IS NOT NULL", userID, fileID).
+		Where("rpu.occurred_at >= ? AND rpu.occurred_at <= ?", start, end.Add(sessionTrail)).
+		OrderExpr("rpu.id DESC").
+		Limit(1).
+		Scan(ctx, &ranDuring)
+	if err == nil {
+		return &ranDuring, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.WithStack(err)
+	}
+	placed, err := readThroughAt(ctx, tx, userID, bookID, start)
+	if err != nil {
+		return nil, err
+	}
+	return readThroughID(placed), nil
 }
 
 // revertAutoFinish undoes the automatic finish on u's File for u, an update

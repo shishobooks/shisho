@@ -70,6 +70,7 @@ type handler struct {
 	readingService *reading.Service
 	docs           *Documents
 	pulls          *pullStore
+	crossInk       *crossInkStore
 }
 
 // authenticate signs a request in from KOReader's x-auth-user and x-auth-key

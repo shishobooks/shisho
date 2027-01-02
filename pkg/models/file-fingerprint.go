@@ -121,6 +121,28 @@ func (r *KOReaderPageRow) EndedAt() time.Time {
 	return r.StartedAt.Add(time.Duration(r.Duration) * time.Second)
 }
 
+// CrossInkSession is one session a CrossInk Device's stats sync sent, by
+// the Device and the reader's id for it. CrossInk starts a new session
+// whenever more than a moment passes between the pages it counts, so the
+// sessions of one sitting make one measured Reading Session
+// (reading.Service.RecordSessionPiece), ReadingSessionID, or, once that's
+// nil, one the user deleted. StartedAt and EndedAt are by the reader's
+// clock as Shisho corrected it.
+type CrossInkSession struct {
+	bun.BaseModel `bun:"table:crossink_sessions,alias:cis" tstype:"-"`
+
+	DeviceID         string `bun:",pk"`
+	SessionID        string `bun:",pk"`
+	ReadingSessionID *int
+	Document         string    `bun:",notnull"`
+	StartedAt        time.Time `bun:",notnull"`
+	EndedAt          time.Time `bun:",notnull"`
+	Seconds          int       `bun:",notnull"`
+	StartPercentage  float64   `bun:",notnull"`
+	EndPercentage    float64   `bun:",notnull"`
+	CreatedAt        time.Time `bun:",notnull"`
+}
+
 // KOReaderPluginEvent records that a Device's journal event was taken in, so
 // a repeat is ignored.
 type KOReaderPluginEvent struct {

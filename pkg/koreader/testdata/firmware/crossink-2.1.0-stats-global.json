@@ -1,0 +1,30 @@
+{
+  "method": "PUT",
+  "path": "/koreader/api/v1/stats/counters/global",
+  "headers": {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "device_id": "crossink-02005e0000a4",
+    "device": "CrossInk",
+    "v": 5,
+    "sessions": 1,
+    "seconds": 148,
+    "pages": 3,
+    "completed": 0,
+    "counter_id": "5b2f0c8e41d7a9036e1c4f8b2a7d9e05",
+    "tod": [0, 0, 0, 148],
+    "dow": [0, 0, 0, 0, 0, 148, 0],
+    "anchor_day": 9862,
+    "streak": 1,
+    "history_b64": "BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "daily": [
+      {
+        "date": "2027-01-01",
+        "seconds": 148,
+        "counter_id": "9c41e7a2b58d03f6e2a1c7b4d9f08e36"
+      }
+    ]
+  }
+}

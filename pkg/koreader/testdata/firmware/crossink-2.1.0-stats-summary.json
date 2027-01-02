@@ -1,0 +1,7 @@
+{
+  "method": "GET",
+  "path": "/koreader/api/v1/stats/summary",
+  "headers": {
+    "Accept": "application/json"
+  }
+}

@@ -472,7 +472,7 @@ describe("Connect a device", () => {
     ).toBeInTheDocument();
   });
 
-  it("says when each of a CrossInk's connections connects and keeps only the other's setup", async () => {
+  it("says when each of a CrossInk's connections connects, keeps only the other's setup, and opens each banner to its steps", async () => {
     const { connect } = stubAPI();
     const user = setupUser();
     renderAt("/user/devices?connect");
@@ -516,18 +516,41 @@ describe("Connect a device", () => {
         "CrossInk's OPDS Browser is connected to Shisho.",
       ),
     ).toBeInTheDocument();
+    // Authenticate is the last step, so nothing is left but the banners.
     expect(
       within(dialog).queryByRole("list", { name: "CrossInk sync setup" }),
     ).not.toBeInTheDocument();
     expect(
       within(dialog).queryByLabelText("Sync Server URL"),
     ).not.toBeInTheDocument();
-    // CrossInk's Sync Options come after Authenticate, so they stay.
     expect(
-      within(dialog).getByRole("list", {
-        name: "CrossInk sync steps after Authenticate",
-      }),
+      within(dialog).queryByText(/Then, on the reader/),
+    ).not.toBeInTheDocument();
+
+    // Each banner opens to its steps, for a second look.
+    const showSync = within(dialog).getByRole("button", {
+      name: "Show sync server steps",
+    });
+    expect(showSync).toHaveAttribute("aria-expanded", "false");
+    await user.click(showSync);
+    expect(
+      within(dialog).getByRole("list", { name: "CrossInk sync setup" }),
     ).toHaveTextContent("Set Document Matching to Binary");
+    expect(
+      within(dialog).queryByRole("list", { name: "CrossInk OPDS setup" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Show OPDS Browser steps" }),
+    );
+    expect(
+      within(dialog).getByRole("list", { name: "CrossInk OPDS setup" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Hide sync server steps" }),
+    );
+    expect(
+      within(dialog).queryByRole("list", { name: "CrossInk sync setup" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps a CrossPoint's OPDS setup in view when its sync server connects first", async () => {

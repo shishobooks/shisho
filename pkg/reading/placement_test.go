@@ -102,3 +102,39 @@ func TestUpdatePosition_ASittingAcrossMidnightBelongsToTheReadItStarted(t *testi
 	require.NotNil(t, session.ReadThroughID)
 	assert.Equal(t, underway.ID, *session.ReadThroughID)
 }
+
+// A Device's session that arrived before the update starting a Read-through
+// goes on it when the update came during the session or just after, as it
+// would arriving after the update, even when the session began the day
+// before. The Device's session from earlier that day stays off.
+func TestPlacement_DeviceSessionAcrossMidnightBeforeTheReadThroughStarts(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	f.clock.set("2026-10-15T00:00:40Z")
+	reader := f.addDevice("crossink-1", "crossink")
+	record := func(started string, seconds int) {
+		at := mustTime(started)
+		duration := seconds
+		_, err := f.svc.RecordSession(f.ctx, f.user.ID, f.file.ID, models.ReadingSourceCrossInk, SessionInput{
+			StartedAt: at, EndedAt: at.Add(time.Duration(seconds) * time.Second), StartPercentage: 0.25, EndPercentage: 0.26,
+			Measured: true, DeviceID: &reader, Duration: &duration,
+		})
+		require.NoError(t, err)
+	}
+	record("2026-10-14T20:00:00Z", 60)
+	record("2026-10-14T23:59:30Z", 60)
+
+	xpointer := "/body/DocFragment[2]/body/p[1]/text().0"
+	result, err := f.svc.UpdatePosition(f.ctx, PositionUpdate{
+		UserID: f.user.ID, FileID: f.file.ID, Source: models.ReadingSourceCrossInk, DeviceID: &reader,
+		Locator: models.ReadingLocator{XPointer: &xpointer}, Percentage: 0.26,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Started)
+
+	var sessions []*models.ReadingSession
+	require.NoError(t, f.db.NewSelect().Model(&sessions).OrderExpr("rs.started_at").Scan(f.ctx))
+	require.Len(t, sessions, 2)
+	assert.Nil(t, sessions[0].ReadThroughID, "the evening's session")
+	require.NotNil(t, sessions[1].ReadThroughID, "the session across midnight")
+}

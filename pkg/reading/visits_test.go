@@ -289,3 +289,80 @@ func TestPageVisits_HeldRowsCountByTheirVisitsOnceLinked(t *testing.T) {
 	assert.Len(t, f.day("2026-04-30").Sessions, 1)
 	assert.Empty(t, f.day("2026-05-01").Sessions)
 }
+
+// A CrossInk sitting is a measured Session made of the sessions the reader
+// sent for it, which place its time on days as page visits do.
+func TestSessionPieces_TimeCountsOnTheDayEachPieceWasRead(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	const zone = "America/Chicago"
+	f.setTimeZone(zone)
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO devices (id, user_id, name, device_type, credential, created_at, updated_at)
+		VALUES ('x4', ?, 'X4', 'crossink', 'cred-1', '2026-01-01', '2026-01-01')`, f.user.ID)
+	require.NoError(t, err)
+	dune := createBook(t, f.db, "Dune")
+	file := f.addFile(dune, models.FileTypeEPUB)
+
+	// Five minutes of the span on each side of midnight, but one minute
+	// read before it and three after.
+	pieces := []*models.CrossInkSession{
+		{SessionID: "1", StartedAt: at(t, zone, "2026-04-30 23:55"), EndedAt: at(t, zone, "2026-04-30 23:56"), Seconds: 60},
+		{SessionID: "2", StartedAt: at(t, zone, "2026-05-01 00:02"), EndedAt: at(t, zone, "2026-05-01 00:05"), Seconds: 180},
+	}
+	svc := NewService(f.db)
+	for _, piece := range pieces {
+		piece.DeviceID, piece.Document, piece.CreatedAt = "x4", "doc-hash", piece.EndedAt
+		kept, err := svc.RecordSessionPiece(f.ctx, f.user.ID, file.ID, piece)
+		require.NoError(t, err)
+		require.True(t, kept)
+	}
+	var sittings int
+	require.NoError(t, f.db.NewSelect().TableExpr("reading_sessions").ColumnExpr("COUNT(*)").Scan(f.ctx, &sittings))
+	require.Equal(t, 1, sittings)
+
+	stats := f.stats("?year=2026")
+	assert.Equal(t, 60, month(stats, 4).ReadingSeconds)
+	assert.Equal(t, 180, month(stats, 5).ReadingSeconds)
+	heatmap := heatmapFor(t, f.api, "?year=2026")
+	assert.Equal(t, 60, heatmapDay(heatmap, "2026-04-30"))
+	assert.Equal(t, 180, heatmapDay(heatmap, "2026-05-01"))
+}
+
+// A sitting across midnight, sent before the place that starts the Book,
+// goes on the Read-through it starts, as it would sent after it: the
+// sitting ended on the day the Read-through began.
+func TestSessionPieces_SittingAcrossMidnightGoesOnTheReadThroughAPlaceStarts(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	const zone = "America/Chicago"
+	f.setTimeZone(zone)
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO devices (id, user_id, name, device_type, credential, created_at, updated_at)
+		VALUES ('x4', ?, 'X4', 'crossink', 'cred-1', '2026-01-01', '2026-01-01')`, f.user.ID)
+	require.NoError(t, err)
+	dune := createBook(t, f.db, "Dune")
+	file := f.addFile(dune, models.FileTypeEPUB)
+	svc := NewService(f.db)
+	for _, piece := range []*models.CrossInkSession{
+		{SessionID: "1", StartedAt: at(t, zone, "2026-04-30 23:55"), EndedAt: at(t, zone, "2026-04-30 23:56"), Seconds: 60},
+		{SessionID: "2", StartedAt: at(t, zone, "2026-05-01 00:02"), EndedAt: at(t, zone, "2026-05-01 00:05"), Seconds: 180},
+	} {
+		piece.DeviceID, piece.Document, piece.CreatedAt = "x4", "doc-hash", piece.EndedAt
+		_, err := svc.RecordSessionPiece(f.ctx, f.user.ID, file.ID, piece)
+		require.NoError(t, err)
+	}
+
+	device, place, occurred := "x4", "/body/DocFragment[3]/body/p[1]/text().0", at(t, zone, "2026-05-01 09:00")
+	_, err = svc.UpdatePosition(f.ctx, PositionUpdate{
+		UserID: f.user.ID, FileID: file.ID, Source: models.ReadingSourceCrossInk, DeviceID: &device,
+		Locator: models.ReadingLocator{XPointer: &place}, Percentage: 0.3, OccurredAt: &occurred,
+	})
+	require.NoError(t, err)
+
+	var sessions []*models.ReadingSession
+	require.NoError(t, f.db.NewSelect().Model(&sessions).Scan(f.ctx))
+	require.Len(t, sessions, 1)
+	var rtID int
+	require.NoError(t, f.db.NewSelect().TableExpr("read_throughs").Column("id").Scan(f.ctx, &rtID))
+	require.NotNil(t, sessions[0].ReadThroughID)
+	assert.Equal(t, rtID, *sessions[0].ReadThroughID)
+}
