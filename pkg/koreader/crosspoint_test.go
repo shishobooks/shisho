@@ -251,33 +251,72 @@ func TestCrossPoint_SyncsEstimateTheTimeBetween(t *testing.T) {
 	assert.InDelta(t, 0.6, position.Percentage, 1e-9)
 }
 
+// backdateLastPull moves the Device's latest pull of document since its last
+// push back by ago, as if it opened the book again then.
+func (f *syncFixture) backdateLastPull(device *devices.Device, document string, ago time.Duration) {
+	f.t.Helper()
+	res, err := f.db.NewUpdate().Model((*models.KOReaderPull)(nil)).
+		Set("last_pull_at = ?", time.Now().Add(-ago)).
+		Where("device_id = ? AND document = ? AND last_pull_at IS NOT NULL", device.ID, document).Exec(f.ctx)
+	require.NoError(f.t, err)
+	n, err := res.RowsAffected()
+	require.NoError(f.t, err)
+	require.Equal(f.t, int64(1), n, "no pull to backdate")
+}
+
 // A sync that finds the place unchanged uploads nothing, as opening a book
-// and syncing does, so its pull starts the next sitting once the last sync is
-// too long ago to.
-func TestCrossPoint_ASyncAfterABreakStartsTheNextSitting(t *testing.T) {
+// and syncing does, so the sitting the next push ends starts from that pull,
+// not the last push: the time between held no reading.
+func TestCrossPoint_ASittingStartsWhenTheBookWasOpenedAgain(t *testing.T) {
 	t.Parallel()
 	f := newSyncFixture(t)
 	a4 := f.addCrossPoint("A4")
 	file := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
 	pull := loadFirmwareRequest(t, "crosspoint-2.1.0-pull")
 	push := loadFirmwareRequest(t, "crosspoint-2.1.0-push")
-	checkpoint := func() time.Time {
+	sync := func(percentage float64) {
 		t.Helper()
-		row := &models.KOReaderPull{}
-		require.NoError(t, f.db.NewSelect().Model(row).Where("kp.device_id = ? AND kp.document = ?", a4.ID, epubHash).Scan(f.ctx))
-		return row.PulledAt
+		f.sendFirmware(a4, pull, epubHash, "", 0)
+		rec := f.sendFirmware(a4, push, epubHash, "/body/DocFragment[3]/body/p[9]/text().0", percentage)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	}
 
-	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[3]/body/p[9]/text().0", 0.3).Code)
-	f.backdatePull(a4, epubHash, 2*time.Hour)
-	f.sendFirmware(a4, pull, epubHash, "", 0)
-	assert.WithinDuration(t, time.Now(), checkpoint(), time.Minute, "a pull after the window starts over")
+	sync(0.3)
+	for _, lastPush := range []time.Duration{80 * time.Minute, 50 * time.Minute} {
+		f.backdatePull(a4, epubHash, lastPush)
+		f.sendFirmware(a4, pull, epubHash, "", 0)
+		f.backdateLastPull(a4, epubHash, 20*time.Minute)
+		before := len(f.sessions(file))
+		sync(0.3 + float64(before+1)/100)
+		sessions := f.sessions(file)
+		require.Len(t, sessions, before+1, "a push %s after the last", lastPush)
+		assert.WithinDuration(t, time.Now().Add(-20*time.Minute), sessions[before].StartedAt, time.Minute, "from the reopening, %s after the last push", lastPush)
+	}
+}
 
+// CrossInk's Sync Books pulls every book, pushing only those that moved, so a
+// book it only pulled doesn't take another book's time.
+func TestCrossInk_SyncBooksKeepsTheSittingOfTheBookThatMoved(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	a4 := f.addDevice("A4", devices.DeviceTypeCrossInk)
+	const otherHash = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	read := f.addFile(f.lib, models.FileTypeEPUB, epubHash)
+	f.addFile(f.lib, models.FileTypeEPUB, otherHash)
+	pull := loadFirmwareRequest(t, "crossink-2.1.0-pull")
+	push := loadFirmwareRequest(t, "crossink-2.1.0-push")
+	for _, document := range []string{otherHash, epubHash} {
+		require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, document, "/body/DocFragment[3]/body/p[9]/text().0", 0.1).Code)
+	}
+	f.backdatePull(a4, otherHash, 2*time.Hour)
 	f.backdatePull(a4, epubHash, 20*time.Minute)
+
+	f.sendFirmware(a4, pull, otherHash, "", 0)
 	f.sendFirmware(a4, pull, epubHash, "", 0)
-	assert.WithinDuration(t, time.Now().Add(-20*time.Minute), checkpoint(), time.Minute, "a pull in the window keeps the last sync, which the push after it ends")
-	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[4]/body/p[2]/text().0", 0.35).Code)
-	assert.Len(t, f.sessions(file), 1)
+	require.Equal(t, http.StatusOK, f.sendFirmware(a4, push, epubHash, "/body/DocFragment[4]/body/p[2]/text().0", 0.2).Code)
+	sessions := f.sessions(read)
+	require.Len(t, sessions, 1)
+	assert.WithinDuration(t, time.Now().Add(-20*time.Minute), sessions[0].StartedAt, time.Minute)
 }
 
 // A Device reads one book at a time, so a book's sitting starts no earlier
@@ -310,7 +349,7 @@ func TestCrossPoint_EstimatesDontOverlapAcrossBooks(t *testing.T) {
 	assert.Empty(t, f.sessions(second), "the first book's sync just now took the time")
 }
 
-// A push retried alongside the one it repeats finds the last sync already
+// A push retried alongside the one it repeats finds the last push already
 // moved on, so only one of them records the sitting.
 func TestCrossPoint_ARetriedPushCountsOnce(t *testing.T) {
 	t.Parallel()
@@ -327,8 +366,12 @@ func TestCrossPoint_ARetriedPushCountsOnce(t *testing.T) {
 	moved, err := store.advance(f.ctx, previous, file.ID, 0.2, time.Now())
 	require.NoError(t, err)
 	require.True(t, moved)
+	moved, err = store.advance(f.ctx, previous, file.ID, 0.2, time.Now())
+	require.NoError(t, err)
+	assert.False(t, moved, "the other request already moved it on")
+
 	require.NoError(t, store.betweenSyncs(f.ctx, f.user.ID, a4.ID, models.ReadingSourceCrossPoint, epubHash, file.ID, time.Now(), 0.2, true))
-	assert.Empty(t, f.sessions(file), "the sync it repeats already moved the last sync on")
+	assert.Empty(t, f.sessions(file))
 }
 
 // The standard sync sends no time and no finish, so 99% is the end, as for

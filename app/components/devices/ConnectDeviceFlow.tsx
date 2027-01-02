@@ -260,8 +260,12 @@ const ConnectDeviceFlow = ({
   const { data: devices } = useDevices();
   const createDevice = useCreateDevice();
   const deviceQuery = useDevice(deviceId, {
+    // A deleted Device stops it, though its data stays cached.
     refetchInterval: (query) =>
-      open && query.state.data && awaitingDevice(query.state.data)
+      open &&
+      query.state.data &&
+      !isNotFoundError(query.state.error) &&
+      awaitingDevice(query.state.data)
         ? CONNECTED_POLL_MS
         : false,
   });

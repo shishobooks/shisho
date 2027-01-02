@@ -227,7 +227,9 @@ func (h *handler) updateProgress(c echo.Context) error {
 		// The position is saved, which is what the reader would retry for,
 		// so failing to estimate the sitting only logs.
 		if result.Accepted {
-			if err := h.pulls.betweenSyncs(ctx, user.ID, device.ID, sessionSource(device), params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
+			// Not canceled with the request, which could leave the last
+			// push moved on with no Session recorded for it.
+			if err := h.pulls.betweenSyncs(context.WithoutCancel(ctx), user.ID, device.ID, sessionSource(device), params.Document, file.FileID, at, *params.Percentage, ownPlace); err != nil {
 				logger.FromContext(ctx).Warn("sync sitting not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 			}
 		}
@@ -295,7 +297,7 @@ func (h *handler) retrieveProgress(c echo.Context) error {
 		if err := h.pulls.record(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
 			logger.FromContext(ctx).Warn("koreader pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 		}
-	} else if err := h.pulls.syncFound(ctx, device.ID, document, file.FileID, percentage, time.Now()); err != nil {
+	} else if err := h.pulls.notePull(ctx, device.ID, document, file.FileID, time.Now()); err != nil {
 		logger.FromContext(ctx).Warn("sync pull not recorded", logger.Data{"device_id": device.ID, "error": err.Error()})
 	}
 	response, err := h.docs.Progress(ctx, user, device, document, file, position)

@@ -660,8 +660,8 @@ describe("Connect a device", () => {
     ).toBeInTheDocument();
   });
 
-  it("says so when a CrossInk is deleted while the flow waits for its second connection", async () => {
-    const { connect, remove } = stubAPI();
+  it("says so when a CrossInk is deleted while the flow waits for its second connection, and stops asking", async () => {
+    const { connect, remove, request } = stubAPI();
     const user = setupUser();
     renderAt("/user/devices?connect");
 
@@ -677,6 +677,11 @@ describe("Connect a device", () => {
     expect(
       await within(dialog).findByText(/This Device was deleted/),
     ).toBeInTheDocument();
+    const polls = request.mock.calls.length;
+    await act(async () => {
+      vi.advanceTimersByTime(15000);
+    });
+    expect(request.mock.calls).toHaveLength(polls);
   });
 
   it("notices the device connected even when the event never arrived", async () => {
