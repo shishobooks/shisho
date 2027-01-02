@@ -36,6 +36,49 @@ describe("AnnotationNoteDialog", () => {
     expect(onSave).toHaveBeenCalledWith("Quiet here.");
   });
 
+  // Editing carries on from the end of the note, not its start, each time
+  // the dialog opens, with the note it had or another.
+  it("puts the caret after the note it opens with", () => {
+    const props = {
+      description: "The sea was calm.",
+      isPending: false,
+      onOpenChange: vi.fn(),
+      onSave: vi.fn(),
+      title: "Highlight Note",
+    };
+    const caret = () => {
+      const field = screen.getByLabelText("Note") as HTMLTextAreaElement;
+      expect(field).toHaveFocus();
+      return [field.selectionStart, field.selectionEnd, field.value.length];
+    };
+    const { rerender } = render(
+      <AnnotationNoteDialog {...props} initialNote="Quiet here." open />,
+    );
+    expect(caret()).toEqual([11, 11, 11]);
+
+    rerender(
+      <AnnotationNoteDialog
+        {...props}
+        initialNote="Quiet here."
+        open={false}
+      />,
+    );
+    rerender(
+      <AnnotationNoteDialog {...props} initialNote="Quiet here." open />,
+    );
+    expect(caret()).toEqual([11, 11, 11]);
+
+    rerender(
+      <AnnotationNoteDialog
+        {...props}
+        initialNote="Quiet here."
+        open={false}
+      />,
+    );
+    rerender(<AnnotationNoteDialog {...props} initialNote="Loud." open />);
+    expect(caret()).toEqual([5, 5, 5]);
+  });
+
   // The hint is for the eye; the button keeps its plain name. The keys are
   // icons of one weight, so the two read as one hint.
   it.each([

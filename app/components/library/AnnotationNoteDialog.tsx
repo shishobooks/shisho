@@ -1,5 +1,11 @@
 import { Command, CornerDownLeft, Loader2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -66,15 +72,38 @@ const AnnotationNoteDialog = ({
   const [initial, setInitial] = useState("");
   const [saved, setSaved] = useState(false);
 
+  // Editing carries on from the end of the note it opened with. The caret
+  // goes there once the field holds that note, which can be before or after
+  // the field mounts, as the dialog's content mounts after it opens.
+  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  const caretAfterRef = useRef<string | null>(null);
+  const caretToEnd = useCallback(() => {
+    const field = fieldRef.current;
+    if (!field || field.value !== caretAfterRef.current) return;
+    caretAfterRef.current = null;
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, []);
+  const setField = useCallback(
+    (field: HTMLTextAreaElement | null) => {
+      fieldRef.current = field;
+      caretToEnd();
+    },
+    [caretToEnd],
+  );
+  useLayoutEffect(caretToEnd);
+
   const prevOpenRef = useRef(false);
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
-    setNote(initialNote ?? "");
-    setInitial(initialNote ?? "");
+    const next = initialNote ?? "";
+    setNote(next);
+    setInitial(next);
     setSaved(false);
-  }, [open, initialNote]);
+    caretAfterRef.current = next;
+    caretToEnd();
+  }, [open, initialNote, caretToEnd]);
 
   const hasChanges = !saved && note !== initial;
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
@@ -115,6 +144,7 @@ const AnnotationNoteDialog = ({
               if (canSave) void handleSave();
             }}
             placeholder={adding ? "Optional" : undefined}
+            ref={setField}
             rows={4}
             value={note}
           />
@@ -142,10 +172,10 @@ const AnnotationNoteDialog = ({
                 different weights. */}
             <kbd
               aria-hidden="true"
-              className="flex items-center gap-0.5 font-sans text-xs opacity-70"
+              className="flex items-center gap-0.5 font-sans text-xs font-semibold opacity-80"
             >
-              {apple ? <Command /> : "Ctrl"}
-              <CornerDownLeft />
+              {apple ? <Command strokeWidth={2.75} /> : "Ctrl"}
+              <CornerDownLeft strokeWidth={2.75} />
             </kbd>
           </Button>
         </DialogFooter>
