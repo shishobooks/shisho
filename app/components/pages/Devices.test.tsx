@@ -585,7 +585,7 @@ describe("DeviceDetail", () => {
     ).toBeInTheDocument();
     // Authenticate is the last step, as on CrossPoint's screen.
     const steps = within(sync).getAllByRole("listitem");
-    expect(steps.at(-1)).toHaveTextContent("Choose Authenticate");
+    expect(steps[steps.length - 1]).toHaveTextContent("Choose Authenticate");
 
     expect(screen.getByLabelText("OPDS Server URL")).toHaveTextContent(
       `${window.location.origin}/opds/v1/catalog`,
@@ -636,7 +636,9 @@ describe("DeviceDetail", () => {
     // steps skip it there and come back to it last.
     const steps = within(sync).getAllByRole("listitem");
     expect(steps[3]).toHaveTextContent("Skip Authenticate for now");
-    expect(steps.at(-1)).toHaveTextContent("Go back to Authenticate");
+    expect(steps[steps.length - 1]).toHaveTextContent(
+      "Go back to Authenticate",
+    );
     expect(
       screen.getByRole("heading", { name: "Progress sync" }),
     ).toBeInTheDocument();
