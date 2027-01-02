@@ -68,6 +68,9 @@ const AnnotationNoteDialog = ({
   const [note, setNote] = useState("");
   const [initial, setInitial] = useState("");
   const [saved, setSaved] = useState(false);
+  // This dialog's own save, as isPending can also be another change to the
+  // same Annotation, such as its color.
+  const [saving, setSaving] = useState(false);
 
   // Editing carries on from the end of the note it opened with. The caret
   // goes there once the field holds that note, which can be before or after
@@ -106,21 +109,35 @@ const AnnotationNoteDialog = ({
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
   const apple = isApplePlatform();
-  const canSave = !isPending && (adding != null || hasChanges);
+  const canSave = !isPending && !saving && (adding != null || hasChanges);
 
   const handleSave = async () => {
+    setSaving(true);
     try {
       await onSave(note.trim());
       setSaved(true);
       requestClose();
     } catch {
       // The caller reported it; stay open with the draft.
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent
+        className="max-w-md"
+        onCloseAutoFocus={onCloseAutoFocus}
+        // Here rather than the field's autoFocus, which React runs before
+        // the dialog takes focus over from a sheet it opened from, whose
+        // trap would take it back.
+        onOpenAutoFocus={(e) => {
+          if (!autoFocus || !fieldRef.current) return;
+          e.preventDefault();
+          fieldRef.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="line-clamp-3">
@@ -130,7 +147,6 @@ const AnnotationNoteDialog = ({
         <DialogBody className="space-y-2">
           <Label htmlFor="annotation-note">Note</Label>
           <Textarea
-            autoFocus={autoFocus}
             id="annotation-note"
             maxLength={NOTE_MAX_LENGTH}
             onChange={(e) => setNote(e.target.value)}
@@ -143,7 +159,7 @@ const AnnotationNoteDialog = ({
             placeholder={adding ? "Optional" : undefined}
             // What goes on being typed while it saves would be lost as the
             // dialog closes.
-            readOnly={isPending}
+            readOnly={saving}
             ref={setField}
             rows={4}
             value={note}

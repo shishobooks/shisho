@@ -103,7 +103,20 @@ describe("AnnotationNoteDialog", () => {
   });
 
   // What's typed while a save runs would be gone once it closes the dialog.
-  it("holds the note still while it saves", () => {
+  it("holds the note still while it saves", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderDialog(vi.fn(() => new Promise<void>(() => {})));
+    const field = screen.getByLabelText("Note");
+    await user.type(field, "Quiet here.");
+
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+
+    expect(field).toHaveAttribute("readonly");
+  });
+
+  // Another change to the Annotation, such as its color, can be saving as
+  // the dialog opens, and the note is still the reader's to write.
+  it("lets the note be written while something else saves", () => {
     render(
       <AnnotationNoteDialog
         description="The sea was calm."
@@ -115,7 +128,7 @@ describe("AnnotationNoteDialog", () => {
         title="Highlight Note"
       />,
     );
-    expect(screen.getByLabelText("Note")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Note")).not.toHaveAttribute("readonly");
   });
 
   it("keeps Enter alone for a new line", async () => {
