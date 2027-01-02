@@ -200,6 +200,10 @@ bash tools/pocketcompat/client/build.sh
 ./scripts/go-check.sh test -tags koreaderharness,pocketfirmware -run '^TestPocketFirmware$' -count=1 -v -timeout 10m ./tools/koreaderharness
 """
 
+[tasks."crossink:replay"]
+description = "Replay CrossInk 2.1.0's reading stats sync against a Shisho server (mise crossink:replay -- -h for the scenarios)"
+run = "go run ./tools/pocketcompat crossink"
+
 [tasks."pocket:epub"]
 description = "Write the marked EPUB for comparing passages across readers by eye (mise pocket:epub PATH)"
 run = "go run ./tools/pocketcompat"

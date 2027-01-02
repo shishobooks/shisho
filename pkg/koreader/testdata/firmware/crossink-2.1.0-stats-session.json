@@ -1,0 +1,23 @@
+{
+  "method": "PUT",
+  "path": "/koreader/api/v1/stats/sessions",
+  "headers": {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "device_id": "crossink-02005e0000a4",
+    "items": [
+      {
+        "session_id": "7d3e9a1f04c6b8e25a9f1d3c7e0b4a68",
+        "document": "DOCUMENT",
+        "started_at": 1798840740,
+        "ended_at": 1798840800,
+        "seconds": 60,
+        "utc_offset_minutes": -360,
+        "start_progress_permille": 260,
+        "end_progress_permille": 262
+      }
+    ]
+  }
+}

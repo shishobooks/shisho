@@ -1,12 +1,13 @@
-import { CircleCheck, Loader2 } from "lucide-react";
+import { ChevronDown, CircleCheck, Loader2 } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
   CrossPointOPDSSection,
+  CrossPointOPDSSetup,
   CrossPointSetup,
-  CrossPointSyncFinish,
   CrossPointSyncSection,
+  CrossPointSyncSetup,
   EReaderBrowserSetup,
   KoboSyncSetup,
   LoopbackWarning,
@@ -36,6 +37,7 @@ import {
 } from "@/hooks/queries/devices";
 import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isNotFoundError, toastRequestError } from "@/libraries/api";
+import { cn } from "@/libraries/utils";
 import {
   DeviceTypeBrowser,
   DeviceTypeCrossInk,
@@ -137,37 +139,91 @@ const CONNECTED_NEXT: Record<
   [DeviceTypeShishoApp]: "Your books are in the Shisho app.",
 };
 
+// A connection the Connected screen says has connected, with the steps that
+// set it up, for a second look.
+interface ConnectedBanner {
+  text: string;
+  steps?: { label: string; content: React.ReactNode };
+}
+
 // What the Connected screen says has connected: for CrossPoint and
 // CrossInk, each of their two connections as it does, and for the rest, the
 // Device.
-const connectedBanners = (device: DeviceResponse): string[] => {
+const connectedBanners = (device: DeviceResponse): ConnectedBanner[] => {
   if (isCrossPointFamily(device.device_type)) {
-    const banners = [
-      device.sync_last_connected_at &&
-        `${device.name}'s sync server is connected to Shisho.`,
-      device.opds_last_connected_at &&
-        `${device.name}'s OPDS Browser is connected to Shisho.`,
-    ].filter((banner): banner is string => Boolean(banner));
+    const banners: ConnectedBanner[] = [];
+    if (device.sync_last_connected_at) {
+      banners.push({
+        text: `${device.name}'s sync server is connected to Shisho.`,
+        steps: {
+          label: "sync server steps",
+          content: <CrossPointSyncSetup device={device} />,
+        },
+      });
+    }
+    if (device.opds_last_connected_at) {
+      banners.push({
+        text: `${device.name}'s OPDS Browser is connected to Shisho.`,
+        steps: {
+          label: "OPDS Browser steps",
+          content: <CrossPointOPDSSetup device={device} />,
+        },
+      });
+    }
     if (banners.length > 0) return banners;
   }
-  return [`${device.name} is connected to Shisho.`];
+  return [{ text: `${device.name} is connected to Shisho.` }];
+};
+
+// ConnectedBannerView is one banner, which opens to the steps behind it.
+const ConnectedBannerView = ({ banner }: { banner: ConnectedBanner }) => {
+  const [expanded, setExpanded] = useState(false);
+  const stepsId = useId();
+  return (
+    <div className="space-y-3 rounded-md bg-primary/10 p-3">
+      <div className="flex items-center gap-3">
+        <CircleCheck
+          aria-hidden="true"
+          className="h-6 w-6 shrink-0 text-primary"
+        />
+        <p className="flex-1 text-sm font-medium">{banner.text}</p>
+        {banner.steps && (
+          <Button
+            aria-controls={stepsId}
+            aria-expanded={expanded}
+            className="gap-1 text-xs"
+            onClick={() => setExpanded((v) => !v)}
+            size="sm"
+            variant="link"
+          >
+            {expanded ? "Hide" : "Show"} {banner.steps.label}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn("transition-transform", expanded && "rotate-180")}
+            />
+          </Button>
+        )}
+      </div>
+      {banner.steps && expanded && (
+        <div id={stepsId}>{banner.steps.content}</div>
+      )}
+    </div>
+  );
 };
 
 // What to do once a Device has connected. KOReader, CrossPoint, and
 // CrossInk have a few things left to set; the rest say where the books are.
 const ConnectedNext = ({ device }: { device: DeviceResponse }) => {
   // Either connection connects it first, so the other's setup stays in view
-  // until it connects too. Authenticate signs the sync server in partway
-  // through its steps, so the rest stay in view.
+  // until it connects too. Authenticate is the sync server's last step, so a
+  // connected one has nothing left, and its banner keeps its steps.
   if (isCrossPointFamily(device.device_type)) {
+    if (device.sync_last_connected_at && device.opds_last_connected_at) {
+      return null;
+    }
     return (
       <div className="space-y-4">
-        {device.sync_last_connected_at ? (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Then, on the reader</p>
-            <CrossPointSyncFinish device={device} />
-          </div>
-        ) : (
+        {!device.sync_last_connected_at && (
           <>
             <p className="text-sm text-muted-foreground">
               Set up the sync server too, to sync your position.
@@ -337,16 +393,7 @@ const ConnectDeviceFlow = ({
     body = (
       <div className="space-y-4">
         {connectedBanners(device).map((banner) => (
-          <div
-            className="flex items-center gap-3 rounded-md bg-primary/10 p-3"
-            key={banner}
-          >
-            <CircleCheck
-              aria-hidden="true"
-              className="h-6 w-6 shrink-0 text-primary"
-            />
-            <p className="text-sm font-medium">{banner}</p>
-          </div>
+          <ConnectedBannerView banner={banner} key={banner.text} />
         ))}
         <ConnectedNext device={device} />
       </div>

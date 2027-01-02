@@ -1,0 +1,18 @@
+{
+  "method": "PUT",
+  "path": "/koreader/api/v1/documents",
+  "headers": {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "items": [
+      {
+        "document": "DOCUMENT",
+        "filename": "book.epub",
+        "title": "The Last Train",
+        "authors": "Shisho Fixtures"
+      }
+    ]
+  }
+}

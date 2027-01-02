@@ -387,6 +387,8 @@ var tablesNotInFeed = map[string]string{
 	"koreader_page_rows":            reasonDevices,
 	"koreader_plugin_events":        reasonDevices,
 	"koreader_pulls":                reasonDevices,
+	"crossink_sessions":             reasonDevices,
+	"crossink_book_counters":        reasonDevices,
 	"koreader_unrecognized_books":   reasonDevices,
 	"users":                         reasonAccounts,
 	"roles":                         reasonAccounts,

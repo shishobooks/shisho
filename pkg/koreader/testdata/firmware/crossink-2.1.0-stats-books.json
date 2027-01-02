@@ -1,0 +1,44 @@
+{
+  "method": "PUT",
+  "path": "/koreader/api/v1/stats/counters/books",
+  "headers": {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "device_id": "crossink-02005e0000a4",
+    "items": [
+      {
+        "document": "DOCUMENT",
+        "v": 5,
+        "sessions": 1,
+        "seconds": 148,
+        "pages": 3,
+        "completed": false,
+        "avg_fwd": 37,
+        "pace_n": 3,
+        "eta": 5402,
+        "start_manual": false,
+        "finish_manual": false,
+        "start_date": 1798761600,
+        "finished_date": 0,
+        "counter_id": "e3a9d1c07b5f42869a0d3e1f7c2b8a64",
+        "tod": [
+          0,
+          0,
+          0,
+          148
+        ],
+        "dow": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          148,
+          0
+        ]
+      }
+    ]
+  }
+}

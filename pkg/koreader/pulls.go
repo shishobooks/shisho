@@ -140,9 +140,12 @@ func (s *pullStore) replay(ctx context.Context, userID int, deviceID, document s
 // source when the place moved on, was still the one the Device left
 // (ownPlace), and the sitting lasted at most syncGapWindow. A Device reads
 // one book at a time, so the sitting starts no earlier than its last push of
-// any other book, and needs shortestSyncGap left after that. Either way this
-// push starts the next sitting, and only the push that moves the last one on
-// records it, so a retried push can't count the same time twice.
+// any other book, and needs shortestSyncGap left after that. A CrossInk that
+// sent the document's stats since its last push, or a measured session over
+// the sitting, measures its reading, which records the sitting instead
+// (crossInkMeasured). Either way this push starts the next sitting, and only
+// the push that moves the last one on records it, so a retried push can't
+// count the same time twice.
 func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, source, document string, fileID int, at time.Time, percentage float64, ownPlace bool) error {
 	previous, err := s.find(ctx, deviceID, document)
 	if err != nil {
@@ -174,6 +177,15 @@ func (s *pullStore) betweenSyncs(ctx context.Context, userID int, deviceID, sour
 	}
 	if at.Sub(start) < shortestSyncGap {
 		return nil
+	}
+	// A CrossInk measuring its reading sends the sitting's sessions, which
+	// an estimate would count again, even where a clock that's off keeps
+	// them from overlapping it.
+	if source == models.ReadingSourceCrossInk {
+		measured, err := crossInkMeasured(ctx, s.db, deviceID, document, fileID, previous.PulledAt, start, at)
+		if err != nil || measured {
+			return err
+		}
 	}
 	_, err = s.readingService.RecordEstimatedSession(ctx, userID, fileID, source, reading.SessionInput{
 		StartedAt: start, EndedAt: at, StartPercentage: *previous.Percentage, EndPercentage: percentage, DeviceID: &deviceID,

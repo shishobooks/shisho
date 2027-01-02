@@ -579,12 +579,13 @@ describe("DeviceDetail", () => {
     expect(sync).not.toHaveTextContent("System > Sync Server");
     expect(sync).toHaveTextContent("Sync Clippings");
     expect(sync).toHaveTextContent("Sign Up doesn't work here");
-    expect(sync).toHaveTextContent("Sync Progress");
-    // CrossPoint's screen has Document Matching above Authenticate.
-    const steps = sync.textContent ?? "";
-    expect(steps.indexOf("Document Matching")).toBeLessThan(
-      steps.indexOf("Authenticate"),
-    );
+    expect(screen.getByText(/choose Sync Progress/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/CrossPoint sends only your position/),
+    ).toBeInTheDocument();
+    // Authenticate is the last step, as on CrossPoint's screen.
+    const steps = within(sync).getAllByRole("listitem");
+    expect(steps.at(-1)).toHaveTextContent("Choose Authenticate");
 
     expect(screen.getByLabelText("OPDS Server URL")).toHaveTextContent(
       `${window.location.origin}/opds/v1/catalog`,
@@ -625,13 +626,17 @@ describe("DeviceDetail", () => {
     const sync = screen.getByRole("list", { name: "CrossInk sync setup" });
     expect(sync).toHaveTextContent("Settings > System > Sync Server");
     expect(sync).not.toHaveTextContent("Connectivity");
-    expect(sync).toHaveTextContent("syncs progress only");
-    expect(sync).toHaveTextContent("Sync Book");
-    // CrossInk's screen has Authenticate above Document Matching.
-    const steps = sync.textContent ?? "";
-    expect(steps.indexOf("Authenticate")).toBeLessThan(
-      steps.indexOf("Document Matching"),
-    );
+    expect(sync).toHaveTextContent("turn on Reading Stats");
+    expect(sync).not.toHaveTextContent("syncs progress only");
+    expect(
+      screen.getByText(/CrossInk sends the reading time it measures/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/choose Sync Book/)).toBeInTheDocument();
+    // CrossInk's screen has Authenticate above the other settings, so the
+    // steps skip it there and come back to it last.
+    const steps = within(sync).getAllByRole("listitem");
+    expect(steps[3]).toHaveTextContent("Skip Authenticate for now");
+    expect(steps.at(-1)).toHaveTextContent("Go back to Authenticate");
     expect(
       screen.getByRole("heading", { name: "Progress sync" }),
     ).toBeInTheDocument();
